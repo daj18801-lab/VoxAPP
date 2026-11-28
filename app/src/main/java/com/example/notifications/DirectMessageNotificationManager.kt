@@ -98,6 +98,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_OVERLAY_FIRST_OPEN_PROMPTED = "overlay_first_open_prompted"
     private const val KEY_SEEDED_PREFIX = "dm_seeded_"
     private const val KEY_LAST_NOTIFIED_PREFIX = "dm_last_"
+    private const val KEY_DISMISSED_POPUP_PREFIX = "dm_dismissed_popup_"
     private const val KEY_LAST_FRIEND_ALERT_PREFIX = "dm_last_alert_"
     private const val KEY_LAST_GROUP_ALERT_PREFIX = "dm_last_group_alert_"
     private const val KEY_LAST_PRIORITY_CHIRP_PREFIX = "dm_last_priority_chirp_"
@@ -430,6 +431,29 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putString("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId", key).apply()
     }
 
+    fun isPopupMessageDismissed(context: Context, uid: String, threadId: String, key: String): Boolean {
+        if (uid.isBlank() || threadId.isBlank() || key.isBlank()) return false
+        val prefKey = "${KEY_DISMISSED_POPUP_PREFIX}${uid}_$threadId"
+        val setKey = "${KEY_DISMISSED_POPUP_PREFIX}set_${uid}_$threadId"
+        val p = prefs(context)
+        if (p.getString(prefKey, "").orEmpty() == key) return true
+        return p.getStringSet(setKey, emptySet()).orEmpty().contains(key)
+    }
+
+    fun markPopupMessageDismissed(context: Context, uid: String, threadId: String, key: String) {
+        if (uid.isBlank() || threadId.isBlank() || key.isBlank()) return
+        val prefKey = "${KEY_DISMISSED_POPUP_PREFIX}${uid}_$threadId"
+        val setKey = "${KEY_DISMISSED_POPUP_PREFIX}set_${uid}_$threadId"
+        val p = prefs(context)
+        val existing = p.getStringSet(setKey, emptySet()).orEmpty()
+        val updated = (existing + key).toList().takeLast(25).toSet()
+        p.edit()
+            .putString(prefKey, key)
+            .putStringSet(setKey, updated)
+            .putString("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId", key)
+            .apply()
+    }
+
     fun buildMessageKey(thread: DirectThread): String {
         // Use sender + last message content + sender's latest message day instead of thread.updatedAt
         // so unrelated metadata updates (PTT toggles, read receipts, pins, reactions) never re-trigger
@@ -449,6 +473,8 @@ object DirectMessageNotificationHelper {
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
+    const val EXTRA_QUICK_REPLY_PTT_THREAD_ID = "extra_quick_reply_ptt_thread_id"
+    const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
     private const val GROUP_KEY_DM = "com.aistudio.voxstage.PRIVATE_MESSAGES"
     private const val NOTIFICATION_ID_BASE = 41_000
@@ -456,6 +482,8 @@ object DirectMessageNotificationHelper {
     private const val GROUP_ALERT_NOTIFICATION_ID_BASE = 48_000
     private const val FRIEND_ONLINE_NOTIFICATION_ID_BASE = 49_800
     private const val QUICK_REPLY_REQ_BASE = 51_000
+    private const val DISMISS_REQ_BASE = 56_000
+    private const val PTT_REPLY_REQ_BASE = 58_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
 
@@ -1240,7 +1268,13 @@ object DirectMessageNotificationHelper {
             uid = currentUserId,
             threadId = thread.id
         )
-        if (msgKey == lastNotified) return
+        val wasDismissed = DirectMessageNotificationPrefs.isPopupMessageDismissed(
+            context = context,
+            uid = currentUserId,
+            threadId = thread.id,
+            key = msgKey
+        )
+        if (msgKey == lastNotified || wasDismissed) return
 
         // Always record the message key once observed; suppress alert only if reading this exact chat right now
         val readingThisChatNow = VoxStageNotificationState.isAppInForeground &&
@@ -1345,8 +1379,38 @@ object DirectMessageNotificationHelper {
                     .setAllowGeneratedReplies(true)
                     .build()
                 builder.addAction(quickReplyAction)
+
+                val pttReplyIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                    putExtra(EXTRA_QUICK_REPLY_PTT_THREAD_ID, thread.id)
+                }
+                val pttReplyPendingIntent = PendingIntent.getActivity(
+                    context,
+                    PTT_REPLY_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
+                    pttReplyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(
+                    R.drawable.ic_stat_message,
+                    context.getString(R.string.action_ptt_reply),
+                    pttReplyPendingIntent
+                )
             }
-            builder.addAction(0, context.getString(R.string.action_open_chat), pendingIntent)
+            val dismissIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
+                action = ACTION_DISMISS_DM
+                putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
+            }
+            val dismissPendingIntent = PendingIntent.getBroadcast(
+                context,
+                DISMISS_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                0,
+                context.getString(R.string.action_dismiss_mark_read),
+                dismissPendingIntent
+            )
         } else {
             builder
                 .setStyle(

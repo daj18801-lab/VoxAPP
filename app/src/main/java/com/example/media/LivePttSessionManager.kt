@@ -121,6 +121,10 @@ object LivePttSessionManager {
     private val _completedPttThreadEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val completedPttThreadEvents: SharedFlow<String> = _completedPttThreadEvents.asSharedFlow()
 
+    /** Emits (threadId, cleanText) when a PTT Voice-to-Text reply is delivered. */
+    private val _vttMessageSentEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    val vttMessageSentEvents: SharedFlow<Pair<String, String>> = _vttMessageSentEvents.asSharedFlow()
+
     private val _remoteSpeakingName = MutableStateFlow<String?>(null)
     val remoteSpeakingName: StateFlow<String?> = _remoteSpeakingName.asStateFlow()
 
@@ -1175,6 +1179,7 @@ object LivePttSessionManager {
                 val handled = runCatching { screenHandler.invoke(threadId, cleanText) }.getOrDefault(false)
                 if (handled) {
                     _lastPttTranscriptFeedback.value = "Voice-to-Text sent: \"$cleanText\""
+                    _vttMessageSentEvents.tryEmit(threadId to cleanText)
                     return
                 }
             } else {
@@ -1184,6 +1189,7 @@ object LivePttSessionManager {
                         runCatching { activeHandler.invoke(threadId, cleanText) }.getOrDefault(false)
                     if (handled) {
                         _lastPttTranscriptFeedback.value = "Voice-to-Text sent: \"$cleanText\""
+                        _vttMessageSentEvents.tryEmit(threadId to cleanText)
                     } else {
                         sendTranscribedPttMessageDirectToFirestore(appContext, threadId, cleanText, formattedText)
                     }
@@ -1274,6 +1280,7 @@ object LivePttSessionManager {
             }
             outcome.onSuccess {
                 _lastPttTranscriptFeedback.value = "Voice-to-Text sent: \"$cleanText\""
+                _vttMessageSentEvents.tryEmit(threadId to cleanText)
             }.onFailure { err ->
                 Log.w(TAG, "Failed posting PTT Voice-to-Text message", err)
                 _lastPttTranscriptFeedback.value = "Could not send Voice-to-Text: ${err.message ?: "Please try again."}"

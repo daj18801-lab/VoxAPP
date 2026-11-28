@@ -2343,6 +2343,16 @@ class MainViewModel(
         }
     }
 
+    fun markDirectThreadRead(
+        thread: DirectThread,
+        sendReadReceipt: Boolean = true
+    ) {
+        if (thread.id.isBlank()) return
+        viewModelScope.launch {
+            repository.markDirectThreadRead(thread, sendReadReceipt = sendReadReceipt)
+        }
+    }
+
     fun sendFriendAttentionAlert(
         context: android.content.Context,
         thread: DirectThread,
@@ -3305,6 +3315,30 @@ class MainViewModel(
                 onSaved()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not save staff note")
+            }
+        }
+    }
+
+    fun deleteUserFileNote(
+        targetUserId: String,
+        targetName: String,
+        noteId: String
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isAdmin) {
+            _snackbarEvents.tryEmit("Only App Administrators can remove notes from a user's file.")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteUserFileNote(
+                targetUserId = targetUserId,
+                noteId = noteId,
+                actorName = effectiveMyProfile().displayName,
+                actorTier = caps.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Removed note from ${targetName.ifBlank { "user" }}'s file.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not remove note")
             }
         }
     }

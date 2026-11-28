@@ -244,6 +244,7 @@ fun SafetyScreen(
     onBack: (() -> Unit)? = null,
     moderationFiles: List<UserModerationFile> = emptyList(),
     onObserveUserFileNotes: (String) -> Flow<List<UserFileNote>> = { flowOf(emptyList()) },
+    onDeleteUserFileNote: (targetUserId: String, targetName: String, noteId: String) -> Unit = { _, _, _ -> },
     onResolveInvestigation: (
         targetUserId: String,
         targetName: String,
@@ -3158,6 +3159,11 @@ fun SafetyScreen(
             file = file,
             notesFlow = notesFlow,
             isAdmin = staffCapabilities.isAdmin,
+            onDeleteNote = if (staffCapabilities.isAdmin) {
+                { note ->
+                    onDeleteUserFileNote(file.userId, file.targetName.ifBlank { "User" }, note.id)
+                }
+            } else null,
             onDismiss = { inspectingModerationFile = null },
             onResolveClick = {
                 inspectingModerationFile = null

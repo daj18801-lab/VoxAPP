@@ -91,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -148,6 +149,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
 import com.example.viewmodel.RoomViewModel
+import kotlinx.coroutines.delay
 
 private data class ActionTarget(
     val userId: String,
@@ -296,8 +298,29 @@ fun RoomScreen(
         participants.filter { !it.invisible }
     }
     val allMessages = (messagesState as? UiState.Success)?.data.orEmpty()
-    val visibleMessages = remember(allMessages, userProfile.blockedUserIds) {
-        allMessages.filterNot { it.senderId in userProfile.blockedUserIds }
+    var roomExpiryClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(allMessages.isNotEmpty()) {
+        if (allMessages.isNotEmpty()) {
+            while (true) {
+                roomExpiryClockMs = System.currentTimeMillis()
+                delay(15_000L)
+            }
+        }
+    }
+    val canModerateRoomForPurge = room?.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier) == true
+    LaunchedEffect(allMessages, canModerateRoomForPurge, roomExpiryClockMs) {
+        if (allMessages.isNotEmpty()) {
+            viewModel.purgeExpiredMessages(
+                messages = allMessages,
+                canModerate = canModerateRoomForPurge,
+                nowMs = roomExpiryClockMs
+            )
+        }
+    }
+    val visibleMessages = remember(allMessages, userProfile.blockedUserIds, roomExpiryClockMs) {
+        allMessages.filterNot { msg ->
+            msg.senderId in userProfile.blockedUserIds || msg.isExpired(roomExpiryClockMs)
+        }
     }
     val modLogs = (modLogsState as? UiState.Success)?.data.orEmpty()
 

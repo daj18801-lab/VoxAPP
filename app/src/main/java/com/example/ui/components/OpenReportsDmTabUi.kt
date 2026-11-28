@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Flag
@@ -802,11 +803,14 @@ fun AskForAdminDialog(
 fun AddStaffNoteDialog(
     targetName: String,
     existingNotesFlow: Flow<List<UserFileNote>>,
+    isAdmin: Boolean = false,
+    onDeleteNote: ((UserFileNote) -> Unit)? = null,
     onSaveNote: (noteText: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val notes by existingNotesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var draft by remember { mutableStateOf("") }
+    var pendingDeleteNote by remember { mutableStateOf<UserFileNote?>(null) }
     val trimmed = draft.trim()
 
     AlertDialog(
@@ -841,26 +845,49 @@ fun AddStaffNoteDialog(
                             .heightIn(max = 180.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(notes.take(8), key = { it.id }) { n ->
+                        items(notes.take(15), key = { it.id }) { n ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = if (isAdmin && onDeleteNote != null) 2.dp else 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = n.reason,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${n.reporterName.ifBlank { n.actorRole }} · ${formatTimestampShort(n.createdAt)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = n.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${n.reporterName.ifBlank { n.actorRole }} · ${formatTimestampShort(n.createdAt)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isAdmin && onDeleteNote != null && n.id.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { pendingDeleteNote = n },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("delete_open_report_file_note_${n.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Remove note from user file",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -886,6 +913,46 @@ fun AddStaffNoteDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+
+    pendingDeleteNote?.let { targetNote ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteNote = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Remove File Note?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Remove this note from $targetName's file?\n\n\"${targetNote.reason.take(180)}\"",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteNote?.invoke(targetNote)
+                        pendingDeleteNote = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_open_report_file_note_button")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteNote = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable

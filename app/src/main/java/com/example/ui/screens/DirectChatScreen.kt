@@ -831,27 +831,36 @@ fun DirectChatScreen(
 
     val thread = (threadState as? UiState.Success)?.data
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val pinnedMessageId = thread?.pinnedMessageId.orEmpty()
+    val hasMessages = messages.isNotEmpty()
     val hasDisappearingMessages = remember(messages) { messages.any { it.isDisappearing() } }
     var expiryClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(hasDisappearingMessages) {
-        if (hasDisappearingMessages) {
+    LaunchedEffect(hasMessages, hasDisappearingMessages) {
+        if (hasMessages) {
+            val tickMs = if (hasDisappearingMessages) 1000L else 15_000L
             while (true) {
                 expiryClockMs = System.currentTimeMillis()
-                delay(1000L)
+                delay(tickMs)
             }
         }
     }
 
-    LaunchedEffect(messages, expiryClockMs) {
-        if (hasDisappearingMessages) {
-            viewModel.purgeExpiredSentMessages(messages, expiryClockMs)
+    LaunchedEffect(messages, pinnedMessageId, myStaffTier, expiryClockMs) {
+        if (messages.isNotEmpty()) {
+            viewModel.purgeExpiredSentMessages(
+                messages = messages,
+                pinnedMessageId = pinnedMessageId,
+                isAdmin = myStaffTier == StaffTier.ADMIN,
+                nowMs = expiryClockMs
+            )
         }
     }
 
-    val visibleMessages = remember(messages, expiryClockMs) {
+    val visibleMessages = remember(messages, pinnedMessageId, expiryClockMs) {
         messages.filterNot { msg ->
-            msg.isExpired(expiryClockMs) ||
+            val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
+            msg.isExpired(expiryClockMs, isPinned = isPinned) ||
                 (msg.isSystemNotice() && (
                     msg.text.trim().endsWith("entered the chat", ignoreCase = true) ||
                         msg.text.trim().endsWith("exited the chat", ignoreCase = true)

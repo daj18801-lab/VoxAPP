@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
@@ -819,12 +820,14 @@ fun UserFileNotesDialog(
     file: UserModerationFile,
     notesFlow: Flow<List<UserFileNote>>,
     isAdmin: Boolean = true,
+    onDeleteNote: ((UserFileNote) -> Unit)? = null,
     onDismiss: () -> Unit,
     onResolveClick: () -> Unit
 ) {
     val notes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val canResolve = (file.investigationActive || file.isCurrentlySuspended()) &&
         (!file.pendingAdminReview || isAdmin)
+    var pendingDeleteNote by remember { mutableStateOf<UserFileNote?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -875,26 +878,49 @@ fun UserFileNotesDialog(
                             border = BorderStroke(1.dp, noteColor.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = if (isAdmin && onDeleteNote != null) 2.dp else 10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = note.actionEnum().label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = noteColor
-                                )
-                                Text(
-                                    text = note.reason,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${note.category} · Logged by ${note.reporterName} (${note.actorRole}) · ${formatTimestampShort(note.createdAt)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = note.actionEnum().label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = noteColor
+                                    )
+                                    Text(
+                                        text = note.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${note.category} · Logged by ${note.reporterName} (${note.actorRole}) · ${formatTimestampShort(note.createdAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isAdmin && onDeleteNote != null && note.id.isNotBlank()) {
+                                    IconButton(
+                                        onClick = { pendingDeleteNote = note },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("delete_user_file_note_${note.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Remove note from user file",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -926,6 +952,46 @@ fun UserFileNotesDialog(
             }
         }
     )
+
+    pendingDeleteNote?.let { targetNote ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteNote = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Remove File Note?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Remove this note from ${file.targetName.ifBlank { "this user" }}'s moderation file?\n\n\"${targetNote.reason.take(180)}\"",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteNote?.invoke(targetNote)
+                        pendingDeleteNote = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_user_file_note_button")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteNote = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 /**

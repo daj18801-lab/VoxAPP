@@ -7891,6 +7891,25 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun deleteRoomMessage(
+        roomId: String,
+        messageId: String
+    ): Result<Unit> {
+        if (auth.currentUser?.uid == null) return Result.success(Unit)
+        return try {
+            db.collection("rooms").document(roomId)
+                .collection("messages").document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Silent cleanup for expired room messages if already deleted
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncAcceptedFriendIdsToDirectory(friendIds: List<String>): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val path = "userDirectory/$uid"
@@ -11378,6 +11397,40 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserFileNote(
+        targetUserId: String,
+        noteId: String,
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "userModerationFiles/$targetUserId/notes/$noteId"
+        return try {
+            require(actorTier == StaffTier.ADMIN) { "Only App Administrators can remove notes from a user's file." }
+            require(targetUserId.isNotBlank() && noteId.isNotBlank()) { "Invalid note selection." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "remove a note from the App Owner's moderation file",
+                actorName = actorName,
+                actorTier = actorTier
+            )?.let { return it }
+
+            db.collection("userModerationFiles")
+                .document(targetUserId)
+                .collection("notes")
+                .document(noteId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

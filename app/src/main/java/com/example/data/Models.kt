@@ -1053,6 +1053,15 @@ data class ChatMessage(
             .filter { it.value.isNotEmpty() }
             .sortedByDescending { it.value.size }
             .map { it.key to it.value }
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val createdMs = createdAt?.toDate()?.time ?: 0L
+        return createdMs > 0L && (nowMs - createdMs) >= AUTO_DELETE_MILLIS
+    }
+
+    companion object {
+        const val AUTO_DELETE_MILLIS = 60L * 60L * 1000L // 1 hour
+    }
 }
 
 @Keep
@@ -1727,8 +1736,15 @@ data class DirectMessage(
             .filter { it.value == emoji }
             .map { it.key }
     fun isDisappearing(): Boolean = expiresAtMillis > 0L
-    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
-        expiresAtMillis > 0L && nowMs >= expiresAtMillis
+    fun isExpired(
+        nowMs: Long = System.currentTimeMillis(),
+        isPinned: Boolean = false
+    ): Boolean {
+        if (isPinned) return false
+        if (expiresAtMillis > 0L && nowMs >= expiresAtMillis) return true
+        val createdMs = createdAt?.toDate()?.time ?: 0L
+        return createdMs > 0L && (nowMs - createdMs) >= DEFAULT_SELF_DELETE_MILLIS
+    }
     fun remainingExpiryLabel(nowMs: Long = System.currentTimeMillis()): String {
         if (expiresAtMillis <= 0L) return ""
         val remSec = ((expiresAtMillis - nowMs).coerceAtLeast(0L) + 999L) / 1000L
@@ -1741,6 +1757,7 @@ data class DirectMessage(
     }
 
     companion object {
+        const val DEFAULT_SELF_DELETE_MILLIS = 24L * 60L * 60L * 1000L // 24 hours
         const val TYPE_TEXT = "TEXT"
         const val TYPE_SCREENSHOT = "SCREENSHOT"
         const val TYPE_SUPPORT_HANDOFF = "SUPPORT_HANDOFF"

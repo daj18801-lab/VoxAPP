@@ -290,16 +290,26 @@ class DirectChatViewModel(
         }
     }
 
-    fun purgeExpiredSentMessages(messages: List<DirectMessage>, nowMs: Long) {
-        val expiredMine = messages.filter { msg ->
-            msg.senderId == currentUserId &&
-                msg.isExpired(nowMs) &&
+    fun purgeExpiredSentMessages(
+        messages: List<DirectMessage>,
+        pinnedMessageId: String = "",
+        isAdmin: Boolean = false,
+        nowMs: Long
+    ) {
+        val expiredDeletable = messages.filter { msg ->
+            val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
+            if (isPinned) return@filter false
+            val canDelete = isAdmin ||
+                (msg.senderId == currentUserId && msg.senderTierEnum() != StaffTier.ADMIN) ||
+                (msg.companyOwnerId.isNotBlank() && msg.companyOwnerId == currentUserId)
+            canDelete &&
+                msg.isExpired(nowMs, isPinned = false) &&
                 msg.id.isNotBlank() &&
                 purgedMessageIds.add(msg.id)
         }
-        if (expiredMine.isEmpty()) return
+        if (expiredDeletable.isEmpty()) return
         viewModelScope.launch {
-            expiredMine.forEach { msg ->
+            expiredDeletable.forEach { msg ->
                 repository.deleteDirectMessage(threadId, msg.id)
             }
         }

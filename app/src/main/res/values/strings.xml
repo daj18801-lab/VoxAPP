@@ -52,6 +52,8 @@
     <string name="action_quick_reply">Quick Reply</string>
     <string name="hint_quick_reply">Type a quick reply…</string>
     <string name="action_open_chat">Open Chat</string>
+    <string name="action_ptt_reply">PTT Reply</string>
+    <string name="action_dismiss_mark_read">Dismiss</string>
     <string name="action_end_call">End Call</string>
     <string name="ptt_widget_label">VOX PTT</string>
     <string name="ptt_widget_description">Tap once to transmit Push-to-Talk in the background (lights up ON AIR); tap again to stop.</string>

@@ -27,18 +27,25 @@ import kotlinx.coroutines.tasks.await
 class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        val threadId = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_QUICK_REPLY_THREAD_ID).orEmpty()
+        if (threadId.isBlank()) return
+
+        if (intent.action == DirectMessageNotificationHelper.ACTION_DISMISS_DM) {
+            handleDismissAndMarkRead(context, threadId)
+            return
+        }
+
         val remoteInput = RemoteInput.getResultsFromIntent(intent) ?: return
         val replyText = remoteInput.getCharSequence(DirectMessageNotificationHelper.KEY_QUICK_REPLY_TEXT)
             ?.toString()
             ?.trim()
             ?.take(500)
             .orEmpty()
-        val threadId = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_QUICK_REPLY_THREAD_ID).orEmpty()
         val peerName = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_QUICK_REPLY_SENDER_NAME)
             .orEmpty()
             .ifBlank { "Private Chat" }
 
-        if (replyText.isBlank() || threadId.isBlank()) return
+        if (replyText.isBlank()) return
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
@@ -58,6 +65,12 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                     DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
                     pendingResult.finish()
                     return@launch
+                }
+
+                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
+                DirectMessageNotificationPrefs.markPopupMessageDismissed(appContext, uid, threadId, msgKey)
+                if (DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == threadId) {
+                    DirectMessageNotificationHelper.clearRecentDm(appContext)
                 }
 
                 val profileSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
@@ -123,6 +136,59 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 }
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to send inline quick reply for thread $threadId", err)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun handleDismissAndMarkRead(context: Context, threadId: String) {
+        val appContext = context.applicationContext
+        DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
+        if (DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == threadId) {
+            DirectMessageNotificationHelper.clearRecentDm(appContext)
+        }
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val uid = Firebase.auth.currentUser?.uid
+                if (uid.isNullOrBlank()) return@launch
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val threadRef = db.collection("directThreads").document(threadId)
+                val thread = threadRef.get().await().toObject(DirectThread::class.java) ?: return@launch
+                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
+                DirectMessageNotificationPrefs.markPopupMessageDismissed(appContext, uid, threadId, msgKey)
+
+                if (!thread.participantIds.contains(uid)) return@launch
+                val needsClearUnread = thread.unreadByUserIds.contains(uid)
+                val allowReceipt = DirectMessageNotificationPrefs.isReadReceiptsEnabled(appContext) &&
+                    thread.isReadReceiptsEnabledFor(uid)
+                val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                val myLastReadMs = thread.lastReadMillisFor(uid)
+                val needsReceiptBump = allowReceipt &&
+                    thread.lastMessageSenderId.isNotBlank() &&
+                    thread.lastMessageSenderId != uid &&
+                    (needsClearUnread || myLastReadMs < threadUpdatedMs)
+                val needsAckChirp = thread.hasActivePriorityChirpFor(uid)
+                if (!needsClearUnread && !needsReceiptBump && !needsAckChirp) return@launch
+
+                val updates = mutableMapOf<String, Any>(
+                    "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (allowReceipt && !thread.hasAnyBlock()) {
+                    val updatedMap = thread.readTimestampsByUserId.toMutableMap()
+                    updatedMap[uid] = maxOf(System.currentTimeMillis(), threadUpdatedMs + 1L)
+                    updates["readTimestampsByUserId"] = updatedMap
+                }
+                if (needsAckChirp) {
+                    updates["lastPriorityChirpAcknowledgedBy"] =
+                        (thread.lastPriorityChirpAcknowledgedBy + uid).distinct().take(20)
+                }
+                threadRef.update(updates).await()
+            } catch (err: Exception) {
+                Log.w(TAG, "Failed to dismiss & mark read for thread $threadId", err)
             } finally {
                 pendingResult.finish()
             }

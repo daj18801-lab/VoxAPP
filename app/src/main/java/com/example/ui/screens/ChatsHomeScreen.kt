@@ -176,6 +176,7 @@ fun ChatsHomeScreen(
     pendingBanRequestUserIds: Set<String> = emptySet(),
     suspendedUserIds: Set<String> = emptySet(),
     onObserveUserFileNotes: (String) -> Flow<List<UserFileNote>> = { flowOf(emptyList()) },
+    onDeleteUserFileNote: (targetUserId: String, targetName: String, noteId: String) -> Unit = { _, _, _ -> },
     onSendDirectAlert: (targetUserId: String, targetName: String, title: String, message: String, severity: AlertSeverity) -> Unit = { _, _, _, _, _ -> },
     onAskForAdminForReport: (targetUserId: String, targetName: String, openReportCount: Int, firstReportId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
     onAddStaffNote: (targetUserId: String, targetName: String, noteText: String, reportId: String) -> Unit = { _, _, _, _ -> },
@@ -1383,6 +1384,12 @@ fun ChatsHomeScreen(
         AddStaffNoteDialog(
             targetName = item.displayName,
             existingNotesFlow = notesFlow,
+            isAdmin = staffCapabilities.isAdmin,
+            onDeleteNote = if (staffCapabilities.isAdmin) {
+                { note ->
+                    onDeleteUserFileNote(item.targetUserId, item.displayName, note.id)
+                }
+            } else null,
             onSaveNote = { noteText ->
                 onAddStaffNote(
                     item.targetUserId,

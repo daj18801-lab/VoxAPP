@@ -151,6 +151,28 @@ class RoomViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val purgedMessageIds = mutableSetOf<String>()
+
+    fun purgeExpiredMessages(
+        messages: List<ChatMessage>,
+        canModerate: Boolean,
+        nowMs: Long
+    ) {
+        val expiredDeletable = messages.filter { msg ->
+            val canDelete = msg.senderId == currentUserId || canModerate
+            canDelete &&
+                msg.isExpired(nowMs) &&
+                msg.id.isNotBlank() &&
+                purgedMessageIds.add(msg.id)
+        }
+        if (expiredDeletable.isEmpty()) return
+        viewModelScope.launch {
+            expiredDeletable.forEach { msg ->
+                repository.deleteRoomMessage(roomId, msg.id)
+            }
+        }
+    }
+
     val modLogsState: StateFlow<UiState<List<ModerationLog>>> =
         repository.observeModLogs(roomId)
             .map<List<ModerationLog>, UiState<List<ModerationLog>>> { UiState.Success(it) }
