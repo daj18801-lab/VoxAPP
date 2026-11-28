@@ -3021,7 +3021,8 @@ private fun AuthenticatedVoxStageApp(
                                 context = context,
                                 transmitting = tx,
                                 threadId = activeTid,
-                                peerName = pttPeerName
+                                peerName = pttPeerName,
+                                keepListeningIfNotReady = !tx
                             )
                         },
                         onOpenChat = {

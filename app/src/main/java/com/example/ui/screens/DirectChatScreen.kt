@@ -67,6 +67,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
@@ -1148,7 +1150,7 @@ fun DirectChatScreen(
                 myUserId = viewModel.currentUserId,
                 myDisplayName = myEffectiveName
             )
-        } else if ((isLockScreenPttEnabled || (isVolumeDownPttEnabled && (isMyPttEnabled || isMyPttVttOn || isGlobalPttVttEnabled))) &&
+        } else if ((isLockScreenPttEnabled || (isVolumeDownPttEnabled && (isMyPttEnabled || isMyPttVttOn || isGlobalPttVttEnabled || isVttOnlyPttMode))) &&
             canMyAccountUsePtt &&
             !isInCall
         ) {
@@ -1166,6 +1168,19 @@ fun DirectChatScreen(
             !isMyLiveAudioListenOn
         ) {
             LivePttSessionManager.disconnect(context)
+        }
+    }
+
+    LaunchedEffect(
+        thread?.id,
+        isVttOnlyPttMode,
+        isMyPttVttOn,
+        isGlobalPttVttEnabled,
+        isAnyThreadVttActive,
+        isInCall
+    ) {
+        if (thread != null && !isInCall && (isVttOnlyPttMode || isMyPttVttOn || isGlobalPttVttEnabled || isAnyThreadVttActive)) {
+            LivePttSessionManager.warmUpPttSpeechRecognizer(context)
         }
     }
 
@@ -2965,12 +2980,13 @@ fun DirectChatScreen(
                                                     .height(52.dp)
                                                     .pointerInput(thread.id, isVttOnlyPttMode) {
                                                         awaitEachGesture {
-                                                            awaitFirstDown(requireUnconsumed = false)
+                                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                                            down.consume()
                                                             if (latestBlockedByGroupAdmin) {
                                                                 scope.launch {
                                                                     snackbarHostState.showTopMessage("Group DM Admin has priority mic right now.")
                                                                 }
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 return@awaitEachGesture
                                                             }
                                                             if (latestSubPttDisabled || latestSubMicDisabled) {
@@ -2980,14 +2996,14 @@ fun DirectChatScreen(
                                                                         else "Your microphone has been disabled by your company owner."
                                                                     )
                                                                 }
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 return@awaitEachGesture
                                                             }
                                                             if (latestDisableMic) {
                                                                 scope.launch {
                                                                     snackbarHostState.showTopMessage("Microphone access is disabled on your account.")
                                                                 }
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 return@awaitEachGesture
                                                             }
                                                             val granted = ContextCompat.checkSelfPermission(
@@ -2997,19 +3013,18 @@ fun DirectChatScreen(
                                                             if (!granted) {
                                                                 pendingMicAction = if (latestIsVttOnly) "PTT_VTT" else "PTT"
                                                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 return@awaitEachGesture
                                                             }
                                                             val peerNameNow = latestOtherName
                                                             val myNameNow = latestMyEffectiveName
                                                             if (latestIsVttOnly) {
                                                                 // Voice-to-Text ONLY mode: NEVER transmit live audio.
-                                                                // Starts inline SpeechRecognizer immediately at 0ms on press-down:
-                                                                // - Quick tap (< 600ms): stays listening hands-free until you finish speaking (auto-sends) or tap again to send.
-                                                                // - Hold (>= 600ms) & release: stops and sends immediately (or keeps listening if mic was still starting up).
+                                                                // Starts pre-warmed inline SpeechRecognizer immediately at 0ms on press-down:
+                                                                // - Quick tap (< 450ms): stays listening hands-free until you finish speaking (auto-sends) or tap again to send.
+                                                                // - Hold (>= 450ms) & release: stops with trailing audio grace buffer (or keeps listening if mic was still opening).
                                                                 // - If inline recognizer is unavailable, launches Android's native Voice-to-Text dialog.
                                                                 if (latestIsThisThreadTx) {
-                                                                    waitForUpOrCancellation()
                                                                     LivePttSessionManager.setTransmitting(
                                                                         context = context,
                                                                         transmitting = false,
@@ -3020,10 +3035,11 @@ fun DirectChatScreen(
                                                                         forceVoiceToTextOnly = true,
                                                                         keepListeningIfNotReady = false
                                                                     )
+                                                                    awaitDmPttPointerRelease(down.id)
                                                                 } else {
                                                                     val hasInlineSpeech = LivePttSessionManager.isInlineSpeechRecognitionAvailable(context)
                                                                     if (!hasInlineSpeech) {
-                                                                        waitForUpOrCancellation()
+                                                                        awaitDmPttPointerRelease(down.id)
                                                                         scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
                                                                             latestLaunchSystemVtt()
                                                                         }
@@ -3038,9 +3054,9 @@ fun DirectChatScreen(
                                                                             myDisplayName = myNameNow,
                                                                             forceVoiceToTextOnly = true
                                                                         )
-                                                                        waitForUpOrCancellation()
+                                                                        awaitDmPttPointerRelease(down.id)
                                                                         val heldMs = SystemClock.elapsedRealtime() - downAtMs
-                                                                        if (heldMs >= 600L) {
+                                                                        if (heldMs >= 450L) {
                                                                             LivePttSessionManager.setTransmitting(
                                                                                 context = context,
                                                                                 transmitting = false,
@@ -3056,7 +3072,7 @@ fun DirectChatScreen(
                                                                 }
                                                             } else if (latestIsInCall) {
                                                                 viewModel.setPttLiveMic(myNameNow, true)
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 viewModel.setPttLiveMic(myNameNow, false)
                                                             } else {
                                                                 LivePttSessionManager.setTransmitting(
@@ -3068,7 +3084,7 @@ fun DirectChatScreen(
                                                                     myDisplayName = myNameNow,
                                                                     forceVoiceToTextOnly = false
                                                                 )
-                                                                waitForUpOrCancellation()
+                                                                awaitDmPttPointerRelease(down.id)
                                                                 LivePttSessionManager.setTransmitting(
                                                                     context = context,
                                                                     transmitting = false,
@@ -4111,7 +4127,8 @@ fun DirectChatScreen(
                                             peerName = otherName,
                                             myUserId = viewModel.currentUserId,
                                             myDisplayName = myEffectiveName,
-                                            forceVoiceToTextOnly = isVttOnlyPttMode
+                                            forceVoiceToTextOnly = isVttOnlyPttMode,
+                                            keepListeningIfNotReady = isVttOnlyPttMode
                                         )
                                     }
                                 }
@@ -6201,4 +6218,17 @@ private fun TypingIndicatorDots(
         }
     }
 }
+
+private suspend fun AwaitPointerEventScope.awaitDmPttPointerRelease(pointerId: PointerId) {
+    while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+        if (!change.pressed) {
+            change.consume()
+            break
+        }
+        change.consume()
+    }
+}
+
 
