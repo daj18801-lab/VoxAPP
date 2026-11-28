@@ -40,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -278,7 +279,6 @@ fun DirectChatScreen(
 
     var composerText by remember { mutableStateOf("") }
     var draftSnapBase64 by remember { mutableStateOf("") }
-    var quickSnapAutoSend by remember { mutableStateOf(false) }
     var isEncodingSnap by remember { mutableStateOf(false) }
     var fullScreenPhotoBase64 by remember { mutableStateOf<String?>(null) }
     var pendingCameraAction by remember { mutableStateOf<String?>(null) } // "VIDEO_CALL" or "SNAP_PHOTO"
@@ -448,31 +448,13 @@ fun DirectChatScreen(
     val cameraSnapLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
-        val shouldAutoSend = quickSnapAutoSend
-        quickSnapAutoSend = false
         if (bitmap != null) {
             scope.launch {
                 isEncodingSnap = true
                 val encoded = encodeBitmapToBase64Jpeg(bitmap)
                 isEncodingSnap = false
                 if (!encoded.isNullOrBlank()) {
-                    if (shouldAutoSend) {
-                        val activeThread = (threadState as? UiState.Success)?.data
-                        viewModel.sendMessage(
-                            senderName = myEffectiveName,
-                            senderTier = myStaffTier,
-                            text = "",
-                            imageBase64 = encoded,
-                            hideSenderName = activeThread != null &&
-                                activeThread.isGroup &&
-                                !activeThread.anonymousModeDisabled &&
-                                hideMyNameInGroup,
-                            displayedSenderTier = myDisplayedStaffTier
-                        )
-                        snackbarHostState.showTopMessage("Quick Snap sent!")
-                    } else {
-                        draftSnapBase64 = encoded
-                    }
+                    draftSnapBase64 = encoded
                 } else {
                     snackbarHostState.showTopMessage("Could not prepare snapped photo.")
                 }
@@ -822,8 +804,7 @@ fun DirectChatScreen(
         }
     }
 
-    fun requestCameraSnap(autoSend: Boolean = false) {
-        quickSnapAutoSend = autoSend
+    fun requestCameraSnap() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {
@@ -1748,16 +1729,6 @@ fun DirectChatScreen(
                                     },
                                     onToggleGroupDnd = { next ->
                                         viewModel.setGroupPttDnd(next)
-                                    },
-                                    onQuickSnap = {
-                                        showTopActionsPanel = false
-                                        if (isMessagingDisabledByStaff || subMsgDisabled || isGroupLockedOut || amIMutedInGroup) {
-                                            scope.launch {
-                                                snackbarHostState.showTopMessage("Messaging is currently restricted in this chat.")
-                                            }
-                                        } else {
-                                            requestCameraSnap(autoSend = true)
-                                        }
                                     },
                                     onAddToGroup = {
                                         showTopActionsPanel = false
@@ -3473,58 +3444,6 @@ fun DirectChatScreen(
                                 }
                             }
                         }
-                        // 1-Tap Quick Snap Bar (opens camera & sends snap immediately)
-                        val canSendQuickSnap = !amIKicked && !isBlockedThread && !isGroupLockedOut &&
-                            !amIMutedInGroup && !isMessagingDisabledByStaff && !isSending &&
-                            !isEncodingSnap && remainingPictureQuota > 0
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                onClick = { requestCameraSnap(autoSend = true) },
-                                enabled = canSendQuickSnap,
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (canSendQuickSnap) SnapBlue else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .testTag("dm_quick_snap_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhotoCamera,
-                                        contentDescription = "Send Quick Snap immediately",
-                                        tint = if (canSendQuickSnap) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Text(
-                                        text = "Quick Snap",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (canSendQuickSnap) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Text(
-                                text = if (remainingPictureQuota > 0) {
-                                    "1-tap camera & instant send · $remainingPictureQuota/10 left"
-                                } else {
-                                    "10-min photo limit reached"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3534,7 +3453,7 @@ fun DirectChatScreen(
                         ) {
                             // Snap Picture with Camera (preview + optional caption)
                             IconButton(
-                                onClick = { requestCameraSnap(autoSend = false) },
+                                onClick = { requestCameraSnap() },
                                 enabled = !isSending && !isEncodingSnap,
                                 modifier = Modifier
                                     .size(46.dp)
@@ -4238,59 +4157,85 @@ fun DirectChatScreen(
             exit = slideOutHorizontally(targetOffsetX = { it }),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .fillMaxHeight()
+                .fillMaxSize()
         ) {
             val activeDrawerThread = thread
             if (activeDrawerThread != null) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp,
-                    shadowElevation = 14.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(0.86f)
-                        .widthIn(min = 280.dp, max = 380.dp)
-                        .testTag("dm_user_list_right_drawer")
+                val maxDmNameChars = remember(activeDrawerThread, directoryByUid, userProfile, viewModel.currentUserId) {
+                    activeDrawerThread.participantIds.filter { it.isNotBlank() }.distinct().maxOfOrNull { uid ->
+                        val isSelf = uid == viewModel.currentUserId
+                        val dir = directoryByUid[uid]
+                        val name = when {
+                            isSelf -> userProfile.effectiveDisplayName()
+                                .ifBlank { activeDrawerThread.participantNamesById[uid].orEmpty().ifBlank { "You" } }
+                            !dir?.effectiveDisplayName().isNullOrBlank() -> dir!!.effectiveDisplayName()
+                            !activeDrawerThread.participantNamesById[uid].isNullOrBlank() ->
+                                activeDrawerThread.participantNamesById[uid].orEmpty()
+                            uid == activeDrawerThread.userAId -> activeDrawerThread.userAName.ifBlank { "Member" }
+                            uid == activeDrawerThread.userBId -> activeDrawerThread.userBName.ifBlank { "Member" }
+                            else -> "Member"
+                        }
+                        if (isSelf) "$name (You)".length else name.length
+                    } ?: 10
+                }
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    Box(
+                    val maxAllowed = (maxWidth * 0.92f).coerceAtLeast(220.dp)
+                    val groupReportExtra = if (activeDrawerThread.isGroup) 44 else 0
+                    val desiredDmDrawerWidth = (132 + groupReportExtra + (maxDmNameChars * 9.5f).toInt())
+                        .dp
+                        .coerceIn(220.dp, maxAllowed)
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 14.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
+                            .fillMaxHeight()
+                            .width(desiredDmDrawerWidth)
+                            .testTag("dm_user_list_right_drawer")
                     ) {
-                        DmUserListDrawerContent(
-                            thread = activeDrawerThread,
-                            currentUserId = viewModel.currentUserId,
-                            myDisplayName = userProfile.effectiveDisplayName(),
-                            myColorHex = userProfile.avatarColorHex,
-                            myPhotoBase64 = userProfile.photoBase64,
-                            myStaffTier = myStaffTier,
-                            directoryByUid = directoryByUid,
-                            isLocalOnMic = isMicActive || isThisThreadTransmitting,
-                            remoteSpeakingName = thisThreadRemoteSpeaker ?: remoteCallSpeakerName,
-                            canManageGroup = canManageGroupDm,
-                            nowMillis = nowMillis,
-                            onSelectUser = { uid ->
-                                onOpenUserProfile(uid)
-                            },
-                            onLongPressUser = { member ->
-                                if (!member.isSelf) {
-                                    longPressDmMember = member
-                                }
-                            },
-                            onOpenGroupControls = {
-                                showGroupAdminSheet = true
-                            },
-                            onReportUser = if (activeDrawerThread.isGroup) {
-                                { uid, name -> reportTargetUser = uid to name }
-                            } else null,
-                            onClose = { showUserListDrawer = false }
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        ) {
+                            DmUserListDrawerContent(
+                                thread = activeDrawerThread,
+                                currentUserId = viewModel.currentUserId,
+                                myDisplayName = userProfile.effectiveDisplayName(),
+                                myColorHex = userProfile.avatarColorHex,
+                                myPhotoBase64 = userProfile.photoBase64,
+                                myStaffTier = myStaffTier,
+                                directoryByUid = directoryByUid,
+                                isLocalOnMic = isMicActive || isThisThreadTransmitting,
+                                remoteSpeakingName = thisThreadRemoteSpeaker ?: remoteCallSpeakerName,
+                                canManageGroup = canManageGroupDm,
+                                nowMillis = nowMillis,
+                                onSelectUser = { uid ->
+                                    onOpenUserProfile(uid)
+                                },
+                                onLongPressUser = { member ->
+                                    if (!member.isSelf) {
+                                        longPressDmMember = member
+                                    }
+                                },
+                                onOpenGroupControls = {
+                                    showGroupAdminSheet = true
+                                },
+                                onReportUser = if (activeDrawerThread.isGroup) {
+                                    { uid, name -> reportTargetUser = uid to name }
+                                } else null,
+                                onClose = { showUserListDrawer = false }
+                            )
+                        }
                     }
                 }
             }

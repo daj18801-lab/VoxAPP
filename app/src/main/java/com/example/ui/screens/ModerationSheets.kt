@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -754,6 +756,7 @@ private fun RestrictedUserRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ParticipantsSheetContent(
     room: ChatRoom,
@@ -785,7 +788,7 @@ fun ParticipantsSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 10.dp)
             .padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -802,9 +805,9 @@ fun ParticipantsSheetContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(top = 3.dp)
                 ) {
                     Row(
@@ -998,12 +1001,17 @@ private fun ParticipantRosterRow(
                 colorHex = participant.avatarColorHex,
                 speakingLevel = participant.speakingLevel.toFloat(),
                 micActive = participant.micActive,
-                size = 34.dp
+                size = 32.dp
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 val isLeader = participant.roleEnum() == ParticipantRole.HOST ||
                     participant.roleEnum() == ParticipantRole.MODERATOR
+                val isListeningOnly = !participant.invisible &&
+                    !isMuted &&
+                    !participant.camActive &&
+                    !participant.micActive &&
+                    !participant.handRaised
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1053,6 +1061,17 @@ private fun ParticipantRosterRow(
                                 .testTag("roster_muted_dot_${participant.userId}")
                         )
                     }
+                    // Speaker icon directly next to name when user is listening
+                    if (isListeningOnly) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = "Listening",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("roster_listening_speaker_${participant.userId}")
+                        )
+                    }
                     if (participant.invisible) {
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
@@ -1070,25 +1089,32 @@ private fun ParticipantRosterRow(
                     participant.camActive -> "Live Video"
                     participant.micActive -> "On microphone"
                     participant.handRaised -> "Hand raised"
-                    else -> "Listening"
+                    else -> null
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 3.dp)
-                ) {
-                    StaffTierBadge(tier = tier)
-                    if (!participant.invisible && !tier.isStaff()) {
-                        RolePillBadge(role = participant.roleEnum())
+                val showRolePill = !participant.invisible &&
+                    !tier.isStaff() &&
+                    participant.roleEnum() != ParticipantRole.LISTENER
+                if (tier.isStaff() || showRolePill || !statusLabel.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 3.dp)
+                    ) {
+                        StaffTierBadge(tier = tier)
+                        if (showRolePill) {
+                            RolePillBadge(role = participant.roleEnum())
+                        }
+                        if (!statusLabel.isNullOrBlank()) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isMuted) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
                     }
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isMuted) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
                 }
             }
             if (showApprove) {

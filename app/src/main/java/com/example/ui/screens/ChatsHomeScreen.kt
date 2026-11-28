@@ -10,16 +10,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,8 +53,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,7 +131,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatsHomeScreen(
     currentUserId: String,
@@ -684,12 +683,12 @@ fun ChatsHomeScreen(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                Row(
+                                FlowRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     val tabs = listOf(
                                         "All" to allThreads.size,
@@ -697,54 +696,121 @@ fun ChatsHomeScreen(
                                         "Friends" to acceptedFriends.size
                                     )
                                     tabs.forEachIndexed { idx, (label, count) ->
-                                        FilterChip(
-                                            selected = selectedFilter == idx,
+                                        val isSelected = selectedFilter == idx
+                                        Surface(
                                             onClick = { selectedFilter = idx },
-                                            label = {
-                                                Text(if (count > 0) "$label ($count)" else label)
-                                            },
                                             shape = RoundedCornerShape(999.dp),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                selectedLabelColor = androidx.compose.ui.graphics.Color.White
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            },
+                                            border = if (isSelected) null else BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant
                                             ),
-                                            modifier = Modifier.testTag("chats_filter_$idx")
-                                        )
+                                            modifier = Modifier
+                                                .heightIn(min = 34.dp)
+                                                .testTag("chats_filter_$idx")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                                if (count > 0) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (isSelected) {
+                                                            Color.White.copy(alpha = 0.22f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceVariant
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = count.toString(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isSelected) {
+                                                                Color.White
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                     if (staffCapabilities.isStaff && !isSubAccount) {
                                         val openReportsCount = openSafetyReports.size
-                                        FilterChip(
-                                            selected = selectedFilter == 3,
+                                        val isReportsSelected = selectedFilter == 3
+                                        Surface(
                                             onClick = { selectedFilter = 3 },
-                                            leadingIcon = {
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = when {
+                                                isReportsSelected -> LiveCoral
+                                                openReportsCount > 0 -> LiveCoral.copy(alpha = 0.14f)
+                                                else -> MaterialTheme.colorScheme.surface
+                                            },
+                                            border = if (isReportsSelected) null else BorderStroke(
+                                                1.dp,
+                                                if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else LiveCoral.copy(alpha = 0.35f)
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 34.dp)
+                                                .testTag("chats_filter_open_reports")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Flag,
                                                     contentDescription = "Open Reports",
-                                                    modifier = Modifier.size(16.dp)
+                                                    tint = if (isReportsSelected) Color.White else LiveCoral,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                            },
-                                            label = {
                                                 Text(
-                                                    text = if (openReportsCount > 0) "Open Reports ($openReportsCount)" else "Open Reports",
-                                                    fontWeight = if (openReportsCount > 0 || selectedFilter == 3) FontWeight.Bold else FontWeight.Medium
+                                                    text = "Reports",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = when {
+                                                        isReportsSelected -> Color.White
+                                                        openReportsCount > 0 -> LiveCoral
+                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1
                                                 )
-                                            },
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                containerColor = if (openReportsCount > 0) LiveCoral.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                                                labelColor = if (openReportsCount > 0) LiveCoral else MaterialTheme.colorScheme.onSurface,
-                                                iconColor = if (openReportsCount > 0) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                selectedContainerColor = LiveCoral,
-                                                selectedLabelColor = Color.White,
-                                                selectedLeadingIconColor = Color.White
-                                            ),
-                                            border = FilterChipDefaults.filterChipBorder(
-                                                enabled = true,
-                                                selected = selectedFilter == 3,
-                                                borderColor = if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier.testTag("chats_filter_open_reports")
-                                        )
+                                                if (openReportsCount > 0) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (isReportsSelected) {
+                                                            Color.White.copy(alpha = 0.24f)
+                                                        } else {
+                                                            LiveCoral
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = openReportsCount.toString(),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color.White,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

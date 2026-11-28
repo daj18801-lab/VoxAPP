@@ -856,31 +856,48 @@ fun RoomScreen(
             exit = slideOutHorizontally(targetOffsetX = { it }),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .fillMaxHeight()
+                .fillMaxSize()
         ) {
             val activeDrawerRoom = room
             if (activeDrawerRoom != null) {
-                Surface(
-                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp,
-                    shadowElevation = 14.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(0.86f)
-                        .widthIn(min = 280.dp, max = 380.dp)
-                        .testTag("room_user_list_right_drawer")
+                val viewerIsRoomMod = activeDrawerRoom.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier)
+                val maxNameChars = remember(participants, viewModel.currentUserId) {
+                    participants.maxOfOrNull { p ->
+                        val label = if (p.userId == viewModel.currentUserId) "${p.displayName} (You)" else p.displayName
+                        label.length
+                    } ?: 10
+                }
+                val hasInviteButton = remember(participants, viewerIsRoomMod) {
+                    viewerIsRoomMod && participants.any { !it.invisible && !it.onStage() && it.handRaised }
+                }
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    Box(
+                    val maxAllowed = (maxWidth * 0.92f).coerceAtLeast(216.dp)
+                    val desiredDrawerWidth = (124 + (maxNameChars * 9.5f).toInt() + if (hasInviteButton) 86 else 0)
+                        .dp
+                        .coerceIn(216.dp, maxAllowed)
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 14.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
+                            .fillMaxHeight()
+                            .width(desiredDrawerWidth)
+                            .testTag("room_user_list_right_drawer")
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        ) {
                         ParticipantsSheetContent(
                             room = activeDrawerRoom,
                             participants = participants,
@@ -905,6 +922,7 @@ fun RoomScreen(
                             },
                             onClose = { showParticipants = false }
                         )
+                        }
                     }
                 }
             }
@@ -1972,9 +1990,8 @@ private fun StageSection(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.openReportUsernameBorder(p.userId)
                                         )
-                                        if (tier != StaffTier.USER) {
-                                            StaffTierBadge(tier = tier)
-                                        } else if (pRole == ParticipantRole.LISTENER) {
+                                        val isListeningOnly = !effectiveMic && !effectiveCam && !p.mutedByMod && !p.handRaised
+                                        if (isListeningOnly) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                                                 contentDescription = "Listening in room",
@@ -1983,6 +2000,9 @@ private fun StageSection(
                                                     .size(14.dp)
                                                     .testTag("room_user_listener_speaker_${p.userId}")
                                             )
+                                        }
+                                        if (tier != StaffTier.USER) {
+                                            StaffTierBadge(tier = tier)
                                         }
                                     }
                                     if (!tier.isStaff() && p.roleEnum() != ParticipantRole.LISTENER) {

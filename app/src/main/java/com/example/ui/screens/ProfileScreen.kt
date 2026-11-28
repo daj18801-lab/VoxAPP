@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -106,6 +104,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1353,7 +1352,7 @@ fun ProfileScreen(
                     }
                 }
             } else {
-                // TAB 1: SETTINGS & POINTS — ORGANIZED INTO 4 CLEAN SUB-TABS
+                // TAB 1: SETTINGS & POINTS — ORGANIZED INTO 4 CLEAN SUB-TABS (ALL FIT WITHOUT SCROLLING)
                 item(key = "settings_sub_tabs") {
                     val subTabs = listOf(
                         Triple(0, "Profile", Icons.Rounded.Person),
@@ -1361,43 +1360,15 @@ fun ProfileScreen(
                         Triple(2, "PTT & Alerts", Icons.Rounded.RecordVoiceOver),
                         Triple(3, "Privacy", Icons.Rounded.Security)
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("profile_settings_sub_tabs"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        subTabs.forEach { (idx, label, icon) ->
-                            val selected = settingsSubTab == idx
-                            FilterChip(
-                                selected = selected,
-                                onClick = { settingsSubTab = idx },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("profile_settings_subtab_$idx")
-                            )
-                        }
-                    }
+                    ProfileCompactSegmentedBar(
+                        tabs = subTabs,
+                        selectedIndex = settingsSubTab,
+                        onSelect = { settingsSubTab = it },
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedContentColor = Color.White,
+                        containerTestTag = "profile_settings_sub_tabs",
+                        itemTestTagPrefix = "profile_settings_subtab_"
+                    )
                 }
 
                 when (settingsSubTab) {
@@ -1988,43 +1959,15 @@ fun ProfileScreen(
                                 Triple(1, "Wallet & Shop", Icons.Rounded.AccountBalanceWallet),
                                 Triple(2, "Rewards", Icons.Rounded.CardGiftcard)
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .testTag("vip_points_section_chips"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                vipTabs.forEach { (idx, label, icon) ->
-                                    val selected = vipSectionTab == idx
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { vipSectionTab = idx },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
-                                        ),
-                                        modifier = Modifier.testTag("vip_points_section_$idx")
-                                    )
-                                }
-                            }
+                            ProfileCompactSegmentedBar(
+                                tabs = vipTabs,
+                                selectedIndex = vipSectionTab,
+                                onSelect = { vipSectionTab = it },
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedContentColor = MaterialTheme.colorScheme.onSecondary,
+                                containerTestTag = "vip_points_section_chips",
+                                itemTestTagPrefix = "vip_points_section_"
+                            )
                         }
 
                         when (vipSectionTab) {
@@ -2129,43 +2072,15 @@ fun ProfileScreen(
                                 Triple(1, "Alerts", Icons.Rounded.NotificationsActive),
                                 Triple(2, "Themes & Sounds", Icons.Rounded.Palette)
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .testTag("ptt_alerts_section_chips"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                pttTabs.forEach { (idx, label, icon) ->
-                                    val selected = pttAlertsSectionTab == idx
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { pttAlertsSectionTab = idx },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                                )
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
-                                        ),
-                                        modifier = Modifier.testTag("ptt_alerts_section_$idx")
-                                    )
-                                }
-                            }
+                            ProfileCompactSegmentedBar(
+                                tabs = pttTabs,
+                                selectedIndex = pttAlertsSectionTab,
+                                onSelect = { pttAlertsSectionTab = it },
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedContentColor = MaterialTheme.colorScheme.onSecondary,
+                                containerTestTag = "ptt_alerts_section_chips",
+                                itemTestTagPrefix = "ptt_alerts_section_"
+                            )
                         }
 
                         when (pttAlertsSectionTab) {
@@ -3830,6 +3745,70 @@ private fun DmPolicyOptionRow(
                 selected = selected,
                 onClick = onClick
             )
+        }
+    }
+}
+
+@Composable
+private fun ProfileCompactSegmentedBar(
+    tabs: List<Triple<Int, String, ImageVector>>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    selectedContainerColor: Color,
+    selectedContentColor: Color,
+    containerTestTag: String,
+    itemTestTagPrefix: String
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(containerTestTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEach { (idx, label, icon) ->
+                val selected = selectedIndex == idx
+                Surface(
+                    onClick = { onSelect(idx) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) selectedContainerColor else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                        .testTag("$itemTestTagPrefix$idx")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

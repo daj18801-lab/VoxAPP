@@ -8,6 +8,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,6 +85,7 @@ data class DmUserListMember(
  * Right-side slide-over User List drawer for Private & Group DMs,
  * styled to match the Chat Room right-side User List drawer.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DmUserListDrawerContent(
     thread: DirectThread,
@@ -202,7 +205,7 @@ fun DmUserListDrawerContent(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 10.dp)
             .padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -219,9 +222,9 @@ fun DmUserListDrawerContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(top = 3.dp)
                 ) {
                     Row(
@@ -421,7 +424,7 @@ private fun DmUserListRow(
                 colorHex = member.colorHex,
                 speakingLevel = if (member.isOnMic) 0.85f else 0f,
                 micActive = member.isOnMic,
-                size = 34.dp,
+                size = 32.dp,
                 photoBase64 = member.photoBase64,
                 userId = member.uid
             )

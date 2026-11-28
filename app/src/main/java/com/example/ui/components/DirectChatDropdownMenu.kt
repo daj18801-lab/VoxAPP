@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -62,7 +61,7 @@ import com.example.ui.theme.SnapBlue
 /**
  * Compact 3-tab expandable dropdown card for Private & Group DM controls:
  * Tab 0: PTT & Audio (clean toggle rows + inline Open button on Lock-Screen PTT)
- * Tab 1: Chat & Perks (Quick Snap, Add to Group, Scrolling Banner, Priority Chirp)
+ * Tab 1: Chat & Perks (Add to Group, Scrolling Banner, Priority Chirp)
  * Tab 2: Manage (Privacy + visually separated red Block button at bottom)
  */
 @Composable
@@ -100,7 +99,6 @@ fun DirectChatExpandableMenuCard(
     onTogglePttVtt: (Boolean) -> Unit,
     onToggleLiveAudio: (Boolean) -> Unit,
     onToggleGroupDnd: (Boolean) -> Unit,
-    onQuickSnap: () -> Unit,
     onAddToGroup: () -> Unit,
     onOpenScrollingBanner: () -> Unit,
     onOpenPriorityChirp: () -> Unit,
@@ -299,7 +297,7 @@ fun DirectChatExpandableMenuCard(
                 }
 
                 1 -> {
-                    // TAB 1: CHAT & PERKS — Quick Snap, Add to Group, Scrolling Banner (1 pt), Priority Chirp (1–2 pts)
+                    // TAB 1: CHAT & PERKS — Add to Group, Scrolling Banner (1 pt), Priority Chirp (1–2 pts)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -307,17 +305,9 @@ fun DirectChatExpandableMenuCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            DmDropdownActionRow(
-                                icon = Icons.Rounded.PhotoCamera,
-                                iconTint = SnapBlue,
-                                title = "Quick Snap",
-                                subtitle = "Take and send a photo instantly",
-                                testTag = "dm_quick_snap_button",
-                                onClick = onQuickSnap
-                            )
+                            var hasPreviousRow = false
 
                             if (!isSubAccount && !isGroupLockedOut) {
-                                DmRowDivider()
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.GroupAdd,
                                     iconTint = MaterialTheme.colorScheme.primary,
@@ -326,10 +316,11 @@ fun DirectChatExpandableMenuCard(
                                     testTag = "dm_add_user_button",
                                     onClick = onAddToGroup
                                 )
+                                hasPreviousRow = true
                             }
 
                             if (!isSubAccount) {
-                                DmRowDivider()
+                                if (hasPreviousRow) DmRowDivider()
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.Campaign,
                                     iconTint = ModAmber,
