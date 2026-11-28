@@ -887,7 +887,7 @@ private fun LockScreenPttContent(
     val infiniteTransition = rememberInfiniteTransition(label = "lock_ptt_pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
-        targetValue = if (isActiveAction || remoteSpeakingName != null) 1.18f else 1.05f,
+        targetValue = if (isActiveAction || remoteSpeakingName != null) 1.10f else 1.03f,
         animationSpec = infiniteRepeatable(
             animation = tween(if (isActiveAction) 550 else 1200),
             repeatMode = RepeatMode.Reverse
@@ -910,7 +910,7 @@ private fun LockScreenPttContent(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Top Header with Privacy Toggle (Show/Hide Recent DM) & Close
@@ -990,7 +990,7 @@ private fun LockScreenPttContent(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
 
         // Recent DM Preview, Multi-DM Switcher & Voice-to-Text Reply Selector Area
         if (showRecentDm) {
@@ -1041,7 +1041,7 @@ private fun LockScreenPttContent(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         // Active Channel / Reply Target Header
         Text(
@@ -1050,14 +1050,14 @@ private fun LockScreenPttContent(
             } else {
                 effectivePeerName.ifBlank { "Private Walkie Channel" }
             },
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.ExtraBold,
             color = Color.White,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
 
         val statusText = when {
             voiceReplyModeActive && isSendingReply -> "SENDING VOICE-TO-TEXT REPLY…"
@@ -1092,7 +1092,7 @@ private fun LockScreenPttContent(
             }
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isSendingReply) {
@@ -1123,7 +1123,7 @@ private fun LockScreenPttContent(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         val latestVoiceReplyMode by rememberUpdatedState(voiceReplyModeActive)
         val latestRecentDm by rememberUpdatedState(recentDm)
@@ -1136,11 +1136,11 @@ private fun LockScreenPttContent(
         // Compact Lock-Screen Hold-to-Talk / Voice-to-Text Reply Button
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(156.dp)
+            modifier = Modifier.size(112.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(148.dp)
+                    .size(106.dp)
                     .scale(pulseScale)
                     .clip(CircleShape)
                     .background(
@@ -1156,7 +1156,7 @@ private fun LockScreenPttContent(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(128.dp)
+                    .size(98.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
@@ -1167,7 +1167,7 @@ private fun LockScreenPttContent(
                         )
                     )
                     .border(
-                        width = 3.5.dp,
+                        width = 3.dp,
                         color = if (isActiveAction) Color.White else ringColor,
                         shape = CircleShape
                     )
@@ -1278,9 +1278,9 @@ private fun LockScreenPttContent(
                             else -> "Hold to talk on lock screen"
                         },
                         tint = Color.White,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(26.dp)
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = when {
                             voiceReplyModeActive && isSendingReply -> "SENDING…"
@@ -1293,16 +1293,22 @@ private fun LockScreenPttContent(
                             isTransmitting -> "TALKING"
                             else -> "HOLD TO TALK"
                         },
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 11.sp
+                        ),
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.4.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         // Live PTT Voice-to-Text transcript & sent confirmation pill
         AnimatedVisibility(
@@ -1382,7 +1388,7 @@ private fun LockScreenPttContent(
         // Lock-Screen Quick Controls: Beep, Speaker Toggle, PTT Silent Mode, Silence Beep, Voice-to-Text, DND
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1527,7 +1533,7 @@ private fun LockScreenPttContent(
             )
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = when {
                 voiceReplyModeActive -> "Press or hold PTT to reply to the selected DM as voice-to-text (no live audio)."
@@ -1536,7 +1542,7 @@ private fun LockScreenPttContent(
                 !isVolumeDownPttEnabled -> "Hold PTT button to talk (Volume Down PTT is OFF). Beep pings peer (5 per 3 min)."
                 else -> "Hold PTT or Volume Down to talk. Beep pings & vibrates peer (5 per 3 min)."
             },
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
             color = Color.White.copy(alpha = 0.68f),
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -1576,7 +1582,7 @@ private fun LockScreenQuickControlButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1667,8 +1673,8 @@ private fun LockScreenRecentDmCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1706,7 +1712,7 @@ private fun LockScreenRecentDmCard(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(32.dp)
                                 .testTag("lock_screen_dm_prev_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1714,7 +1720,7 @@ private fun LockScreenRecentDmCard(
                                     imageVector = Icons.Filled.ChevronLeft,
                                     contentDescription = "Previous DM",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1729,7 +1735,7 @@ private fun LockScreenRecentDmCard(
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(32.dp)
                                 .testTag("lock_screen_dm_next_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1737,7 +1743,7 @@ private fun LockScreenRecentDmCard(
                                     imageVector = Icons.Filled.ChevronRight,
                                     contentDescription = "Next DM",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1773,12 +1779,12 @@ private fun LockScreenRecentDmCard(
                                 color = if (chipSelected) accentBlue else Color.White.copy(alpha = 0.16f)
                             ),
                             modifier = Modifier
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 30.dp)
                                 .testTag("lock_screen_dm_chip_${dmItem.threadId}")
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = chipLabel,
@@ -1857,7 +1863,7 @@ private fun LockScreenRecentDmCard(
                     text = recentDm.messageText,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 2,
+                    maxLines = if (isSelected) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -1878,12 +1884,12 @@ private fun LockScreenRecentDmCard(
                                 color = Color(0xFF10B981).copy(alpha = 0.22f),
                                 border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 30.dp)
                                     .testTag("lock_screen_quick_reply_$idx")
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = preset,
