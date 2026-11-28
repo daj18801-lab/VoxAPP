@@ -30,7 +30,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,6 +93,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -1001,8 +1002,6 @@ private fun LockScreenPttContent(
                 isDictating = isDictating,
                 isSendingReply = isSendingReply,
                 liveTranscript = liveTranscript,
-                replyFeedbackMessage = replyFeedbackMessage,
-                replyFeedbackIsError = replyFeedbackIsError,
                 onToggleSelect = { onToggleSelectRecentDm(recentDm) },
                 onSelectDm = onSelectDmThread,
                 onCycleDm = onCycleDm,
@@ -1065,16 +1064,16 @@ private fun LockScreenPttContent(
             voiceReplyModeActive -> "VOICE-TO-TEXT REPLY • Press or hold PTT"
             isLocalPttVttOnlyMode && isVttFinalizing -> "SENDING VOICE-TO-TEXT…"
             isTransmitting && isPttSilentMode -> "PTT SILENT • Voice-to-Text ${elapsedSec}s"
-            isTransmitting && isLocalPttVttOnlyMode -> "VOICE-TO-TEXT ONLY • Listening ${elapsedSec}s (No Audio)"
-            isTransmitting && isVttEffectivelyOn -> "ON AIR + VOICE-TO-TEXT • ${elapsedSec}s / ${maxSec}s"
+            isTransmitting && isLocalPttVttOnlyMode -> "VOICE-TO-TEXT • Listening ${elapsedSec}s"
+            isTransmitting && isVttEffectivelyOn -> "ON AIR + VTT • ${elapsedSec}s / ${maxSec}s"
             isTransmitting -> "ON AIR • ${elapsedSec}s / ${maxSec}s"
             isPttSilentMode -> "PTT SILENT • No audio, PTT → Text"
             !activeThreadHasLiveListener && !effectivePttThreadId.isNullOrBlank() ->
-                "${effectivePeerName.ifBlank { "Peer" }} PTT OFF • Voice-to-Text Only (No Audio)"
+                "${effectivePeerName.ifBlank { "Peer" }} PTT OFF • Voice-to-Text"
             isPttVoiceToTextEnabled || activeThreadSenderSelfVttOn -> "VOICE-TO-TEXT ONLY • No live audio"
             isDndEffectivelyOn -> "DO NOT DISTURB • Incoming PTT → Text"
             !remoteSpeakingName.isNullOrBlank() -> "$remoteSpeakingName is talking…"
-            isConnected && isVttEffectivelyOn -> "LIVE + VOICE-TO-TEXT • ${if (isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker"}"
+            isConnected && isVttEffectivelyOn -> "LIVE + VTT • ${if (isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker"}"
             isConnected -> "LIVE STANDBY • ${if (isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker"}"
             !effectivePttThreadId.isNullOrBlank() -> "LOCK-SCREEN PTT READY"
             else -> "Select Recent DM above to reply by voice"
@@ -1089,10 +1088,11 @@ private fun LockScreenPttContent(
                 isDndEffectivelyOn -> Color(0xFFE11D48).copy(alpha = 0.28f)
                 !remoteSpeakingName.isNullOrBlank() -> Color(0xFF0EA5E9).copy(alpha = 0.25f)
                 else -> Color.White.copy(alpha = 0.10f)
-            }
+            },
+            modifier = Modifier.height(28.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isSendingReply) {
@@ -1118,7 +1118,9 @@ private fun LockScreenPttContent(
                     text = statusText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1174,7 +1176,8 @@ private fun LockScreenPttContent(
                     .testTag("lock_screen_ptt_hold_button")
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
                             LivePttSessionManager.triggerPttHaptic(context)
                             val downAtMs = SystemClock.elapsedRealtime()
                             val targetDm = latestRecentDm
@@ -1185,10 +1188,10 @@ private fun LockScreenPttContent(
                                 // Supports both hold-to-speak (hold >= 400ms & release) and quick tap-to-speak.
                                 if (latestIsDictating) {
                                     onStopVoiceToTextReply()
-                                    waitForUpOrCancellation()
+                                    awaitPttPointerRelease(down.id)
                                 } else {
                                     onStartVoiceToTextReply(targetDm)
-                                    waitForUpOrCancellation()
+                                    awaitPttPointerRelease(down.id)
                                     val heldMs = SystemClock.elapsedRealtime() - downAtMs
                                     if (heldMs >= 400L) {
                                         onStopVoiceToTextReply()
@@ -1207,7 +1210,7 @@ private fun LockScreenPttContent(
                                             201
                                         )
                                     }
-                                    waitForUpOrCancellation()
+                                    awaitPttPointerRelease(down.id)
                                     return@awaitEachGesture
                                 }
                                 // Voice-to-Text ON or peer PTT OFF: NEVER transmit live audio — send voice-to-text to PTT peer.
@@ -1220,7 +1223,7 @@ private fun LockScreenPttContent(
                                         peerName = latestPeerName,
                                         forceVoiceToTextOnly = true
                                     )
-                                    waitForUpOrCancellation()
+                                    awaitPttPointerRelease(down.id)
                                 } else {
                                     LivePttSessionManager.setTransmitting(
                                         context = context,
@@ -1229,7 +1232,7 @@ private fun LockScreenPttContent(
                                         peerName = latestPeerName,
                                         forceVoiceToTextOnly = true
                                     )
-                                    waitForUpOrCancellation()
+                                    awaitPttPointerRelease(down.id)
                                     val heldMs = SystemClock.elapsedRealtime() - downAtMs
                                     if (heldMs >= 450L) {
                                         LivePttSessionManager.setTransmitting(
@@ -1249,7 +1252,7 @@ private fun LockScreenPttContent(
                                     threadId = targetPttTid,
                                     peerName = latestPeerName
                                 )
-                                waitForUpOrCancellation()
+                                awaitPttPointerRelease(down.id)
                                 LivePttSessionManager.setTransmitting(
                                     context = context,
                                     transmitting = false,
@@ -1257,7 +1260,7 @@ private fun LockScreenPttContent(
                                     peerName = latestPeerName
                                 )
                             } else {
-                                waitForUpOrCancellation()
+                                awaitPttPointerRelease(down.id)
                             }
                         }
                     }
@@ -1309,6 +1312,47 @@ private fun LockScreenPttContent(
         }
 
         Spacer(Modifier.height(6.dp))
+
+        // DM Reply confirmation or error banner (rendered below PTT button so it never shifts PTT position)
+        AnimatedVisibility(visible = !replyFeedbackMessage.isNullOrBlank()) {
+            val feedbackColor = if (replyFeedbackIsError) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
+            val feedbackBg = if (replyFeedbackIsError) {
+                Color(0xFFEF4444).copy(alpha = 0.20f)
+            } else {
+                Color(0xFF10B981).copy(alpha = 0.20f)
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = feedbackBg,
+                border = BorderStroke(1.dp, feedbackColor.copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("lock_screen_dm_reply_feedback")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = feedbackColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = replyFeedbackMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = feedbackColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
 
         // Live PTT Voice-to-Text transcript & sent confirmation pill
         AnimatedVisibility(
@@ -1631,8 +1675,6 @@ private fun LockScreenRecentDmCard(
     isDictating: Boolean,
     isSendingReply: Boolean,
     liveTranscript: String,
-    replyFeedbackMessage: String?,
-    replyFeedbackIsError: Boolean,
     onToggleSelect: () -> Unit,
     onSelectDm: (LockScreenRecentDm) -> Unit,
     onCycleDm: (Int) -> Unit,
@@ -1867,110 +1909,103 @@ private fun LockScreenRecentDmCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // 1-Tap Quick Reply Pills when this DM is selected for reply
-                AnimatedVisibility(visible = isSelected && !recentDm.voxOfficial && !isDictating) {
-                    Row(
+                // Fixed-height slot when DM is selected: swaps Quick Reply Pills <-> Live Transcript
+                // in-place without changing card height, so the PTT button below NEVER moves.
+                if (isSelected && !recentDm.voxOfficial) {
+                    val showLiveDictationBar = isDictating || (isSendingReply && liveTranscript.isNotBlank())
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("lock_screen_quick_replies_row"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .height(34.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        quickReplies.forEachIndexed { idx, preset ->
+                        if (showLiveDictationBar) {
                             Surface(
-                                onClick = { onSendQuickTextReply(preset) },
-                                enabled = !isSendingReply,
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xFF10B981).copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF6366F1).copy(alpha = 0.24f),
+                                border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.6f)),
                                 modifier = Modifier
-                                    .heightIn(min = 30.dp)
-                                    .testTag("lock_screen_quick_reply_$idx")
+                                    .fillMaxWidth()
+                                    .height(32.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = preset,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFD1FAE5)
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = null,
+                                        tint = Color(0xFFA5B4FC),
+                                        modifier = Modifier.size(14.dp)
                                     )
+                                    Text(
+                                        text = liveTranscript.ifBlank { "Listening… speak your message now" },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontStyle = if (liveTranscript.isBlank()) FontStyle.Italic else FontStyle.Normal,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("lock_screen_quick_replies_row"),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                quickReplies.forEachIndexed { idx, preset ->
+                                    Surface(
+                                        onClick = { onSendQuickTextReply(preset) },
+                                        enabled = !isSendingReply,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFF10B981).copy(alpha = 0.22f),
+                                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .height(30.dp)
+                                            .testTag("lock_screen_quick_reply_$idx")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = preset,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFD1FAE5)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-
-                // Live voice-to-text transcript preview while speaking
-                AnimatedVisibility(visible = isDictating || (isSendingReply && liveTranscript.isNotBlank())) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF6366F1).copy(alpha = 0.24f),
-                        border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Mic,
-                                contentDescription = null,
-                                tint = Color(0xFFA5B4FC),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = liveTranscript.ifBlank { "Listening… speak your message now" },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontStyle = if (liveTranscript.isBlank()) FontStyle.Italic else FontStyle.Normal,
-                                color = Color.White,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // Confirmation or error banner after voice-to-text reply
-                AnimatedVisibility(visible = !replyFeedbackMessage.isNullOrBlank()) {
-                    val feedbackColor = if (replyFeedbackIsError) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
-                    val feedbackBg = if (replyFeedbackIsError) {
-                        Color(0xFFEF4444).copy(alpha = 0.20f)
-                    } else {
-                        Color(0xFF10B981).copy(alpha = 0.20f)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = feedbackBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lock_screen_dm_reply_feedback")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = feedbackColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = replyFeedbackMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = feedbackColor,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
             }
         }
+    }
+}
+
+/**
+ * Waits until the active PTT pointer is physically lifted, consuming move events
+ * along the way so parent scrollable containers cannot steal the gesture and
+ * prematurely un-press the PTT button.
+ */
+private suspend fun AwaitPointerEventScope.awaitPttPointerRelease(pointerId: PointerId) {
+    while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+        if (!change.pressed) {
+            change.consume()
+            break
+        }
+        change.consume()
     }
 }
 
