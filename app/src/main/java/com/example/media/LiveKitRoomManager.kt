@@ -16,6 +16,7 @@ import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.RemoteVideoTrack
 import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CoroutineScope
@@ -28,9 +29,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+
+data class RemoteVideoStream(
+    val identity: String,
+    val participantName: String,
+    val track: RemoteVideoTrack
+)
 
 class LiveKitRoomManager(
     private val appContext: Context,
@@ -64,6 +73,7 @@ class LiveKitRoomManager(
         )
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val connectMutex = Mutex()
     private var eventJob: Job? = null
 
     private val _isConnected = MutableStateFlow(false)
@@ -74,6 +84,9 @@ class LiveKitRoomManager(
 
     private val _remoteVideoTracks = MutableStateFlow(emptyMap<String, RemoteVideoTrack>())
     val remoteVideoTracks = _remoteVideoTracks.asStateFlow()
+
+    private val _remoteVideoStreams = MutableStateFlow<List<RemoteVideoStream>>(emptyList())
+    val remoteVideoStreams: StateFlow<List<RemoteVideoStream>> = _remoteVideoStreams.asStateFlow()
 
     private val _remoteActiveSpeakerName = MutableStateFlow<String?>(null)
     val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
@@ -91,25 +104,35 @@ class LiveKitRoomManager(
         roomName: String,
         participantIdentity: String,
         participantName: String
-    ): Result<Unit> = runCatching {
-        if (_isConnected.value) {
-            if (forceLoudspeaker) applyCurrentAudioOutputRoute()
+    ): Result<Unit> = connectMutex.withLock {
+        runCatching {
+            if (_isConnected.value && room.state == Room.State.CONNECTED) {
+                if (forceLoudspeaker) applyCurrentAudioOutputRoute()
+                applyRemoteAudioMuteState()
+                syncRemoteVideoTracksFromRoom()
+                return@runCatching
+            }
+            val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
+            startObservingRoomEvents()
+            room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
+            _isConnected.value = true
             applyRemoteAudioMuteState()
-            return@runCatching
-        }
-        val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
-        startObservingRoomEvents()
-        room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
-        _isConnected.value = true
-        applyRemoteAudioMuteState()
-        if (forceLoudspeaker) {
-            applyCurrentAudioOutputRoute()
-            // Re-apply shortly after WebRTC audio engine finishes starting its communication mode
+            syncRemoteVideoTracksFromRoom()
+            if (forceLoudspeaker) {
+                applyCurrentAudioOutputRoute()
+            }
+            // Re-sync shortly after connect so any already-published remote video tracks
+            // and WebRTC audio routes are guaranteed to be attached.
             scope.launch {
-                delay(350L)
+                delay(400L)
                 if (_isConnected.value) {
-                    applyCurrentAudioOutputRoute()
+                    if (forceLoudspeaker) applyCurrentAudioOutputRoute()
                     applyRemoteAudioMuteState()
+                    syncRemoteVideoTracksFromRoom()
+                }
+                delay(1_100L)
+                if (_isConnected.value) {
+                    syncRemoteVideoTracksFromRoom()
                 }
             }
         }
@@ -281,6 +304,47 @@ class LiveKitRoomManager(
         applyRemoteAudioMuteState()
     }
 
+    private fun syncRemoteVideoTracksFromRoom() {
+        runCatching {
+            val tracksByIdentity = LinkedHashMap<String, RemoteVideoTrack>()
+            val streams = mutableListOf<RemoteVideoStream>()
+
+            room.remoteParticipants.values.forEach { participant ->
+                val identity = participant.identity?.value?.takeIf { it.isNotBlank() }
+                    ?: participant.sid?.value?.takeIf { it.isNotBlank() }
+                    ?: return@forEach
+                val displayName = participant.name?.takeIf { it.isNotBlank() }.orEmpty()
+
+                var resolvedTrack: RemoteVideoTrack? = null
+                participant.videoTrackPublications.forEach { (pub, track) ->
+                    val remotePub = pub as? RemoteTrackPublication
+                    if (remotePub != null && !remotePub.subscribed) {
+                        runCatching { remotePub.setSubscribed(true) }
+                    }
+                    val remoteVideo = (track as? RemoteVideoTrack)
+                        ?: (pub.track as? RemoteVideoTrack)
+                    if (remoteVideo != null && !pub.muted && resolvedTrack == null) {
+                        resolvedTrack = remoteVideo
+                    }
+                }
+
+                if (resolvedTrack != null) {
+                    tracksByIdentity[identity] = resolvedTrack!!
+                    streams += RemoteVideoStream(
+                        identity = identity,
+                        participantName = displayName,
+                        track = resolvedTrack!!
+                    )
+                }
+            }
+
+            _remoteVideoTracks.value = tracksByIdentity
+            _remoteVideoStreams.value = streams
+        }.onFailure {
+            Log.w(TAG, "Failed to sync remote video tracks: ${it.message}")
+        }
+    }
+
     private fun startObservingRoomEvents() {
         eventJob?.cancel()
         eventJob = scope.launch {
@@ -290,6 +354,12 @@ class LiveKitRoomManager(
                         val localTrack = event.publication.track as? LocalVideoTrack
                         if (localTrack != null && event.participant == room.localParticipant) {
                             _localVideoTrack.value = localTrack
+                        } else if (event.participant != room.localParticipant) {
+                            val remotePub = event.publication as? RemoteTrackPublication
+                            if (remotePub != null && remotePub.kind == Track.Kind.VIDEO && !remotePub.subscribed) {
+                                runCatching { remotePub.setSubscribed(true) }
+                            }
+                            syncRemoteVideoTracksFromRoom()
                         }
                     }
                     is RoomEvent.TrackUnpublished -> {
@@ -297,6 +367,8 @@ class LiveKitRoomManager(
                             event.publication.source == Track.Source.CAMERA
                         ) {
                             _localVideoTrack.value = null
+                        } else if (event.participant != room.localParticipant) {
+                            syncRemoteVideoTracksFromRoom()
                         }
                     }
                     is RoomEvent.TrackSubscribed -> {
@@ -310,23 +382,29 @@ class LiveKitRoomManager(
                                 runCatching { remoteAudio.rtcTrack.setVolume(0.0) }
                             }
                         }
-                        val videoTrack = event.track as? RemoteVideoTrack
-                        val identity = event.participant.identity?.value
-                        if (videoTrack != null && identity != null) {
-                            _remoteVideoTracks.update { it + (identity to videoTrack) }
+                        if (event.track is RemoteVideoTrack) {
+                            syncRemoteVideoTracksFromRoom()
                         }
                     }
                     is RoomEvent.TrackUnsubscribed -> {
-                        val identity = event.participant.identity?.value
-                        if (event.track is RemoteVideoTrack && identity != null) {
-                            _remoteVideoTracks.update { it - identity }
+                        if (event.track is RemoteVideoTrack) {
+                            syncRemoteVideoTracksFromRoom()
                         }
                     }
+                    is RoomEvent.TrackMuted,
+                    is RoomEvent.TrackUnmuted -> {
+                        syncRemoteVideoTracksFromRoom()
+                    }
+                    is RoomEvent.ParticipantConnected -> {
+                        syncRemoteVideoTracksFromRoom()
+                    }
                     is RoomEvent.ParticipantDisconnected -> {
-                        val identity = event.participant.identity?.value
-                        if (identity != null) {
-                            _remoteVideoTracks.update { it - identity }
-                        }
+                        syncRemoteVideoTracksFromRoom()
+                    }
+                    is RoomEvent.Reconnected -> {
+                        _isConnected.value = true
+                        applyRemoteAudioMuteState()
+                        syncRemoteVideoTracksFromRoom()
                     }
                     is RoomEvent.ActiveSpeakersChanged -> {
                         val localId = room.localParticipant.identity?.value
@@ -342,6 +420,7 @@ class LiveKitRoomManager(
                         _isConnected.value = false
                         _localVideoTrack.value = null
                         _remoteVideoTracks.value = emptyMap()
+                        _remoteVideoStreams.value = emptyList()
                         _remoteActiveSpeakerName.value = null
                     }
                     else -> Unit
@@ -363,18 +442,27 @@ class LiveKitRoomManager(
 
     suspend fun setCameraEnabled(enabled: Boolean): Boolean {
         return runCatching {
-            room.localParticipant.setCameraEnabled(enabled)
+            if (enabled && room.state != Room.State.CONNECTED) {
+                Log.w(TAG, "Cannot enable camera while LiveKit room is not connected (state=${room.state})")
+                return@runCatching false
+            }
+            val result = room.localParticipant.setCameraEnabled(enabled)
             if (!enabled) {
                 _localVideoTrack.value = null
                 return@runCatching true
             }
             var track = resolveLocalCameraTrack()
-            if (track == null) {
-                delay(150L)
+            var attempts = 0
+            while (track == null && attempts < 10) {
+                delay(120L)
                 track = resolveLocalCameraTrack()
+                attempts++
+            }
+            if (track != null) {
+                runCatching { track.enabled = true }
             }
             _localVideoTrack.value = track
-            track != null
+            track != null && result
         }.onFailure {
             Log.w(TAG, "Failed to toggle camera: ${it.message}", it)
             if (!enabled) _localVideoTrack.value = null
@@ -409,6 +497,7 @@ class LiveKitRoomManager(
         _isConnected.value = false
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()
+        _remoteVideoStreams.value = emptyList()
         _remoteActiveSpeakerName.value = null
     }
 
@@ -427,8 +516,13 @@ class LiveKitRoomManager(
             readTimeout = 10_000
         }
         val payload = JSONObject().apply {
+            // Send both snake_case (LiveKit Sandbox spec) and camelCase so every user
+            // joins the exact same roomName with their identity and display name intact.
+            put("room_name", roomName)
             put("roomName", roomName)
+            put("participant_name", name)
             put("participantName", name)
+            put("participant_identity", identity)
             put("participantIdentity", identity)
         }.toString()
         conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }

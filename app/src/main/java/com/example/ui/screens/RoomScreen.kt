@@ -186,6 +186,8 @@ fun RoomScreen(
     val isCamActive by viewModel.isCamActive.collectAsStateWithLifecycle()
     val localVideoTrack by viewModel.liveKitManager.localVideoTrack.collectAsStateWithLifecycle()
     val remoteVideoTracks by viewModel.liveKitManager.remoteVideoTracks.collectAsStateWithLifecycle()
+    val remoteVideoStreams by viewModel.liveKitManager.remoteVideoStreams.collectAsStateWithLifecycle()
+    val liveKitConnected by viewModel.liveKitManager.isConnected.collectAsStateWithLifecycle()
     val useFrontCamera by viewModel.useFrontCamera.collectAsStateWithLifecycle()
     val isHandRaised by viewModel.isHandRaised.collectAsStateWithLifecycle()
     val pushToTalkMode by viewModel.pushToTalkMode.collectAsStateWithLifecycle()
@@ -219,6 +221,7 @@ fun RoomScreen(
     var stageExpanded by remember { mutableStateOf(true) }
     var miniPreviewUserId by remember { mutableStateOf<String?>(null) }
     var floatingCameraUserId by remember { mutableStateOf<String?>(null) }
+    var dismissedVideoUserIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var messageInput by remember { mutableStateOf("") }
 
     LaunchedEffect(staffCapabilities) {
@@ -335,7 +338,8 @@ fun RoomScreen(
         isMicActive,
         useFrontCamera,
         localVideoTrack,
-        remoteVideoTracks
+        remoteVideoTracks,
+        remoteVideoStreams
     ) {
         val entries = mutableListOf<RoomVideoStreamEntry>()
         val addedIds = mutableSetOf<String>()
@@ -357,46 +361,104 @@ fun RoomScreen(
             addedIds += viewModel.currentUserId
         }
 
+        // Build list of available remote LiveKit video streams (each includes identity + participantName + track)
+        val availableStreams = if (remoteVideoStreams.isNotEmpty()) {
+            remoteVideoStreams.toMutableList()
+        } else {
+            remoteVideoTracks.map { (id, track) ->
+                com.example.media.RemoteVideoStream(identity = id, participantName = "", track = track)
+            }.toMutableList()
+        }
+
+        fun consumeBestStreamFor(p: RoomParticipant): com.example.media.RemoteVideoStream? {
+            // 1. Exact Firebase UID identity match
+            val byIdentity = availableStreams.indexOfFirst { it.identity == p.userId }
+            if (byIdentity >= 0) return availableStreams.removeAt(byIdentity)
+            // 2. Match by LiveKit participant name / sandbox identity matching displayName
+            val pName = p.displayName.trim()
+            if (pName.isNotEmpty()) {
+                val byName = availableStreams.indexOfFirst {
+                    it.participantName.equals(pName, ignoreCase = true) ||
+                        it.identity.equals(pName, ignoreCase = true)
+                }
+                if (byName >= 0) return availableStreams.removeAt(byName)
+            }
+            return null
+        }
+
+        // First pass: add every visible remote participant who has camActive or a directly matched stream
+        val remoteEntriesWithoutTrackIndices = mutableListOf<Int>()
         visibleParticipants.forEach { p ->
-            if (p.userId != viewModel.currentUserId && (p.camActive || remoteVideoTracks.containsKey(p.userId))) {
-                entries += RoomVideoStreamEntry(
-                    userId = p.userId,
-                    displayName = p.displayName.ifBlank { "Speaker" },
-                    avatarColorHex = p.avatarColorHex,
-                    staffTier = p.staffTierEnum(),
-                    isSelf = false,
-                    mirror = false,
-                    remoteTrack = remoteVideoTracks[p.userId],
-                    isMicActive = p.micActive
-                )
-                addedIds += p.userId
+            if (p.userId != viewModel.currentUserId) {
+                val directMatch = consumeBestStreamFor(p)
+                if (p.camActive || directMatch != null) {
+                    val idx = entries.size
+                    entries += RoomVideoStreamEntry(
+                        userId = p.userId,
+                        displayName = p.displayName.ifBlank { "Speaker" },
+                        avatarColorHex = p.avatarColorHex,
+                        staffTier = p.staffTierEnum(),
+                        isSelf = false,
+                        mirror = false,
+                        remoteTrack = directMatch?.track,
+                        isMicActive = p.micActive
+                    )
+                    addedIds += p.userId
+                    if (directMatch == null) {
+                        remoteEntriesWithoutTrackIndices += idx
+                    }
+                }
             }
         }
 
-        remoteVideoTracks.forEach { (uid, track) ->
+        // Second pass: if LiveKit sandbox assigned a generated identity that didn't match UID/name,
+        // pair remaining active remote video streams with camActive participants still waiting for a track.
+        for (idx in remoteEntriesWithoutTrackIndices) {
+            if (availableStreams.isEmpty()) break
+            val fallbackStream = availableStreams.removeAt(0)
+            entries[idx] = entries[idx].copy(remoteTrack = fallbackStream.track)
+        }
+
+        // Third pass: any remaining remote video streams whose Firestore camActive hasn't arrived yet
+        availableStreams.forEach { stream ->
+            val uid = stream.identity
             if (uid.isNotBlank() && uid !in addedIds) {
-                val p = participants.firstOrNull { it.userId == uid }
+                val p = participants.firstOrNull {
+                    it.userId == uid ||
+                        (stream.participantName.isNotBlank() && it.displayName.equals(stream.participantName, ignoreCase = true))
+                }
                 if (p?.invisible != true) {
-                    val dir = directoryEntries.firstOrNull { it.userId == uid }
+                    val dir = directoryEntries.firstOrNull { it.userId == (p?.userId ?: uid) }
                     val resolvedName = p?.displayName?.ifBlank { null }
+                        ?: stream.participantName.ifBlank { null }
                         ?: dir?.effectiveDisplayName()?.ifBlank { null }
                         ?: "Speaker"
                     entries += RoomVideoStreamEntry(
-                        userId = uid,
+                        userId = p?.userId ?: uid,
                         displayName = resolvedName,
                         avatarColorHex = p?.avatarColorHex ?: dir?.avatarColorHex ?: "#0088FF",
                         staffTier = p?.staffTierEnum() ?: dir?.tierEnum() ?: StaffTier.USER,
                         isSelf = false,
                         mirror = false,
-                        remoteTrack = track,
+                        remoteTrack = stream.track,
                         isMicActive = p?.micActive == true
                     )
-                    addedIds += uid
+                    addedIds += (p?.userId ?: uid)
                 }
             }
         }
 
         entries
+    }
+
+    // Ensure viewers automatically reconnect to LiveKit if a remote user turns on video
+    val hasRemoteCameraActive = remember(visibleParticipants, viewModel.currentUserId) {
+        visibleParticipants.any { it.userId != viewModel.currentUserId && it.camActive }
+    }
+    LaunchedEffect(hasRemoteCameraActive, liveKitConnected) {
+        if (hasRemoteCameraActive && !liveKitConnected) {
+            viewModel.ensureLiveKitConnected()
+        }
     }
 
     LaunchedEffect(videoStreamEntries) {
@@ -407,6 +469,20 @@ fun RoomScreen(
         if (floatingCameraUserId != null && floatingCameraUserId !in activeIds) {
             floatingCameraUserId = null
         }
+        if (dismissedVideoUserIds.any { it !in activeIds }) {
+            dismissedVideoUserIds = dismissedVideoUserIds.intersect(activeIds)
+        }
+        // Automatically show a live broadcaster's video stream when no preview is open yet
+        // (preferring remote broadcasters first so other users immediately see your video!)
+        if (miniPreviewUserId == null && floatingCameraUserId == null && videoStreamEntries.isNotEmpty()) {
+            val autoTarget = videoStreamEntries
+                .firstOrNull { !it.isSelf && it.userId !in dismissedVideoUserIds }
+                ?: videoStreamEntries.firstOrNull { it.userId !in dismissedVideoUserIds }
+            if (autoTarget != null) {
+                miniPreviewUserId = autoTarget.userId
+                stageExpanded = true
+            }
+        }
     }
 
     val onToggleMiniVideoUser: (String) -> Unit = { uid ->
@@ -414,12 +490,16 @@ fun RoomScreen(
             floatingCameraUserId == uid -> {
                 floatingCameraUserId = null
                 miniPreviewUserId = uid
+                dismissedVideoUserIds = dismissedVideoUserIds - uid
             }
             miniPreviewUserId == uid -> {
                 miniPreviewUserId = null
+                dismissedVideoUserIds = dismissedVideoUserIds + uid
             }
             else -> {
                 miniPreviewUserId = uid
+                dismissedVideoUserIds = dismissedVideoUserIds - uid
+                stageExpanded = true
             }
         }
     }
@@ -427,6 +507,7 @@ fun RoomScreen(
     val onPopOutFloatingVideo: (String) -> Unit = { uid ->
         floatingCameraUserId = uid
         miniPreviewUserId = null
+        dismissedVideoUserIds = dismissedVideoUserIds - uid
     }
 
     LaunchedEffect(room?.id) {
@@ -732,7 +813,10 @@ fun RoomScreen(
                                         onToggleExpand = {},
                                         onToggleMiniVideoUser = onToggleMiniVideoUser,
                                         onPopOutFloatingVideo = onPopOutFloatingVideo,
-                                        onCloseMiniVideo = { miniPreviewUserId = null },
+                                        onCloseMiniVideo = {
+                                            miniPreviewUserId?.let { dismissedVideoUserIds = dismissedVideoUserIds + it }
+                                            miniPreviewUserId = null
+                                        },
                                         onFlipCamera = { viewModel.flipCamera() },
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
@@ -783,7 +867,10 @@ fun RoomScreen(
                                         onToggleExpand = { stageExpanded = !stageExpanded },
                                         onToggleMiniVideoUser = onToggleMiniVideoUser,
                                         onPopOutFloatingVideo = onPopOutFloatingVideo,
-                                        onCloseMiniVideo = { miniPreviewUserId = null },
+                                        onCloseMiniVideo = {
+                                            miniPreviewUserId?.let { dismissedVideoUserIds = dismissedVideoUserIds + it }
+                                            miniPreviewUserId = null
+                                        },
                                         onFlipCamera = { viewModel.flipCamera() },
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
@@ -964,7 +1051,10 @@ fun RoomScreen(
                     miniPreviewUserId = floatingCameraEntry.userId
                     floatingCameraUserId = null
                 },
-                onClose = { floatingCameraUserId = null },
+                onClose = {
+                    dismissedVideoUserIds = dismissedVideoUserIds + floatingCameraEntry.userId
+                    floatingCameraUserId = null
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }

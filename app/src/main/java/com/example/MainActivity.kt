@@ -720,6 +720,7 @@ private fun AuthenticatedVoxStageApp(
     val directThreadsState by mainViewModel.directThreadsState.collectAsStateWithLifecycle()
     val friendships by mainViewModel.friendshipsState.collectAsStateWithLifecycle()
     val directoryEntries by mainViewModel.userDirectoryState.collectAsStateWithLifecycle()
+    val myPostsState by mainViewModel.myPostsState.collectAsStateWithLifecycle()
     val isPublishingPost by mainViewModel.isPublishingPost.collectAsStateWithLifecycle()
     val isWalletBusy by mainViewModel.isProcessingWallet.collectAsStateWithLifecycle()
     val mySubscriptions by mainViewModel.mySubscriptionsState.collectAsStateWithLifecycle()
@@ -2406,7 +2407,7 @@ private fun AuthenticatedVoxStageApp(
                                         userEmail = initialEmail,
                                         staffCapabilities = staffCapabilities,
                                         friendsCount = acceptedFriendIds.size,
-                                        myPostsState = UiState.Success(emptyList<ProfilePost>()),
+                                        myPostsState = myPostsState,
                                         mySubscriptions = mySubscriptions,
                                         myTransactions = myTransactions,
                                         allTransactionsForAdmin = allTransactions,

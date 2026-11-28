@@ -302,16 +302,8 @@ class RoomViewModel(
                 deviceHash = deviceHash
             ).onSuccess { enteredInvisibly ->
                 _isCurrentlyInvisible.value = enteredInvisibly
-                liveKitManager.connectToRoom(
-                    roomName = roomId,
-                    participantIdentity = currentUserId,
-                    participantName = profile.effectiveDisplayName().ifBlank { "Member" }
-                ).onSuccess {
-                    liveKitManager.setRemoteAudioMuted(_isRoomAudioMutedForPtt.value)
-                }.onFailure { lkErr ->
-                    Log.w(TAG, "LiveKit connection failed", lkErr)
-                    _events.tryEmit("Audio/video server error: ${lkErr.message}")
-                }
+                val displayName = profile.effectiveDisplayName().ifBlank { "Member" }
+                connectLiveKitWithRetry(displayName)
                 if (enteredInvisibly) {
                     val msg = if (room.isRoomAdmin(currentUserId) && !caps.isStaff) {
                         "Entered room invisibly — hidden from users (App Admins & Support can see you)."
@@ -324,6 +316,48 @@ class RoomViewModel(
                 hasJoinedRoom = false
                 isLeavingVoluntarily = true
                 _roomExitSignal.tryEmit(err.message ?: "Unable to join this room.")
+            }
+        }
+    }
+
+    private suspend fun connectLiveKitWithRetry(displayName: String) {
+        var lastError: Throwable? = null
+        val delaysMs = longArrayOf(0L, 1_500L, 3_000L)
+        for (attempt in delaysMs.indices) {
+            if (isLeavingVoluntarily) return
+            if (delaysMs[attempt] > 0L) delay(delaysMs[attempt])
+            val result = liveKitManager.connectToRoom(
+                roomName = roomId,
+                participantIdentity = currentUserId,
+                participantName = displayName
+            )
+            if (result.isSuccess) {
+                liveKitManager.setRemoteAudioMuted(_isRoomAudioMutedForPtt.value)
+                return
+            }
+            lastError = result.exceptionOrNull()
+            Log.w(TAG, "LiveKit connection attempt ${attempt + 1} failed: ${lastError?.message}")
+        }
+        if (lastError != null && !isLeavingVoluntarily) {
+            _events.tryEmit("Audio/video server error: ${lastError.message}")
+        }
+    }
+
+    fun ensureLiveKitConnected() {
+        if (isLeavingVoluntarily || !hasJoinedRoom) return
+        if (liveKitManager.isConnected.value &&
+            liveKitManager.room.state == io.livekit.android.room.Room.State.CONNECTED
+        ) {
+            return
+        }
+        val displayName = latestProfile?.effectiveDisplayName()?.ifBlank { "Member" } ?: "Member"
+        viewModelScope.launch {
+            liveKitManager.connectToRoom(
+                roomName = roomId,
+                participantIdentity = currentUserId,
+                participantName = displayName
+            ).onSuccess {
+                liveKitManager.setRemoteAudioMuted(_isRoomAudioMutedForPtt.value)
             }
         }
     }
@@ -457,7 +491,7 @@ class RoomViewModel(
         }
         _isCamActive.value = active
         viewModelScope.launch {
-            if (active && !liveKitManager.isConnected.value) {
+            if (active && (!liveKitManager.isConnected.value || liveKitManager.room.state != io.livekit.android.room.Room.State.CONNECTED)) {
                 val connectRes = liveKitManager.connectToRoom(
                     roomName = roomId,
                     participantIdentity = currentUserId,

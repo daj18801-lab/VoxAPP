@@ -1,5 +1,6 @@
 package com.example.media
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -28,22 +29,12 @@ fun LiveKitVideoView(
     val boundTrackHolder = remember { arrayOfNulls<VideoTrack>(1) }
     val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
 
-    DisposableEffect(videoTrack) {
-        val view = rendererHolder[0]
-        val prev = boundTrackHolder[0]
-        if (prev != null && view != null && prev !== videoTrack) {
-            runCatching { prev.removeRenderer(view) }
-            boundTrackHolder[0] = null
-        }
-        if (videoTrack != null && view != null && boundTrackHolder[0] !== videoTrack) {
-            runCatching { videoTrack.addRenderer(view) }
-            boundTrackHolder[0] = videoTrack
-        }
+    DisposableEffect(Unit) {
         onDispose {
-            val currentView = rendererHolder[0]
-            val currentTrack = boundTrackHolder[0]
-            if (currentTrack != null && currentView != null) {
-                runCatching { currentTrack.removeRenderer(currentView) }
+            val view = rendererHolder[0]
+            val track = boundTrackHolder[0]
+            if (track != null && view != null) {
+                runCatching { track.removeRenderer(view) }
                 boundTrackHolder[0] = null
             }
         }
@@ -58,10 +49,13 @@ fun LiveKitVideoView(
                     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                     setEnableHardwareScaler(true)
                     setMirror(mirror)
+                }.onFailure { err ->
+                    Log.w("LiveKitVideoView", "initVideoRenderer failed: ${err.message}")
                 }
                 rendererHolder[0] = this
                 if (videoTrack != null) {
                     runCatching { videoTrack.addRenderer(this) }
+                        .onFailure { err -> Log.w("LiveKitVideoView", "addRenderer failed: ${err.message}") }
                     boundTrackHolder[0] = videoTrack
                 }
             }
@@ -75,6 +69,7 @@ fun LiveKitVideoView(
                 }
                 if (videoTrack != null) {
                     runCatching { videoTrack.addRenderer(view) }
+                        .onFailure { err -> Log.w("LiveKitVideoView", "addRenderer on update failed: ${err.message}") }
                 }
                 boundTrackHolder[0] = videoTrack
             }
