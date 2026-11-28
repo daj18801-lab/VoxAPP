@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +37,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkChatUnread
@@ -82,20 +86,36 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.AlertSeverity
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.DmPolicy
 import com.example.data.Friendship
 import com.example.data.PresenceStatus
+import com.example.data.ReportStatus
+import com.example.data.SafetyReport
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
+import com.example.data.UserFileNote
 import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
+import com.example.ui.components.AddStaffNoteDialog
 import com.example.ui.components.AddUserToDirectThreadDialog
+import com.example.ui.components.AskForAdminDialog
 import com.example.ui.components.ConfirmRemoveDirectThreadDialog
 import com.example.ui.components.DirectThreadLongPressDialog
+import com.example.ui.components.FeatureRestrictionsDialog
+import com.example.ui.components.OpenReportUserLongPressMenuDialog
+import com.example.ui.components.OpenReportedUserItem
+import com.example.ui.components.OpenReportedUserRow
+import com.example.ui.components.RequestBanOrAdminBanDialog
+import com.example.ui.components.ResolveReportActionMenuDialog
+import com.example.ui.components.StaffMuteDurationDialog
+import com.example.ui.components.StaffUserReportsDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.RemoveUserFromDirectThreadDialog
@@ -105,6 +125,7 @@ import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
+import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -151,7 +172,20 @@ fun ChatsHomeScreen(
     onRemoveUserFromThread: (DirectThread, targetUserId: String, targetName: String) -> Unit = { _, _, _ -> },
     onRemoveDirectThread: (DirectThread) -> Unit = {},
     onConnectPttForThread: (DirectThread) -> Unit = {},
-    onDisconnectPttForThread: (DirectThread) -> Unit = {}
+    onDisconnectPttForThread: (DirectThread) -> Unit = {},
+    openSafetyReports: List<SafetyReport> = emptyList(),
+    pendingBanRequestUserIds: Set<String> = emptySet(),
+    suspendedUserIds: Set<String> = emptySet(),
+    onObserveUserFileNotes: (String) -> Flow<List<UserFileNote>> = { flowOf(emptyList()) },
+    onSendDirectAlert: (targetUserId: String, targetName: String, title: String, message: String, severity: AlertSeverity) -> Unit = { _, _, _, _, _ -> },
+    onAskForAdminForReport: (targetUserId: String, targetName: String, openReportCount: Int, firstReportId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
+    onAddStaffNote: (targetUserId: String, targetName: String, noteText: String, reportId: String) -> Unit = { _, _, _, _ -> },
+    onCloseReportsForUser: (reportIds: List<String>, status: ReportStatus, resolutionNote: String) -> Unit = { _, _, _ -> },
+    onMuteUserFromReport: (targetUserId: String, targetName: String, minutes: Long, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onBanOrRequestBanFromReport: (targetUserId: String, targetName: String, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _ -> },
+    onSuspendUserFromReport: (targetUserId: String, targetName: String, minutes: Long, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onLoadUserProfileForRestrictions: suspend (userId: String) -> UserProfile? = { null },
+    onRestrictPrivilegesFromReport: (targetUserId: String, targetName: String, disabledFeatures: List<String>?, featureSuspensions: Map<String, Long>, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val isSubAccount = userProfile?.companySubAccount == true
@@ -167,6 +201,30 @@ fun ChatsHomeScreen(
     var removeUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
     var confirmRemoveDmThread by remember { mutableStateOf<DirectThread?>(null) }
     var pendingPttMicThread by remember { mutableStateOf<DirectThread?>(null) }
+    // Open Reports tab moderation dialogs (Staff & Admin only)
+    var longPressedReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var viewingReportsTarget by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var resolvingReportTarget by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var sendingAlertToReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var askingAdminForReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var addingNoteToReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var mutingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var banningReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var suspendingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var restrictingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
+    var loadedRestrictProfile by remember { mutableStateOf<UserProfile?>(null) }
+    var loadingRestrictProfile by remember { mutableStateOf(false) }
+    LaunchedEffect(restrictingReportUser?.targetUserId) {
+        val target = restrictingReportUser
+        if (target == null) {
+            loadedRestrictProfile = null
+            loadingRestrictProfile = false
+        } else {
+            loadingRestrictProfile = true
+            loadedRestrictProfile = onLoadUserProfileForRestrictions(target.targetUserId)
+            loadingRestrictProfile = false
+        }
+    }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -627,7 +685,10 @@ fun ChatsHomeScreen(
                                 Spacer(modifier = Modifier.height(10.dp))
 
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 14.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     val tabs = listOf(
@@ -650,6 +711,41 @@ fun ChatsHomeScreen(
                                             modifier = Modifier.testTag("chats_filter_$idx")
                                         )
                                     }
+                                    if (staffCapabilities.isStaff && !isSubAccount) {
+                                        val openReportsCount = openSafetyReports.size
+                                        FilterChip(
+                                            selected = selectedFilter == 3,
+                                            onClick = { selectedFilter = 3 },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Flag,
+                                                    contentDescription = "Open Reports",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = if (openReportsCount > 0) "Open Reports ($openReportsCount)" else "Open Reports",
+                                                    fontWeight = if (openReportsCount > 0 || selectedFilter == 3) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = if (openReportsCount > 0) LiveCoral.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                                labelColor = if (openReportsCount > 0) LiveCoral else MaterialTheme.colorScheme.onSurface,
+                                                iconColor = if (openReportsCount > 0) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                selectedContainerColor = LiveCoral,
+                                                selectedLabelColor = Color.White,
+                                                selectedLeadingIconColor = Color.White
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = selectedFilter == 3,
+                                                borderColor = if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.testTag("chats_filter_open_reports")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -657,7 +753,113 @@ fun ChatsHomeScreen(
                     }
                 }
 
-                when (directThreadsState) {
+                if (staffCapabilities.isStaff && !isSubAccount && selectedFilter == 3) {
+                    val groupedReportedUsers = OpenReportedUserItem.buildGroups(
+                        openReports = openSafetyReports,
+                        directoryByUid = directoryByUid,
+                        pendingBanUserIds = pendingBanRequestUserIds,
+                        suspendedUserIds = suspendedUserIds
+                    )
+                    val q = searchQuery.trim()
+                    val filteredReportedUsers = if (q.isEmpty()) {
+                        groupedReportedUsers
+                    } else {
+                        groupedReportedUsers.filter { item ->
+                            val dirHandle = directoryByUid[item.targetUserId]?.handle.orEmpty()
+                            item.displayName.contains(q, ignoreCase = true) ||
+                                dirHandle.contains(q, ignoreCase = true) ||
+                                item.reports.any { r ->
+                                    r.details.contains(q, ignoreCase = true) ||
+                                        r.category.contains(q, ignoreCase = true) ||
+                                        r.reporterName.contains(q, ignoreCase = true)
+                                }
+                        }
+                    }
+
+                    item(key = "open_reports_dm_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = LiveCoral.copy(alpha = 0.09f),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Open safety reports",
+                                    tint = LiveCoral,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Open Reports · ${groupedReportedUsers.size} User${if (groupedReportedUsers.size == 1) "" else "s"} (${openSafetyReports.size} report${if (openSafetyReports.size == 1) "" else "s"})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = LiveCoral
+                                    )
+                                    Text(
+                                        text = "Long-press a user for actions (Open Report, Resolve, Message, DM, Ask Admin, Note, Close).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredReportedUsers.isEmpty()) {
+                        item(key = "open_reports_dm_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "No open reports",
+                                        tint = SafetyEmerald,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = if (q.isNotEmpty()) "No Matching Reported Users" else "No Open Safety Reports",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (q.isNotEmpty()) "Try a different search term." else "All open user reports are clear right now.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            filteredReportedUsers,
+                            key = { _, item -> "open_report_user_${item.targetUserId}" }
+                        ) { _, item ->
+                            OpenReportedUserRow(
+                                item = item,
+                                onClick = { viewingReportsTarget = item },
+                                onLongClick = { longPressedReportUser = item }
+                            )
+                        }
+                    }
+                } else when (directThreadsState) {
                     is UiState.Loading -> {
                         item(key = "chats_loading") {
                             Box(
@@ -744,8 +946,33 @@ fun ChatsHomeScreen(
                                 }
                             }
                         } else {
-                            val priorityThreads = filteredThreads.filter { it.hasActivePriorityChirpFor(currentUserId) }
-                            val regularThreads = filteredThreads.filterNot { it.hasActivePriorityChirpFor(currentUserId) }
+                            val voxOfficialThreads = filteredThreads.filter { it.voxOfficial }
+                            val priorityThreads = filteredThreads.filter {
+                                !it.voxOfficial && it.hasActivePriorityChirpFor(currentUserId)
+                            }
+                            val regularThreads = filteredThreads.filter {
+                                !it.voxOfficial && !it.hasActivePriorityChirpFor(currentUserId)
+                            }
+
+                            if (voxOfficialThreads.isNotEmpty()) {
+                                itemsIndexed(
+                                    voxOfficialThreads,
+                                    key = { idx, thread -> "vox_official_${idx}_${thread.id}" }
+                                ) { _, thread ->
+                                    SnapChatFeedRow(
+                                        thread = thread,
+                                        currentUserId = currentUserId,
+                                        otherDirectoryEntry = null,
+                                        otherPhotoBase64 = "",
+                                        otherStatus = PresenceStatus.OFFLINE,
+                                        typingLabel = null,
+                                        onClick = { onOpenThread(thread.id) },
+                                        onLongClick = { longPressedThread = thread },
+                                        onAvatarClick = { onOpenThread(thread.id) },
+                                        onRemoveClick = { confirmRemoveDmThread = thread }
+                                    )
+                                }
+                            }
 
                             if (priorityThreads.isNotEmpty()) {
                                 itemsIndexed(
@@ -968,6 +1195,212 @@ fun ChatsHomeScreen(
             }
         )
     }
+
+    // Open Reports Tab — Long-press menu + Resolve sub-menu & action dialogs
+    longPressedReportUser?.let { item ->
+        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
+        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
+        OpenReportUserLongPressMenuDialog(
+            item = freshItem,
+            isAdmin = staffCapabilities.isAdmin,
+            onOpenReport = {
+                longPressedReportUser = null
+                viewingReportsTarget = freshItem
+            },
+            onResolve = {
+                longPressedReportUser = null
+                resolvingReportTarget = freshItem
+            },
+            onSendMessage = {
+                longPressedReportUser = null
+                sendingAlertToReportUser = freshItem
+            },
+            onOpenDm = {
+                longPressedReportUser = null
+                onStartChatWithUser(freshItem.targetUserId, freshItem.displayName, freshItem.avatarColorHex, freshItem.staffTier)
+            },
+            onAskForAdmin = {
+                longPressedReportUser = null
+                askingAdminForReportUser = freshItem
+            },
+            onAddNote = {
+                longPressedReportUser = null
+                addingNoteToReportUser = freshItem
+            },
+            onCloseReportAsResolved = {
+                longPressedReportUser = null
+                onCloseReportsForUser(
+                    freshItem.reports.map { it.id },
+                    ReportStatus.RESOLVED,
+                    "Closed and marked resolved from Open Reports list"
+                )
+            },
+            onDismiss = { longPressedReportUser = null }
+        )
+    }
+
+    viewingReportsTarget?.let { item ->
+        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
+        StaffUserReportsDialog(
+            targetName = item.displayName,
+            reports = freshReports.ifEmpty { item.reports },
+            onDismiss = { viewingReportsTarget = null }
+        )
+    }
+
+    resolvingReportTarget?.let { item ->
+        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
+        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
+        ResolveReportActionMenuDialog(
+            item = freshItem,
+            isAdmin = staffCapabilities.isAdmin,
+            onMute = {
+                resolvingReportTarget = null
+                mutingReportUser = freshItem
+            },
+            onBanOrRequestBan = {
+                resolvingReportTarget = null
+                banningReportUser = freshItem
+            },
+            onSuspend = {
+                resolvingReportTarget = null
+                suspendingReportUser = freshItem
+            },
+            onRestrictPrivileges = {
+                resolvingReportTarget = null
+                restrictingReportUser = freshItem
+            },
+            onCloseReportNoAction = {
+                resolvingReportTarget = null
+                onCloseReportsForUser(
+                    freshItem.reports.map { it.id },
+                    ReportStatus.DISMISSED,
+                    "Closed by staff (no action taken)"
+                )
+            },
+            onDismiss = { resolvingReportTarget = null }
+        )
+    }
+
+    sendingAlertToReportUser?.let { item ->
+        SendOrEditAlertDialog(
+            existingAlert = null,
+            targetName = item.displayName,
+            onSave = { title, message, severity, _ ->
+                onSendDirectAlert(item.targetUserId, item.displayName, title, message, severity)
+                sendingAlertToReportUser = null
+            },
+            onDismiss = { sendingAlertToReportUser = null }
+        )
+    }
+
+    askingAdminForReportUser?.let { item ->
+        AskForAdminDialog(
+            targetName = item.displayName,
+            openReportCount = item.openCount,
+            onConfirm = { reason ->
+                onAskForAdminForReport(
+                    item.targetUserId,
+                    item.displayName,
+                    item.openCount,
+                    item.reports.firstOrNull()?.id.orEmpty(),
+                    reason
+                )
+                askingAdminForReportUser = null
+            },
+            onDismiss = { askingAdminForReportUser = null }
+        )
+    }
+
+    addingNoteToReportUser?.let { item ->
+        val notesFlow = remember(item.targetUserId) { onObserveUserFileNotes(item.targetUserId) }
+        AddStaffNoteDialog(
+            targetName = item.displayName,
+            existingNotesFlow = notesFlow,
+            onSaveNote = { noteText ->
+                onAddStaffNote(
+                    item.targetUserId,
+                    item.displayName,
+                    noteText,
+                    item.reports.firstOrNull()?.id.orEmpty()
+                )
+                addingNoteToReportUser = null
+            },
+            onDismiss = { addingNoteToReportUser = null }
+        )
+    }
+
+    mutingReportUser?.let { item ->
+        StaffMuteDurationDialog(
+            targetName = item.displayName,
+            onConfirmMute = { minutes, reason ->
+                onMuteUserFromReport(
+                    item.targetUserId,
+                    item.displayName,
+                    minutes,
+                    reason,
+                    item.reports.map { it.id }
+                )
+                mutingReportUser = null
+            },
+            onDismiss = { mutingReportUser = null }
+        )
+    }
+
+    banningReportUser?.let { item ->
+        RequestBanOrAdminBanDialog(
+            targetName = item.displayName,
+            isAdmin = staffCapabilities.isAdmin,
+            onConfirm = { reason ->
+                onBanOrRequestBanFromReport(
+                    item.targetUserId,
+                    item.displayName,
+                    reason,
+                    item.reports.map { it.id }
+                )
+                banningReportUser = null
+            },
+            onDismiss = { banningReportUser = null }
+        )
+    }
+
+    suspendingReportUser?.let { item ->
+        SuspendUserDialog(
+            targetName = item.displayName,
+            onSuspend = { minutes, reason ->
+                onSuspendUserFromReport(
+                    item.targetUserId,
+                    item.displayName,
+                    minutes,
+                    reason,
+                    item.reports.map { it.id }
+                )
+                suspendingReportUser = null
+            },
+            onDismiss = { suspendingReportUser = null }
+        )
+    }
+
+    restrictingReportUser?.let { item ->
+        FeatureRestrictionsDialog(
+            targetName = item.displayName,
+            targetProfile = loadedRestrictProfile,
+            isLoadingProfile = loadingRestrictProfile,
+            isAdmin = staffCapabilities.isAdmin,
+            onSave = { disabledFeatures, featureSuspensions, reason ->
+                onRestrictPrivilegesFromReport(
+                    item.targetUserId,
+                    item.displayName,
+                    disabledFeatures,
+                    featureSuspensions,
+                    reason,
+                    item.reports.map { it.id }
+                )
+                restrictingReportUser = null
+            },
+            onDismiss = { restrictingReportUser = null }
+        )
+    }
 }
 
 @Composable
@@ -1035,7 +1468,8 @@ private fun SnapChatFeedRow(
     typingLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
-    onAvatarClick: () -> Unit
+    onAvatarClick: () -> Unit,
+    onRemoveClick: (() -> Unit)? = null
 ) {
     val isGroup = thread.isGroup
     val isVoxOfficial = thread.voxOfficial
@@ -1054,18 +1488,27 @@ private fun SnapChatFeedRow(
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        shape = if (isVoxOfficial) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp),
+        color = if (isVoxOfficial) LiveCoral.copy(alpha = 0.07f) else MaterialTheme.colorScheme.surface,
+        border = if (isVoxOfficial) BorderStroke(2.dp, LiveCoral) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+            .then(
+                if (isVoxOfficial) {
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                } else {
+                    Modifier
+                }
             )
-            .testTag("chat_thread_row_${thread.id}")
+            .testTag(if (isVoxOfficial) "vox_official_pinned_row_${thread.id}" else "chat_thread_row_${thread.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1148,7 +1591,9 @@ private fun SnapChatFeedRow(
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .openReportUsernameBorder(otherUid)
                     )
                     if (isVoxOfficial) {
                         Surface(
@@ -1156,7 +1601,7 @@ private fun SnapChatFeedRow(
                             color = SnapBlue.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "Official • No Reply",
+                                text = "Official",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = SnapBlue,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1313,16 +1758,32 @@ private fun SnapChatFeedRow(
                 }
             }
 
-            IconButton(
-                onClick = onClick,
-                modifier = Modifier.size(48.dp)
-            ) {
-                Icon(
-                    imageVector = if (isUnread) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubble,
-                    contentDescription = "Open chat with $title",
-                    tint = if (isUnread) SnapBlue else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (isVoxOfficial && onRemoveClick != null) {
+                IconButton(
+                    onClick = onRemoveClick,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chats_remove_vox_official_${thread.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove VOX Official DM",
+                        tint = LiveCoral,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isUnread) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubble,
+                        contentDescription = "Open chat with $title",
+                        tint = if (isUnread) SnapBlue else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -1515,6 +1976,30 @@ private fun NewChatPickerRow(
                 }
             }
             when (dmPolicy) {
+                DmPolicy.FRIENDS_ONLY -> {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SafetyEmerald.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = "Friends only private messages",
+                                tint = SafetyEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Friends",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SafetyEmerald
+                            )
+                        }
+                    }
+                }
                 DmPolicy.PAID -> {
                     Surface(
                         shape = RoundedCornerShape(999.dp),

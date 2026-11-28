@@ -214,6 +214,7 @@ enum class ReportStatus(val label: String) {
 
 enum class DmPolicy(val label: String, val subtitle: String) {
     OPEN("Allow Private Messages", "Anyone can send you private messages"),
+    FRIENDS_ONLY("Friends Only", "Only accepted friends can send you private messages"),
     PAID("Paid Only (\$5 Lock)", "Users pay \$5 (you earn +1 usable point per user; 10 pts = Pro) — kick anytime"),
     DISABLED("Turn Off Private Messages", "No one can start a private chat with you");
 
@@ -410,11 +411,7 @@ enum class ProTier(
 
     fun isPaidPro(): Boolean = this != FREE
 
-    fun maxCompanySubAccounts(): Int = when (this) {
-        BUSINESS -> 50
-        VIP_PRO -> 10
-        else -> 0
-    }
+    fun maxCompanySubAccounts(): Int = 0
 
     fun transactionType(): PointTransactionType = when (this) {
         VIP_PRO -> PointTransactionType.VIP_PRO_MEMBERSHIP
@@ -424,7 +421,9 @@ enum class ProTier(
 
     companion object {
         fun fromRaw(raw: String?): ProTier {
-            if (raw.equals("ELITE_PRO", ignoreCase = true)) return VIP_PRO
+            if (raw.equals("ELITE_PRO", ignoreCase = true) || raw.equals("BUSINESS", ignoreCase = true)) {
+                return VIP_PRO
+            }
             return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FREE
         }
 
@@ -434,8 +433,7 @@ enum class ProTier(
         fun requiredTierForGroupSize(memberCount: Int): ProTier = when {
             memberCount <= FREE.maxGroupDmMembers -> FREE
             memberCount <= PRO.maxGroupDmMembers -> PRO
-            memberCount <= VIP_PRO.maxGroupDmMembers -> VIP_PRO
-            else -> BUSINESS
+            else -> VIP_PRO
         }
 
         fun requiredTierForPrivateRoomSize(userCount: Int): ProTier = when {
@@ -701,34 +699,25 @@ data class UserProfile(
     fun isBusinessAccount(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean = !companySubAccount && !tier.isStaff() && effectiveProTier(tier, nowMs) == ProTier.BUSINESS
+    ): Boolean = false
 
     fun canManageCompanySubAccounts(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        if (companySubAccount) return false
-        val eff = effectiveProTier(tier, nowMs)
-        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
-    }
+    ): Boolean = false
 
     fun canChooseVipProNameColor(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
-        if (companySubAccount) return false
         val eff = effectiveProTier(tier, nowMs)
-        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
+        return tier.isStaff() || eff == ProTier.VIP_PRO
     }
 
     fun maxCompanySubAccounts(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Int {
-        if (companySubAccount) return 0
-        if (tier.isStaff()) return 50
-        return effectiveProTier(tier, nowMs).maxCompanySubAccounts()
-    }
+    ): Int = 0
 
     fun maxGroupDmMembers(
         tier: StaffTier = StaffTier.USER,
@@ -1274,20 +1263,17 @@ data class DirectoryEntry(
         when (customMembershipTier.uppercase()) {
             "FREE" -> return ProTier.FREE
             "PRO" -> return ProTier.PRO
-            "VIP_PRO", "ELITE_PRO", "SUPPORT", "ADMIN" -> return ProTier.VIP_PRO
-            "BUSINESS" -> return ProTier.BUSINESS
+            "VIP_PRO", "ELITE_PRO", "BUSINESS", "SUPPORT", "ADMIN" -> return ProTier.VIP_PRO
         }
         if (StaffTier.fromRaw(staffTier).isStaff()) return ProTier.VIP_PRO
         if (!isProActive(nowMs)) return ProTier.FREE
         val parsed = ProTier.fromRaw(proTier)
         return if (parsed == ProTier.FREE) ProTier.PRO else parsed
     }
-    fun isBusinessAccount(nowMs: Long = System.currentTimeMillis()): Boolean =
-        !companySubAccount && !tierEnum().isStaff() && effectiveProTier(nowMs) == ProTier.BUSINESS
+    fun isBusinessAccount(nowMs: Long = System.currentTimeMillis()): Boolean = false
     fun canUseVipProNameColor(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (companySubAccount) return false
         val eff = effectiveProTier(nowMs)
-        return tierEnum().isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
+        return tierEnum().isStaff() || eff == ProTier.VIP_PRO
     }
     fun maxGroupDmMembers(nowMs: Long = System.currentTimeMillis()): Int =
         if (tierEnum().isStaff()) 50 else effectiveProTier(nowMs).maxGroupDmMembers
@@ -1736,6 +1722,10 @@ data class DirectMessage(
             .entries
             .sortedByDescending { it.value }
             .map { it.key to it.value }
+    fun reactorUserIdsFor(emoji: String): List<String> =
+        reactionsByUserId.entries
+            .filter { it.value == emoji }
+            .map { it.key }
     fun isDisappearing(): Boolean = expiresAtMillis > 0L
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
         expiresAtMillis > 0L && nowMs >= expiresAtMillis
@@ -1778,6 +1768,7 @@ data class ProfilePost(
     val boostedAtMillis: Long = 0L,
     val boostedUntilMillis: Long = 0L,
     val likedByUserIds: List<String> = emptyList(),
+    val reactionsByEmoji: Map<String, List<String>> = emptyMap(),
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
     val sharedFromPostId: String = "",
@@ -1789,6 +1780,13 @@ data class ProfilePost(
 ) {
     fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
     fun isLikedBy(uid: String): Boolean = likedByUserIds.contains(uid)
+    fun hasReacted(emoji: String, uid: String): Boolean =
+        reactionsByEmoji[emoji]?.contains(uid) == true
+    fun nonEmptyReactions(): List<Pair<String, List<String>>> =
+        reactionsByEmoji.entries
+            .filter { it.value.isNotEmpty() }
+            .sortedByDescending { it.value.size }
+            .map { it.key to it.value }
     fun isUnlockedFor(
         uid: String,
         subscribedCreatorIds: Set<String> = emptySet(),
@@ -1805,6 +1803,10 @@ data class ProfilePost(
             minutes >= 1L -> "${minutes}m left"
             else -> "<1m left"
         }
+    }
+
+    companion object {
+        val ALLOWED_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
     }
 }
 
@@ -2244,7 +2246,8 @@ enum class FileNoteAction(val label: String) {
     SUSPENDED_PENDING_REVIEW("5th+ Report · Suspended Until Resolved"),
     INVESTIGATION_RESOLVED("Investigation Resolved by Staff"),
     SUPPORT_SUSPENSION_REQUESTED("Support Requested Suspension (Pending Admin Review)"),
-    ADMIN_REVIEW_COMPLETED("Admin Reviewed Suspension Request");
+    ADMIN_REVIEW_COMPLETED("Admin Reviewed Suspension Request"),
+    STAFF_NOTE("Staff File Note");
 
     companion object {
         fun fromRaw(raw: String?): FileNoteAction =
@@ -2302,8 +2305,12 @@ data class SuspensionRequest(
 ) {
     fun statusEnum(): SuspensionRequestStatus = SuspensionRequestStatus.fromRaw(status)
     fun businessActionEnum(): BusinessApprovalAction? = BusinessApprovalAction.fromRequestType(requestType)
-    fun isBusinessApprovalRequest(): Boolean = isBusinessAccount || requestType.startsWith("BUSINESS_")
-    fun businessActionLabel(): String = businessActionEnum()?.label ?: "Suspension Request"
+    fun isBanRequest(): Boolean = requestType.equals("BAN_REQUEST", ignoreCase = true)
+    fun isBusinessApprovalRequest(): Boolean = false
+    fun businessActionLabel(): String = when {
+        isBanRequest() -> "Ban Request (Admin Approval Needed)"
+        else -> "Suspension Request"
+    }
 }
 
 @Keep
@@ -2437,7 +2444,7 @@ data class RefundReport(
 }
 
 enum class AppPerkType(val label: String, val shortDesc: String) {
-    VOX_PRO_30D("VOX Pro (30 Days)", "1m PTT, Reels upload, Who Viewed My Profile & Group DMs up to 15 users"),
+    VOX_PRO_30D("VOX Pro (30 Days)", "1m PTT, Who Viewed My Profile & Group DMs up to 15 users"),
     VOX_PRO_LIFETIME("VOX Pro (Lifetime)", "Permanent VOX Pro membership that never expires"),
     VIP_PRO_30D("VIP Pro (30 Days)", "All VOX Pro perks + Group DMs up to 25 users & 10 sub-accounts (\$29.99/mo tier)"),
     SPOTLIGHT_FRAME_24H("24h Spotlight Frame", "Glowing neon border around avatar in Discover & Chats"),
@@ -2512,7 +2519,10 @@ enum class AdminNotificationType(val label: String) {
     DELETED_ACCOUNT_WITH_REPORTS("Deleted Account w/ Reports"),
     RETURNING_REPORTED_DEVICE("Returning User on Reported Device"),
     ADULT_TO_MINOR_DM("Youth Safety: 18+ DM to Under-18"),
-    BOUNCE_EVASION_DEVICE_SUSPENSION("Bounce Evasion: 5-Day Device Suspension");
+    BOUNCE_EVASION_DEVICE_SUSPENSION("Bounce Evasion: 5-Day Device Suspension"),
+    OWNER_PROTECTION_ALERT("App Owner Protection Alert"),
+    STAFF_ADMIN_ESCALATION("Staff Requested Admin for Report"),
+    STAFF_BAN_REQUEST("Staff Ban Request (Approval Needed)");
 
     companion object {
         fun fromRaw(raw: String?): AdminNotificationType =

@@ -29,11 +29,17 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MeetingRoom
@@ -43,6 +49,7 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhonelinkErase
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
@@ -56,6 +63,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,6 +106,7 @@ import com.example.data.BannedDevice
 import com.example.data.BusinessApprovalAction
 import com.example.data.ChatRoom
 import com.example.data.CreatorSubscription
+import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.PerkGrant
@@ -213,12 +222,24 @@ fun SafetyScreen(
         severity: AlertSeverity,
         onSent: () -> Unit
     ) -> Unit = { _, _, _, _ -> },
+    massVoxMessages: List<DirectMessage> = emptyList(),
     onSendMassVoxDm: (
         title: String,
         message: String,
         isUrgentAlert: Boolean,
+        attachSenderName: Boolean,
         onSent: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onEditMassVoxMessage: (
+        message: DirectMessage,
+        newText: String,
+        newSenderName: String?,
+        onSaved: () -> Unit
     ) -> Unit = { _, _, _, _ -> },
+    onDeleteMassVoxMessage: (
+        message: DirectMessage,
+        onDeleted: () -> Unit
+    ) -> Unit = { _, _ -> },
     onDeleteAppBroadcast: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
     moderationFiles: List<UserModerationFile> = emptyList(),
@@ -262,6 +283,8 @@ fun SafetyScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onAcknowledgeRefundReport: (String) -> Unit = {},
     onMarkAdminNotificationRead: (String) -> Unit = {},
+    isAppOwner: Boolean = false,
+    onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit = { _, _ -> },
     onGrantAppPerk: (
         targetUserId: String,
         targetName: String,
@@ -340,6 +363,20 @@ fun SafetyScreen(
     }
 
     var adminConsoleTab by remember { mutableIntStateOf(0) }
+    var adminReportsSubTab by remember { mutableIntStateOf(0) } // 0=Reports, 1=Suspensions, 2=Mod Files, 3=Devices
+    var blockedUsersExpanded by remember { mutableStateOf(false) }
+    val adminActiveSuspensionsCount = remember(allUsers, moderationFiles, supportTickets, suspensionRequests, nowMillis) {
+        val activeUsers = allUsers.count { it.currentlySuspended(nowMillis) || it.globallyBanned }
+        val appealCount = supportTickets.count { it.isSuspensionAppeal() }
+        val pendingReqCount = suspensionRequests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
+        activeUsers + appealCount + pendingReqCount
+    }
+    val adminActiveModFilesCount = remember(moderationFiles) {
+        moderationFiles.count { !it.deletedAccount } + moderationFiles.count { it.deletedAccount }
+    }
+    val adminFlaggedDevicesCount = remember(deviceRecords, nowMillis) {
+        deviceRecords.count { it.isPendingStaffReview() || it.isTimedSuspended(nowMillis) }
+    }
     var supportConsoleTab by remember { mutableIntStateOf(0) }
     var reportQueueFilter by remember { mutableIntStateOf(0) } // 0 = Open, 1 = Resolved, 2 = All
     var resolvingReportIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -379,6 +416,8 @@ fun SafetyScreen(
     var alertBeingEdited by remember { mutableStateOf<UserAlert?>(null) }
     var showSendBroadcastDialog by remember { mutableStateOf(false) }
     var showMassVoxDmDialog by remember { mutableStateOf(false) }
+    var editingMassVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
+    var deletingMassVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var inspectingModerationFile by remember { mutableStateOf<UserModerationFile?>(null) }
     var resolvingModerationFile by remember { mutableStateOf<UserModerationFile?>(null) }
     var supportRequestTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
@@ -537,9 +576,8 @@ fun SafetyScreen(
                 val activeInvCount = moderationFiles.count { !it.deletedAccount && (it.investigationActive || it.suspendedUntilInvestigationResolved) }
                 val pendingFlaggedDevCount = deviceRecords.count { it.isPendingStaffReview() }
                 val pendingDeletedFilesCount = moderationFiles.count { it.deletedAccount && !it.deletedFileDecision.equals("KEPT", ignoreCase = true) }
-                val reportsTabBadge = openCount + businessHelpThreads.size + pendingSuspCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
+                val reportsTabBadge = openCount + pendingSuspCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
                 val alertsTabBadge = adminNotifications.count { !it.read }
-                val bizTabBadge = businessAccounts.size
                 val adminTabs = listOf(
                     Triple(0, "Users", "admin_tab_users") to (Icons.Rounded.ManageAccounts to 0),
                     Triple(1, "Reports", "admin_tab_reports") to (Icons.Rounded.Flag to reportsTabBadge),
@@ -547,7 +585,6 @@ fun SafetyScreen(
                     Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to staffRoles.size),
                     Triple(3, "Alerts", "admin_tab_alerts") to (Icons.Rounded.NotificationsActive to alertsTabBadge),
                     Triple(4, "Billing", "admin_tab_billing") to (Icons.Rounded.Verified to 0),
-                    Triple(5, "Biz", "admin_tab_business") to (Icons.Rounded.Business to bizTabBadge),
                     Triple(6, "App", "admin_tab_app_config") to (Icons.Rounded.Tune to 0)
                 )
                 item(key = "admin_console_header") {
@@ -780,12 +817,39 @@ fun SafetyScreen(
                                                 StaffTierBadge(tier = StaffTier.ADMIN)
                                             }
                                             Text(
-                                                text = if (isOwnerAccount) "Primary Owner · Details hidden" else "App Administrator · Details hidden",
+                                                text = if (isOwnerAccount) "App Owner · Protected" else "App Administrator · Details hidden",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (isOwnerAccount) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (!isOwnerAccount && role.userId != currentUserId) {
+                                        if (isOwnerAccount) {
+                                            if (role.userId != currentUserId && !isAppOwner) {
+                                                IconButton(
+                                                    onClick = {
+                                                        onReportOwnerTamperAttempt(
+                                                            role.userId,
+                                                            "remove the App Owner as Admin"
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("owner_protected_remove_lock_${role.userId}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "App Owner Protected",
+                                                        tint = usernameColor(StaffTier.ADMIN)
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shield,
+                                                    contentDescription = "App Owner Protected",
+                                                    tint = usernameColor(StaffTier.ADMIN),
+                                                    modifier = Modifier.padding(end = 8.dp)
+                                                )
+                                            }
+                                        } else if (role.userId != currentUserId) {
                                             IconButton(
                                                 onClick = {
                                                     onSetUserStaffTier(role.userId, role.displayName, StaffTier.USER, false)
@@ -1010,46 +1074,89 @@ fun SafetyScreen(
                             val isOwnerTarget = staffRoles.any {
                                 it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
                             }
+                            val protectOwnerFromCaller = isOwnerTarget && !isAppOwner && user.userId != currentUserId
+                            val existingModFile = moderationFiles.firstOrNull { it.userId == user.userId }
                             AdminUserDirectoryCard(
                                 profile = user,
                                 directoryEntry = directoryByUid[user.userId],
                                 nowMillis = nowMillis,
                                 tier = userTier,
-                                isBusinessAccount = user.isBusinessAccount(userTier, nowMillis),
+                                isBusinessAccount = false,
                                 isSelf = user.userId == currentUserId,
                                 isPrimaryOwner = isOwnerTarget,
                                 staffPerkGrants = if (userTier == StaffTier.SUPPORT) perkGrants else emptyList(),
-                                onEdit = { userBeingEdited = user },
-                                onSuspend = { userBeingSuspended = user },
+                                fileReportCount = existingModFile?.reportCount ?: 0,
+                                onOpenUserFileNotes = {
+                                    inspectingModerationFile = existingModFile ?: UserModerationFile(
+                                        id = user.userId,
+                                        userId = user.userId,
+                                        targetName = user.displayName.ifBlank { user.handle.ifBlank { "User" } }
+                                    )
+                                },
+                                onEdit = {
+                                    if (protectOwnerFromCaller) {
+                                        onReportOwnerTamperAttempt(user.userId, "edit the App Owner's account")
+                                    } else {
+                                        userBeingEdited = user
+                                    }
+                                },
+                                onSuspend = {
+                                    if (protectOwnerFromCaller) {
+                                        onReportOwnerTamperAttempt(user.userId, "suspend the App Owner")
+                                    } else {
+                                        userBeingSuspended = user
+                                    }
+                                },
                                 onOpenFeatureRestrictions = {
-                                    featureRestrictionsTarget = user.userId to user.displayName
+                                    if (protectOwnerFromCaller) {
+                                        onReportOwnerTamperAttempt(user.userId, "edit the App Owner's feature restrictions")
+                                    } else {
+                                        featureRestrictionsTarget = user.userId to user.displayName
+                                    }
                                 },
                                 onAlert = { userReceivingAlert = user },
                                 onSendToRoom = { userBeingTransferred = user },
                                 onSendToSupport = { userBeingSentToSupport = user },
                                 onToggleMessagingDisabled = {
-                                    onToggleUserMessagingDisabled(
-                                        user.userId,
-                                        user.displayName,
-                                        !user.disableMessaging
-                                    )
+                                    if (protectOwnerFromCaller) {
+                                        onReportOwnerTamperAttempt(user.userId, "disable or edit the App Owner's messaging")
+                                    } else {
+                                        onToggleUserMessagingDisabled(
+                                            user.userId,
+                                            user.displayName,
+                                            !user.disableMessaging
+                                        )
+                                    }
                                 },
                                 onRevokeBusiness = {
-                                    adminConfirmRevokeBusinessTarget = directoryByUid[user.userId] ?: DirectoryEntry(
-                                        id = user.userId,
-                                        userId = user.userId,
-                                        displayName = user.displayName,
-                                        handle = user.handle,
-                                        proTier = ProTier.BUSINESS.name
-                                    )
+                                    if (protectOwnerFromCaller) {
+                                        onReportOwnerTamperAttempt(user.userId, "revoke the App Owner's Business Account")
+                                    } else {
+                                        adminConfirmRevokeBusinessTarget = directoryByUid[user.userId] ?: DirectoryEntry(
+                                            id = user.userId,
+                                            userId = user.userId,
+                                            displayName = user.displayName,
+                                            handle = user.handle,
+                                            proTier = ProTier.BUSINESS.name
+                                        )
+                                    }
                                 },
                                 onSetStaffTier = { nextTier ->
-                                    onSetUserStaffTier(
-                                        user.userId,
-                                        user.displayName,
-                                        nextTier,
-                                        nextTier == StaffTier.ADMIN
-                                    )
+                                    if (protectOwnerFromCaller) {
+                                        val actionText = when (nextTier) {
+                                            StaffTier.USER -> "remove the App Owner as Admin"
+                                            StaffTier.SUPPORT -> "demote the App Owner to Support Staff"
+                                            StaffTier.ADMIN -> "modify the App Owner's Admin role"
+                                        }
+                                        onReportOwnerTamperAttempt(user.userId, actionText)
+                                    } else {
+                                        onSetUserStaffTier(
+                                            user.userId,
+                                            user.displayName,
+                                            nextTier,
+                                            nextTier == StaffTier.ADMIN
+                                        )
+                                    }
                                 }
                             )
                         }
@@ -1179,7 +1286,7 @@ fun SafetyScreen(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Send an official \"VOX\" private message directly to every user's inbox for updates and alerts. Users cannot reply.",
+                                                text = "Send an official \"VOX\" private message directly to every user's inbox. Users can react; only Support Staff and Admins can chime in.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -1206,6 +1313,103 @@ fun SafetyScreen(
                                         Text(
                                             text = "Send VOX Private Message to Everyone",
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (massVoxMessages.isNotEmpty()) {
+                            item(key = "admin_mass_vox_sent_header") {
+                                Text(
+                                    text = "Sent Mass VOX Messages (${massVoxMessages.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            items(massVoxMessages, key = { "mass_vox_${it.id}" }) { massMsg ->
+                                val msgTier = massMsg.senderTierEnum()
+                                val isOfficialOnly = massMsg.senderName.equals("VOX", ignoreCase = true)
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_mass_vox_item_${massMsg.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = massMsg.senderName.ifBlank { "VOX" },
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = if (isOfficialOnly) SnapBlue else usernameColor(msgTier, userId = massMsg.senderId)
+                                                    )
+                                                    if (isOfficialOnly) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = SnapBlue.copy(alpha = 0.14f)
+                                                        ) {
+                                                            Text(
+                                                                text = "OFFICIAL",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                color = SnapBlue,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    } else {
+                                                        StaffTierBadge(tier = msgTier)
+                                                    }
+                                                }
+                                                Text(
+                                                    text = formatTimestampShort(massMsg.createdAt),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { editingMassVoxMessage = massMsg },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("admin_edit_mass_vox_${massMsg.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = "Edit Mass VOX message",
+                                                    tint = VoiceCyan,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { deletingMassVoxMessage = massMsg },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("admin_delete_mass_vox_${massMsg.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = "Delete Mass VOX message",
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = massMsg.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1848,337 +2052,534 @@ fun SafetyScreen(
                 }
             }
 
-            // Support Staff Console Tabs (Safety Tools vs Business Accounts Tab)
+            // Support Staff Console — Organized into quick-jump metrics + 6 focused tabs
             if (staffCapabilities.isSupport && !staffCapabilities.isAdmin) {
-                item(key = "support_console_tabs") {
-                    val businessGold = usernameColor(StaffTier.USER, isBusiness = true)
+                val staffSafetyAlerts = adminNotifications.filter { notif ->
+                    notif.typeEnum() in setOf(
+                        com.example.data.AdminNotificationType.ADULT_TO_MINOR_DM,
+                        com.example.data.AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION,
+                        com.example.data.AdminNotificationType.AUTOMOD_ROOM_FLOOD_SUSPENSION,
+                        com.example.data.AdminNotificationType.RETURNING_REPORTED_DEVICE,
+                        com.example.data.AdminNotificationType.DELETED_ACCOUNT_WITH_REPORTS
+                    )
+                }
+                item(key = "support_console_header") {
+                    val supportAccent = usernameColor(StaffTier.SUPPORT)
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = usernameColor(StaffTier.SUPPORT).copy(alpha = 0.09f),
-                        border = BorderStroke(1.dp, usernameColor(StaffTier.SUPPORT).copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(20.dp),
+                        color = supportAccent.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, supportAccent.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(supportAccent.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SupportAgent,
+                                        contentDescription = "Support Staff Console",
+                                        tint = supportAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Support Staff Console",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = supportAccent
+                                    )
+                                    Text(
+                                        text = "Tap any metric or tab below to jump straight to your moderation queue.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SupportAgent,
-                                    contentDescription = "Support Staff Console",
-                                    tint = usernameColor(StaffTier.SUPPORT),
-                                    modifier = Modifier.size(22.dp)
+                                SafetyMetricCard(
+                                    label = "Reports",
+                                    value = "$openCount",
+                                    accent = if (openCount > 0) ModAmber else SafetyEmerald,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { supportConsoleTab = 0 }
+                                        .testTag("support_metric_reports")
                                 )
-                                Text(
-                                    text = "Support Staff Console",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = usernameColor(StaffTier.SUPPORT)
+                                SafetyMetricCard(
+                                    label = "Suspensions",
+                                    value = "$adminActiveSuspensionsCount",
+                                    accent = if (adminActiveSuspensionsCount > 0) LiveCoral else SafetyEmerald,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { supportConsoleTab = 1 }
+                                        .testTag("support_metric_suspensions")
                                 )
-                            }
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                SegmentedButton(
-                                    selected = supportConsoleTab == 0,
-                                    onClick = { supportConsoleTab = 0 },
-                                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                                    modifier = Modifier.testTag("support_tab_safety")
-                                ) {
-                                    Text("Safety Tools", maxLines = 1)
-                                }
-                                SegmentedButton(
-                                    selected = supportConsoleTab == 1,
-                                    onClick = { supportConsoleTab = 1 },
-                                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                                    modifier = Modifier.testTag("support_tab_business")
-                                ) {
-                                    Text(
-                                        text = "Business (${businessAccounts.size})",
-                                        color = if (supportConsoleTab == 1) businessGold else Color.Unspecified,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                }
+                                SafetyMetricCard(
+                                    label = "Mod Files",
+                                    value = "$adminActiveModFilesCount",
+                                    accent = VoiceCyan,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { supportConsoleTab = 2 }
+                                        .testTag("support_metric_files")
+                                )
+                                SafetyMetricCard(
+                                    label = "Devices",
+                                    value = "$adminFlaggedDevicesCount",
+                                    accent = if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { supportConsoleTab = 3 }
+                                        .testTag("support_metric_devices")
+                                )
                             }
                         }
                     }
                 }
 
-                if (supportConsoleTab == 1) {
-                    item(key = "support_business_tab_header") {
-                        BusinessAccountsTabHeaderCard(
-                            businessCount = businessAccounts.size,
-                            helpRequestCount = businessHelpThreads.size,
-                            isAdmin = false,
-                            searchQuery = businessSearch,
-                            onSearchChange = { businessSearch = it.take(40) }
-                        )
-                    }
-                    if (filteredBusinessAccounts.isEmpty()) {
-                        item(key = "support_business_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = if (businessAccounts.isEmpty()) {
-                                        "No active Business Accounts yet. Business Accounts appear here in bold gold."
-                                    } else {
-                                        "No Business Accounts match \"$businessSearch\"."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(filteredBusinessAccounts, key = { "support_biz_${it.userId}" }) { bizEntry ->
-                            BusinessAccountDirectoryCard(
-                                entry = bizEntry,
-                                fullProfile = null,
-                                nowMillis = nowMillis,
-                                isAdmin = false,
-                                onAdminEdit = {},
-                                onAdminSuspend = {},
-                                onAdminRevokeBusiness = {},
-                                onAdminToggleMessaging = {},
-                                onSendAlert = {
-                                    userReceivingAlert = UserProfile(
-                                        id = bizEntry.userId,
-                                        userId = bizEntry.userId,
-                                        displayName = bizEntry.displayName,
-                                        handle = bizEntry.handle
+                item(key = "support_console_tabs") {
+                    val supportAccent = usernameColor(StaffTier.SUPPORT)
+                    val supportTabs = listOf(
+                        Triple(0, "Reports (${openCount + businessHelpThreads.size})", Icons.Rounded.Flag),
+                        Triple(1, "Suspensions ($adminActiveSuspensionsCount)", Icons.Rounded.Gavel),
+                        Triple(2, "Users & Files ($adminActiveModFilesCount)", Icons.Rounded.Folder),
+                        Triple(3, "Devices ($adminFlaggedDevicesCount)", Icons.Rounded.PhonelinkErase),
+                        Triple(4, "Perks & Refunds", Icons.Rounded.CardGiftcard),
+                        Triple(5, "My Safety", Icons.Rounded.Shield)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("support_console_tabs_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        supportTabs.forEach { (idx, label, icon) ->
+                            val selected = supportConsoleTab == idx
+                            FilterChip(
+                                selected = selected,
+                                onClick = { supportConsoleTab = idx },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
                                     )
                                 },
-                                onSupportRequestAdminApproval = { action ->
-                                    supportBusinessApprovalTarget = bizEntry to action
-                                }
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = supportAccent,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("support_console_tab_$idx")
                             )
                         }
                     }
                 }
-            }
 
-            // Support Staff tools (for Admins, these sections are organized under the Reports, Billing, Users & Alerts tabs)
-            if (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 0) {
-                item(key = "staff_refunds_section") {
-                    RefundsManagementSection(
-                        isAdmin = false,
-                        isSupport = true,
-                        refundReports = refundReports,
-                        onOpenIssueRefund = { showIssueRefundDialog = true },
-                        onAcknowledgeReport = onAcknowledgeRefundReport
-                    )
-                }
-                item(key = "staff_app_perks_section") {
-                    AppPerkGrantsSection(
-                        perkGrants = perkGrants,
-                        onOpenGrantPerk = { showGrantPerkDialog = true }
-                    )
-                }
-                item(key = "staff_suspension_requests_queue") {
-                    PendingSuspensionRequestsCard(
-                        requests = suspensionRequests,
-                        isAdmin = false,
-                        onReviewRequest = { req -> reviewingSuspensionRequest = req }
-                    )
-                }
-                item(key = "support_request_suspension_section") {
-                    SupportRequestSuspensionCard(
-                        directoryEntries = directoryEntries,
-                        currentUserId = currentUserId,
-                        onSelectTarget = { entry ->
-                            if (entry.isBusinessAccount()) {
-                                supportBusinessApprovalTarget = entry to BusinessApprovalAction.SUSPEND
-                            } else {
-                                supportRequestTarget = entry
-                            }
-                        }
-                    )
-                }
-                item(key = "staff_messaging_controls_section") {
-                    StaffMessagingControlsCard(
-                        directoryEntries = directoryEntries,
-                        allUsers = allUsers,
-                        currentUserId = currentUserId,
-                        isAdmin = false,
-                        nowMillis = nowMillis,
-                        onOpenFeatureRestrictions = { uid, name ->
-                            featureRestrictionsTarget = uid to name
-                        },
-                        onRequestBusinessAdminApproval = { entry ->
-                            supportBusinessApprovalTarget = entry to BusinessApprovalAction.EDIT
-                        }
-                    )
-                }
-                item(key = "staff_suspension_appeals_section") {
-                    SuspensionAppealsAndActiveCard(
-                        allUsers = allUsers,
-                        moderationFiles = moderationFiles,
-                        supportTickets = supportTickets,
-                        isAdmin = false,
-                        nowMillis = nowMillis,
-                        onReplyToAppeal = onReplyToSupportTicket,
-                        onAdminRemoveSuspension = onAdminRemoveUserSuspension
-                    )
-                }
-                item(key = "staff_safety_alerts_section") {
-                    val staffSafetyAlerts = remember(adminNotifications) {
-                        adminNotifications.filter { notif ->
-                            notif.typeEnum() in setOf(
-                                com.example.data.AdminNotificationType.ADULT_TO_MINOR_DM,
-                                com.example.data.AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION,
-                                com.example.data.AdminNotificationType.AUTOMOD_ROOM_FLOOD_SUSPENSION,
-                                com.example.data.AdminNotificationType.RETURNING_REPORTED_DEVICE,
-                                com.example.data.AdminNotificationType.DELETED_ACCOUNT_WITH_REPORTS
-                            )
-                        }
-                    }
-                    if (staffSafetyAlerts.isNotEmpty()) {
+                // Tab 0: Reports & Live Safety Alerts (Safety Reports Queue & DM Monitoring render below)
+                if (supportConsoleTab == 0 && staffSafetyAlerts.isNotEmpty()) {
+                    item(key = "staff_safety_alerts_section") {
                         AdminNotificationsCard(
                             notifications = staffSafetyAlerts,
                             onMarkRead = onMarkAdminNotificationRead
                         )
                     }
                 }
-                item(key = "staff_flagged_returning_devices_section") {
-                    FlaggedReturningDevicesCard(
-                        deviceRecords = deviceRecords,
-                        nowMillis = nowMillis,
-                        onGrantAccess = { dev ->
-                            onStaffGrantFlaggedDeviceAccess(dev.deviceHash, dev.returningUserName.ifBlank { "Returning User" })
-                        },
-                        onDisableAppFeatures = { dev ->
-                            restrictingFlaggedDevice = dev
-                            featureRestrictionsTarget = dev.returningUserId to dev.returningUserName.ifBlank { "Returning User" }
-                        },
-                        onBanUser = { dev, reason ->
-                            onStaffBanFlaggedReturningUser(
-                                dev.deviceHash,
-                                dev.returningUserId,
-                                dev.returningUserName.ifBlank { "Returning User" },
-                                reason
-                            )
-                        },
-                        onLiftDeviceSuspension = { dev ->
-                            onStaffLiftDeviceSuspension(
-                                dev.deviceHash,
-                                dev.returningUserId.ifBlank { dev.bannedUserId },
-                                dev.returningUserName.ifBlank { dev.bannedUserName.ifBlank { "User" } }
+
+                // Tab 1: Suspensions, Ban Requests & Appeals
+                if (supportConsoleTab == 1) {
+                    item(key = "staff_suspension_requests_queue") {
+                        PendingSuspensionRequestsCard(
+                            requests = suspensionRequests,
+                            isAdmin = false,
+                            onReviewRequest = { req -> reviewingSuspensionRequest = req }
+                        )
+                    }
+                    item(key = "support_request_suspension_section") {
+                        SupportRequestSuspensionCard(
+                            directoryEntries = directoryEntries,
+                            currentUserId = currentUserId,
+                            onSelectTarget = { entry ->
+                                supportRequestTarget = entry
+                            }
+                        )
+                    }
+                    item(key = "staff_suspension_appeals_section") {
+                        SuspensionAppealsAndActiveCard(
+                            allUsers = allUsers,
+                            moderationFiles = moderationFiles,
+                            supportTickets = supportTickets,
+                            isAdmin = false,
+                            nowMillis = nowMillis,
+                            onReplyToAppeal = onReplyToSupportTicket,
+                            onAdminRemoveSuspension = onAdminRemoveUserSuspension
+                        )
+                    }
+                }
+
+                // Tab 2: Users, Feature Restrictions & Moderation Files
+                if (supportConsoleTab == 2) {
+                    item(key = "staff_messaging_controls_section") {
+                        StaffMessagingControlsCard(
+                            directoryEntries = directoryEntries,
+                            allUsers = allUsers,
+                            currentUserId = currentUserId,
+                            isAdmin = false,
+                            nowMillis = nowMillis,
+                            onOpenFeatureRestrictions = { uid, name ->
+                                featureRestrictionsTarget = uid to name
+                            },
+                            onRequestBusinessAdminApproval = { entry ->
+                                supportBusinessApprovalTarget = entry to BusinessApprovalAction.EDIT
+                            }
+                        )
+                    }
+                    item(key = "staff_moderation_files_section") {
+                        UserModerationFilesCard(
+                            moderationFiles = moderationFiles.filter { !it.deletedAccount },
+                            nowMillis = nowMillis,
+                            isAdmin = false,
+                            onInspectFile = { file -> inspectingModerationFile = file },
+                            onResolveFile = { file -> resolvingModerationFile = file }
+                        )
+                    }
+                    item(key = "staff_deleted_accounts_reports_section") {
+                        DeletedAccountsReportsCard(
+                            moderationFiles = moderationFiles,
+                            allReports = reports,
+                            isAdmin = false,
+                            onInspectFile = { file -> inspectingModerationFile = file },
+                            onKeepFile = {},
+                            onDeleteFile = {}
+                        )
+                    }
+                }
+
+                // Tab 3: Flagged & Suspended Devices
+                if (supportConsoleTab == 3) {
+                    if (adminFlaggedDevicesCount == 0) {
+                        item(key = "staff_devices_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "No flagged devices",
+                                        tint = SafetyEmerald,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = "No Flagged or Suspended Devices",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "Returning flagged devices and bounce-evasion suspensions will appear here for staff review.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "staff_flagged_returning_devices_section") {
+                            FlaggedReturningDevicesCard(
+                                deviceRecords = deviceRecords,
+                                nowMillis = nowMillis,
+                                onGrantAccess = { dev ->
+                                    onStaffGrantFlaggedDeviceAccess(dev.deviceHash, dev.returningUserName.ifBlank { "Returning User" })
+                                },
+                                onDisableAppFeatures = { dev ->
+                                    restrictingFlaggedDevice = dev
+                                    featureRestrictionsTarget = dev.returningUserId to dev.returningUserName.ifBlank { "Returning User" }
+                                },
+                                onBanUser = { dev, reason ->
+                                    onStaffBanFlaggedReturningUser(
+                                        dev.deviceHash,
+                                        dev.returningUserId,
+                                        dev.returningUserName.ifBlank { "Returning User" },
+                                        reason
+                                    )
+                                },
+                                onLiftDeviceSuspension = { dev ->
+                                    onStaffLiftDeviceSuspension(
+                                        dev.deviceHash,
+                                        dev.returningUserId.ifBlank { dev.bannedUserId },
+                                        dev.returningUserName.ifBlank { dev.bannedUserName.ifBlank { "User" } }
+                                    )
+                                }
                             )
                         }
-                    )
+                    }
                 }
-                item(key = "staff_deleted_accounts_reports_section") {
-                    DeletedAccountsReportsCard(
-                        moderationFiles = moderationFiles,
-                        allReports = reports,
-                        isAdmin = false,
-                        onInspectFile = { file -> inspectingModerationFile = file },
-                        onKeepFile = {},
-                        onDeleteFile = {}
-                    )
-                }
-                item(key = "staff_moderation_files_section") {
-                    UserModerationFilesCard(
-                        moderationFiles = moderationFiles.filter { !it.deletedAccount },
-                        nowMillis = nowMillis,
-                        isAdmin = false,
-                        onInspectFile = { file -> inspectingModerationFile = file },
-                        onResolveFile = { file -> resolvingModerationFile = file }
-                    )
+
+                // Tab 4: Perks & Refunds
+                if (supportConsoleTab == 4) {
+                    item(key = "staff_refunds_section") {
+                        RefundsManagementSection(
+                            isAdmin = false,
+                            isSupport = true,
+                            refundReports = refundReports,
+                            onOpenIssueRefund = { showIssueRefundDialog = true },
+                            onAcknowledgeReport = onAcknowledgeRefundReport
+                        )
+                    }
+                    item(key = "staff_app_perks_section") {
+                        AppPerkGrantsSection(
+                            perkGrants = perkGrants,
+                            onOpenGrantPerk = { showGrantPerkDialog = true }
+                        )
+                    }
                 }
             }
 
-            // Admin Reports tab (tab 1) — Flagged Returning Devices, Deleted Accounts/Reports, Active Suspensions, Appeals & Moderation Files
+            // Admin Reports tab (tab 1) — Organized into overview metrics + 4 focused sub-tabs
             if (staffCapabilities.isAdmin && adminConsoleTab == 1) {
-                item(key = "admin_reports_flagged_returning_devices") {
-                    FlaggedReturningDevicesCard(
-                        deviceRecords = deviceRecords,
-                        nowMillis = nowMillis,
-                        onGrantAccess = { dev ->
-                            onStaffGrantFlaggedDeviceAccess(dev.deviceHash, dev.returningUserName.ifBlank { "Returning User" })
-                        },
-                        onDisableAppFeatures = { dev ->
-                            restrictingFlaggedDevice = dev
-                            featureRestrictionsTarget = dev.returningUserId to dev.returningUserName.ifBlank { "Returning User" }
-                        },
-                        onBanUser = { dev, reason ->
-                            onStaffBanFlaggedReturningUser(
-                                dev.deviceHash,
-                                dev.returningUserId,
-                                dev.returningUserName.ifBlank { "Returning User" },
-                                reason
-                            )
-                        },
-                        onLiftDeviceSuspension = { dev ->
-                            onStaffLiftDeviceSuspension(
-                                dev.deviceHash,
-                                dev.returningUserId.ifBlank { dev.bannedUserId },
-                                dev.returningUserName.ifBlank { dev.bannedUserName.ifBlank { "User" } }
+                item(key = "admin_reports_overview_metrics") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SafetyMetricCard(
+                            label = "Open Reports",
+                            value = "$openCount",
+                            accent = if (openCount > 0) ModAmber else SafetyEmerald,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { adminReportsSubTab = 0 }
+                                .testTag("admin_reports_metric_open")
+                        )
+                        SafetyMetricCard(
+                            label = "Suspensions",
+                            value = "$adminActiveSuspensionsCount",
+                            accent = if (adminActiveSuspensionsCount > 0) LiveCoral else SafetyEmerald,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { adminReportsSubTab = 1 }
+                                .testTag("admin_reports_metric_suspensions")
+                        )
+                        SafetyMetricCard(
+                            label = "Mod Files",
+                            value = "$adminActiveModFilesCount",
+                            accent = VoiceCyan,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { adminReportsSubTab = 2 }
+                                .testTag("admin_reports_metric_files")
+                        )
+                        SafetyMetricCard(
+                            label = "Devices",
+                            value = "$adminFlaggedDevicesCount",
+                            accent = if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { adminReportsSubTab = 3 }
+                                .testTag("admin_reports_metric_devices")
+                        )
+                    }
+                }
+
+                item(key = "admin_reports_subtabs") {
+                    val reportSubTabs = listOf(
+                        Triple(0, "Reports (${openCount + businessHelpThreads.size})", Icons.Rounded.Flag),
+                        Triple(1, "Suspensions ($adminActiveSuspensionsCount)", Icons.Rounded.Gavel),
+                        Triple(2, "Mod Files ($adminActiveModFilesCount)", Icons.Rounded.Folder),
+                        Triple(3, "Devices ($adminFlaggedDevicesCount)", Icons.Rounded.PhonelinkErase)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("admin_reports_subtabs_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        reportSubTabs.forEach { (idx, label, icon) ->
+                            val selected = adminReportsSubTab == idx
+                            FilterChip(
+                                selected = selected,
+                                onClick = { adminReportsSubTab = idx },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("admin_reports_subtab_$idx")
                             )
                         }
-                    )
+                    }
                 }
-                item(key = "admin_reports_deleted_accounts_files") {
-                    DeletedAccountsReportsCard(
-                        moderationFiles = moderationFiles,
-                        allReports = reports,
-                        isAdmin = true,
-                        onInspectFile = { file -> inspectingModerationFile = file },
-                        onKeepFile = { file ->
-                            onAdminResolveDeletedFile(
-                                file.userId,
-                                file.targetName.ifBlank { "Deleted User" },
-                                file.deletedDeviceHash,
-                                true
-                            )
-                        },
-                        onDeleteFile = { file ->
-                            onAdminResolveDeletedFile(
-                                file.userId,
-                                file.targetName.ifBlank { "Deleted User" },
-                                file.deletedDeviceHash,
-                                false
+
+                if (adminReportsSubTab == 1) {
+                    item(key = "admin_reports_suspension_appeals_and_active") {
+                        SuspensionAppealsAndActiveCard(
+                            allUsers = allUsers,
+                            moderationFiles = moderationFiles,
+                            supportTickets = supportTickets,
+                            isAdmin = true,
+                            nowMillis = nowMillis,
+                            onReplyToAppeal = onReplyToSupportTicket,
+                            onAdminRemoveSuspension = onAdminRemoveUserSuspension
+                        )
+                    }
+                    item(key = "admin_reports_suspension_requests_queue") {
+                        PendingSuspensionRequestsCard(
+                            requests = suspensionRequests,
+                            isAdmin = true,
+                            onReviewRequest = { req -> reviewingSuspensionRequest = req }
+                        )
+                    }
+                }
+
+                if (adminReportsSubTab == 2) {
+                    item(key = "admin_reports_moderation_files_section") {
+                        UserModerationFilesCard(
+                            moderationFiles = moderationFiles.filter { !it.deletedAccount },
+                            nowMillis = nowMillis,
+                            isAdmin = true,
+                            onInspectFile = { file -> inspectingModerationFile = file },
+                            onResolveFile = { file -> resolvingModerationFile = file }
+                        )
+                    }
+                    item(key = "admin_reports_deleted_accounts_files") {
+                        DeletedAccountsReportsCard(
+                            moderationFiles = moderationFiles,
+                            allReports = reports,
+                            isAdmin = true,
+                            onInspectFile = { file -> inspectingModerationFile = file },
+                            onKeepFile = { file ->
+                                onAdminResolveDeletedFile(
+                                    file.userId,
+                                    file.targetName.ifBlank { "Deleted User" },
+                                    file.deletedDeviceHash,
+                                    true
+                                )
+                            },
+                            onDeleteFile = { file ->
+                                onAdminResolveDeletedFile(
+                                    file.userId,
+                                    file.targetName.ifBlank { "Deleted User" },
+                                    file.deletedDeviceHash,
+                                    false
+                                )
+                            }
+                        )
+                    }
+                }
+
+                if (adminReportsSubTab == 3) {
+                    if (adminFlaggedDevicesCount == 0) {
+                        item(key = "admin_reports_devices_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "No flagged devices",
+                                        tint = SafetyEmerald,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Text(
+                                        text = "No Flagged or Suspended Devices",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "Returning flagged devices and bounce-evasion suspensions will appear here for staff review.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item(key = "admin_reports_flagged_returning_devices") {
+                            FlaggedReturningDevicesCard(
+                                deviceRecords = deviceRecords,
+                                nowMillis = nowMillis,
+                                onGrantAccess = { dev ->
+                                    onStaffGrantFlaggedDeviceAccess(dev.deviceHash, dev.returningUserName.ifBlank { "Returning User" })
+                                },
+                                onDisableAppFeatures = { dev ->
+                                    restrictingFlaggedDevice = dev
+                                    featureRestrictionsTarget = dev.returningUserId to dev.returningUserName.ifBlank { "Returning User" }
+                                },
+                                onBanUser = { dev, reason ->
+                                    onStaffBanFlaggedReturningUser(
+                                        dev.deviceHash,
+                                        dev.returningUserId,
+                                        dev.returningUserName.ifBlank { "Returning User" },
+                                        reason
+                                    )
+                                },
+                                onLiftDeviceSuspension = { dev ->
+                                    onStaffLiftDeviceSuspension(
+                                        dev.deviceHash,
+                                        dev.returningUserId.ifBlank { dev.bannedUserId },
+                                        dev.returningUserName.ifBlank { dev.bannedUserName.ifBlank { "User" } }
+                                    )
+                                }
                             )
                         }
-                    )
-                }
-                item(key = "admin_reports_suspension_appeals_and_active") {
-                    SuspensionAppealsAndActiveCard(
-                        allUsers = allUsers,
-                        moderationFiles = moderationFiles,
-                        supportTickets = supportTickets,
-                        isAdmin = true,
-                        nowMillis = nowMillis,
-                        onReplyToAppeal = onReplyToSupportTicket,
-                        onAdminRemoveSuspension = onAdminRemoveUserSuspension
-                    )
-                }
-                item(key = "admin_reports_suspension_requests_queue") {
-                    PendingSuspensionRequestsCard(
-                        requests = suspensionRequests,
-                        isAdmin = true,
-                        onReviewRequest = { req -> reviewingSuspensionRequest = req }
-                    )
-                }
-                item(key = "admin_reports_moderation_files_section") {
-                    UserModerationFilesCard(
-                        moderationFiles = moderationFiles.filter { !it.deletedAccount },
-                        nowMillis = nowMillis,
-                        isAdmin = true,
-                        onInspectFile = { file -> inspectingModerationFile = file },
-                        onResolveFile = { file -> resolvingModerationFile = file }
-                    )
+                    }
                 }
             }
 
-            if (!staffCapabilities.isAdmin || adminConsoleTab == 1) {
+            if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5)) {
                 item(key = "stats_row") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2206,7 +2607,7 @@ fun SafetyScreen(
                 }
             }
 
-            if (!staffCapabilities.isAdmin || adminConsoleTab == 6) {
+            if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5) || (staffCapabilities.isAdmin && adminConsoleTab == 6)) {
                 item(key = "guidelines_banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -2240,7 +2641,7 @@ fun SafetyScreen(
                                     color = SafetyEmerald
                                 )
                                 Text(
-                                    text = "Admins (Red) · Support Staff (Green) · Business (Bold Gold) · Pro (Blue) · Room Admins/Co-Admins (Purple). Report limit: up to 3 different users, 1 report per user per hour.",
+                                    text = "Admins (Red) · Support Staff (Green) · Pro (Blue) · Room Admins/Co-Admins (Purple). Report limit: up to 3 different users, 1 report per user per hour.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -2250,7 +2651,7 @@ fun SafetyScreen(
                 }
             }
 
-            if (!staffCapabilities.isAdmin || adminConsoleTab == 1) {
+            if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 0) || (staffCapabilities.isAdmin && adminConsoleTab == 1 && adminReportsSubTab == 0)) {
             if (staffCapabilities.isStaff && businessHelpThreads.isNotEmpty()) {
                 item(key = "business_help_heading") {
                     Row(
@@ -2643,73 +3044,101 @@ fun SafetyScreen(
                     }
                 }
             }
-
-            item(key = "blocked_heading") {
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Block,
-                        contentDescription = null,
-                        tint = LiveCoral,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Blocked Users (${blockedUsers.size})",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
             }
 
-            if (blockedUsers.isEmpty()) {
-                item(key = "blocked_empty") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+            if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5) || (staffCapabilities.isAdmin && (adminConsoleTab == 6 || (adminConsoleTab == 1 && adminReportsSubTab == 0)))) {
+            item(key = "blocked_heading") {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { blockedUsersExpanded = !blockedUsersExpanded }
+                        .testTag("toggle_blocked_users_section")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "You haven't blocked anyone. Tap any user or chat message in a room to block them.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Block,
+                                contentDescription = null,
+                                tint = LiveCoral,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Blocked Users (${blockedUsers.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (blockedUsersExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (blockedUsersExpanded) "Collapse blocked users" else "Expand blocked users",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            } else {
-                items(blockedUsers, key = { it }) { blockedUid ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            }
+
+            if (blockedUsersExpanded) {
+                if (blockedUsers.isEmpty()) {
+                    item(key = "blocked_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "User ${blockedUid.take(14)}…",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "Messages hidden across all rooms",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { onUnblockUser(blockedUid) },
-                                modifier = Modifier.testTag("unblock_$blockedUid")
+                            Text(
+                                text = "You haven't blocked anyone. Tap any user or chat message in a room to block them.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(blockedUsers, key = { it }) { blockedUid ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Unblock")
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = directoryByUid[blockedUid]?.effectiveDisplayName()?.ifBlank { "User ${blockedUid.take(14)}…" }
+                                            ?: "User ${blockedUid.take(14)}…",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Messages hidden across all rooms",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onUnblockUser(blockedUid) },
+                                    modifier = Modifier.testTag("unblock_$blockedUid")
+                                ) {
+                                    Text("Unblock")
+                                }
                             }
                         }
                     }
@@ -3212,9 +3641,11 @@ fun SafetyScreen(
     }
 
     if (showMassVoxDmDialog) {
+        val adminDisplayName = userProfile?.effectiveDisplayName()?.ifBlank { "Admin" } ?: "Admin"
         var massTitle by remember { mutableStateOf("") }
         var massBody by remember { mutableStateOf("") }
         var massIsUrgent by remember { mutableStateOf(false) }
+        var attachAdminUsername by remember { mutableStateOf(false) }
         var isSendingMassDm by remember { mutableStateOf(false) }
 
         AlertDialog(
@@ -3235,7 +3666,7 @@ fun SafetyScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Delivers an official \"VOX\" private message into every user's Chats inbox. Recipients can read it on-app or lock screen, and replies are disabled.",
+                        text = "Delivers an official \"VOX\" private message into every user's Chats inbox. Users can react; only Support Staff and Admins can reply.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3259,6 +3690,54 @@ fun SafetyScreen(
                                 selectedLabelColor = Color.White
                             ),
                             modifier = Modifier.testTag("admin_mass_dm_type_alert")
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Sender (tap to choose)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !attachAdminUsername,
+                                onClick = { attachAdminUsername = false },
+                                label = {
+                                    Text(
+                                        text = "VOX",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SnapBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("admin_mass_dm_sender_vox")
+                            )
+                            FilterChip(
+                                selected = attachAdminUsername,
+                                onClick = { attachAdminUsername = true },
+                                label = {
+                                    Text(
+                                        text = "VOX · $adminDisplayName",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SnapBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("admin_mass_dm_sender_username")
+                            )
+                        }
+                        Text(
+                            text = if (attachAdminUsername) {
+                                "Your Admin username will be attached: VOX · $adminDisplayName"
+                            } else {
+                                "Will send officially from VOX without your username."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SnapBlue
                         )
                     }
                     OutlinedTextField(
@@ -3288,7 +3767,7 @@ fun SafetyScreen(
                 Button(
                     onClick = {
                         isSendingMassDm = true
-                        onSendMassVoxDm(massTitle, massBody, massIsUrgent) {
+                        onSendMassVoxDm(massTitle, massBody, massIsUrgent, attachAdminUsername) {
                             isSendingMassDm = false
                             showMassVoxDmDialog = false
                         }
@@ -3307,6 +3786,171 @@ fun SafetyScreen(
                 TextButton(
                     onClick = { showMassVoxDmDialog = false },
                     enabled = !isSendingMassDm
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    editingMassVoxMessage?.let { targetMassMsg ->
+        val adminDisplayName = userProfile?.effectiveDisplayName()?.ifBlank { "Admin" } ?: "Admin"
+        val isOwnOrVoxMass = targetMassMsg.senderName.equals("VOX", ignoreCase = true) ||
+            targetMassMsg.senderName.startsWith("VOX ·") ||
+            targetMassMsg.senderId == currentUserId
+        var editedText by remember(targetMassMsg.id) { mutableStateOf(targetMassMsg.text) }
+        var attachNameOnEdit by remember(targetMassMsg.id) {
+            mutableStateOf(!targetMassMsg.senderName.equals("VOX", ignoreCase = true))
+        }
+        var isSavingEdit by remember(targetMassMsg.id) { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSavingEdit) editingMassVoxMessage = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = SnapBlue
+                )
+            },
+            title = {
+                Text(
+                    text = "Edit Mass VOX Message",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Updates this message across every user's official VOX inbox.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isOwnOrVoxMass) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Sender (tap to choose)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !attachNameOnEdit,
+                                    onClick = { attachNameOnEdit = false },
+                                    label = { Text("VOX", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SnapBlue,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("admin_edit_mass_dm_sender_vox")
+                                )
+                                FilterChip(
+                                    selected = attachNameOnEdit,
+                                    onClick = { attachNameOnEdit = true },
+                                    label = { Text("VOX · $adminDisplayName", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SnapBlue,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("admin_edit_mass_dm_sender_username")
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it.take(500) },
+                        label = { Text("Message text") },
+                        minLines = 3,
+                        maxLines = 7,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_edit_mass_dm_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSavingEdit = true
+                        val updatedSender = if (isOwnOrVoxMass) {
+                            if (attachNameOnEdit) "VOX · $adminDisplayName".take(40) else "VOX"
+                        } else {
+                            null
+                        }
+                        onEditMassVoxMessage(targetMassMsg, editedText, updatedSender) {
+                            isSavingEdit = false
+                            editingMassVoxMessage = null
+                        }
+                    },
+                    enabled = editedText.trim().isNotEmpty() && !isSavingEdit,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SnapBlue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("admin_confirm_edit_mass_dm_button")
+                ) {
+                    Text(if (isSavingEdit) "Saving…" else "Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editingMassVoxMessage = null },
+                    enabled = !isSavingEdit
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    deletingMassVoxMessage?.let { targetDeleteMsg ->
+        var isDeletingMassMsg by remember(targetDeleteMsg.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingMassMsg) deletingMassVoxMessage = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Delete Mass VOX Message?",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the message from every user's official VOX private message thread.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isDeletingMassMsg = true
+                        onDeleteMassVoxMessage(targetDeleteMsg) {
+                            isDeletingMassMsg = false
+                            deletingMassVoxMessage = null
+                        }
+                    },
+                    enabled = !isDeletingMassMsg,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("admin_confirm_delete_mass_dm_button")
+                ) {
+                    Text(if (isDeletingMassMsg) "Deleting…" else "Delete Everywhere")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deletingMassVoxMessage = null },
+                    enabled = !isDeletingMassMsg
                 ) {
                     Text("Cancel")
                 }
@@ -3424,6 +4068,8 @@ private fun AdminUserDirectoryCard(
     isSelf: Boolean,
     isPrimaryOwner: Boolean = false,
     staffPerkGrants: List<PerkGrant> = emptyList(),
+    fileReportCount: Int = 0,
+    onOpenUserFileNotes: () -> Unit = {},
     onEdit: () -> Unit,
     onSuspend: () -> Unit,
     onOpenFeatureRestrictions: () -> Unit = {},
@@ -3481,6 +4127,31 @@ private fun AdminUserDirectoryCard(
                     BusinessAccountBadge()
                 }
                 StaffTierBadge(tier = tier)
+                if (isPrimaryOwner) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = usernameColor(StaffTier.ADMIN).copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = "App Owner Protected",
+                                tint = usernameColor(StaffTier.ADMIN),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "OWNER",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = usernameColor(StaffTier.ADMIN)
+                            )
+                        }
+                    }
+                }
             }
             Text(
                 text = buildString {
@@ -3528,6 +4199,24 @@ private fun AdminUserDirectoryCard(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = onOpenUserFileNotes,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("admin_user_notes_${profile.userId}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Folder,
+                            contentDescription = "View user file and notes",
+                            tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
+                        )
+                    }
                     OutlinedButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))

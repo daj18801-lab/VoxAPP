@@ -31,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Hearing
@@ -142,12 +145,46 @@ class LockScreenPttActivity : ComponentActivity() {
 
     private var isPreviewLaunch by mutableStateOf(false)
     private var showRecentDm by mutableStateOf(true)
+    private var recentDms by mutableStateOf<List<LockScreenRecentDm>>(emptyList())
+    private var selectedDmThreadId by mutableStateOf<String?>(null)
     private var isDmReplySelected by mutableStateOf(false)
     private var isDictating by mutableStateOf(false)
     private var isSendingReply by mutableStateOf(false)
     private var liveTranscript by mutableStateOf("")
     private var replyFeedbackMessage by mutableStateOf<String?>(null)
     private var replyFeedbackIsError by mutableStateOf(false)
+
+    private fun resolveActiveDm(fallback: LockScreenRecentDm?): LockScreenRecentDm? {
+        val list = recentDms
+        if (list.isNotEmpty()) {
+            return list.firstOrNull { it.threadId == selectedDmThreadId } ?: list.first()
+        }
+        return fallback
+    }
+
+    private fun selectDmForQuickReply(dm: LockScreenRecentDm) {
+        if (isDictating) cancelDictation()
+        selectedDmThreadId = dm.threadId
+        liveTranscript = ""
+        if (dm.voxOfficial) {
+            isDmReplySelected = false
+            replyFeedbackIsError = false
+            replyFeedbackMessage = "Official VOX update messages are read-only."
+        } else {
+            replyFeedbackMessage = null
+            replyFeedbackIsError = false
+            isDmReplySelected = true
+            LivePttSessionManager.triggerPttHaptic(this)
+        }
+    }
+
+    private fun cycleRecentDm(delta: Int) {
+        val list = recentDms
+        if (list.size <= 1) return
+        val currentIdx = list.indexOfFirst { it.threadId == selectedDmThreadId }.takeIf { it >= 0 } ?: 0
+        val nextIdx = (currentIdx + delta + list.size) % list.size
+        selectDmForQuickReply(list[nextIdx])
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -162,6 +199,12 @@ class LockScreenPttActivity : ComponentActivity() {
         isPreviewLaunch = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
         showRecentDm = DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
         DirectMessageNotificationHelper.ensureRecentDmLoaded(this)
+        DirectMessageNotificationHelper.recentDmForLockScreen.value?.let { cached ->
+            if (recentDms.isEmpty()) {
+                recentDms = listOf(cached)
+                selectedDmThreadId = cached.threadId
+            }
+        }
         refreshRecentDmFromFirestoreIfNeeded()
         LivePttSessionManager.syncAudioPrefs(this)
 
@@ -170,6 +213,8 @@ class LockScreenPttActivity : ComponentActivity() {
                 LockScreenPttContent(
                     isPreviewLaunch = isPreviewLaunch,
                     showRecentDm = showRecentDm,
+                    recentDms = recentDms,
+                    selectedDmThreadId = selectedDmThreadId,
                     isDmReplySelected = isDmReplySelected,
                     isDictating = isDictating,
                     isSendingReply = isSendingReply,
@@ -198,7 +243,22 @@ class LockScreenPttActivity : ComponentActivity() {
                         liveTranscript = ""
                         isDmReplySelected = !isDmReplySelected
                         if (isDmReplySelected && dm != null) {
+                            selectedDmThreadId = dm.threadId
                             LivePttSessionManager.triggerPttHaptic(this)
+                        }
+                    },
+                    onSelectDmThread = { dm ->
+                        selectDmForQuickReply(dm)
+                    },
+                    onCycleDm = { delta ->
+                        cycleRecentDm(delta)
+                    },
+                    onSendQuickTextReply = { dm, quickText ->
+                        if (dm.voxOfficial) {
+                            replyFeedbackIsError = false
+                            replyFeedbackMessage = "Official VOX update messages are read-only."
+                        } else if (!isSendingReply) {
+                            sendVoiceToTextDmReply(dm, quickText, isQuickText = true)
                         }
                     },
                     onStartVoiceToTextReply = { dm ->
@@ -239,23 +299,70 @@ class LockScreenPttActivity : ComponentActivity() {
                     .whereArrayContains("participantIds", uid)
                     .get()
                     .await()
-                val latestIncoming = snap.documents
+                val eligibleThreads = snap.documents
                     .mapNotNull { it.toObject(DirectThread::class.java) }
                     .filter { thread ->
                         thread.id.isNotBlank() &&
-                            thread.lastMessageSenderId.isNotBlank() &&
-                            thread.lastMessageSenderId != uid &&
-                            thread.lastMessageText.isNotBlank() &&
                             !thread.hasAnyBlock() &&
                             !thread.isUserKicked(uid)
                     }
-                    .maxByOrNull { it.updatedAt?.toDate()?.time ?: 0L }
+                    .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+
+                val latestIncoming = eligibleThreads.firstOrNull { thread ->
+                    thread.lastMessageSenderId.isNotBlank() &&
+                        thread.lastMessageSenderId != uid &&
+                        thread.lastMessageText.isNotBlank()
+                }
                 if (latestIncoming != null) {
                     DirectMessageNotificationHelper.updateRecentDmFromThread(
                         context = appContext,
                         thread = latestIncoming,
                         currentUserId = uid
                     )
+                }
+
+                val mappedDms = eligibleThreads
+                    .take(10)
+                    .map { thread ->
+                        val ts = thread.updatedAt?.toDate()?.time ?: 0L
+                        val rawLast = thread.lastMessageText.trim()
+                        val formattedPreview = when {
+                            rawLast.isBlank() -> "Tap to send a quick reply"
+                            thread.lastMessageSenderId == uid -> "You: $rawLast"
+                            else -> rawLast
+                        }
+                        val contactTitle = when {
+                            thread.voxOfficial -> "VOX"
+                            thread.isGroup -> thread.displayTitle(uid).ifBlank { "Group DM" }
+                            else -> thread.otherName(uid).ifBlank { "Private Message" }
+                        }
+                        val displaySender = when {
+                            thread.voxOfficial -> "VOX"
+                            thread.isGroup && thread.lastMessageSenderId.isNotBlank() && thread.lastMessageSenderId != uid ->
+                                thread.participantNamesById[thread.lastMessageSenderId].orEmpty().ifBlank { contactTitle }
+                            else -> contactTitle
+                        }
+                        LockScreenRecentDm(
+                            threadId = thread.id,
+                            senderId = thread.lastMessageSenderId,
+                            senderName = displaySender,
+                            threadTitle = contactTitle,
+                            messageText = formattedPreview.take(300),
+                            timestampMillis = ts,
+                            isGroup = thread.isGroup,
+                            voxOfficial = thread.voxOfficial
+                        )
+                    }
+
+                if (mappedDms.isNotEmpty()) {
+                    launch(Dispatchers.Main.immediate) {
+                        recentDms = mappedDms
+                        val currentId = selectedDmThreadId
+                        if (currentId == null || mappedDms.none { it.threadId == currentId }) {
+                            selectedDmThreadId = mappedDms.firstOrNull { !it.voxOfficial }?.threadId
+                                ?: mappedDms.first().threadId
+                        }
+                    }
                 }
             }
         }
@@ -265,7 +372,7 @@ class LockScreenPttActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
             DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)
         ) {
-            val activeDm = DirectMessageNotificationHelper.recentDmForLockScreen.value
+            val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
             val useVoiceToTextMode = showRecentDm && isDmReplySelected && activeDm != null && !activeDm.voxOfficial
             if (useVoiceToTextMode && activeDm != null) {
                 when (event.action) {
@@ -498,13 +605,22 @@ class LockScreenPttActivity : ComponentActivity() {
         return recognizer
     }
 
-    private fun sendVoiceToTextDmReply(targetDm: LockScreenRecentDm, spokenText: String) {
+    private fun sendVoiceToTextDmReply(
+        targetDm: LockScreenRecentDm,
+        spokenText: String,
+        isQuickText: Boolean = false
+    ) {
         val cleanText = spokenText.trim().take(500)
         if (cleanText.isBlank()) return
 
         isSendingReply = true
         replyFeedbackIsError = false
-        replyFeedbackMessage = "Sending voice-to-text reply to ${targetDm.senderName}…"
+        val targetLabel = targetDm.threadTitle.ifBlank { targetDm.senderName }
+        replyFeedbackMessage = if (isQuickText) {
+            "Sending quick reply to $targetLabel…"
+        } else {
+            "Sending voice-to-text reply to $targetLabel…"
+        }
 
         val appContext = applicationContext
         activityScope.launch(Dispatchers.IO) {
@@ -544,13 +660,17 @@ class LockScreenPttActivity : ComponentActivity() {
                 }
 
                 val quotedSnippet = targetDm.messageText
+                    .takeUnless {
+                        it.startsWith("You:") || it.equals("Tap to send a quick reply", ignoreCase = true)
+                    }
+                    .orEmpty()
                     .replace("\n", " ")
                     .trim()
                     .let { if (it.length > 80) "${it.take(80)}…" else it }
-                val formattedReplyText = if (quotedSnippet.isNotBlank()) {
-                    "↩️ Re: \"$quotedSnippet\"\n🎙️ $cleanText".take(500)
-                } else {
-                    "🎙️ $cleanText".take(500)
+                val formattedReplyText = when {
+                    isQuickText -> cleanText.take(500)
+                    quotedSnippet.isNotBlank() -> "↩️ Re: \"$quotedSnippet\"\n🎙️ $cleanText".take(500)
+                    else -> "🎙️ $cleanText".take(500)
                 }
 
                 val msgRef = threadRef.collection("messages").document()
@@ -584,8 +704,16 @@ class LockScreenPttActivity : ComponentActivity() {
                 outcome.onSuccess {
                     LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
                     replyFeedbackIsError = false
-                    replyFeedbackMessage = "Sent to ${targetDm.senderName}: \"$cleanText\""
+                    replyFeedbackMessage = "Sent to $targetLabel: \"$cleanText\""
                     liveTranscript = ""
+                    val nowMs = System.currentTimeMillis()
+                    recentDms = recentDms.map { item ->
+                        if (item.threadId == targetDm.threadId) {
+                            item.copy(messageText = "You: $cleanText", timestampMillis = nowMs)
+                        } else {
+                            item
+                        }
+                    }
                 }.onFailure { err ->
                     Log.w(TAG, "Failed to send lock-screen voice-to-text DM reply", err)
                     replyFeedbackIsError = true
@@ -610,6 +738,8 @@ class LockScreenPttActivity : ComponentActivity() {
 private fun LockScreenPttContent(
     isPreviewLaunch: Boolean,
     showRecentDm: Boolean,
+    recentDms: List<LockScreenRecentDm>,
+    selectedDmThreadId: String?,
     isDmReplySelected: Boolean,
     isDictating: Boolean,
     isSendingReply: Boolean,
@@ -618,6 +748,9 @@ private fun LockScreenPttContent(
     replyFeedbackIsError: Boolean,
     onToggleShowRecentDm: () -> Unit,
     onToggleSelectRecentDm: (LockScreenRecentDm?) -> Unit,
+    onSelectDmThread: (LockScreenRecentDm) -> Unit,
+    onCycleDm: (Int) -> Unit,
+    onSendQuickTextReply: (LockScreenRecentDm, String) -> Unit,
     onStartVoiceToTextReply: (LockScreenRecentDm) -> Unit,
     onStopVoiceToTextReply: () -> Unit,
     onClose: () -> Unit
@@ -647,7 +780,19 @@ private fun LockScreenPttContent(
     val lastPttTranscriptFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val lastIncomingBeep by LivePttSessionManager.lastIncomingBeep.collectAsStateWithLifecycle()
     val beepLimitVersion by LivePttSessionManager.beepLimitVersion.collectAsStateWithLifecycle()
-    val recentDm by DirectMessageNotificationHelper.recentDmForLockScreen.collectAsStateWithLifecycle()
+    val cachedRecentDm by DirectMessageNotificationHelper.recentDmForLockScreen.collectAsStateWithLifecycle()
+
+    val effectiveDmList = remember(recentDms, cachedRecentDm) {
+        if (recentDms.isNotEmpty()) {
+            recentDms
+        } else {
+            listOfNotNull(cachedRecentDm)
+        }
+    }
+    val recentDm = remember(effectiveDmList, selectedDmThreadId) {
+        effectiveDmList.firstOrNull { it.threadId == selectedDmThreadId }
+            ?: effectiveDmList.firstOrNull()
+    }
 
     val effectivePttThreadId = activeThreadId?.takeIf { it.isNotBlank() }
         ?: remember(activeThreadId) {
@@ -847,9 +992,10 @@ private fun LockScreenPttContent(
 
         Spacer(Modifier.height(8.dp))
 
-        // Recent DM Preview & Voice-to-Text Reply Selector Area
+        // Recent DM Preview, Multi-DM Switcher & Voice-to-Text Reply Selector Area
         if (showRecentDm) {
             LockScreenRecentDmCard(
+                recentDms = effectiveDmList,
                 recentDm = recentDm,
                 isSelected = isDmReplySelected && recentDm != null,
                 isDictating = isDictating,
@@ -857,7 +1003,12 @@ private fun LockScreenPttContent(
                 liveTranscript = liveTranscript,
                 replyFeedbackMessage = replyFeedbackMessage,
                 replyFeedbackIsError = replyFeedbackIsError,
-                onToggleSelect = { onToggleSelectRecentDm(recentDm) }
+                onToggleSelect = { onToggleSelectRecentDm(recentDm) },
+                onSelectDm = onSelectDmThread,
+                onCycleDm = onCycleDm,
+                onSendQuickTextReply = { quickText ->
+                    recentDm?.let { onSendQuickTextReply(it, quickText) }
+                }
             )
         } else {
             Surface(
@@ -895,7 +1046,7 @@ private fun LockScreenPttContent(
         // Active Channel / Reply Target Header
         Text(
             text = if (voiceReplyModeActive && recentDm != null) {
-                "Reply to ${recentDm!!.senderName}"
+                "Reply to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}"
             } else {
                 effectivePeerName.ifBlank { "Private Walkie Channel" }
             },
@@ -1468,6 +1619,7 @@ private fun LockScreenQuickControlButton(
 
 @Composable
 private fun LockScreenRecentDmCard(
+    recentDms: List<LockScreenRecentDm>,
     recentDm: LockScreenRecentDm?,
     isSelected: Boolean,
     isDictating: Boolean,
@@ -1475,7 +1627,10 @@ private fun LockScreenRecentDmCard(
     liveTranscript: String,
     replyFeedbackMessage: String?,
     replyFeedbackIsError: Boolean,
-    onToggleSelect: () -> Unit
+    onToggleSelect: () -> Unit,
+    onSelectDm: (LockScreenRecentDm) -> Unit,
+    onCycleDm: (Int) -> Unit,
+    onSendQuickTextReply: (String) -> Unit
 ) {
     val accentBlue = Color(0xFF38BDF8)
     val borderColor = when {
@@ -1486,6 +1641,12 @@ private fun LockScreenRecentDmCard(
     val containerColor = when {
         isSelected -> Color(0xFF0EA5E9).copy(alpha = 0.18f)
         else -> Color.White.copy(alpha = 0.08f)
+    }
+    val currentIndex = remember(recentDms, recentDm) {
+        recentDms.indexOfFirst { it.threadId == recentDm?.threadId }.takeIf { it >= 0 } ?: 0
+    }
+    val quickReplies = remember {
+        listOf("On my way", "Call you soon", "Got it 👍", "Busy right now", "Sounds good!")
     }
 
     Surface(
@@ -1507,7 +1668,7 @@ private fun LockScreenRecentDmCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1516,7 +1677,8 @@ private fun LockScreenRecentDmCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MarkChatUnread,
@@ -1525,14 +1687,62 @@ private fun LockScreenRecentDmCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (isSelected) "VOICE-TO-TEXT REPLY SELECTED" else "LAST RECENT DM",
+                        text = if (isSelected) "QUICK DM REPLY ACTIVE" else "RECENT DMS",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isSelected) accentBlue else Color.White.copy(alpha = 0.78f),
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (recentDm != null && recentDm.timestampMillis > 0L) {
+                if (recentDms.size > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            onClick = { onCycleDm(-1) },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("lock_screen_dm_prev_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronLeft,
+                                    contentDescription = "Previous DM",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${currentIndex + 1}/${recentDms.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Surface(
+                            onClick = { onCycleDm(1) },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("lock_screen_dm_next_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronRight,
+                                    contentDescription = "Next DM",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (recentDm != null && recentDm.timestampMillis > 0L) {
                     Text(
                         text = formatLockScreenTime(recentDm.timestampMillis),
                         style = MaterialTheme.typography.labelSmall,
@@ -1541,9 +1751,52 @@ private fun LockScreenRecentDmCard(
                 }
             }
 
+            // Easy horizontal toggle chips to switch between recent DMs with 1 tap
+            if (recentDms.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("lock_screen_dm_switcher_row"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    recentDms.forEach { dmItem ->
+                        val chipSelected = dmItem.threadId == recentDm?.threadId
+                        val chipLabel = dmItem.threadTitle.ifBlank { dmItem.senderName }.take(18)
+                        Surface(
+                            onClick = { onSelectDm(dmItem) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (chipSelected) accentBlue.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f),
+                            border = BorderStroke(
+                                width = if (chipSelected) 1.5.dp else 1.dp,
+                                color = if (chipSelected) accentBlue else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .testTag("lock_screen_dm_chip_${dmItem.threadId}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = chipLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (chipSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (chipSelected) Color.White else Color.White.copy(alpha = 0.80f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (recentDm == null) {
                 Text(
-                    text = "No recent DM yet. Incoming DMs appear here so you can reply by voice.",
+                    text = "No recent DM yet. Incoming DMs appear here so you can toggle & reply quickly.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.68f),
                     maxLines = 2,
@@ -1558,7 +1811,7 @@ private fun LockScreenRecentDmCard(
                         text = if (recentDm.isGroup && recentDm.threadTitle.isNotBlank() && recentDm.threadTitle != recentDm.senderName) {
                             "${recentDm.senderName} • ${recentDm.threadTitle}"
                         } else {
-                            recentDm.senderName
+                            recentDm.threadTitle.ifBlank { recentDm.senderName }
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
@@ -1567,6 +1820,13 @@ private fun LockScreenRecentDmCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (recentDm.timestampMillis > 0L && recentDms.size > 1) {
+                        Text(
+                            text = formatLockScreenTime(recentDm.timestampMillis),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.58f)
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = when {
@@ -1600,6 +1860,42 @@ private fun LockScreenRecentDmCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                // 1-Tap Quick Reply Pills when this DM is selected for reply
+                AnimatedVisibility(visible = isSelected && !recentDm.voxOfficial && !isDictating) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("lock_screen_quick_replies_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickReplies.forEachIndexed { idx, preset ->
+                            Surface(
+                                onClick = { onSendQuickTextReply(preset) },
+                                enabled = !isSendingReply,
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF10B981).copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .testTag("lock_screen_quick_reply_$idx")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = preset,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFD1FAE5)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Live voice-to-text transcript preview while speaking
                 AnimatedVisibility(visible = isDictating || (isSendingReply && liveTranscript.isNotBlank())) {

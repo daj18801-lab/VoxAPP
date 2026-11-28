@@ -61,6 +61,7 @@ import com.example.R
 import com.example.data.ParticipantRole
 import com.example.data.PresenceStatus
 import com.example.data.RoomCoverKey
+import com.example.data.SafetyReport
 import com.example.data.StaffTier
 import com.example.ui.theme.AdminNameRedDark
 import com.example.ui.theme.AdminNameRedLight
@@ -111,8 +112,7 @@ val LocalSpotlightFrameByUserId = compositionLocalOf<Map<String, String>> { empt
 val LocalCustomNameColors = compositionLocalOf<Map<String, String>> { emptyMap() }
 
 /**
- * App-wide CompositionLocal providing the set of user IDs who hold a Business Account
- * so App Admins and Support Staff see them in a bold gold color everywhere.
+ * Legacy CompositionLocal retained for source compatibility; always empty since Business accounts were removed.
  */
 val LocalBusinessUserIds = compositionLocalOf<Set<String>> { emptySet() }
 
@@ -122,19 +122,51 @@ val LocalBusinessUserIds = compositionLocalOf<Set<String>> { emptySet() }
  */
 val LocalViewerIsStaff = compositionLocalOf<Boolean> { false }
 
+/**
+ * Staff/Admin-only CompositionLocal containing user IDs that currently have at least one OPEN safety report.
+ * Always empty for regular non-staff users.
+ */
+val LocalOpenReportedUserIds = compositionLocalOf<Set<String>> { emptySet() }
+
+/**
+ * Staff/Admin-only CompositionLocal mapping targetUserId -> list of OPEN SafetyReports for quick inspection.
+ * Always empty for regular non-staff users.
+ */
+val LocalOpenSafetyReportsByUserId = compositionLocalOf<Map<String, List<SafetyReport>>> { emptyMap() }
+
+/**
+ * Draws a crisp red borderline around a username ONLY when:
+ * 1) The signed-in viewer is Support Staff or App Admin (`LocalViewerIsStaff.current == true`), AND
+ * 2) That user currently has at least one OPEN safety report (`userId in LocalOpenReportedUserIds.current`).
+ * Regular users never see this border.
+ */
+@Composable
+fun Modifier.openReportUsernameBorder(userId: String?): Modifier {
+    val showRedBorder = LocalViewerIsStaff.current &&
+        !userId.isNullOrBlank() &&
+        userId in LocalOpenReportedUserIds.current
+    return if (showRedBorder) {
+        this
+            .border(1.5.dp, LiveCoral, RoundedCornerShape(6.dp))
+            .background(LiveCoral.copy(alpha = 0.10f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    } else {
+        this
+    }
+}
+
 @Composable
 fun isBusinessGoldForStaff(
     userId: String? = null,
     isBusiness: Boolean = false
-): Boolean = LocalViewerIsStaff.current &&
-    (isBusiness || (userId != null && userId in LocalBusinessUserIds.current))
+): Boolean = false
 
 @Composable
 fun usernameFontWeight(
     userId: String? = null,
     isBusiness: Boolean = false,
     defaultWeight: FontWeight = FontWeight.SemiBold
-): FontWeight = if (isBusinessGoldForStaff(userId, isBusiness)) FontWeight.ExtraBold else defaultWeight
+): FontWeight = defaultWeight
 
 /**
  * Role & Membership-coded username colors across the entire app:

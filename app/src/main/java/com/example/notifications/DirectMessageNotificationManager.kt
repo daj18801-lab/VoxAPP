@@ -23,6 +23,9 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.DirectThread
+import com.example.data.DirectoryEntry
+import com.example.data.Friendship
+import com.example.data.PresenceStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -103,8 +106,12 @@ object DirectMessageNotificationPrefs {
     private const val KEY_LAST_SENT_ALERT_PREFIX = "dm_last_sent_alert_"
     private const val KEY_DISMISSED_BROADCASTS_PREFIX = "dismissed_app_broadcasts_"
     private const val KEY_DISMISSED_NON_URGENT_ALERTS_PREFIX = "dismissed_non_urgent_alerts_"
+    private const val KEY_NOTIFIED_OWNER_PROTECTION_PREFIX = "notified_owner_protection_"
+    private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
+    private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
 
     const val FRIEND_ALERT_COOLDOWN_MS = 5 * 60 * 1000L
+    const val FRIEND_ONLINE_COOLDOWN_MS = 5 * 60 * 1000L
     const val PTT_BEEP_MAX_PER_WINDOW = 5
     const val PTT_BEEP_WINDOW_MS = 3 * 60 * 1000L
 
@@ -130,6 +137,20 @@ object DirectMessageNotificationPrefs {
 
     fun setFriendAttentionAlertsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FRIEND_ATTENTION_ALERTS_ENABLED, enabled).apply()
+    }
+
+    fun isFriendOnlineNotifyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FRIEND_ONLINE_NOTIFY_ENABLED, false)
+
+    fun setFriendOnlineNotifyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FRIEND_ONLINE_NOTIFY_ENABLED, enabled).apply()
+    }
+
+    fun getLastFriendOnlineNotifiedMillis(context: Context, uid: String, friendUid: String): Long =
+        prefs(context).getLong("${KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX}${uid}_$friendUid", 0L)
+
+    fun setLastFriendOnlineNotifiedMillis(context: Context, uid: String, friendUid: String, millis: Long) {
+        prefs(context).edit().putLong("${KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX}${uid}_$friendUid", millis).apply()
     }
 
     fun isReadReceiptsEnabled(context: Context): Boolean =
@@ -387,6 +408,21 @@ object DirectMessageNotificationPrefs {
             .apply()
     }
 
+    fun hasNotifiedOwnerProtectionAlert(context: Context, uid: String, alertId: String): Boolean {
+        if (uid.isBlank() || alertId.isBlank()) return true
+        val notified = prefs(context).getStringSet("${KEY_NOTIFIED_OWNER_PROTECTION_PREFIX}$uid", emptySet()).orEmpty()
+        return alertId in notified
+    }
+
+    fun markOwnerProtectionAlertNotified(context: Context, uid: String, alertId: String) {
+        if (uid.isBlank() || alertId.isBlank()) return
+        val existing = prefs(context).getStringSet("${KEY_NOTIFIED_OWNER_PROTECTION_PREFIX}$uid", emptySet()).orEmpty()
+        val trimmed = (existing + alertId).toList().takeLast(60).toSet()
+        prefs(context).edit()
+            .putStringSet("${KEY_NOTIFIED_OWNER_PROTECTION_PREFIX}$uid", trimmed)
+            .apply()
+    }
+
     fun getLastNotifiedKey(context: Context, uid: String, threadId: String): String =
         prefs(context).getString("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId", "").orEmpty()
 
@@ -408,7 +444,9 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_STANDARD = "voxstage_private_messages_standard"
     const val CHANNEL_ID_FRIEND_ALERT = "voxstage_friend_attention_alerts"
     const val CHANNEL_ID_GROUP_URGENT_ALERT = "voxstage_group_urgent_alerts"
+    const val CHANNEL_ID_FRIEND_ONLINE = "voxstage_friend_online_alerts"
     const val EXTRA_DM_THREAD_ID = "extra_dm_thread_id"
+    const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
@@ -416,6 +454,7 @@ object DirectMessageNotificationHelper {
     private const val NOTIFICATION_ID_BASE = 41_000
     private const val FRIEND_ALERT_NOTIFICATION_ID_BASE = 46_000
     private const val GROUP_ALERT_NOTIFICATION_ID_BASE = 48_000
+    private const val FRIEND_ONLINE_NOTIFICATION_ID_BASE = 49_800
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
@@ -431,6 +470,9 @@ object DirectMessageNotificationHelper {
 
     private val _groupUrgentAlertEvents = MutableSharedFlow<DirectThread>(extraBufferCapacity = 8)
     val groupUrgentAlertEvents: SharedFlow<DirectThread> = _groupUrgentAlertEvents.asSharedFlow()
+
+    private val _friendOnlineEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    val friendOnlineEvents: SharedFlow<Pair<String, String>> = _friendOnlineEvents.asSharedFlow()
 
     private val _recentDmForLockScreen = MutableStateFlow<LockScreenRecentDm?>(null)
     val recentDmForLockScreen: StateFlow<LockScreenRecentDm?> = _recentDmForLockScreen.asStateFlow()
@@ -550,6 +592,18 @@ object DirectMessageNotificationHelper {
                     setShowBadge(true)
                 }
                 manager.createNotificationChannel(groupAlertChannel)
+            }
+            if (manager.getNotificationChannel(CHANNEL_ID_FRIEND_ONLINE) == null) {
+                val friendOnlineChannel = NotificationChannel(
+                    CHANNEL_ID_FRIEND_ONLINE,
+                    "Friend Online Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifies you when an accepted friend signs onto VOX."
+                    enableVibration(true)
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(friendOnlineChannel)
             }
         }
     }
@@ -781,6 +835,135 @@ object DirectMessageNotificationHelper {
             )
         } catch (sec: SecurityException) {
             Log.w(TAG, "Missing POST_NOTIFICATIONS permission for urgent group alert", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority heads-up security notification to the App Owner whenever another
+     * staff member or admin attempts to remove them as admin or edit/restrict their account.
+     */
+    fun showOwnerProtectionNotification(
+        context: Context,
+        ownerUserId: String,
+        alertId: String,
+        title: String,
+        message: String
+    ) {
+        if (ownerUserId.isBlank() || alertId.isBlank()) return
+        if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, ownerUserId, alertId)) return
+        DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, ownerUserId, alertId)
+
+        vibrateAttentionPattern(context)
+        if (VoxStageNotificationState.isAppInForeground) {
+            playShortRingSound(context)
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = 49_500 + (alertId.hashCode() and 0x0FFF)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val urgentSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+        val safeTitle = title.ifBlank { "App Owner Protection Alert" }
+        val safeBody = message.ifBlank { "A staff member attempted to edit or remove your App Owner account." }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_GROUP_URGENT_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFFFF3B5C.toInt())
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(safeTitle)
+                    .bigText(safeBody)
+            )
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(urgentSoundUri)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for owner protection alert", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority heads-up notification to App Admins when Support Staff
+     * requests an Admin to resolve an open report or requests Admin ban approval.
+     */
+    fun showAdminEscalationNotification(
+        context: Context,
+        adminUserId: String,
+        notifDocId: String,
+        title: String,
+        message: String
+    ) {
+        if (adminUserId.isBlank() || notifDocId.isBlank()) return
+        val dedupeKey = "admin_esc_$notifDocId"
+        if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, adminUserId, dedupeKey)) return
+        DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, adminUserId, dedupeKey)
+
+        vibrateAttentionPattern(context)
+        if (VoxStageNotificationState.isAppInForeground) {
+            playShortRingSound(context)
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notifId = 50_500 + (dedupeKey.hashCode() and 0x0FFF)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val alertSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+        val safeTitle = title.ifBlank { "Staff Requested Admin Review" }
+        val safeBody = message.ifBlank { "A Support Staff member requested Admin assistance on an open report." }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_GROUP_URGENT_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFFFF3B5C.toInt())
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(safeTitle)
+                    .bigText(safeBody)
+            )
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(alertSoundUri)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for admin escalation alert", sec)
         }
     }
 
@@ -1185,12 +1368,77 @@ object DirectMessageNotificationHelper {
         }
     }
 
+    fun notifyFriendCameOnline(
+        context: Context,
+        currentUserId: String,
+        friendUserId: String,
+        friendDisplayName: String
+    ) {
+        if (currentUserId.isBlank() || friendUserId.isBlank() || friendUserId == currentUserId) return
+        if (!DirectMessageNotificationPrefs.isFriendOnlineNotifyEnabled(context)) return
+
+        val nowMs = System.currentTimeMillis()
+        val lastNotified = DirectMessageNotificationPrefs.getLastFriendOnlineNotifiedMillis(
+            context = context,
+            uid = currentUserId,
+            friendUid = friendUserId
+        )
+        if (lastNotified > 0L && (nowMs - lastNotified) < DirectMessageNotificationPrefs.FRIEND_ONLINE_COOLDOWN_MS) {
+            return
+        }
+        DirectMessageNotificationPrefs.setLastFriendOnlineNotifiedMillis(
+            context = context,
+            uid = currentUserId,
+            friendUid = friendUserId,
+            millis = nowMs
+        )
+
+        val safeName = friendDisplayName.trim().ifBlank { "Your friend" }
+        if (VoxStageNotificationState.isAppInForeground) {
+            _friendOnlineEvents.tryEmit(friendUserId to safeName)
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val notifId = FRIEND_ONLINE_NOTIFICATION_ID_BASE + (friendUserId.hashCode() and 0x0FFF)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_USER_PROFILE_ID, friendUserId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ONLINE)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF10B981.toInt())
+            .setContentTitle("$safeName is now online")
+            .setContentText("Tap to view $safeName's profile or send a message.")
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for friend online alert", sec)
+        }
+    }
+
     private const val TAG = "DMNotificationHelper"
     private const val BEEP_FRESHNESS_WINDOW_MS = 45_000L
 }
 
 /**
- * Application-scoped real-time monitor for incoming private messages and friend attention alerts.
+ * Application-scoped real-time monitor for incoming private messages, friend attention alerts,
+ * and accepted friends signing online.
  * Stays attached even when the user backgrounds the app so incoming private messages and alerts
  * trigger immediate phone notifications, paired with [DirectMessageSyncWorker] for
  * periodic background checks if the OS suspends the app process.
@@ -1200,7 +1448,14 @@ class DirectMessageNotificationMonitor(
 ) {
     private var activeUserId: String? = null
     private var threadsRegistration: ListenerRegistration? = null
+    private var friendshipsRegistration: ListenerRegistration? = null
+    private var directoryRegistration: ListenerRegistration? = null
     private var initialSnapshotProcessed: Boolean = false
+    private var friendshipsInitialized: Boolean = false
+    private var directoryInitialized: Boolean = false
+    private var acceptedFriendIds: Set<String> = emptySet()
+    private val lastOnlineSeenAtMs = mutableMapOf<String, Long>()
+    private val latestDirectoryEntries = mutableMapOf<String, DirectoryEntry>()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val uid = firebaseAuth.currentUser?.uid
@@ -1222,8 +1477,17 @@ class DirectMessageNotificationMonitor(
     private fun rebindForUser(uid: String?) {
         threadsRegistration?.remove()
         threadsRegistration = null
+        friendshipsRegistration?.remove()
+        friendshipsRegistration = null
+        directoryRegistration?.remove()
+        directoryRegistration = null
         activeUserId = uid
         initialSnapshotProcessed = false
+        friendshipsInitialized = false
+        directoryInitialized = false
+        acceptedFriendIds = emptySet()
+        lastOnlineSeenAtMs.clear()
+        latestDirectoryEntries.clear()
 
         if (uid.isNullOrBlank()) {
             DirectMessageNotificationHelper.cancelAllNotifications(appContext)
@@ -1445,6 +1709,83 @@ class DirectMessageNotificationMonitor(
                         }
                     }
                 }
+
+            friendshipsRegistration = db.collection("friendships")
+                .whereArrayContains("userIds", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val updatedFriends = snapshot.documents
+                        .mapNotNull { it.toObject(Friendship::class.java) }
+                        .filter { it.isAccepted() }
+                        .mapNotNull { it.otherUserId(uid).takeIf { id -> id.isNotBlank() } }
+                        .toSet()
+                    acceptedFriendIds = updatedFriends
+                    if (!friendshipsInitialized) {
+                        friendshipsInitialized = true
+                        val nowMs = System.currentTimeMillis()
+                        updatedFriends.forEach { friendUid ->
+                            val entry = latestDirectoryEntries[friendUid]
+                            if (entry != null &&
+                                entry.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMs) == PresenceStatus.ONLINE
+                            ) {
+                                lastOnlineSeenAtMs[friendUid] = nowMs
+                            }
+                        }
+                    }
+                }
+
+            directoryRegistration = db.collection("userDirectory")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val nowMs = System.currentTimeMillis()
+                    if (!directoryInitialized) {
+                        directoryInitialized = true
+                        snapshot.documents.forEach { doc ->
+                            val entry = doc.toObject(DirectoryEntry::class.java) ?: return@forEach
+                            val entryId = entry.userId.ifBlank { doc.id }
+                            latestDirectoryEntries[entryId] = entry
+                            if (entry.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMs) == PresenceStatus.ONLINE) {
+                                lastOnlineSeenAtMs[entryId] = nowMs
+                            }
+                        }
+                        return@addSnapshotListener
+                    }
+
+                    for (change in snapshot.documentChanges) {
+                        val doc = change.document
+                        val entry = doc.toObject(DirectoryEntry::class.java)
+                        val entryId = entry.userId.ifBlank { doc.id }
+                        if (change.type == DocumentChange.Type.REMOVED) {
+                            latestDirectoryEntries.remove(entryId)
+                            lastOnlineSeenAtMs.remove(entryId)
+                            continue
+                        }
+                        latestDirectoryEntries[entryId] = entry
+                        val isNowOnline = entry.displayedStatusFor(
+                            viewerIsStaff = false,
+                            nowMillis = nowMs
+                        ) == PresenceStatus.ONLINE
+                        val prevSeenMs = lastOnlineSeenAtMs[entryId] ?: 0L
+                        val wasRecentlyOnline = prevSeenMs > 0L && (nowMs - prevSeenMs) <= FRIEND_ONLINE_STALE_MS
+                        if (isNowOnline) {
+                            lastOnlineSeenAtMs[entryId] = nowMs
+                            if (!wasRecentlyOnline &&
+                                friendshipsInitialized &&
+                                entryId != uid &&
+                                acceptedFriendIds.contains(entryId)
+                            ) {
+                                DirectMessageNotificationHelper.notifyFriendCameOnline(
+                                    context = appContext,
+                                    currentUserId = uid,
+                                    friendUserId = entryId,
+                                    friendDisplayName = entry.effectiveDisplayName()
+                                )
+                            }
+                        } else {
+                            lastOnlineSeenAtMs.remove(entryId)
+                        }
+                    }
+                }
         } catch (err: Exception) {
             Log.w(TAG, "Unable to attach DM notification listener", err)
         }
@@ -1453,6 +1794,7 @@ class DirectMessageNotificationMonitor(
     companion object {
         private const val TAG = "DMNotificationMonitor"
         private const val RECENT_ARRIVAL_WINDOW_MS = 45_000L
+        private const val FRIEND_ONLINE_STALE_MS = 3 * 60 * 1000L
     }
 }
 

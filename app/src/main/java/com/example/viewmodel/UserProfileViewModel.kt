@@ -116,6 +116,15 @@ class UserProfileViewModel(
         }
     }
 
+    fun togglePostReaction(post: ProfilePost, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleProfilePostReaction(post, emoji)
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update reaction")
+                }
+        }
+    }
+
     fun deletePost(post: ProfilePost) {
         viewModelScope.launch {
             repository.deleteProfilePost(post)
@@ -124,17 +133,22 @@ class UserProfileViewModel(
         }
     }
 
-    private var hasRecordedView = false
+    private var recordedViewTier: StaffTier? = null
 
     fun recordProfileViewIfNeeded(viewerProfile: UserProfile?, viewerTier: StaffTier) {
-        if (hasRecordedView || viewerProfile == null || currentUserId == targetUserId) return
-        hasRecordedView = true
+        if (viewerProfile == null || currentUserId == targetUserId) return
+        if (recordedViewTier == viewerTier) return
+        val previousTier = recordedViewTier
+        recordedViewTier = viewerTier
         viewModelScope.launch {
             repository.recordProfileView(
                 targetUserId = targetUserId,
                 viewerProfile = viewerProfile,
                 viewerTier = viewerTier
-            )
+            ).onFailure { err ->
+                Log.w(TAG, "recordProfileView failed for target=$targetUserId", err)
+                recordedViewTier = previousTier
+            }
         }
     }
 

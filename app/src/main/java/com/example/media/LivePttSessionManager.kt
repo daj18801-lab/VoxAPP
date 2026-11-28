@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -81,6 +82,14 @@ object LivePttSessionManager {
     /** Optional hook notified when PTT transmission toggles (used by Group DM Admin priority talk-over). */
     @Volatile
     var onTransmittingStateChanged: ((threadId: String, transmitting: Boolean) -> Unit)? = null
+
+    /**
+     * Optional hook registered by the currently open DirectChatScreen so Voice-to-Text
+     * messages send through the exact same ViewModel/Repository path as typed DM messages.
+     * Return true if the screen handled sending the message for [threadId].
+     */
+    @Volatile
+    var onDeliverVttMessage: ((threadId: String, spokenText: String) -> Boolean)? = null
 
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
@@ -231,6 +240,10 @@ object LivePttSessionManager {
     private val _isSpeechRecognizerReady = MutableStateFlow(false)
     val isSpeechRecognizerReady: StateFlow<Boolean> = _isSpeechRecognizerReady.asStateFlow()
 
+    /** Normalized 0f..1f microphone loudness level reported by SpeechRecognizer.onRmsChanged. */
+    private val _speechRmsLevel = MutableStateFlow(0f)
+    val speechRmsLevel: StateFlow<Float> = _speechRmsLevel.asStateFlow()
+
     /** Emits threadId when inline SpeechRecognizer cannot start/capture and UI should open system speech prompt. */
     private val _speechFallbackRequests = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val speechFallbackRequests: SharedFlow<String> = _speechFallbackRequests.asSharedFlow()
@@ -376,7 +389,12 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isLockScreenPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setLockScreenPttEnabled(appContext, enabled)
-        if (!enabled && !_isConnected.value && !_isConnecting.value && PrivateCallForegroundService.isPttMode) {
+        if (!enabled &&
+            !_isConnected.value &&
+            !_isConnecting.value &&
+            !_isVolumeDownPttEnabled.value &&
+            PrivateCallForegroundService.isPttMode
+        ) {
             PrivateCallForegroundService.stop(appContext)
         }
         triggerPttHaptic(appContext)
@@ -392,6 +410,29 @@ object LivePttSessionManager {
         DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, enabled)
         if (!enabled) {
             handleHardwarePttKey(appContext, pressed = false)
+            if (!_isConnected.value &&
+                !_isConnecting.value &&
+                !_isLockScreenPttEnabled.value &&
+                PrivateCallForegroundService.isPttMode
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+        } else {
+            val tid = _activeThreadId.value
+            val hasMic = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!tid.isNullOrBlank() && (hasMic || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
+                val hasLive = _isConnected.value || _isConnecting.value
+                PrivateCallForegroundService.startPtt(
+                    context = appContext,
+                    threadId = tid,
+                    peerName = _activePeerName.value,
+                    isTransmitting = _isTransmitting.value,
+                    showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
+                )
+            }
         }
         triggerPttHaptic(appContext)
     }
@@ -465,12 +506,21 @@ object LivePttSessionManager {
         }
     }
 
+    fun isSpeechCaptureActive(): Boolean = pttSpeechCapturing || _isVttFinalizing.value
+
     fun isInlineSpeechRecognitionAvailable(context: Context): Boolean {
         val ctx = context.applicationContext
         val defaultAvailable = SpeechRecognizer.isRecognitionAvailable(ctx)
         val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)
         return defaultAvailable || onDeviceAvailable
+    }
+
+    fun isSystemSpeechPromptAvailable(context: Context): Boolean {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        return runCatching {
+            intent.resolveActivity(context.packageManager) != null
+        }.getOrDefault(false)
     }
 
     private fun buildPttSpeechIntent(ctx: Context): Intent {
@@ -483,7 +533,7 @@ object LivePttSessionManager {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
         }
     }
@@ -513,6 +563,7 @@ object LivePttSessionManager {
             pttSpeechIsVttOnlySession = false
             pttSpeechTargetThreadId = ""
             _isSpeechRecognizerReady.value = false
+            _speechRmsLevel.value = 0f
             _vttTargetThreadId.value = null
             _isVttFinalizing.value = false
             _livePttTranscript.value = ""
@@ -527,7 +578,7 @@ object LivePttSessionManager {
             }
         }
         pttSpeechReadyTimeoutRunnable = timeout
-        mainHandler.postDelayed(timeout, 2_200L)
+        mainHandler.postDelayed(timeout, 3_000L)
     }
 
     fun cancelPttSpeechCapture() {
@@ -537,8 +588,10 @@ object LivePttSessionManager {
         pttSpeechIsVttOnlySession = false
         pttSpeechRetriedOnDevice = false
         _isSpeechRecognizerReady.value = false
+        _speechRmsLevel.value = 0f
         _isVttFinalizing.value = false
         _vttTargetThreadId.value = null
+        finishVttOnlyCaptureStateIfActive()
         mainHandler.post {
             if (pttSpeechSessionToken != cancelToken) return@post
             pttSpeechStartRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -562,12 +615,21 @@ object LivePttSessionManager {
         pttSpeechIsVttOnlySession = isVttOnly
         pttSpeechRetriedOnDevice = false
         _isSpeechRecognizerReady.value = false
+        _speechRmsLevel.value = 0f
         _isVttFinalizing.value = false
         _vttTargetThreadId.value = threadId
         val needAudioModePause = liveKitManager?.isConnected?.value == true
         if (needAudioModePause) {
             pausedLiveKitForSpeech = true
             runCatching { liveKitManager?.pauseAudioForSpeechRecognition() }
+        } else {
+            // Ensure stale VoIP audio routing never blocks SpeechRecognizer in VTT-only mode
+            runCatching {
+                val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (audioManager != null && audioManager.mode != AudioManager.MODE_NORMAL) {
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+            }
         }
         mainHandler.post {
             if (pttSpeechSessionToken != sessionToken) return@post
@@ -590,6 +652,7 @@ object LivePttSessionManager {
                 pttSpeechIsVttOnlySession = false
                 pttSpeechTargetThreadId = ""
                 _isSpeechRecognizerReady.value = false
+                _speechRmsLevel.value = 0f
                 _vttTargetThreadId.value = null
                 _isVttFinalizing.value = false
                 resumeLiveKitAudioIfPaused()
@@ -610,9 +673,8 @@ object LivePttSessionManager {
                 pttSpeechStartRunnable = null
                 runCatching {
                     destroyPttSpeechRecognizerLocked()
-                    val recognizerCtx = callerContextRef.get() ?: appCtx
                     val recognizer = createFreshPttSpeechRecognizer(
-                        recognizerContext = recognizerCtx,
+                        recognizerContext = appCtx,
                         appContext = appCtx,
                         sessionToken = sessionToken,
                         useOnDevice = !defaultAvailable && onDeviceAvailable
@@ -628,6 +690,7 @@ object LivePttSessionManager {
                     pttSpeechIsVttOnlySession = false
                     pttSpeechTargetThreadId = ""
                     _isSpeechRecognizerReady.value = false
+                    _speechRmsLevel.value = 0f
                     _vttTargetThreadId.value = null
                     _isVttFinalizing.value = false
                     cancelReadyTimeoutLocked()
@@ -664,11 +727,26 @@ object LivePttSessionManager {
         }
     }
 
-    private fun stopPttSpeechCaptureAndSend(appContext: Context) {
+    private fun stopPttSpeechCaptureAndSend(
+        appContext: Context,
+        keepListeningIfNotReady: Boolean = false
+    ) {
         val ctx = appContext.applicationContext
         val releaseToken = pttSpeechSessionToken
         mainHandler.post {
             if (pttSpeechSessionToken != releaseToken) return@post
+            // If the user held and released while the mic was still starting up in VTT-only mode,
+            // keep listening hands-free instead of aborting before their voice is captured.
+            if (keepListeningIfNotReady &&
+                pttSpeechIsVttOnlySession &&
+                pttSpeechCapturing &&
+                !pttSpeechReady &&
+                _livePttTranscript.value.isBlank()
+            ) {
+                _isVoiceToTextOnlyTransmitting.value = true
+                _isTransmitting.value = true
+                return@post
+            }
             cancelReadyTimeoutLocked()
             // If user released before the delayed start fired, cancel cleanly
             val pendingStart = pttSpeechStartRunnable
@@ -680,6 +758,7 @@ object LivePttSessionManager {
                 pttSpeechIsVttOnlySession = false
                 pttSpeechTargetThreadId = ""
                 _isSpeechRecognizerReady.value = false
+                _speechRmsLevel.value = 0f
                 _vttTargetThreadId.value = null
                 _isVttFinalizing.value = false
                 _livePttTranscript.value = ""
@@ -692,6 +771,7 @@ object LivePttSessionManager {
             if (!pttSpeechCapturing) {
                 pttSpeechReady = false
                 _isSpeechRecognizerReady.value = false
+                _speechRmsLevel.value = 0f
                 _isVttFinalizing.value = false
                 _vttTargetThreadId.value = null
                 resumeLiveKitAudioIfPaused()
@@ -699,6 +779,7 @@ object LivePttSessionManager {
             }
             pttSpeechAppContext = ctx
             _isVttFinalizing.value = true
+            _speechRmsLevel.value = 0f
             runCatching { pttSpeechRecognizer?.stopListening() }
             pttSpeechFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
             val runnable = Runnable {
@@ -715,6 +796,7 @@ object LivePttSessionManager {
                     pttSpeechIsVttOnlySession = false
                     pttSpeechTargetThreadId = ""
                     _isSpeechRecognizerReady.value = false
+                    _speechRmsLevel.value = 0f
                     _vttTargetThreadId.value = null
                     _isVttFinalizing.value = false
                     _livePttTranscript.value = ""
@@ -724,13 +806,14 @@ object LivePttSessionManager {
                     if (targetTid.isNotBlank() && captured.isNotBlank()) {
                         sendTranscribedPttMessage(ctx, targetTid, captured)
                     } else if (wasVttOnly) {
-                        if (!wasReady) {
+                        if (!wasReady && targetTid.isNotBlank() && _speechFallbackRequests.subscriptionCount.value > 0) {
                             emitSpeechFallbackOrFeedback(
                                 targetTid,
-                                "Voice-to-text did not capture audio — try again."
+                                "Voice-to-text microphone did not start — try again."
                             )
                         } else {
-                            _lastPttTranscriptFeedback.value = "Didn't catch any speech — tap or hold PTT and speak clearly."
+                            _lastPttTranscriptFeedback.value =
+                                "Didn't catch any speech — tap PTT, speak clearly, then pause or tap to send."
                         }
                     }
                 }
@@ -769,9 +852,15 @@ object LivePttSessionManager {
                 _isSpeechRecognizerReady.value = true
             }
 
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                if (pttSpeechSessionToken != sessionToken) return
+                _speechRmsLevel.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() {
+                if (pttSpeechSessionToken != sessionToken) return
+                _speechRmsLevel.value = 0f
+            }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (pttSpeechSessionToken != sessionToken) return
@@ -810,6 +899,7 @@ object LivePttSessionManager {
                 pttSpeechIsVttOnlySession = false
                 pttSpeechTargetThreadId = ""
                 _isSpeechRecognizerReady.value = false
+                _speechRmsLevel.value = 0f
                 _vttTargetThreadId.value = null
                 _isVttFinalizing.value = false
                 _livePttTranscript.value = ""
@@ -819,7 +909,7 @@ object LivePttSessionManager {
                 if (targetTid.isNotBlank() && finalText.isNotBlank()) {
                     sendTranscribedPttMessage(ctx, targetTid, finalText)
                 } else if (wasVttOnly) {
-                    _lastPttTranscriptFeedback.value = "Didn't catch any speech — tap or hold PTT and speak clearly."
+                    _lastPttTranscriptFeedback.value = "Didn't catch any speech — tap PTT and speak clearly."
                 }
             }
 
@@ -832,13 +922,9 @@ object LivePttSessionManager {
                     !_isVttFinalizing.value &&
                     _livePttTranscript.value.isBlank() &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    (error == SpeechRecognizer.ERROR_CLIENT ||
-                        error == SpeechRecognizer.ERROR_NETWORK ||
-                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                        error == SpeechRecognizer.ERROR_SERVER ||
-                        error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
-                        error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                        error == SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT) &&
+                    error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                    error != SpeechRecognizer.ERROR_NO_MATCH &&
+                    error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT &&
                     runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)
                 if (canRetryOnDevice) {
                     pttSpeechRetriedOnDevice = true
@@ -874,6 +960,7 @@ object LivePttSessionManager {
                 pttSpeechIsVttOnlySession = false
                 pttSpeechTargetThreadId = ""
                 _isSpeechRecognizerReady.value = false
+                _speechRmsLevel.value = 0f
                 _vttTargetThreadId.value = null
                 _isVttFinalizing.value = false
                 _livePttTranscript.value = ""
@@ -883,20 +970,23 @@ object LivePttSessionManager {
                 if (targetTid.isNotBlank() && partial.isNotBlank()) {
                     sendTranscribedPttMessage(ctx, targetTid, partial)
                 } else if (wasVttOnly) {
-                    val isServiceFailure = error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && (
-                        !wasReady ||
-                            (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                        )
+                    val isSpeechSilenceError =
+                        error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    val shouldOfferFallback = error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                        targetTid.isNotBlank() &&
+                        isSystemSpeechPromptAvailable(ctx) &&
+                        (!isSpeechSilenceError || !wasReady)
                     val errorFeedback = when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "Audio recording error — check microphone."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during voice-to-text."
                         SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap or hold PTT and speak clearly."
-                        else -> "Voice-to-text interrupted — try again."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch any speech — tap PTT and speak clearly."
+                        else -> "Voice-to-text interrupted (code $error) — try again."
                     }
-                    if (isServiceFailure && targetTid.isNotBlank()) {
+                    if (shouldOfferFallback) {
                         emitSpeechFallbackOrFeedback(targetTid, errorFeedback)
                     } else {
                         _lastPttTranscriptFeedback.value = errorFeedback
@@ -914,6 +1004,38 @@ object LivePttSessionManager {
         val cleanText = spokenText.trim().take(480)
         if (cleanText.isBlank() || threadId.isBlank()) return
         val formattedText = "🎙️ $cleanText"
+
+        val screenHandler = onDeliverVttMessage
+        if (screenHandler != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                val handled = runCatching { screenHandler.invoke(threadId, cleanText) }.getOrDefault(false)
+                if (handled) {
+                    _lastPttTranscriptFeedback.value = "Voice-to-Text sent: \"$cleanText\""
+                    return
+                }
+            } else {
+                mainHandler.post {
+                    val activeHandler = onDeliverVttMessage
+                    val handled = activeHandler != null &&
+                        runCatching { activeHandler.invoke(threadId, cleanText) }.getOrDefault(false)
+                    if (handled) {
+                        _lastPttTranscriptFeedback.value = "Voice-to-Text sent: \"$cleanText\""
+                    } else {
+                        sendTranscribedPttMessageDirectToFirestore(appContext, threadId, cleanText, formattedText)
+                    }
+                }
+                return
+            }
+        }
+        sendTranscribedPttMessageDirectToFirestore(appContext, threadId, cleanText, formattedText)
+    }
+
+    private fun sendTranscribedPttMessageDirectToFirestore(
+        appContext: Context,
+        threadId: String,
+        cleanText: String,
+        formattedText: String
+    ) {
 
         scope.launch(Dispatchers.IO) {
             val outcome = runCatching {
@@ -1608,7 +1730,7 @@ object LivePttSessionManager {
             return false
         }
 
-        val target = foregroundPttTarget
+        val target = if (_isAppInBackground.value) null else foregroundPttTarget
         if (pressed) {
             if (target != null && target.canTransmit()) {
                 activeHardwareTargetId = target.id
@@ -1666,7 +1788,7 @@ object LivePttSessionManager {
         val tid = _activeThreadId.value
         val peer = _activePeerName.value
         val hasLive = _isConnected.value || _isConnecting.value
-        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value)) {
+        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value || _isVolumeDownPttEnabled.value)) {
             PrivateCallForegroundService.startPtt(
                 context = context,
                 threadId = tid,
@@ -1682,7 +1804,7 @@ object LivePttSessionManager {
         val tid = _activeThreadId.value
         val peer = _activePeerName.value
         val hasLive = _isConnected.value || _isConnecting.value
-        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value)) {
+        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value || _isVolumeDownPttEnabled.value)) {
             PrivateCallForegroundService.startPtt(
                 context = context,
                 threadId = tid,
@@ -1940,7 +2062,8 @@ object LivePttSessionManager {
         peerName: String? = _activePeerName.value,
         myUserId: String = cachedMyUserId,
         myDisplayName: String = cachedMyDisplayName,
-        forceVoiceToTextOnly: Boolean = false
+        forceVoiceToTextOnly: Boolean = false,
+        keepListeningIfNotReady: Boolean = false
     ) {
         val appContext = context.applicationContext
         val hasMicPermission = ContextCompat.checkSelfPermission(
@@ -2105,7 +2228,10 @@ object LivePttSessionManager {
                 }
                 liveKitManager?.setMicEnabled(false)
                 if (wasVttOnly || pttSpeechCapturing) {
-                    stopPttSpeechCaptureAndSend(appContext)
+                    stopPttSpeechCaptureAndSend(
+                        appContext = appContext,
+                        keepListeningIfNotReady = keepListeningIfNotReady && (wasVttOnly || forceVoiceToTextOnly)
+                    )
                 }
                 if (wasTx) {
                     if (!wasVttOnly && !_isPttSilentMode.value) {

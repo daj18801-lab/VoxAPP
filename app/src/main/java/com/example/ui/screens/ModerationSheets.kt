@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -99,6 +100,7 @@ import com.example.ui.components.RolePillBadge
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.formatTimestampShort
+import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -1000,20 +1002,23 @@ private fun ParticipantRosterRow(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val isLeader = participant.roleEnum() == ParticipantRole.HOST ||
+                    participant.roleEnum() == ParticipantRole.MODERATOR
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val isLeader = participant.roleEnum() == ParticipantRole.HOST ||
-                        participant.roleEnum() == ParticipantRole.MODERATOR
                     Text(
                         text = if (isSelf) "${participant.displayName} (You)" else participant.displayName,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = usernameColor(tier, isRoomLeader = isLeader, userId = participant.userId),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .openReportUsernameBorder(participant.userId)
                     )
                     // Little mic icon directly next to name when user is on the microphone
                     if (participant.micActive) {
@@ -1048,10 +1053,7 @@ private fun ParticipantRosterRow(
                                 .testTag("roster_muted_dot_${participant.userId}")
                         )
                     }
-                    StaffTierBadge(tier = tier)
-                    if (!participant.invisible) {
-                        RolePillBadge(role = participant.roleEnum())
-                    } else {
+                    if (participant.invisible) {
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
                             contentDescription = "Invisible",
@@ -1070,13 +1072,24 @@ private fun ParticipantRosterRow(
                     participant.handRaised -> "Hand raised"
                     else -> "Listening"
                 }
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isMuted) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 3.dp)
+                ) {
+                    StaffTierBadge(tier = tier)
+                    if (!participant.invisible && !tier.isStaff()) {
+                        RolePillBadge(role = participant.roleEnum())
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isMuted) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
             }
             if (showApprove) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1112,6 +1125,9 @@ fun UserModerationActionSheet(
     onSuspend: () -> Unit,
     onRequestSupportSuspension: () -> Unit = {},
     onSendAlert: () -> Unit,
+    openReportCount: Int = 0,
+    onViewReport: (() -> Unit)? = null,
+    onSendWarning: (() -> Unit)? = null,
     onSetStaffTier: (StaffTier) -> Unit,
     onEditUserAdmin: () -> Unit,
     onSendToRoom: (() -> Unit)? = null,
@@ -1143,7 +1159,8 @@ fun UserModerationActionSheet(
             Text(
                 text = targetName,
                 style = MaterialTheme.typography.headlineSmall,
-                color = usernameColor(targetTier, isRoomLeader = targetIsHost || targetIsCoAdmin, userId = targetUserId)
+                color = usernameColor(targetTier, isRoomLeader = targetIsHost || targetIsCoAdmin, userId = targetUserId),
+                modifier = Modifier.openReportUsernameBorder(targetUserId)
             )
             StaffTierBadge(tier = targetTier)
         }
@@ -1170,7 +1187,12 @@ fun UserModerationActionSheet(
         }
 
         // Mute / Bounce / Kick / Stage controls for Room Admin, Co-Admin, Support & App Admin
-        val canModerateTarget = isMod && !isSelf && targetTier != StaffTier.ADMIN && (!targetIsHost || staffCapabilities.isStaff)
+        // Room Admins and Co-Admins can never mute, remove, or change roles of Support Staff or App Admins.
+        val canModerateTarget = isMod &&
+            !isSelf &&
+            targetTier != StaffTier.ADMIN &&
+            (!targetTier.isStaff() || staffCapabilities.isAdmin) &&
+            (!targetIsHost || staffCapabilities.isStaff)
         if (canModerateTarget) {
             SheetActionRow(
                 icon = if (targetIsMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
@@ -1190,7 +1212,7 @@ fun UserModerationActionSheet(
                 )
             }
 
-            if (canManageCoAdmins && !targetIsHost) {
+            if (canManageCoAdmins && !targetIsHost && !targetTier.isStaff()) {
                 SheetActionRow(
                     icon = Icons.Rounded.VerifiedUser,
                     label = if (targetIsCoAdmin) "Remove Room Co-Admin" else "Add as Room Co-Admin",
@@ -1228,7 +1250,7 @@ fun UserModerationActionSheet(
             }
         }
 
-        // Staff-only actions: Suspend (Admin) / Request Suspension (Support) & Send Direct Alert
+        // Staff-only actions: Send Warning, View Report, Suspend (Admin) / Request Suspension (Support) & Send Direct Alert
         if (staffCapabilities.isStaff && !isSelf) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             Text(
@@ -1236,6 +1258,24 @@ fun UserModerationActionSheet(
                 style = MaterialTheme.typography.labelLarge,
                 color = usernameColor(staffCapabilities.tier)
             )
+
+            if (onSendWarning != null) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Warning,
+                    label = "Send Warning to $targetName",
+                    tint = ModAmber,
+                    onClick = { onDismiss(); onSendWarning() }
+                )
+            }
+
+            if (onViewReport != null) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Flag,
+                    label = if (openReportCount > 0) "View Report ($openReportCount Open)" else "View Report",
+                    tint = if (openReportCount > 0) LiveCoral else ModAmber,
+                    onClick = { onDismiss(); onViewReport() }
+                )
+            }
 
             SheetActionRow(
                 icon = Icons.Rounded.NotificationsActive,

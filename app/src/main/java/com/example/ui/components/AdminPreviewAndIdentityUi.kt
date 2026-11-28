@@ -91,7 +91,6 @@ private val ADMIN_DISGUISE_MEMBERSHIPS = listOf(
     "FREE" to "Free Member",
     "PRO" to "VOX Pro",
     "VIP_PRO" to "VIP Pro",
-    "BUSINESS" to "Business Account",
     "SUPPORT" to "Support Staff",
     "ADMIN" to "Admin"
 )

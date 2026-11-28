@@ -545,6 +545,8 @@ fun DiscoveryPhotoPreviewDialog(
     onBoostPost: (() -> Unit)?,
     onOpenComments: () -> Unit,
     onSharePost: (() -> Unit)?,
+    onToggleReaction: ((String) -> Unit)? = null,
+    onLongPressReaction: ((emoji: String, userIds: List<String>) -> Unit)? = null,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
@@ -613,6 +615,8 @@ fun DiscoveryPhotoPreviewDialog(
                             share()
                         }
                     },
+                    onToggleReaction = onToggleReaction,
+                    onLongPressReaction = onLongPressReaction,
                     onToggleLike = onToggleLike,
                     onDelete = {
                         onDelete()

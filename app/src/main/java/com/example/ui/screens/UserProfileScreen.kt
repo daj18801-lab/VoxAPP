@@ -102,6 +102,7 @@ import com.example.ui.components.rememberBlurredBase64ImageBitmap
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.ProMemberBadge
+import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -149,11 +150,12 @@ fun UserProfileScreen(
         giftNote: String,
         onInsufficientPoints: () -> Unit,
         onGifted: () -> Unit
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    directoryEntries: List<DirectoryEntry> = emptyList()
 ) {
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(viewerProfile?.userId, viewModel.targetUserId) {
+    LaunchedEffect(viewerProfile?.userId, viewModel.targetUserId, staffCapabilities.tier) {
         viewModel.recordProfileViewIfNeeded(viewerProfile, staffCapabilities.tier)
     }
 
@@ -170,6 +172,7 @@ fun UserProfileScreen(
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
+    var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
     val nowMillis = rememberPresenceClockMillis()
@@ -229,7 +232,8 @@ fun UserProfileScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = entry?.userId),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.openReportUsernameBorder(entry?.userId)
                             )
                             if (entry != null && tier != StaffTier.ADMIN) {
                                 Text(
@@ -340,7 +344,8 @@ fun UserProfileScreen(
                                             Text(
                                                 text = user.displayName,
                                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = usernameColor(tier, isPro = user.isProActive(), userId = user.userId)
+                                                color = usernameColor(tier, isPro = user.isProActive(), userId = user.userId),
+                                                modifier = Modifier.openReportUsernameBorder(user.userId)
                                             )
                                             StaffTierBadge(tier = tier)
                                             if (user.isProActive()) {
@@ -623,6 +628,8 @@ fun UserProfileScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 val dmPolicy = user.dmPolicyEnum()
+                                                val isFriendsOnlyBlocked = dmPolicy == DmPolicy.FRIENDS_ONLY &&
+                                                    friendship?.isAccepted() != true
                                                 Button(
                                                     onClick = {
                                                         onMessageUser(
@@ -634,13 +641,13 @@ fun UserProfileScreen(
                                                     },
                                                     shape = RoundedCornerShape(999.dp),
                                                     colors = ButtonDefaults.buttonColors(
-                                                        containerColor = when (dmPolicy) {
-                                                            DmPolicy.PAID -> ModAmber
-                                                            DmPolicy.DISABLED -> MaterialTheme.colorScheme.surfaceVariant
-                                                            DmPolicy.OPEN -> MaterialTheme.colorScheme.primary
+                                                        containerColor = when {
+                                                            dmPolicy == DmPolicy.PAID -> ModAmber
+                                                            dmPolicy == DmPolicy.DISABLED || isFriendsOnlyBlocked -> MaterialTheme.colorScheme.surfaceVariant
+                                                            else -> MaterialTheme.colorScheme.primary
                                                         },
-                                                        contentColor = when (dmPolicy) {
-                                                            DmPolicy.DISABLED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        contentColor = when {
+                                                            dmPolicy == DmPolicy.DISABLED || isFriendsOnlyBlocked -> MaterialTheme.colorScheme.onSurfaceVariant
                                                             else -> Color.White
                                                         }
                                                     ),
@@ -650,20 +657,21 @@ fun UserProfileScreen(
                                                         .testTag("user_profile_message_button")
                                                 ) {
                                                     Icon(
-                                                        imageVector = when (dmPolicy) {
-                                                            DmPolicy.PAID -> Icons.Rounded.Lock
-                                                            DmPolicy.DISABLED -> Icons.Rounded.Block
-                                                            DmPolicy.OPEN -> Icons.Rounded.ChatBubble
+                                                        imageVector = when {
+                                                            dmPolicy == DmPolicy.PAID || isFriendsOnlyBlocked -> Icons.Rounded.Lock
+                                                            dmPolicy == DmPolicy.DISABLED -> Icons.Rounded.Block
+                                                            else -> Icons.Rounded.ChatBubble
                                                         },
                                                         contentDescription = null,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        when (dmPolicy) {
-                                                            DmPolicy.PAID -> "DM (\$5)"
-                                                            DmPolicy.DISABLED -> "DMs Off"
-                                                            DmPolicy.OPEN -> "Message"
+                                                        when {
+                                                            dmPolicy == DmPolicy.PAID -> "DM (\$5)"
+                                                            dmPolicy == DmPolicy.DISABLED -> "DMs Off"
+                                                            isFriendsOnlyBlocked -> "Friends Only"
+                                                            else -> "Message"
                                                         }
                                                     )
                                                 }
@@ -1037,6 +1045,8 @@ fun UserProfileScreen(
                                     },
                                     onOpenComments = { activeCommentsPost = post },
                                     onSharePost = { activeSharePost = post },
+                                    onToggleReaction = { emoji -> viewModel.togglePostReaction(post, emoji) },
+                                    onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                     isStaffFreePerks = staffCapabilities.isStaff,
                                     onToggleLike = { viewModel.toggleLikePost(post) },
                                     onDelete = { viewModel.deletePost(post) }
@@ -1116,6 +1126,30 @@ fun UserProfileScreen(
                 onDeletePostComment(post.id, commentId)
             },
             onDismiss = { activeCommentsPost = null }
+        )
+    }
+
+    reactionUsersTarget?.let { (emoji, uids) ->
+        val directoryByUid = remember(directoryEntries, entry) {
+            buildMap {
+                directoryEntries.forEach { put(it.userId, it) }
+                entry?.let { put(it.userId, it) }
+            }
+        }
+        val reactors = remember(emoji, uids, directoryByUid, viewerProfile) {
+            com.example.ui.components.resolveReactionReactors(
+                userIds = uids,
+                currentUserId = viewModel.currentUserId,
+                myProfile = viewerProfile,
+                directoryByUid = directoryByUid
+            )
+        }
+        com.example.ui.components.ReactionUsersDialog(
+            emoji = emoji,
+            reactors = reactors,
+            currentUserId = viewModel.currentUserId,
+            onDismiss = { reactionUsersTarget = null },
+            onOpenUserProfile = onOpenUserProfile
         )
     }
 

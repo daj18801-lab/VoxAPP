@@ -1,0 +1,731 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.ModAmber
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SnapBlue
+
+/**
+ * Compact 3-tab expandable dropdown card for Private & Group DM controls:
+ * Tab 0: PTT & Audio (clean toggle rows + inline Open button on Lock-Screen PTT)
+ * Tab 1: Chat & Perks (Quick Snap, Add to Group, Scrolling Banner, Priority Chirp)
+ * Tab 2: Manage (Privacy + visually separated red Block button at bottom)
+ */
+@Composable
+fun DirectChatExpandableMenuCard(
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    isGroup: Boolean,
+    otherName: String,
+    isSubAccount: Boolean,
+    isGroupLockedOut: Boolean,
+    canUseListenOnlyLiveAudio: Boolean,
+    isFloatingPttEnabled: Boolean,
+    isLockScreenPttEnabled: Boolean,
+    isVolumeDownPttEnabled: Boolean,
+    isMyPttVttOn: Boolean,
+    isMyLiveAudioListenOn: Boolean,
+    isMyGroupDndOn: Boolean,
+    needsOverlayPermissionForFloating: Boolean,
+    needsOverlayPermissionForLockScreen: Boolean,
+    hasActiveBanner: Boolean,
+    disappearingOn: Boolean,
+    canSendGroupUrgentAlert: Boolean,
+    canManageGroupDm: Boolean,
+    groupManageLabel: String,
+    isAppStaff: Boolean,
+    isGroupAdminOrAppAdmin: Boolean,
+    staffHelpRequested: Boolean,
+    canKickOtherPaidMember: Boolean,
+    canBlockContact: Boolean,
+    onToggleFloatingPtt: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onToggleLockScreenPtt: (Boolean) -> Unit,
+    onOpenLockScreenPtt: () -> Unit,
+    onToggleVolumeDownPtt: (Boolean) -> Unit,
+    onTogglePttVtt: (Boolean) -> Unit,
+    onToggleLiveAudio: (Boolean) -> Unit,
+    onToggleGroupDnd: (Boolean) -> Unit,
+    onQuickSnap: () -> Unit,
+    onAddToGroup: () -> Unit,
+    onOpenScrollingBanner: () -> Unit,
+    onOpenPriorityChirp: () -> Unit,
+    onOpenGroupUrgentAlert: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenGroupManageSheet: () -> Unit,
+    onToggleGroupStaffHelp: () -> Unit,
+    onReportGroupUser: () -> Unit,
+    onKickPaidMember: () -> Unit,
+    onBlockContact: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("dm_top_actions_dropdown_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 3-Tab Segmented Switcher
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabs = listOf(
+                        Triple(0, "PTT & Audio", "dm_panel_tab_ptt_audio"),
+                        Triple(1, "Chat & Perks", "dm_panel_tab_chat_perks"),
+                        Triple(2, "Manage", "dm_panel_tab_manage")
+                    )
+                    tabs.forEach { (idx, title, tag) ->
+                        val selected = selectedTab == idx
+                        Surface(
+                            onClick = { onSelectTab(idx) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 38.dp)
+                                .testTag(tag)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when (selectedTab) {
+                0 -> {
+                    // TAB 0: PTT & AUDIO — Clean toggle rows
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DmDropdownToggleRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                iconTint = if (isFloatingPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "Floating PTT",
+                                subtitle = if (needsOverlayPermissionForFloating) {
+                                    "Tap Allow Overlay to float over other apps"
+                                } else {
+                                    "Draggable walkie button"
+                                },
+                                checked = isFloatingPttEnabled,
+                                onCheckedChange = onToggleFloatingPtt,
+                                testTag = "dm_toggle_floating_ptt_button",
+                                trailingAction = if (needsOverlayPermissionForFloating) {
+                                    {
+                                        InlineRowChipButton(
+                                            label = "Allow",
+                                            containerColor = ModAmber.copy(alpha = 0.18f),
+                                            contentColor = ModAmber,
+                                            testTag = "dm_ptt_enable_floating_overlay_button",
+                                            onClick = onRequestOverlayPermission
+                                        )
+                                    }
+                                } else null
+                            )
+
+                            DmRowDivider()
+
+                            DmDropdownToggleRow(
+                                icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                iconTint = if (isLockScreenPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "Lock-Screen PTT",
+                                subtitle = if (needsOverlayPermissionForLockScreen) {
+                                    "Overlay permission recommended"
+                                } else {
+                                    "Talk & switch DMs from lock screen"
+                                },
+                                checked = isLockScreenPttEnabled,
+                                onCheckedChange = onToggleLockScreenPtt,
+                                testTag = "dm_toggle_lock_screen_ptt_button",
+                                trailingAction = {
+                                    InlineRowChipButton(
+                                        label = "Open",
+                                        containerColor = if (isLockScreenPttEnabled) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        contentColor = if (isLockScreenPttEnabled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        testTag = "dm_open_lock_screen_ptt_button",
+                                        onClick = onOpenLockScreenPtt
+                                    )
+                                }
+                            )
+
+                            DmRowDivider()
+
+                            DmDropdownToggleRow(
+                                icon = if (isVolumeDownPttEnabled) Icons.AutoMirrored.Rounded.VolumeDown else Icons.Rounded.VolumeOff,
+                                iconTint = if (isVolumeDownPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "Vol Down PTT",
+                                subtitle = "Hold Volume Down key to talk",
+                                checked = isVolumeDownPttEnabled,
+                                onCheckedChange = onToggleVolumeDownPtt,
+                                testTag = "dm_toggle_volume_down_ptt_button"
+                            )
+
+                            DmRowDivider()
+
+                            DmDropdownToggleRow(
+                                icon = Icons.Rounded.Subtitles,
+                                iconTint = if (isMyPttVttOn) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "PTT Voice-to-Text",
+                                subtitle = "Transcribe PTT speech into chat",
+                                checked = isMyPttVttOn,
+                                onCheckedChange = onTogglePttVtt,
+                                testTag = "dm_toggle_ptt_vtt_button"
+                            )
+
+                            if (canUseListenOnlyLiveAudio) {
+                                DmRowDivider()
+
+                                DmDropdownToggleRow(
+                                    icon = Icons.Rounded.Podcasts,
+                                    iconTint = if (isMyLiveAudioListenOn) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    title = "Live Audio",
+                                    subtitle = "Listen-only live voice stream",
+                                    checked = isMyLiveAudioListenOn,
+                                    onCheckedChange = onToggleLiveAudio,
+                                    testTag = "dm_toggle_live_audio_listen_button"
+                                )
+                            }
+
+                            if (isGroup) {
+                                DmRowDivider()
+
+                                DmDropdownToggleRow(
+                                    icon = Icons.Rounded.DoNotDisturbOn,
+                                    iconTint = if (isMyGroupDndOn) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    title = "Group Do Not Disturb",
+                                    subtitle = "Silence incoming group PTT audio",
+                                    checked = isMyGroupDndOn,
+                                    onCheckedChange = onToggleGroupDnd,
+                                    testTag = "dm_toggle_group_dnd_button"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    // TAB 1: CHAT & PERKS — Quick Snap, Add to Group, Scrolling Banner (1 pt), Priority Chirp (1–2 pts)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DmDropdownActionRow(
+                                icon = Icons.Rounded.PhotoCamera,
+                                iconTint = SnapBlue,
+                                title = "Quick Snap",
+                                subtitle = "Take and send a photo instantly",
+                                testTag = "dm_quick_snap_button",
+                                onClick = onQuickSnap
+                            )
+
+                            if (!isSubAccount && !isGroupLockedOut) {
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.GroupAdd,
+                                    iconTint = MaterialTheme.colorScheme.primary,
+                                    title = if (isGroup) "Add Member" else "Add to Group",
+                                    subtitle = if (isGroup) "Invite another person to this group" else "Turn this chat into a group DM",
+                                    testTag = "dm_add_user_button",
+                                    onClick = onAddToGroup
+                                )
+                            }
+
+                            if (!isSubAccount) {
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.Campaign,
+                                    iconTint = ModAmber,
+                                    title = if (hasActiveBanner) "Edit Scrolling Banner (1 pt)" else "Scrolling Banner (1 pt)",
+                                    subtitle = "Pin a live scrolling banner above chat",
+                                    badgeText = "1 pt",
+                                    badgeColor = ModAmber,
+                                    testTag = "dm_open_banner_dialog_button",
+                                    onClick = onOpenScrollingBanner
+                                )
+
+                                if (!isGroup) {
+                                    DmRowDivider()
+                                    DmDropdownActionRow(
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        iconTint = LiveCoral,
+                                        title = "Priority Chirp (1–2 pts)",
+                                        subtitle = "Pin this chat to the top with an urgent chirp",
+                                        badgeText = "1–2 pts",
+                                        badgeColor = LiveCoral,
+                                        testTag = "dm_open_priority_chirp_button",
+                                        onClick = onOpenPriorityChirp
+                                    )
+                                } else if (canSendGroupUrgentAlert) {
+                                    DmRowDivider()
+                                    DmDropdownActionRow(
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        iconTint = LiveCoral,
+                                        title = "Urgent Alert (All Phones)",
+                                        subtitle = "Send a priority alert to everyone in group",
+                                        badgeText = "URGENT",
+                                        badgeColor = LiveCoral,
+                                        testTag = "dm_open_group_urgent_alert_button",
+                                        onClick = onOpenGroupUrgentAlert
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    // TAB 2: MANAGE — Privacy (+ group controls if group) and red Block isolated at bottom
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DmDropdownActionRow(
+                                icon = Icons.Rounded.Timer,
+                                iconTint = if (disappearingOn) ModAmber else MaterialTheme.colorScheme.primary,
+                                title = "Privacy",
+                                subtitle = if (disappearingOn) {
+                                    "Disappearing messages active · Tap to configure"
+                                } else {
+                                    "Disappearing timer & read receipts"
+                                },
+                                badgeText = if (disappearingOn) "Timer ON" else null,
+                                badgeColor = ModAmber,
+                                testTag = "dm_privacy_options_button",
+                                onClick = onOpenPrivacy
+                            )
+
+                            if (canManageGroupDm) {
+                                DmRowDivider()
+                                val manageTint = when {
+                                    isAppStaff -> LiveCoral
+                                    isGroupAdminOrAppAdmin -> ModAmber
+                                    else -> SafetyEmerald
+                                }
+                                DmDropdownActionRow(
+                                    icon = if (isAppStaff || isGroupAdminOrAppAdmin) {
+                                        Icons.Rounded.AdminPanelSettings
+                                    } else {
+                                        Icons.Rounded.SupportAgent
+                                    },
+                                    iconTint = manageTint,
+                                    title = groupManageLabel,
+                                    subtitle = "Manage members, roles & group settings",
+                                    testTag = "dm_group_admin_controls_button",
+                                    onClick = onOpenGroupManageSheet
+                                )
+                            }
+
+                            if (isGroup && !isGroupLockedOut) {
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.SupportAgent,
+                                    iconTint = if (staffHelpRequested) SafetyEmerald else ModAmber,
+                                    title = if (staffHelpRequested) "End Staff Help" else "Request Staff Help",
+                                    subtitle = if (staffHelpRequested) {
+                                        "Close active VOX Staff monitoring access"
+                                    } else {
+                                        "Invite VOX Staff to assist in this group"
+                                    },
+                                    testTag = "dm_request_group_staff_help_button",
+                                    onClick = onToggleGroupStaffHelp
+                                )
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.Flag,
+                                    iconTint = LiveCoral,
+                                    title = "Report User",
+                                    subtitle = "Report a member in this group",
+                                    testTag = "dm_group_report_user_button",
+                                    onClick = onReportGroupUser
+                                )
+                            }
+
+                            if (canKickOtherPaidMember) {
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.PersonRemove,
+                                    iconTint = LiveCoral,
+                                    title = "Kick Paid Member",
+                                    subtitle = "Revoke paid DM access for this user",
+                                    testTag = "dm_kick_paid_member_button",
+                                    onClick = onKickPaidMember
+                                )
+                            }
+                        }
+                    }
+
+                    // Visually separated red Block card at the bottom to prevent accidental taps
+                    if (canBlockContact) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = LiveCoral.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onBlockContact)
+                                .testTag("dm_block_contact_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(LiveCoral.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = "Block",
+                                        tint = LiveCoral,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Block",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = LiveCoral
+                                    )
+                                    Text(
+                                        text = "Stop receiving messages & calls from $otherName",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LiveCoral.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DmDropdownToggleRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    trailingAction: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(iconTint.copy(alpha = 0.13f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = iconTint,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (trailingAction != null) {
+            trailingAction()
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = MaterialTheme.colorScheme.primary
+            )
+        )
+    }
+}
+
+@Composable
+private fun DmDropdownActionRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    badgeText: String? = null,
+    badgeColor: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(iconTint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = badgeColor.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = badgeColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun InlineRowChipButton(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun DmRowDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        modifier = Modifier.padding(start = 54.dp)
+    )
+}
+
+/**
+ * Compact circular icon button for the Private DM top header bar
+ * (32.dp visual circle inside a 34.dp x 48.dp comfortable touch target).
+ */
+@Composable
+fun DmHeaderCompactIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    contentColor: Color,
+    testTag: String,
+    enabled: Boolean = true,
+    borderColor: Color? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(width = 34.dp, height = 48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            border = borderColor?.let { BorderStroke(1.dp, it) },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (enabled) contentColor else contentColor.copy(alpha = 0.45f),
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+}
+

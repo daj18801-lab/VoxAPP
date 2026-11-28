@@ -13,8 +13,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Edit
@@ -104,6 +107,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AlertSeverity
 import com.example.data.ChatMessage
 import com.example.data.ChatRoom
 import com.example.data.DirectoryEntry
@@ -116,21 +120,27 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.data.UserProfile
-import com.example.media.LiveKitVideoView
 import com.example.media.LivePttSessionManager
 import io.livekit.android.room.Room
-import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.RemoteVideoTrack
+import com.example.ui.components.FloatingResizableCameraWindow
 import com.example.ui.components.LivePulseBadge
+import com.example.ui.components.LocalOpenSafetyReportsByUserId
+import com.example.ui.components.MiniStageCameraPreview
+import com.example.ui.components.ReactionUsersDialog
 import com.example.ui.components.RequestSuspensionDialog
 import com.example.ui.components.RolePillBadge
+import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.SafetyTagChip
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.StaffSendWarningDialog
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.StaffUserReportsDialog
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserListLongPressMenuDialog
 import com.example.ui.components.VoiceWaveformBars
 import com.example.ui.components.formatTimestampShort
+import com.example.ui.components.openReportUsernameBorder
+import com.example.ui.components.resolveReactionReactors
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -193,14 +203,20 @@ fun RoomScreen(
     var showParticipants by remember { mutableStateOf(false) }
     var showEditRoomDialog by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<ActionTarget?>(null) }
+    var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var longPressParticipant by remember { mutableStateOf<RoomParticipant?>(null) }
     var reportTarget by remember { mutableStateOf<ActionTarget?>(null) }
     var suspendTarget by remember { mutableStateOf<ActionTarget?>(null) }
     var supportSuspensionTarget by remember { mutableStateOf<ActionTarget?>(null) }
     var alertTarget by remember { mutableStateOf<ActionTarget?>(null) }
+    var viewReportTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var warningTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var transferTarget by remember { mutableStateOf<ActionTarget?>(null) }
     var editUserProfileTarget by remember { mutableStateOf<UserProfile?>(null) }
+    val openSafetyReportsByUserId = LocalOpenSafetyReportsByUserId.current
     var stageExpanded by remember { mutableStateOf(true) }
+    var miniPreviewUserId by remember { mutableStateOf<String?>(null) }
+    var floatingCameraUserId by remember { mutableStateOf<String?>(null) }
     var messageInput by remember { mutableStateOf("") }
 
     LaunchedEffect(staffCapabilities) {
@@ -284,6 +300,111 @@ fun RoomScreen(
         allMessages.filterNot { it.senderId in userProfile.blockedUserIds }
     }
     val modLogs = (modLogsState as? UiState.Success)?.data.orEmpty()
+
+    val videoStreamEntries = remember(
+        visibleParticipants,
+        participants,
+        directoryEntries,
+        viewModel.currentUserId,
+        userProfile,
+        staffCapabilities,
+        isCamActive,
+        isMicActive,
+        useFrontCamera,
+        localVideoTrack,
+        remoteVideoTracks
+    ) {
+        val entries = mutableListOf<RoomVideoStreamEntry>()
+        val addedIds = mutableSetOf<String>()
+
+        if (isCamActive || localVideoTrack != null) {
+            val selfParticipant = participants.firstOrNull { it.userId == viewModel.currentUserId }
+            val selfName = selfParticipant?.displayName?.ifBlank { userProfile.effectiveDisplayName() }
+                ?: userProfile.effectiveDisplayName().ifBlank { "You" }
+            entries += RoomVideoStreamEntry(
+                userId = viewModel.currentUserId,
+                displayName = selfName,
+                avatarColorHex = selfParticipant?.avatarColorHex ?: userProfile.avatarColorHex,
+                staffTier = selfParticipant?.staffTierEnum() ?: staffCapabilities.tier,
+                isSelf = true,
+                mirror = useFrontCamera,
+                localTrack = localVideoTrack,
+                isMicActive = isMicActive
+            )
+            addedIds += viewModel.currentUserId
+        }
+
+        visibleParticipants.forEach { p ->
+            if (p.userId != viewModel.currentUserId && (p.camActive || remoteVideoTracks.containsKey(p.userId))) {
+                entries += RoomVideoStreamEntry(
+                    userId = p.userId,
+                    displayName = p.displayName.ifBlank { "Speaker" },
+                    avatarColorHex = p.avatarColorHex,
+                    staffTier = p.staffTierEnum(),
+                    isSelf = false,
+                    mirror = false,
+                    remoteTrack = remoteVideoTracks[p.userId],
+                    isMicActive = p.micActive
+                )
+                addedIds += p.userId
+            }
+        }
+
+        remoteVideoTracks.forEach { (uid, track) ->
+            if (uid.isNotBlank() && uid !in addedIds) {
+                val p = participants.firstOrNull { it.userId == uid }
+                if (p?.invisible != true) {
+                    val dir = directoryEntries.firstOrNull { it.userId == uid }
+                    val resolvedName = p?.displayName?.ifBlank { null }
+                        ?: dir?.effectiveDisplayName()?.ifBlank { null }
+                        ?: "Speaker"
+                    entries += RoomVideoStreamEntry(
+                        userId = uid,
+                        displayName = resolvedName,
+                        avatarColorHex = p?.avatarColorHex ?: dir?.avatarColorHex ?: "#0088FF",
+                        staffTier = p?.staffTierEnum() ?: dir?.tierEnum() ?: StaffTier.USER,
+                        isSelf = false,
+                        mirror = false,
+                        remoteTrack = track,
+                        isMicActive = p?.micActive == true
+                    )
+                    addedIds += uid
+                }
+            }
+        }
+
+        entries
+    }
+
+    LaunchedEffect(videoStreamEntries) {
+        val activeIds = videoStreamEntries.mapTo(mutableSetOf()) { it.userId }
+        if (miniPreviewUserId != null && miniPreviewUserId !in activeIds) {
+            miniPreviewUserId = null
+        }
+        if (floatingCameraUserId != null && floatingCameraUserId !in activeIds) {
+            floatingCameraUserId = null
+        }
+    }
+
+    val onToggleMiniVideoUser: (String) -> Unit = { uid ->
+        when {
+            floatingCameraUserId == uid -> {
+                floatingCameraUserId = null
+                miniPreviewUserId = uid
+            }
+            miniPreviewUserId == uid -> {
+                miniPreviewUserId = null
+            }
+            else -> {
+                miniPreviewUserId = uid
+            }
+        }
+    }
+
+    val onPopOutFloatingVideo: (String) -> Unit = { uid ->
+        floatingCameraUserId = uid
+        miniPreviewUserId = null
+    }
 
     LaunchedEffect(room?.id) {
         if (room != null && room.status == "LIVE") {
@@ -576,16 +697,19 @@ fun RoomScreen(
                                     StageSection(
                                         room = activeRoom,
                                         liveKitRoom = viewModel.liveKitManager.room,
-                                        localVideoTrack = localVideoTrack,
-                                        remoteVideoTracks = remoteVideoTracks,
+                                        videoStreamEntries = videoStreamEntries,
+                                        miniPreviewUserId = miniPreviewUserId,
+                                        floatingCameraUserId = floatingCameraUserId,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
                                         isCamActive = isCamActive,
-                                        useFrontCamera = useFrontCamera,
                                         isMicActive = isMicActive,
                                         liveAmplitude = liveVoiceAmplitude,
                                         expanded = true,
                                         onToggleExpand = {},
+                                        onToggleMiniVideoUser = onToggleMiniVideoUser,
+                                        onPopOutFloatingVideo = onPopOutFloatingVideo,
+                                        onCloseMiniVideo = { miniPreviewUserId = null },
                                         onFlipCamera = { viewModel.flipCamera() },
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
@@ -611,6 +735,9 @@ fun RoomScreen(
                                         onToggleReaction = { msg, emoji ->
                                             viewModel.toggleMessageReaction(msg, emoji)
                                         },
+                                        onLongPressReaction = { emoji, uids ->
+                                            reactionUsersTarget = emoji to uids
+                                        },
                                         modifier = Modifier
                                             .weight(0.54f)
                                             .fillMaxHeight()
@@ -621,16 +748,19 @@ fun RoomScreen(
                                     StageSection(
                                         room = activeRoom,
                                         liveKitRoom = viewModel.liveKitManager.room,
-                                        localVideoTrack = localVideoTrack,
-                                        remoteVideoTracks = remoteVideoTracks,
+                                        videoStreamEntries = videoStreamEntries,
+                                        miniPreviewUserId = miniPreviewUserId,
+                                        floatingCameraUserId = floatingCameraUserId,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
                                         isCamActive = isCamActive,
-                                        useFrontCamera = useFrontCamera,
                                         isMicActive = isMicActive,
                                         liveAmplitude = liveVoiceAmplitude,
                                         expanded = stageExpanded,
                                         onToggleExpand = { stageExpanded = !stageExpanded },
+                                        onToggleMiniVideoUser = onToggleMiniVideoUser,
+                                        onPopOutFloatingVideo = onPopOutFloatingVideo,
+                                        onCloseMiniVideo = { miniPreviewUserId = null },
                                         onFlipCamera = { viewModel.flipCamera() },
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
@@ -653,6 +783,9 @@ fun RoomScreen(
                                         },
                                         onToggleReaction = { msg, emoji ->
                                             viewModel.toggleMessageReaction(msg, emoji)
+                                        },
+                                        onLongPressReaction = { emoji, uids ->
+                                            reactionUsersTarget = emoji to uids
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -738,8 +871,8 @@ fun RoomScreen(
                     ),
                     modifier = Modifier
                         .fillMaxHeight()
-                        .fillMaxWidth(0.60f)
-                        .widthIn(min = 210.dp, max = 250.dp)
+                        .fillMaxWidth(0.86f)
+                        .widthIn(min = 280.dp, max = 380.dp)
                         .testTag("room_user_list_right_drawer")
                 ) {
                     Box(
@@ -775,6 +908,24 @@ fun RoomScreen(
                     }
                 }
             }
+        }
+
+        val floatingCameraEntry = remember(videoStreamEntries, floatingCameraUserId) {
+            videoStreamEntries.firstOrNull { it.userId == floatingCameraUserId }
+        }
+        if (floatingCameraEntry != null && room != null) {
+            FloatingResizableCameraWindow(
+                entry = floatingCameraEntry,
+                liveKitRoom = viewModel.liveKitManager.room,
+                liveAmplitude = liveVoiceAmplitude,
+                onFlipCamera = { viewModel.flipCamera() },
+                onDockBackToStage = {
+                    miniPreviewUserId = floatingCameraEntry.userId
+                    floatingCameraUserId = null
+                },
+                onClose = { floatingCameraUserId = null },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         TopSnackbarOverlay(
@@ -880,7 +1031,10 @@ fun RoomScreen(
         val targetIsHost = targetUid == room.hostId
         val targetIsCoAdmin = room.isCoAdmin(targetUid)
         val targetIsMuted = room.mutedUserIds.contains(targetUid) || lpParticipant.mutedByMod
-        val canModerateTarget = isMod && !isSelfTarget && targetTier != StaffTier.ADMIN &&
+        val canModerateTarget = isMod &&
+            !isSelfTarget &&
+            targetTier != StaffTier.ADMIN &&
+            (!targetTier.isStaff() || staffCapabilities.isAdmin) &&
             (!targetIsHost || staffCapabilities.isStaff)
         val roleSubtitle = when {
             targetTier == StaffTier.ADMIN -> "App Owner Administrator"
@@ -931,6 +1085,13 @@ fun RoomScreen(
             banActionLabel = "Ban from Room",
             makeRoomAdminLabel = "Make Room Admin",
             removeRoomAdminLabel = "Remove Room Admin",
+            openReportCount = openSafetyReportsByUserId[targetUid]?.size ?: 0,
+            onViewReport = if (staffCapabilities.isStaff) {
+                { viewReportTarget = targetUid to lpParticipant.displayName }
+            } else null,
+            onSendWarning = if (staffCapabilities.isStaff && !isSelfTarget) {
+                { warningTarget = targetUid to lpParticipant.displayName }
+            } else null,
             onMuteToggle = if (canModerateTarget) {
                 { mute ->
                     viewModel.toggleMuteParticipant(
@@ -962,7 +1123,7 @@ fun RoomScreen(
                     )
                 }
             } else null,
-            onToggleRoomAdmin = if (canModerateTarget && canManageCoAdmins && !targetIsHost) {
+            onToggleRoomAdmin = if (canModerateTarget && canManageCoAdmins && !targetIsHost && !targetTier.isStaff()) {
                 {
                     viewModel.changeParticipantRole(
                         targetUserId = targetUid,
@@ -1037,6 +1198,13 @@ fun RoomScreen(
                 onSuspend = { suspendTarget = currentTarget },
                 onRequestSupportSuspension = { supportSuspensionTarget = currentTarget },
                 onSendAlert = { alertTarget = currentTarget },
+                openReportCount = openSafetyReportsByUserId[currentTarget.userId]?.size ?: 0,
+                onViewReport = if (staffCapabilities.isStaff) {
+                    { viewReportTarget = currentTarget.userId to currentTarget.displayName }
+                } else null,
+                onSendWarning = if (staffCapabilities.isStaff && currentTarget.userId != viewModel.currentUserId) {
+                    { warningTarget = currentTarget.userId to currentTarget.displayName }
+                } else null,
                 onSetStaffTier = { nextTier ->
                     viewModel.setStaffTierInRoom(
                         targetUserId = currentTarget.userId,
@@ -1072,6 +1240,33 @@ fun RoomScreen(
                 onDismiss = { actionTarget = null }
             )
         }
+    }
+
+    reactionUsersTarget?.let { (emoji, uids) ->
+        val directoryByUid = remember(directoryEntries) { directoryEntries.associateBy { it.userId } }
+        val participantsByUid = remember(participants) { participants.associateBy { it.userId } }
+        val roomMessages = (messagesState as? UiState.Success)?.data.orEmpty()
+        val messageNamesByUid = remember(roomMessages) {
+            roomMessages.associate { it.senderId to it.senderName }.filterValues { it.isNotBlank() }
+        }
+        val reactors = remember(emoji, uids, directoryByUid, participantsByUid, messageNamesByUid, userProfile) {
+            resolveReactionReactors(
+                userIds = uids,
+                currentUserId = viewModel.currentUserId,
+                myProfile = userProfile,
+                myStaffTier = staffCapabilities.tier,
+                directoryByUid = directoryByUid,
+                participantsByUid = participantsByUid,
+                fallbackNamesByUid = messageNamesByUid
+            )
+        }
+        ReactionUsersDialog(
+            emoji = emoji,
+            reactors = reactors,
+            currentUserId = viewModel.currentUserId,
+            onDismiss = { reactionUsersTarget = null },
+            onOpenUserProfile = onOpenUserProfile
+        )
     }
 
     if (showPttConflictDialog) {
@@ -1227,6 +1422,31 @@ fun RoomScreen(
                 )
             },
             onDismiss = { alertTarget = null }
+        )
+    }
+
+    viewReportTarget?.let { (targetUid, targetName) ->
+        StaffUserReportsDialog(
+            targetName = targetName,
+            reports = openSafetyReportsByUserId[targetUid].orEmpty(),
+            onDismiss = { viewReportTarget = null }
+        )
+    }
+
+    warningTarget?.let { (targetUid, targetName) ->
+        StaffSendWarningDialog(
+            targetName = targetName,
+            onSendWarning = { warningMessage ->
+                viewModel.sendAlertToUser(
+                    targetUserId = targetUid,
+                    targetName = targetName,
+                    senderName = userProfile.effectiveDisplayName(),
+                    title = "Official Staff Warning",
+                    message = warningMessage,
+                    severity = AlertSeverity.WARNING
+                )
+            },
+            onDismiss = { warningTarget = null }
         )
     }
 
@@ -1459,21 +1679,27 @@ private fun RoomTopBar(
 private fun StageSection(
     room: ChatRoom,
     liveKitRoom: Room,
-    localVideoTrack: LocalVideoTrack?,
-    remoteVideoTracks: Map<String, RemoteVideoTrack>,
+    videoStreamEntries: List<RoomVideoStreamEntry>,
+    miniPreviewUserId: String?,
+    floatingCameraUserId: String?,
     participants: List<RoomParticipant>,
     currentUserId: String,
     isCamActive: Boolean,
-    useFrontCamera: Boolean,
     isMicActive: Boolean,
     liveAmplitude: Float,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    onToggleMiniVideoUser: (String) -> Unit,
+    onPopOutFloatingVideo: (String) -> Unit,
+    onCloseMiniVideo: () -> Unit,
     onFlipCamera: () -> Unit,
     onSelectParticipant: (RoomParticipant) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val stageParticipants = participants.filter { it.onStage() }
+    val miniPreviewEntry = remember(videoStreamEntries, miniPreviewUserId) {
+        videoStreamEntries.firstOrNull { it.userId == miniPreviewUserId }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1497,6 +1723,31 @@ private fun StageSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = VoiceCyan
                     )
+                    if (videoStreamEntries.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = LiveCoral.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = "Users on camera",
+                                    tint = LiveCoral,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "${videoStreamEntries.size} ON CAM",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LiveCoral
+                                )
+                            }
+                        }
+                    }
                     if (room.autoModEnabled) {
                         SafetyTagChip(
                             icon = Icons.Rounded.Shield,
@@ -1516,112 +1767,128 @@ private fun StageSection(
             if (expanded) {
                 Spacer(modifier = Modifier.height(5.dp))
 
-                if (isCamActive || remoteVideoTracks.isNotEmpty()) {
-                    val primaryRemote = remoteVideoTracks.entries.firstOrNull()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (primaryRemote != null && isCamActive) 156.dp else 136.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0A0E17))
+                if (videoStreamEntries.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        when {
-                            primaryRemote != null -> {
-                                LiveKitVideoView(
-                                    room = liveKitRoom,
-                                    videoTrack = primaryRemote.value,
-                                    mirror = false,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (isCamActive && localVideoTrack != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = LiveCoral,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "ON VIDEO",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = LiveCoral
+                            )
+                        }
+                        Text(
+                            text = if (miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId) {
+                                "Double-tap preview to float"
+                            } else {
+                                "Tap name to view camera"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp)
+                    ) {
+                        items(videoStreamEntries, key = { "cam_${it.userId}" }) { entry ->
+                            val isMiniOpen = entry.userId == miniPreviewUserId && entry.userId != floatingCameraUserId
+                            val isFloating = entry.userId == floatingCameraUserId
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = when {
+                                    isMiniOpen -> LiveCoral.copy(alpha = 0.22f)
+                                    isFloating -> VoiceCyan.copy(alpha = 0.18f)
+                                    else -> MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    width = if (isMiniOpen || isFloating) 1.5.dp else 1.dp,
+                                    color = when {
+                                        isMiniOpen -> LiveCoral
+                                        isFloating -> VoiceCyan
+                                        else -> LiveCoral.copy(alpha = 0.45f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .clickable { onToggleMiniVideoUser(entry.userId) }
+                                    .testTag("stage_video_user_${entry.userId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(8.dp)
-                                            .size(width = 76.dp, height = 100.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.Black)
-                                    ) {
-                                        LiveKitVideoView(
-                                            room = liveKitRoom,
-                                            videoTrack = localVideoTrack,
-                                            mirror = useFrontCamera,
-                                            modifier = Modifier.fillMaxSize()
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isFloating) VoiceCyan else LiveCoral)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = "Camera active",
+                                        tint = if (isFloating) VoiceCyan else LiveCoral,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (entry.isSelf) "${entry.displayName} (You)" else entry.displayName,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = usernameColor(entry.staffTier, userId = entry.userId),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isFloating) {
+                                        Text(
+                                            text = "FLOAT",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = VoiceCyan
                                         )
                                     }
                                 }
                             }
-                            localVideoTrack != null -> {
-                                LiveKitVideoView(
-                                    room = liveKitRoom,
-                                    videoTrack = localVideoTrack,
-                                    mirror = useFrontCamera,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            else -> {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Starting camera…",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White.copy(alpha = 0.85f)
-                                    )
-                                }
-                            }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LivePulseBadge(label = "ON AIR · YOU")
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xAA0A0D16),
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clickable(onClick = onFlipCamera)
-                                    .testTag("flip_camera_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Cameraswitch,
-                                        contentDescription = "Flip camera",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
+                    }
 
-                        if (isMicActive) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xBB0A0D16),
+                    AnimatedVisibility(
+                        visible = miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        val activeMini = miniPreviewEntry
+                        if (activeMini != null) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(8.dp)
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 2.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    VoiceWaveformBars(amplitude = liveAmplitude, active = true)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "MIC LIVE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = VoiceCyan
-                                    )
-                                }
+                                MiniStageCameraPreview(
+                                    entry = activeMini,
+                                    liveKitRoom = liveKitRoom,
+                                    liveAmplitude = liveAmplitude,
+                                    onDoubleTapPopOut = { onPopOutFloatingVideo(activeMini.userId) },
+                                    onFlipCamera = onFlipCamera,
+                                    onClose = onCloseMiniVideo
+                                )
                             }
                         }
                     }
+
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
@@ -1694,20 +1961,33 @@ private fun StageSection(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        val isRoomLeader = p.roleEnum() == ParticipantRole.HOST ||
-                                            p.roleEnum() == ParticipantRole.MODERATOR
+                                        val pRole = p.roleEnum()
+                                        val isRoomLeader = pRole == ParticipantRole.HOST ||
+                                            pRole == ParticipantRole.MODERATOR
                                         Text(
                                             text = if (isSelf) "${p.displayName} (You)" else p.displayName,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = usernameColor(tier, isRoomLeader = isRoomLeader, userId = p.userId),
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.openReportUsernameBorder(p.userId)
                                         )
                                         if (tier != StaffTier.USER) {
                                             StaffTierBadge(tier = tier)
+                                        } else if (pRole == ParticipantRole.LISTENER) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = "Listening in room",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .testTag("room_user_listener_speaker_${p.userId}")
+                                            )
                                         }
                                     }
-                                    RolePillBadge(role = p.roleEnum())
+                                    if (!tier.isStaff() && p.roleEnum() != ParticipantRole.LISTENER) {
+                                        RolePillBadge(role = p.roleEnum())
+                                    }
                                 }
                             }
                         }
@@ -1725,6 +2005,7 @@ private fun ChatTimelineSection(
     currentUserId: String,
     onTapMessage: (ChatMessage) -> Unit,
     onToggleReaction: (ChatMessage, String) -> Unit,
+    onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -1787,7 +2068,8 @@ private fun ChatTimelineSection(
                         isMine = msg.senderId == currentUserId,
                         isSenderRoomLeader = isSenderRoomLeader,
                         onClick = { onTapMessage(msg) },
-                        onToggleReaction = { emoji -> onToggleReaction(msg, emoji) }
+                        onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                        onLongPressReaction = onLongPressReaction
                     )
                 }
             }
@@ -1795,7 +2077,7 @@ private fun ChatTimelineSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessage,
@@ -1803,7 +2085,8 @@ private fun ChatMessageBubble(
     isMine: Boolean,
     isSenderRoomLeader: Boolean = false,
     onClick: () -> Unit,
-    onToggleReaction: (String) -> Unit
+    onToggleReaction: (String) -> Unit,
+    onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> }
 ) {
     val type = message.messageTypeEnum()
 
@@ -1886,10 +2169,11 @@ private fun ChatMessageBubble(
                         style = MaterialTheme.typography.labelLarge,
                         color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.openReportUsernameBorder(message.senderId)
                     )
                     StaffTierBadge(tier = senderTier)
-                    if (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR) {
+                    if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
                         RolePillBadge(role = role)
                     }
                     if (message.flaggedByAutoMod) {
@@ -2001,7 +2285,10 @@ private fun ChatMessageBubble(
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { onToggleReaction(emoji) }
+                                .combinedClickable(
+                                    onClick = { onToggleReaction(emoji) },
+                                    onLongClick = { onLongPressReaction(emoji, uids) }
+                                )
                                 .testTag("reaction_chip_${message.id}_$emoji")
                         ) {
                             Row(
@@ -2015,7 +2302,7 @@ private fun ChatMessageBubble(
                                 )
                                 Text(
                                     text = "${uids.size}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = if (mine) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant
                                 )

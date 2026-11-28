@@ -19,6 +19,13 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -46,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -75,6 +83,10 @@ class PrivateCallForegroundService : Service() {
     private var overlayDismissedByUserForBackgroundCycle: Boolean = false
     private var screenOffReceiverRegistered: Boolean = false
     private var lastLockScreenLaunchMs: Long = 0L
+    private var volumePttObserverJob: Job? = null
+    private var volumePttMediaSession: MediaSession? = null
+    private var volumePttReleaseJob: Job? = null
+    private var isBackgroundVolumeDownPttHeld: Boolean = false
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -110,6 +122,7 @@ class PrivateCallForegroundService : Service() {
                 }
                 removeCloseConfirmOverlay()
                 removeFloatingOverlay()
+                stopBackgroundVolumePttObserver()
                 unregisterScreenOffReceiver()
                 stopForegroundCompat()
                 stopSelf()
@@ -278,7 +291,9 @@ class PrivateCallForegroundService : Service() {
 
         if (pttMode) {
             registerScreenOffReceiver()
+            startBackgroundVolumePttObserver()
         } else {
+            stopBackgroundVolumePttObserver()
             unregisterScreenOffReceiver()
         }
 
@@ -317,6 +332,169 @@ class PrivateCallForegroundService : Service() {
         if (!screenOffReceiverRegistered) return
         screenOffReceiverRegistered = false
         runCatching { unregisterReceiver(screenOffReceiver) }
+    }
+
+    /**
+     * Observes background/foreground transitions and Volume Down PTT preference while this
+     * PTT foreground service is alive. When the app is minimized and Volume Down PTT is enabled,
+     * attaches a framework [MediaSession] with a relative [VolumeProvider] so pressing/holding
+     * the hardware Volume Down button triggers Push-to-Talk without needing AccessibilityService.
+     */
+    private fun startBackgroundVolumePttObserver() {
+        if (volumePttObserverJob?.isActive == true) return
+        volumePttObserverJob = serviceScope.launch {
+            combine(
+                LivePttSessionManager.isAppInBackground,
+                LivePttSessionManager.isVolumeDownPttEnabled,
+                LivePttSessionManager.activeThreadId
+            ) { inBackground, volumeDownEnabled, threadId ->
+                inBackground && volumeDownEnabled && !threadId.isNullOrBlank()
+            }.collect { shouldCaptureVolumeDown ->
+                if (shouldCaptureVolumeDown && isPttMode) {
+                    activateBackgroundVolumePttSession()
+                } else {
+                    deactivateBackgroundVolumePttSession()
+                }
+            }
+        }
+    }
+
+    private fun stopBackgroundVolumePttObserver() {
+        volumePttObserverJob?.cancel()
+        volumePttObserverJob = null
+        deactivateBackgroundVolumePttSession()
+    }
+
+    private fun activateBackgroundVolumePttSession() {
+        if (volumePttMediaSession != null) return
+        try {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
+            val session = MediaSession(this, "VoxBackgroundVolumePtt").apply {
+                setCallback(object : MediaSession.Callback() {})
+                val playbackState = PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 0L, 1.0f)
+                    .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE)
+                    .build()
+                setPlaybackState(playbackState)
+
+                val provider = object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
+                    override fun onAdjustVolume(direction: Int) {
+                        serviceScope.launch {
+                            when (direction) {
+                                AudioManager.ADJUST_LOWER -> {
+                                    handleBackgroundVolumeDownPulse()
+                                }
+                                AudioManager.ADJUST_RAISE -> {
+                                    runCatching {
+                                        audioManager?.adjustStreamVolume(
+                                            AudioManager.STREAM_MUSIC,
+                                            AudioManager.ADJUST_RAISE,
+                                            AudioManager.FLAG_SHOW_UI
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                setPlaybackToRemote(provider)
+                isActive = true
+            }
+            volumePttMediaSession = session
+            playSilentMediaSessionActivationPulse()
+        } catch (err: Exception) {
+            Log.w(TAG, "Unable to activate background Volume Down PTT MediaSession", err)
+        }
+    }
+
+    /**
+     * Plays a brief ~80ms silent PCM pulse on USAGE_MEDIA once when activating the background
+     * [MediaSession] so Android's MediaSessionStack routes hardware volume keys to our session
+     * while the app is minimized.
+     */
+    private fun playSilentMediaSessionActivationPulse() {
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                val sampleRate = 16_000
+                val samples = (sampleRate * 80) / 1_000 // 80ms silence
+                val silenceBytes = ByteArray(samples * 2)
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(silenceBytes.size)
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                try {
+                    track.write(silenceBytes, 0, silenceBytes.size)
+                    track.play()
+                    delay(100L)
+                } finally {
+                    runCatching { track.stop() }
+                    runCatching { track.release() }
+                }
+            }
+        }
+    }
+
+    private fun handleBackgroundVolumeDownPulse() {
+        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) {
+            releaseBackgroundVolumeDownPttIfHeld()
+            return
+        }
+        val wasHeld = isBackgroundVolumeDownPttHeld
+        if (!wasHeld) {
+            val started = LivePttSessionManager.handleHardwarePttKey(this, pressed = true)
+            if (!started) return
+            isBackgroundVolumeDownPttHeld = true
+            triggerShortHaptic()
+        }
+        // Reset hold-to-talk release watchdog:
+        // Android's initial hardware key repeat delay is ~400-500ms, followed by ~50-150ms repeats
+        // while the user holds Volume Down. Use a generous 850ms initial window and 380ms on repeats
+        // so holding Volume Down streams continuously and releasing stops cleanly.
+        val timeoutMs = if (wasHeld) 380L else 850L
+        volumePttReleaseJob?.cancel()
+        volumePttReleaseJob = serviceScope.launch {
+            delay(timeoutMs)
+            releaseBackgroundVolumeDownPttIfHeld()
+        }
+    }
+
+    private fun releaseBackgroundVolumeDownPttIfHeld() {
+        volumePttReleaseJob?.cancel()
+        volumePttReleaseJob = null
+        if (isBackgroundVolumeDownPttHeld) {
+            isBackgroundVolumeDownPttHeld = false
+            LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+        }
+    }
+
+    private fun deactivateBackgroundVolumePttSession() {
+        releaseBackgroundVolumeDownPttIfHeld()
+        val session = volumePttMediaSession
+        volumePttMediaSession = null
+        if (session != null) {
+            runCatching {
+                session.isActive = false
+                session.release()
+            }
+        }
     }
 
     private fun launchLockScreenPttActivity() {
@@ -767,6 +945,7 @@ class PrivateCallForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        stopBackgroundVolumePttObserver()
         unregisterScreenOffReceiver()
         removeCloseConfirmOverlay()
         removeFloatingOverlay()

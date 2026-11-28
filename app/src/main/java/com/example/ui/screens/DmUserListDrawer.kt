@@ -54,6 +54,7 @@ import com.example.data.StaffTier
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -428,7 +429,8 @@ private fun DmUserListRow(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     PresenceStatusDot(status = member.status)
                     Text(
@@ -436,9 +438,11 @@ private fun DmUserListRow(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = usernameColor(member.staffTier, isRoomLeader = isLeader, userId = member.uid),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .openReportUsernameBorder(member.uid)
                     )
                     // Little mic icon directly next to name when user is on the microphone
                     if (member.isOnMic) {
@@ -470,14 +474,15 @@ private fun DmUserListRow(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    StaffTierBadge(tier = member.staffTier)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp)
+                    modifier = Modifier.padding(top = 3.dp)
                 ) {
+                    StaffTierBadge(tier = member.staffTier)
                     val roleLabel = when {
+                        member.staffTier.isStaff() -> null
                         member.isGroupAdmin -> "Group Admin"
                         member.isSupervisor -> if (isCompanyThread) "Supervisor" else "Room Admin"
                         member.isSupport -> "Group Support"
@@ -520,7 +525,8 @@ private fun DmUserListRow(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }

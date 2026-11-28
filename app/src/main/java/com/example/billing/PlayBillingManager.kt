@@ -85,8 +85,7 @@ class PlayBillingManager(
 
         val ALL_SUBSCRIPTION_PRODUCT_IDS: Set<String> = setOf(
             PRO_SUBSCRIPTION_PRODUCT_ID,
-            VIP_PRO_SUBSCRIPTION_PRODUCT_ID,
-            BUSINESS_SUBSCRIPTION_PRODUCT_ID
+            VIP_PRO_SUBSCRIPTION_PRODUCT_ID
         )
 
         val POINTS_CATALOG: List<PointsProductSku> = listOf(

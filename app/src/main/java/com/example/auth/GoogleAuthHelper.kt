@@ -68,7 +68,7 @@ fun attemptAutoSignIn(
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
-        .setAutoSelectEnabled(true)
+        .setAutoSelectEnabled(false)
         .build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(googleIdOption)

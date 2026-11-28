@@ -6790,6 +6790,236 @@ test("49. Business tier ($99.99/mo), sub-account 1-on-1 company DMs, owner invis
   );
 });
 
+test("Profile post emoji reactions allow signed-in updates and deny unauthenticated or oversized maps", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("profilePosts").doc("post_react_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#0088FF",
+      authorTier: "USER",
+      text: "Check out our live session!",
+      imageBase64: "",
+      likedByUserIds: [],
+      reactionsByEmoji: {},
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob adds an emoji reaction
+  await assertSucceeds(
+    bobDb.collection("profilePosts").doc("post_react_1").update({
+      reactionsByEmoji: { "🔥": [BOB_UID] },
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Unauthenticated cannot react
+  await assertFails(
+    unauthDb.collection("profilePosts").doc("post_react_1").update({
+      reactionsByEmoji: { "🔥": [BOB_UID, "anon"] },
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Oversized reaction map (> 8 emoji keys) is rejected
+  await assertFails(
+    bobDb.collection("profilePosts").doc("post_react_1").update({
+      reactionsByEmoji: {
+        "1": [BOB_UID],
+        "2": [BOB_UID],
+        "3": [BOB_UID],
+        "4": [BOB_UID],
+        "5": [BOB_UID],
+        "6": [BOB_UID],
+        "7": [BOB_UID],
+        "8": [BOB_UID],
+        "9": [BOB_UID],
+      },
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Bob cannot piggyback a caption edit alongside a reaction update
+  await assertFails(
+    bobDb.collection("profilePosts").doc("post_react_1").update({
+      reactionsByEmoji: { "🔥": [BOB_UID] },
+      text: "Tampered caption",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Support staff can add STAFF_NOTE, submit BAN_REQUEST, and notify admins (STAFF_ADMIN_ESCALATION / STAFF_BAN_REQUEST), while regular users are denied and staff cannot directly ban", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const supportDb = testEnv
+    .authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(3000);
+
+  // Seed support role and target user
+  await assertSucceeds(
+    adminDb.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      displayName: "SupportSam",
+      staffTier: "SUPPORT",
+      canEnterInvisible: false,
+      addedByUid: ADMIN_UID,
+      addedByName: "Owner",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, { displayName: "Bob", handle: "bob_user" }))
+  );
+
+  // Support cannot directly set globallyBanned on Bob
+  await assertFails(
+    supportDb.collection("users").doc(BOB_UID).update({
+      globallyBanned: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Support CAN create a BAN_REQUEST suspensionRequest
+  await assertSucceeds(
+    supportDb.collection("suspensionRequests").doc("ban_req_1").set({
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      requestedById: SUPPORT_UID,
+      requestedByName: "SupportSam",
+      reason: "Repeated severe harassment in DM reports",
+      roomId: "",
+      requestType: "BAN_REQUEST",
+      isBusinessAccount: false,
+      status: "PENDING",
+      reviewedByAdminId: "",
+      reviewedByAdminName: "",
+      adminDecisionNote: "",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Regular user cannot create a BAN_REQUEST
+  await assertFails(
+    aliceDb.collection("suspensionRequests").doc("ban_req_unauth").set({
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      requestedById: ALICE_UID,
+      requestedByName: "Alice",
+      reason: "Trying to abuse ban request",
+      roomId: "",
+      requestType: "BAN_REQUEST",
+      isBusinessAccount: false,
+      status: "PENDING",
+      reviewedByAdminId: "",
+      reviewedByAdminName: "",
+      adminDecisionNote: "",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Support CAN create STAFF_BAN_REQUEST and STAFF_ADMIN_ESCALATION admin notifications
+  await assertSucceeds(
+    supportDb.collection("adminNotifications").doc("notif_ban_req_1").set({
+      type: "STAFF_BAN_REQUEST",
+      title: "Ban Approval Needed: Bob",
+      message: "SupportSam requested a permanent ban for Bob.",
+      createdById: SUPPORT_UID,
+      createdByName: "SupportSam",
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      referenceId: "ban_req_1",
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("adminNotifications").doc("notif_escalate_1").set({
+      type: "STAFF_ADMIN_ESCALATION",
+      title: "Admin Needed: Report on Bob",
+      message: "SupportSam requested an Admin to resolve open report on Bob.",
+      createdById: SUPPORT_UID,
+      createdByName: "SupportSam",
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      referenceId: "report_1",
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(1700),
+      updatedAt: pastDate(1700),
+    })
+  );
+
+  // Regular user cannot send STAFF_ADMIN_ESCALATION notification
+  await assertFails(
+    aliceDb.collection("adminNotifications").doc("notif_escalate_unauth").set({
+      type: "STAFF_ADMIN_ESCALATION",
+      title: "Fake escalation",
+      message: "Unauthorized",
+      createdById: ALICE_UID,
+      createdByName: "Alice",
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      referenceId: "",
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(1600),
+      updatedAt: pastDate(1600),
+    })
+  );
+
+  // Support CAN create a STAFF_NOTE in Bob's moderation file
+  await assertSucceeds(
+    supportDb.collection("userModerationFiles").doc(BOB_UID).collection("notes").doc("note_1").set({
+      targetUserId: BOB_UID,
+      reportId: "report_1",
+      strikeNumber: 1,
+      actionTaken: "STAFF_NOTE",
+      category: "STAFF_NOTE",
+      reason: "Spoke with reporter and reviewed DM evidence.",
+      reporterId: SUPPORT_UID,
+      reporterName: "SupportSam",
+      actorRole: "SUPPORT",
+      createdAt: pastDate(1500),
+    })
+  );
+
+  // Regular user cannot create a STAFF_NOTE
+  await assertFails(
+    aliceDb.collection("userModerationFiles").doc(BOB_UID).collection("notes").doc("note_unauth").set({
+      targetUserId: BOB_UID,
+      reportId: "",
+      strikeNumber: 0,
+      actionTaken: "STAFF_NOTE",
+      category: "STAFF_NOTE",
+      reason: "Unauthorized note",
+      reporterId: ALICE_UID,
+      reporterName: "Alice",
+      actorRole: "SUPPORT",
+      createdAt: pastDate(1400),
+    })
+  );
+});
+
+
+
 
 
 

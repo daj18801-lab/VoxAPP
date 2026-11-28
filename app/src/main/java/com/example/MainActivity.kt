@@ -119,6 +119,7 @@ import com.example.auth.SubAccountLoginPrefs
 import com.example.auth.TrialSession
 import com.example.auth.TrialSessionManager
 import com.example.auth.authStateFlow
+import com.example.auth.signOutFromVoxStage
 import com.example.billing.PlayBillingEvent
 import com.example.billing.PlayBillingManager
 import com.example.data.AdminPreviewMode
@@ -164,6 +165,8 @@ import com.example.ui.components.FeatureRestrictedPlaceholder
 import com.example.ui.components.FloatingPttOverlayBubble
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
+import com.example.ui.components.LocalOpenReportedUserIds
+import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalViewerIsStaff
@@ -267,6 +270,8 @@ private fun triggerUrgentBuzzVibration(context: Context) {
 class MainActivity : ComponentActivity() {
     private val _pendingDmThreadId = MutableStateFlow<String?>(null)
     private val pendingDmThreadId = _pendingDmThreadId.asStateFlow()
+    private val _pendingUserProfileId = MutableStateFlow<String?>(null)
+    private val pendingUserProfileId = _pendingUserProfileId.asStateFlow()
     private var isVolumeDownPttHeld = false
     private var isActivityForeground = false
     private var lastLockScreenLaunchMs = 0L
@@ -325,9 +330,12 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
+            val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
             VoxStageRoot(
                 pendingDmThreadId = targetDmThreadId,
-                onConsumePendingDmThread = { _pendingDmThreadId.value = null }
+                onConsumePendingDmThread = { _pendingDmThreadId.value = null },
+                pendingUserProfileId = targetUserProfileId,
+                onConsumePendingUserProfile = { _pendingUserProfileId.value = null }
             )
         }
     }
@@ -419,13 +427,20 @@ class MainActivity : ComponentActivity() {
             _pendingDmThreadId.value = threadId
             intent.removeExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID)
         }
+        val profileUserId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_OPEN_USER_PROFILE_ID)
+        if (!profileUserId.isNullOrBlank()) {
+            _pendingUserProfileId.value = profileUserId
+            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_OPEN_USER_PROFILE_ID)
+        }
     }
 }
 
 @Composable
 fun VoxStageRoot(
     pendingDmThreadId: String? = null,
-    onConsumePendingDmThread: () -> Unit = {}
+    onConsumePendingDmThread: () -> Unit = {},
+    pendingUserProfileId: String? = null,
+    onConsumePendingUserProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val auth = Firebase.auth
@@ -538,6 +553,8 @@ fun VoxStageRoot(
                 initialEmailVerified = user.isEmailVerified,
                 pendingDmThreadId = pendingDmThreadId,
                 onConsumePendingDmThread = onConsumePendingDmThread,
+                pendingUserProfileId = pendingUserProfileId,
+                onConsumePendingUserProfile = onConsumePendingUserProfile,
                 onRequestAdminRelogin = {
                     pendingAdminRelogin = true
                     trialNoticeMessage = "Admin preview closed — signing you back in as Admin."
@@ -636,11 +653,12 @@ private fun AuthenticatedVoxStageApp(
     initialEmailVerified: Boolean,
     pendingDmThreadId: String?,
     onConsumePendingDmThread: () -> Unit,
+    pendingUserProfileId: String? = null,
+    onConsumePendingUserProfile: () -> Unit = {},
     onRequestAdminRelogin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    @Suppress("UNUSED_VARIABLE")
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val firestoreDatabaseId = remember(context) {
@@ -689,6 +707,7 @@ private fun AuthenticatedVoxStageApp(
     val allCreatorSubscriptions by mainViewModel.allCreatorSubscriptionsState.collectAsStateWithLifecycle()
     val allUsers by mainViewModel.allUsersState.collectAsStateWithLifecycle()
     val appBroadcasts by mainViewModel.appBroadcastsState.collectAsStateWithLifecycle()
+    val massVoxMessages by mainViewModel.massVoxMessagesState.collectAsStateWithLifecycle()
     val pendingRoomTransfer by mainViewModel.pendingRoomTransferState.collectAsStateWithLifecycle()
     val incomingWorkOrders by mainViewModel.incomingWorkOrdersState.collectAsStateWithLifecycle()
     val teamWorkOrders by mainViewModel.teamWorkOrdersState.collectAsStateWithLifecycle()
@@ -700,6 +719,7 @@ private fun AuthenticatedVoxStageApp(
     val adminNotifications by mainViewModel.adminNotificationsState.collectAsStateWithLifecycle()
     val allDeviceRecords by mainViewModel.allDeviceRecordsState.collectAsStateWithLifecycle()
     val supportTickets by mainViewModel.supportTicketsState.collectAsStateWithLifecycle()
+    val profileViews by mainViewModel.profileViewsState.collectAsStateWithLifecycle()
     val companySubAccounts by mainViewModel.companySubAccountsState.collectAsStateWithLifecycle()
     val myCompanySubAccount by mainViewModel.myCompanySubAccountState.collectAsStateWithLifecycle()
     val companySubAccountDms by mainViewModel.companySubAccountDmsState.collectAsStateWithLifecycle()
@@ -725,29 +745,17 @@ private fun AuthenticatedVoxStageApp(
 
     val realUserProfile = (realUserProfileState as? UiState.Success)?.data
     val userProfile = (userProfileState as? UiState.Success)?.data
-    val isSubAccount = userProfile?.companySubAccount == true
+    val isSubAccount = false
     val isDndActive = userProfile?.doNotDisturb == true
     val latestIsDndActive by rememberUpdatedState(isDndActive)
     val allDirectThreads = remember(directThreadsState) {
         (directThreadsState as? UiState.Success)?.data.orEmpty()
     }
-    val companyThread = remember(allDirectThreads, isSubAccount, userProfile?.companyThreadId, currentUserId) {
-        allDirectThreads.firstOrNull { thread ->
-            if (isSubAccount) {
-                thread.id == userProfile?.companyThreadId
-            } else {
-                thread.companyOwnerId == currentUserId || thread.isGroupSupervisor(currentUserId)
-            }
-        }
-    }
-    val isBusinessAccount = !isSubAccount &&
-        !realStaffCapabilities.isAdmin &&
-        userProfile?.effectiveProTier(staffCapabilities.tier) == ProTier.BUSINESS
-    val canManageCompany = userProfile?.canManageCompanySubAccounts(staffCapabilities.tier) == true
-    val isCompanySupervisor = companyThread?.isGroupSupervisor(currentUserId) == true
-    val unackWorkOrdersCount = remember(incomingWorkOrders) {
-        incomingWorkOrders.count { it.statusEnum() == WorkOrderStatus.OPEN }
-    }
+    val companyThread: com.example.data.DirectThread? = null
+    val isBusinessAccount = false
+    val canManageCompany = false
+    val isCompanySupervisor = false
+    val unackWorkOrdersCount = 0
     val nightModeEnabled = userProfile?.nightModeEnabled ?: false
     @Suppress("UNUSED_VARIABLE")
     val subscribedCreatorIds = remember(mySubscriptions) {
@@ -757,60 +765,10 @@ private fun AuthenticatedVoxStageApp(
     var activePendingBizReg by remember(currentUserId) {
         mutableStateOf<SubAccountLoginPrefs.PendingBusinessRegistration?>(null)
     }
-    var launchedBizBillingOnce by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(currentUserId, realUserProfile?.userId) {
-        val profile = realUserProfile ?: return@LaunchedEffect
-
-        val pendingCodeLogin = SubAccountLoginPrefs.getPendingCompanyCodeLogin(context)
-        if (pendingCodeLogin != null) {
-            SubAccountLoginPrefs.clear(context)
-            mainViewModel.joinCompanyWithCodeAndPin(
-                companyCodeInput = pendingCodeLogin.companyCode,
-                pinInput = pendingCodeLogin.pin,
-                firstName = pendingCodeLogin.firstName,
-                lastName = pendingCodeLogin.lastName,
-                myEmail = initialEmail
-            )
-            return@LaunchedEffect
-        }
-
-        val pendingClaim = SubAccountLoginPrefs.getPendingClaim(context)
-        if (pendingClaim != null) {
-            SubAccountLoginPrefs.clear(context)
-            if (!profile.companySubAccount) {
-                mainViewModel.claimCompanySubAccount(
-                    subNameInput = pendingClaim.subName,
-                    accessCodeInput = pendingClaim.accessCode,
-                    myEmail = initialEmail
-                )
-            }
-            return@LaunchedEffect
-        }
-
-        val pendingBiz = SubAccountLoginPrefs.getPendingBusinessRegistration(context)
-        if (pendingBiz != null) {
-            activePendingBizReg = pendingBiz
-            if (profile.effectiveProTier(realStaffCapabilities.tier) == ProTier.BUSINESS) {
-                if (pendingBiz.companyCode.isNotBlank() && pendingBiz.pin.isNotBlank()) {
-                    mainViewModel.saveCompanyCodeAndPin(
-                        companyName = pendingBiz.companyName.ifBlank { "${profile.displayName} Team" },
-                        companyCodeInput = pendingBiz.companyCode,
-                        pinInput = pendingBiz.pin,
-                        ownerEmail = pendingBiz.businessEmail.ifBlank { initialEmail }
-                    )
-                }
-                SubAccountLoginPrefs.clearPendingBusinessRegistration(context)
-                activePendingBizReg = null
-            } else if (!launchedBizBillingOnce) {
-                launchedBizBillingOnce = true
-                delay(700L)
-                val hostActivity = context as? Activity
-                if (hostActivity != null) {
-                    playBillingManager.launchSubscription(hostActivity, ProTier.BUSINESS)
-                }
-            }
-        }
+        SubAccountLoginPrefs.clearAll(context)
+        activePendingBizReg = null
     }
 
     var lastAckBuzzMillis by remember(currentUserId) {
@@ -970,33 +928,7 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    val businessUserIds = remember(
-        directoryEntries,
-        allUsers,
-        userProfile?.proTier,
-        userProfile?.proMember,
-        userProfile?.proExpiresAtMillis,
-        userProfile?.proLifetime,
-        realUserProfile?.customMembershipTier,
-        staffCapabilities.tier,
-        currentUserId
-    ) {
-        buildSet {
-            directoryEntries.forEach { entry ->
-                if (entry.isBusinessAccount()) add(entry.userId)
-            }
-            allUsers.forEach { profile ->
-                if (profile.isBusinessAccount()) add(profile.userId)
-            }
-            val myDisguiseTier = realUserProfile?.customMembershipTier?.uppercase().orEmpty()
-            val showMeAsBusiness = when {
-                myDisguiseTier == "BUSINESS" -> true
-                myDisguiseTier.isNotBlank() -> false
-                else -> userProfile?.isBusinessAccount(staffCapabilities.tier) == true
-            }
-            if (showMeAsBusiness && currentUserId.isNotBlank()) add(currentUserId) else remove(currentUserId)
-        }
-    }
+    val businessUserIds: Set<String> = emptySet()
 
     val customNameColorsByUserId = remember(
         directoryEntries,
@@ -1092,6 +1024,18 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    val openSafetyReportsByUserId = remember(safetyReportsState, staffCapabilities.isStaff) {
+        if (!staffCapabilities.isStaff) {
+            emptyMap()
+        } else {
+            (safetyReportsState as? UiState.Success)?.data.orEmpty()
+                .filter { it.statusEnum() == ReportStatus.OPEN && it.targetUserId.isNotBlank() }
+                .groupBy { it.targetUserId }
+        }
+    }
+    val openReportedUserIds = remember(openSafetyReportsByUserId) {
+        openSafetyReportsByUserId.keys
+    }
     val openSafetyReportsCount = remember(safetyReportsState) {
         (safetyReportsState as? UiState.Success)?.data?.count { it.statusEnum() == ReportStatus.OPEN } ?: 0
     }
@@ -1101,8 +1045,70 @@ private fun AuthenticatedVoxStageApp(
     val pendingSuspensionRequestsCount = remember(suspensionRequests) {
         suspensionRequests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
     }
-    val unreadAdminNotificationsCount = remember(adminNotifications) {
-        adminNotifications.count { !it.read }
+    val isAppOwner = remember(currentUserId, realStaffCapabilities) {
+        mainViewModel.isCurrentUserAppOwner()
+    }
+    val visibleAdminNotifications = remember(adminNotifications, isAppOwner) {
+        if (isAppOwner) adminNotifications
+        else adminNotifications.filter {
+            it.typeEnum() != com.example.data.AdminNotificationType.OWNER_PROTECTION_ALERT
+        }
+    }
+    LaunchedEffect(adminNotifications, unreadAlerts, isAppOwner, currentUserId) {
+        if (!isAppOwner || currentUserId.isBlank()) return@LaunchedEffect
+        adminNotifications
+            .filter {
+                !it.read &&
+                    it.id.isNotBlank() &&
+                    it.typeEnum() == com.example.data.AdminNotificationType.OWNER_PROTECTION_ALERT
+            }
+            .forEach { notif ->
+                DirectMessageNotificationHelper.showOwnerProtectionNotification(
+                    context = context,
+                    ownerUserId = currentUserId,
+                    alertId = "admin_${notif.id}",
+                    title = notif.title,
+                    message = notif.message
+                )
+            }
+        unreadAlerts
+            .filter {
+                it.id.isNotBlank() &&
+                    it.title.equals("App Owner Protection Alert", ignoreCase = true)
+            }
+            .forEach { alert ->
+                DirectMessageNotificationHelper.showOwnerProtectionNotification(
+                    context = context,
+                    ownerUserId = currentUserId,
+                    alertId = "alert_${alert.id}",
+                    title = alert.title,
+                    message = alert.message
+                )
+            }
+    }
+    LaunchedEffect(visibleAdminNotifications, staffCapabilities.isAdmin, currentUserId) {
+        if (!staffCapabilities.isAdmin || currentUserId.isBlank()) return@LaunchedEffect
+        visibleAdminNotifications
+            .filter {
+                !it.read &&
+                    it.id.isNotBlank() &&
+                    it.typeEnum() in setOf(
+                        com.example.data.AdminNotificationType.STAFF_ADMIN_ESCALATION,
+                        com.example.data.AdminNotificationType.STAFF_BAN_REQUEST
+                    )
+            }
+            .forEach { notif ->
+                DirectMessageNotificationHelper.showAdminEscalationNotification(
+                    context = context,
+                    adminUserId = currentUserId,
+                    notifDocId = notif.id,
+                    title = notif.title,
+                    message = notif.message
+                )
+            }
+    }
+    val unreadAdminNotificationsCount = remember(visibleAdminNotifications) {
+        visibleAdminNotifications.count { !it.read }
     }
     val pendingSuspensionAppealsCount = remember(supportTickets) {
         supportTickets.count { it.isSuspensionAppeal() && it.staffResponse.isBlank() }
@@ -1113,8 +1119,8 @@ private fun AuthenticatedVoxStageApp(
     val pendingDeletedAccountFilesCount = remember(allModerationFiles) {
         allModerationFiles.count { it.deletedAccount && !it.deletedFileDecision.equals("KEPT", ignoreCase = true) }
     }
-    val unreadStaffSafetyAlertsCount = remember(adminNotifications) {
-        adminNotifications.count {
+    val unreadStaffSafetyAlertsCount = remember(visibleAdminNotifications) {
+        visibleAdminNotifications.count {
             !it.read && it.typeEnum() in setOf(
                 com.example.data.AdminNotificationType.ADULT_TO_MINOR_DM,
                 com.example.data.AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION,
@@ -1126,9 +1132,9 @@ private fun AuthenticatedVoxStageApp(
     }
     val safetyBadgeCount = when {
         staffCapabilities.isAdmin ->
-            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionRequestsCount + pendingSuspensionAppealsCount + unreadAdminNotificationsCount + pendingFlaggedDevicesCount + pendingDeletedAccountFilesCount + businessHelpThreads.size + unreadAlerts.size
+            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionRequestsCount + pendingSuspensionAppealsCount + unreadAdminNotificationsCount + pendingFlaggedDevicesCount + pendingDeletedAccountFilesCount + unreadAlerts.size
         staffCapabilities.isStaff ->
-            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionAppealsCount + unreadStaffSafetyAlertsCount + pendingFlaggedDevicesCount + businessHelpThreads.size + unreadAlerts.size
+            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionAppealsCount + unreadStaffSafetyAlertsCount + pendingFlaggedDevicesCount + unreadAlerts.size
         else ->
             unreadAlerts.size + if (myModerationFile?.hasUnacknowledgedWarning() == true) 1 else 0
     }
@@ -1331,6 +1337,14 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    LaunchedEffect(pendingUserProfileId) {
+        val targetUid = pendingUserProfileId
+        if (!targetUid.isNullOrBlank()) {
+            openUserProfile(targetUid)
+            onConsumePendingUserProfile()
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     val foregroundSessionStartMs = remember(currentUserId) { AtomicLong(0L) }
 
@@ -1465,7 +1479,12 @@ private fun AuthenticatedVoxStageApp(
             } catch (e: Exception) {
                 Log.e("VoxStagePTT", "Auto Live Audio listen-only connect skipped", e)
             }
-        } else if (LivePttSessionManager.activeThreadId.value != null && !LivePttSessionManager.isTransmitting.value) {
+        } else if (LivePttSessionManager.activeThreadId.value != null &&
+            (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
+            !LivePttSessionManager.isTransmitting.value &&
+            !LivePttSessionManager.isVttFinalizing.value &&
+            !LivePttSessionManager.isSpeechCaptureActive()
+        ) {
             LivePttSessionManager.disconnect(context)
         }
     }
@@ -1633,10 +1652,20 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.friendOnlineEvents.collect { (_, friendName) ->
+            if (!latestIsDndActive) {
+                snackbarHostState.showTopMessage("$friendName is now online")
+            }
+        }
+    }
+
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
         LocalBusinessUserIds provides businessUserIds,
         LocalViewerIsStaff provides staffCapabilities.isStaff,
+        LocalOpenReportedUserIds provides openReportedUserIds,
+        LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
         LocalCustomNameColors provides customNameColorsByUserId
     ) {
@@ -1840,11 +1869,74 @@ private fun AuthenticatedVoxStageApp(
                                         onConnectPttForThread = { thread ->
                                             mainViewModel.connectPttForDirectThread(context, thread)
                                         },
-                                        onDisconnectPttForThread = { thread ->
-                                            mainViewModel.disconnectPttForDirectThread(context, thread)
-                                        }
-                                    )
-                                }
+                                         onDisconnectPttForThread = { thread ->
+                                             mainViewModel.disconnectPttForDirectThread(context, thread)
+                                         },
+                                         openSafetyReports = if (staffCapabilities.isStaff) {
+                                             (safetyReportsState as? UiState.Success)?.data.orEmpty()
+                                                 .filter { it.statusEnum() == ReportStatus.OPEN && it.targetUserId.isNotBlank() }
+                                         } else {
+                                             emptyList()
+                                         },
+                                         pendingBanRequestUserIds = remember(suspensionRequests) {
+                                             suspensionRequests
+                                                 .filter { it.statusEnum() == SuspensionRequestStatus.PENDING && it.isBanRequest() }
+                                                 .map { it.targetUserId }
+                                                 .toSet()
+                                         },
+                                         suspendedUserIds = remember(allUsers, allModerationFiles, nowClockMs) {
+                                             buildSet {
+                                                 allUsers.forEach { u ->
+                                                     if (u.currentlySuspended(nowClockMs) || u.globallyBanned) add(u.userId)
+                                                 }
+                                                 allModerationFiles.forEach { f ->
+                                                     if (f.isCurrentlySuspended(nowClockMs)) add(f.userId)
+                                                 }
+                                             }
+                                         },
+                                         onObserveUserFileNotes = mainViewModel::observeUserFileNotes,
+                                         onSendDirectAlert = { targetUid, targetName, title, message, severity ->
+                                             mainViewModel.sendDirectAlert(targetUid, targetName, title, message, severity)
+                                         },
+                                         onAskForAdminForReport = { targetUid, targetName, openCount, firstReportId, reason ->
+                                             mainViewModel.requestAdminForReport(targetUid, targetName, openCount, firstReportId, reason)
+                                         },
+                                         onAddStaffNote = { targetUid, targetName, noteText, reportId ->
+                                             mainViewModel.addStaffNoteToUserFile(targetUid, targetName, noteText, reportId)
+                                         },
+                                         onCloseReportsForUser = { reportIds, status, resolutionNote ->
+                                             mainViewModel.resolveReportsForUser(reportIds, status, resolutionNote)
+                                         },
+                                         onMuteUserFromReport = { targetUid, targetName, minutes, reason, reportIds ->
+                                             mainViewModel.staffMuteUserFromReport(targetUid, targetName, minutes, reason, reportIds)
+                                         },
+                                         onBanOrRequestBanFromReport = { targetUid, targetName, reason, reportIds ->
+                                             mainViewModel.requestBanOrAdminBanFromReport(targetUid, targetName, reason, reportIds)
+                                         },
+                                         onSuspendUserFromReport = { targetUid, targetName, minutes, reason, reportIds ->
+                                             mainViewModel.suspendUserFromReport(targetUid, targetName, minutes, reason, reportIds)
+                                         },
+                                         onLoadUserProfileForRestrictions = mainViewModel::fetchUserProfileOnce,
+                                         onRestrictPrivilegesFromReport = { targetUid, targetName, disabledFeatures, featureSuspensions, reason, reportIds ->
+                                             mainViewModel.updateUserFeatureRestrictions(
+                                                 targetUserId = targetUid,
+                                                 targetName = targetName,
+                                                 disabledFeatures = disabledFeatures,
+                                                 featureSuspensions = featureSuspensions,
+                                                 reason = reason,
+                                                 onSaved = {
+                                                     if (reportIds.isNotEmpty()) {
+                                                         mainViewModel.resolveReportsForUser(
+                                                             reportIds = reportIds,
+                                                             status = ReportStatus.RESOLVED,
+                                                             resolutionNote = "Privileges restricted by staff: ${reason.ifBlank { "Restricted features" }}"
+                                                         )
+                                                     }
+                                                 }
+                                             )
+                                         }
+                                     )
+                                 }
 
                                 composable(ROUTE_WORK_HUB) {
                                     val effectiveProfile = userProfile ?: UserProfile(
@@ -1985,9 +2077,9 @@ private fun AuthenticatedVoxStageApp(
                                         isProcessingWallet = false,
                                         onRequestAgeVerification = {},
                                         onOpenUserProfile = ::openUserProfile,
-                                        onSendFriendRequest = { _ -> },
-                                        onAcceptFriendRequest = { _ -> },
-                                        onRemoveOrDeclineFriendship = { _ -> },
+                                        onSendFriendRequest = mainViewModel::sendFriendRequest,
+                                        onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                        onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
                                         onMessageUser = { otherUid, otherName, otherColor, otherTier ->
                                             mainViewModel.startPrivateChat(
                                                 otherUserId = otherUid,
@@ -1999,18 +2091,23 @@ private fun AuthenticatedVoxStageApp(
                                                 }
                                             )
                                         },
-                                        onToggleLikePost = { _ -> },
-                                        onDeletePost = { _ -> },
-                                        onUnlockPost = { _, _ -> },
-                                        onBoostPost = { _, _ -> },
-                                        onObservePostComments = { _ -> kotlinx.coroutines.flow.flowOf(emptyList<PostComment>()) },
-                                        onAddPostComment = { _, _, onSent -> onSent() },
-                                        onDeletePostComment = { _, _ -> },
-                                        onSharePostToFeed = { _, _, onShared -> onShared() },
-                                        onExternalSharePost = { _ -> },
-                                        onSubscribeCreator = { _, _ -> },
+                                        onToggleLikePost = mainViewModel::toggleLikePost,
+                                        onTogglePostReaction = mainViewModel::togglePostReaction,
+                                        onDeletePost = mainViewModel::deleteProfilePost,
+                                        onUnlockPost = mainViewModel::unlockProfilePost,
+                                        onBoostPost = mainViewModel::boostProfilePost,
+                                        onObservePostComments = mainViewModel::observePostComments,
+                                        onAddPostComment = mainViewModel::addPostComment,
+                                        onDeletePostComment = mainViewModel::deletePostComment,
+                                        onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                                        onExternalSharePost = mainViewModel::recordExternalPostShare,
+                                        onSubscribeCreator = mainViewModel::subscribeToCreator,
                                         onOpenBuyPoints = ::openProfileBuyPoints,
                                         blockedUserIds = userProfile?.blockedUserIds.orEmpty().toSet(),
+                                        supportTickets = supportTickets,
+                                        onCreateSupportTicket = mainViewModel::createSupportTicket,
+                                        onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
+                                        onCloseSupportTicket = mainViewModel::closeMySupportTicket,
                                         myUserProfile = userProfile,
                                         isPublishingPost = isPublishingPost,
                                         onCreateDiscoveryPhotoPost = { text, imageBase64, locked, boostToTop, onInsufficientPoints, onPosted ->
@@ -2168,15 +2265,16 @@ private fun AuthenticatedVoxStageApp(
                                                 onPosted
                                             )
                                         },
-                                        onBoostPost = { _, _ -> },
-                                        onObservePostComments = { _ -> kotlinx.coroutines.flow.flowOf(emptyList<PostComment>()) },
-                                        onAddPostComment = { _, _, onSent -> onSent() },
-                                        onDeletePostComment = { _, _ -> },
-                                        onSharePostToFeed = { _, _, onShared -> onShared() },
-                                        onExternalSharePost = { _ -> },
+                                        onBoostPost = mainViewModel::boostProfilePost,
+                                        onObservePostComments = mainViewModel::observePostComments,
+                                        onAddPostComment = mainViewModel::addPostComment,
+                                        onDeletePostComment = mainViewModel::deletePostComment,
+                                        onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                                        onExternalSharePost = mainViewModel::recordExternalPostShare,
                                         onOpenUserProfile = ::openUserProfile,
-                                        onToggleLikePost = { _ -> },
-                                        onDeletePost = { _ -> },
+                                        onToggleLikePost = mainViewModel::toggleLikePost,
+                                        onTogglePostReaction = mainViewModel::togglePostReaction,
+                                        onDeletePost = mainViewModel::deleteProfilePost,
                                         onBuyPoints = { pts ->
                                             val hostActivity = context as? Activity
                                             if (hostActivity != null) {
@@ -2200,13 +2298,22 @@ private fun AuthenticatedVoxStageApp(
                                         onActivateProWithPoints = {
                                             mainViewModel.activateProMembership(paidWithPoints = true)
                                         },
+                                        profileViews = profileViews,
+                                        onUnlockProfileViewers = mainViewModel::unlockProfileViewers,
                                         onRequestAgeVerification = {},
-                                        onSetDmPolicy = { _ -> },
-                                        onKickPaidDmMember = { _, _ -> },
+                                        onSetDmPolicy = mainViewModel::setDmPolicy,
+                                        onKickPaidDmMember = mainViewModel::kickPaidDmMember,
                                         onSaveProfile = mainViewModel::updateProfile,
                                         onSelectVipProNameColor = mainViewModel::setVipProNameColor,
                                         onSignOut = {
-                                            Firebase.auth.signOut()
+                                            val activeTid = LivePttSessionManager.activeThreadId.value
+                                            if (!activeTid.isNullOrBlank()) {
+                                                LivePttSessionManager.endPttSessionAndDisableInThread(context, activeTid)
+                                            }
+                                            signOutFromVoxStage(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
                                         },
                                         safetyBadgeCount = safetyBadgeCount,
                                         onOpenSafety = ::openSafetyCenter,
@@ -2299,7 +2406,10 @@ private fun AuthenticatedVoxStageApp(
                                         onSendUserToSupportChat = mainViewModel::sendUserToSupportChat,
                                         appBroadcasts = appBroadcasts,
                                         onSendAppBroadcast = mainViewModel::sendAppBroadcastToAllUsers,
+                                        massVoxMessages = massVoxMessages,
                                         onSendMassVoxDm = mainViewModel::sendMassVoxPrivateMessage,
+                                        onEditMassVoxMessage = mainViewModel::editMassVoxMessage,
+                                        onDeleteMassVoxMessage = mainViewModel::deleteMassVoxMessage,
                                         onDeleteAppBroadcast = mainViewModel::deleteAppBroadcast,
                                         onBack = { navController.popBackStack() },
                                         moderationFiles = allModerationFiles,
@@ -2317,7 +2427,7 @@ private fun AuthenticatedVoxStageApp(
                                         onAdminReviewSuspensionRequest = mainViewModel::adminReviewSuspensionRequest,
                                         refundReports = refundReports,
                                         perkGrants = perkGrants,
-                                        adminNotifications = adminNotifications,
+                                        adminNotifications = visibleAdminNotifications,
                                         allTransactions = allTransactions,
                                         allCreatorSubscriptions = allCreatorSubscriptions,
                                         onIssueRefund = { uid, name, refundType, itemLabel, amountCents, txId, subId, reason, onIssued ->
@@ -2335,6 +2445,8 @@ private fun AuthenticatedVoxStageApp(
                                         },
                                         onAcknowledgeRefundReport = mainViewModel::acknowledgeRefundReport,
                                         onMarkAdminNotificationRead = mainViewModel::markAdminNotificationRead,
+                                        isAppOwner = isAppOwner,
+                                        onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt,
                                         onGrantAppPerk = mainViewModel::grantAppPerk,
                                         realStaffCapabilities = realStaffCapabilities,
                                         realUserProfile = realUserProfile,
@@ -2460,10 +2572,17 @@ private fun AuthenticatedVoxStageApp(
                                             onOpenBuyPoints = ::openProfileBuyPoints,
                                             onToggleDnd = mainViewModel::setDoNotDisturb,
                                             onOpenWorkHub = { navigateToTopTab(ROUTE_WORK_HUB) },
-                                            onOpenCompanyConsole = {
-                                                navController.navigate(ROUTE_COMPANY_TEAM) { launchSingleTop = true }
+                                            onOpenCompanyConsole = {},
+                                            myCompanySubAccount = null,
+                                            onSendWarning = { targetUid, targetName, warningMsg ->
+                                                mainViewModel.sendDirectAlert(
+                                                    targetUserId = targetUid,
+                                                    targetName = targetName,
+                                                    title = "Official Staff Warning",
+                                                    message = warningMsg,
+                                                    severity = AlertSeverity.WARNING
+                                                )
                                             },
-                                            myCompanySubAccount = myCompanySubAccount,
                                             initialInvisibleOwnerMode = initialInvisible,
                                             onBack = { navController.popBackStack() }
                                         )
@@ -2563,19 +2682,20 @@ private fun AuthenticatedVoxStageApp(
                                                     }
                                                 )
                                             },
-                                            onSendFriendRequest = { _ -> },
-                                            onAcceptFriendRequest = { _ -> },
-                                            onRemoveOrDeclineFriendship = { _ -> },
-                                            onUnlockPost = { _, _ -> },
-                                            onBoostPost = { _, _ -> },
-                                            onObservePostComments = { _ -> kotlinx.coroutines.flow.flowOf(emptyList<PostComment>()) },
-                                            onAddPostComment = { _, _, onSent -> onSent() },
-                                            onDeletePostComment = { _, _ -> },
-                                            onSharePostToFeed = { _, _, onShared -> onShared() },
-                                            onExternalSharePost = { _ -> },
-                                            onSubscribeCreator = { _, _ -> },
+                                            onSendFriendRequest = mainViewModel::sendFriendRequest,
+                                            onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                            onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
+                                            onUnlockPost = mainViewModel::unlockProfilePost,
+                                            onBoostPost = mainViewModel::boostProfilePost,
+                                            onObservePostComments = mainViewModel::observePostComments,
+                                            onAddPostComment = mainViewModel::addPostComment,
+                                            onDeletePostComment = mainViewModel::deletePostComment,
+                                            onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                                            onExternalSharePost = mainViewModel::recordExternalPostShare,
+                                            onSubscribeCreator = mainViewModel::subscribeToCreator,
                                             onOpenBuyPoints = ::openProfileBuyPoints,
                                             supportStaffMembers = directoryEntries.filter { it.tierEnum().isStaff() },
+                                            directoryEntries = directoryEntries,
                                             viewerProfile = userProfile,
                                             onGiftProPass = { targetUserId, targetName, giftNote, onInsufficient, onGifted ->
                                                 mainViewModel.giftProPassToUser(

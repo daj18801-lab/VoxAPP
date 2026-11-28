@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Eject
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Mail
@@ -28,13 +32,24 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.Friendship
+import com.example.data.SafetyReport
 import com.example.data.StaffTier
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -78,6 +94,9 @@ fun UserListLongPressMenuDialog(
     banActionLabel: String = "Ban from Room",
     makeRoomAdminLabel: String = "Make Room Admin",
     removeRoomAdminLabel: String = "Remove Room Admin",
+    openReportCount: Int = 0,
+    onViewReport: (() -> Unit)? = null,
+    onSendWarning: (() -> Unit)? = null,
     onMuteToggle: ((Boolean) -> Unit)? = null,
     onBounce: (() -> Unit)? = null,
     onBan: (() -> Unit)? = null,
@@ -86,7 +105,9 @@ fun UserListLongPressMenuDialog(
     onBlockToggle: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    val hasModControls = onMuteToggle != null ||
+    val hasModControls = onViewReport != null ||
+        onSendWarning != null ||
+        onMuteToggle != null ||
         onBounce != null ||
         onBan != null ||
         onToggleRoomAdmin != null
@@ -143,7 +164,9 @@ fun UserListLongPressMenuDialog(
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .openReportUsernameBorder(targetUserId)
                             )
                             StaffTierBadge(tier = targetTier)
                         }
@@ -242,6 +265,34 @@ fun UserListLongPressMenuDialog(
                         modifier = Modifier.padding(top = 2.dp, start = 2.dp)
                     )
 
+                    if (onViewReport != null) {
+                        UserListPopupActionRow(
+                            icon = Icons.Rounded.Flag,
+                            label = if (openReportCount > 0) "View Report ($openReportCount Open)" else "View Report",
+                            tint = if (openReportCount > 0) LiveCoral else ModAmber,
+                            enabled = true,
+                            testTag = "user_list_popup_view_report",
+                            onClick = {
+                                onDismiss()
+                                onViewReport()
+                            }
+                        )
+                    }
+
+                    if (onSendWarning != null) {
+                        UserListPopupActionRow(
+                            icon = Icons.Rounded.Warning,
+                            label = "Send Warning",
+                            tint = ModAmber,
+                            enabled = true,
+                            testTag = "user_list_popup_send_warning",
+                            onClick = {
+                                onDismiss()
+                                onSendWarning()
+                            }
+                        )
+                    }
+
                     if (onMuteToggle != null) {
                         UserListPopupActionRow(
                             icon = if (isTargetMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
@@ -317,6 +368,216 @@ fun UserListLongPressMenuDialog(
             }
         }
     }
+}
+
+/**
+ * Staff & Admin dialog displaying all open safety reports filed against a specific user.
+ */
+@Composable
+fun StaffUserReportsDialog(
+    targetName: String,
+    reports: List<SafetyReport>,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Flag,
+                contentDescription = "Open safety reports",
+                tint = if (reports.isNotEmpty()) LiveCoral else ModAmber
+            )
+        },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Open Reports · $targetName",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (reports.isEmpty()) {
+                        "No open safety reports"
+                    } else {
+                        "${reports.size} open report${if (reports.size == 1) "" else "s"} pending review"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reports.isNotEmpty()) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            if (reports.isEmpty()) {
+                Text(
+                    text = "$targetName does not currently have any open safety reports.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .testTag("staff_user_open_reports_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(reports, key = { it.id.ifBlank { "${it.reporterId}_${it.createdAt?.seconds ?: 0L}" } }) { report ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = LiveCoral.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = report.categoryEnum().label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = LiveCoral
+                                    )
+                                    Text(
+                                        text = formatTimestampShort(report.createdAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (report.details.isNotBlank()) {
+                                    Text(
+                                        text = report.details,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                val where = report.roomTitle.ifBlank { "Private DM / Profile" }
+                                Text(
+                                    text = "Reported by ${report.reporterName.ifBlank { "User" }} · $where",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("staff_user_reports_close_button")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+private val QUICK_WARNING_PRESETS = listOf(
+    "Please keep language respectful and follow VOX community guidelines.",
+    "Warning: Harassment or personal attacks are not allowed in VOX.",
+    "Warning: Please stop spamming messages or microphone audio.",
+    "Final warning: Continued rule violations will result in a bounce or suspension."
+)
+
+/**
+ * Staff & Admin dialog for sending an official Warning message directly to a user.
+ */
+@Composable
+fun StaffSendWarningDialog(
+    targetName: String,
+    onSendWarning: (warningMessage: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var messageDraft by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = "Send official warning",
+                tint = ModAmber
+            )
+        },
+        title = {
+            Text(
+                text = "Send Warning to $targetName",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "This sends an official warning banner directly to $targetName.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Respectful" to QUICK_WARNING_PRESETS[0],
+                        "Harassment" to QUICK_WARNING_PRESETS[1],
+                        "No Spam" to QUICK_WARNING_PRESETS[2],
+                        "Final Warning" to QUICK_WARNING_PRESETS[3]
+                    ).forEach { (chipLabel, presetText) ->
+                        FilterChip(
+                            selected = messageDraft == presetText,
+                            onClick = { messageDraft = presetText },
+                            label = { Text(chipLabel) },
+                            modifier = Modifier.testTag("warning_preset_${chipLabel.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = messageDraft,
+                    onValueChange = { messageDraft = it.take(360) },
+                    label = { Text("Warning Message") },
+                    placeholder = { Text("Enter the warning message for $targetName…") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_send_warning_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = messageDraft.trim()
+                    if (clean.isNotEmpty()) {
+                        onSendWarning(clean)
+                        onDismiss()
+                    }
+                },
+                enabled = messageDraft.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ModAmber,
+                    contentColor = Color.Black
+                ),
+                modifier = Modifier.testTag("staff_confirm_send_warning_button")
+            ) {
+                Text("Send Warning", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

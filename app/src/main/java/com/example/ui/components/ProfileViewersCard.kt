@@ -211,7 +211,7 @@ fun WhoViewedMyProfileCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "When members visit your profile from Discover, Reels, or Chats, they will appear right here.",
+                            text = "When members visit your profile from Discover or Chats, they will appear right here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)

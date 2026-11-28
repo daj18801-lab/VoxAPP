@@ -252,6 +252,13 @@ fun PostCommentsDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                androidx.compose.runtime.LaunchedEffect(isSending) {
+                    if (isSending) {
+                        kotlinx.coroutines.delay(5_000L)
+                        isSending = false
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Row(

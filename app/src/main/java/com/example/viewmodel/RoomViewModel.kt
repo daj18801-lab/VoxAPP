@@ -529,10 +529,14 @@ class RoomViewModel(
         }
 
         val participants = (participantsState.value as? UiState.Success)?.data.orEmpty()
-        val myRole = participants.firstOrNull { it.userId == currentUserId }?.roleEnum()
-            ?: if (room.hostId == currentUserId) ParticipantRole.HOST
-            else if (caps.isStaff) ParticipantRole.MODERATOR
-            else ParticipantRole.SPEAKER
+        val rawRole = participants.firstOrNull { it.userId == currentUserId }?.roleEnum()
+        val myRole = when {
+            room.hostId == currentUserId -> ParticipantRole.HOST
+            caps.isStaff -> ParticipantRole.SPEAKER
+            rawRole != null -> rawRole
+            room.moderatorIds.contains(currentUserId) -> ParticipantRole.MODERATOR
+            else -> ParticipantRole.SPEAKER
+        }
 
         val effectiveSenderName = profile.effectiveDisplayName().ifBlank { "Member" }
         val displayedTier = profile.displayedStaffTier(caps.tier)
@@ -901,6 +905,17 @@ class RoomViewModel(
 
     fun fetchTargetUserProfile(targetUserId: String, onLoaded: (UserProfile?) -> Unit) {
         viewModelScope.launch {
+            repository.guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "edit the App Owner's account from a chat room",
+                actorTier = _staffCapabilities.value.tier
+            )?.exceptionOrNull()?.let { err ->
+                _events.tryEmit(
+                    err.message ?: "Protected: The App Owner cannot be edited. The App Owner has been notified."
+                )
+                onLoaded(null)
+                return@launch
+            }
             repository.fetchUserProfileForStaff(targetUserId)
                 .onSuccess { onLoaded(it) }
                 .onFailure { err ->

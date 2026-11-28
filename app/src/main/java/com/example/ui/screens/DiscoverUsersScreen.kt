@@ -130,6 +130,7 @@ fun DiscoverUsersScreen(
     onRemoveOrDeclineFriendship: (Friendship) -> Unit,
     onMessageUser: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit,
     onToggleLikePost: (ProfilePost) -> Unit,
+    onTogglePostReaction: (ProfilePost, String) -> Unit = { _, _ -> },
     onDeletePost: (ProfilePost) -> Unit,
     onUnlockPost: (ProfilePost, onInsufficientPoints: () -> Unit) -> Unit,
     onBoostPost: (ProfilePost, onInsufficientPoints: () -> Unit) -> Unit,
@@ -177,6 +178,7 @@ fun DiscoverUsersScreen(
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
+    var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showCreateTicketDialog by remember { mutableStateOf(false) }
     var ticketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
     var ticketBeingReplied by remember { mutableStateOf<SupportTicket?>(null) }
@@ -1018,6 +1020,8 @@ fun DiscoverUsersScreen(
                                         },
                                         onOpenComments = { activeCommentsPost = post },
                                         onSharePost = { activeSharePost = post },
+                                        onToggleReaction = { emoji -> onTogglePostReaction(post, emoji) },
+                                        onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                         isStaffFreePerks = staffCapabilities.isStaff,
                                         onToggleLike = { onToggleLikePost(post) },
                                         onDelete = { onDeletePost(post) }
@@ -1803,6 +1807,24 @@ fun DiscoverUsersScreen(
         )
     }
 
+    reactionUsersTarget?.let { (emoji, uids) ->
+        val reactors = remember(emoji, uids, directoryByUid, myUserProfile) {
+            com.example.ui.components.resolveReactionReactors(
+                userIds = uids,
+                currentUserId = currentUserId,
+                myProfile = myUserProfile,
+                directoryByUid = directoryByUid
+            )
+        }
+        com.example.ui.components.ReactionUsersDialog(
+            emoji = emoji,
+            reactors = reactors,
+            currentUserId = currentUserId,
+            onDismiss = { reactionUsersTarget = null },
+            onOpenUserProfile = onOpenUserProfile
+        )
+    }
+
     activeSharePost?.let { post ->
         SharePostDialog(
             post = post,
@@ -1922,6 +1944,11 @@ fun DiscoverUsersScreen(
             } else null,
             onOpenComments = { activeCommentsPost = previewPost },
             onSharePost = { activeSharePost = previewPost },
+            onToggleReaction = { emoji -> onTogglePostReaction(previewPost, emoji) },
+            onLongPressReaction = { emoji, uids ->
+                previewPhotoPostId = null
+                reactionUsersTarget = emoji to uids
+            },
             onToggleLike = { onToggleLikePost(previewPost) },
             onDelete = { onDeletePost(previewPost) },
             onDismiss = { previewPhotoPostId = null }
@@ -2028,6 +2055,30 @@ private fun DiscoverUserCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                         when (entry.dmPolicyEnum()) {
+                            DmPolicy.FRIENDS_ONLY -> {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Group,
+                                            contentDescription = "Friends only private messages",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = "Friends DM",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
                             DmPolicy.PAID -> {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),

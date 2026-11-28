@@ -40,10 +40,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -548,6 +550,21 @@ internal fun CreateSupportTicketDialog(
     var selectedCategory by remember { mutableStateOf(SupportTicketCategory.GENERAL) }
     var subject by remember { mutableStateOf("") }
     var details by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    val staffDisplayName = initialStaffMember
+        ?.effectiveDisplayName()
+        ?.trim()
+        ?.ifBlank { initialStaffMember.displayName }
+        .orEmpty()
+    val isFormValid = subject.trim().length >= 3 && details.trim().length >= 5
+
+    LaunchedEffect(isSubmitting) {
+        if (isSubmitting) {
+            delay(6000)
+            isSubmitting = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -589,7 +606,7 @@ internal fun CreateSupportTicketDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Directed to: ${initialStaffMember.displayName}",
+                                text = "Directed to: $staffDisplayName",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -641,23 +658,34 @@ internal fun CreateSupportTicketDialog(
                         .fillMaxWidth()
                         .testTag("support_ticket_details_input")
                 )
+
+                if (!isFormValid && (subject.isNotEmpty() || details.isNotEmpty())) {
+                    Text(
+                        text = "Enter at least 3 characters for the subject and 5 characters for details.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSubmit(
-                        selectedCategory,
-                        subject.trim(),
-                        details.trim(),
-                        initialStaffMember?.userId.orEmpty(),
-                        initialStaffMember?.displayName.orEmpty()
-                    )
+                    if (!isSubmitting && isFormValid) {
+                        isSubmitting = true
+                        onSubmit(
+                            selectedCategory,
+                            subject.trim(),
+                            details.trim(),
+                            initialStaffMember?.userId.orEmpty(),
+                            staffDisplayName
+                        )
+                    }
                 },
-                enabled = subject.trim().length >= 3 && details.trim().length >= 5,
+                enabled = isFormValid && !isSubmitting,
                 modifier = Modifier.testTag("support_ticket_submit_button")
             ) {
-                Text("Submit Ticket")
+                Text(if (isSubmitting) "Sending…" else "Submit Ticket")
             }
         },
         dismissButton = {

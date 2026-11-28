@@ -866,7 +866,8 @@ fun UserFileNotesDialog(
                             FileNoteAction.SUSPENDED_2H,
                             FileNoteAction.SUSPENDED_1H -> LiveCoral
                             FileNoteAction.WARNING_ISSUED -> ModAmber
-                            FileNoteAction.INVESTIGATION_STARTED -> SnapBlue
+                            FileNoteAction.INVESTIGATION_STARTED,
+                            FileNoteAction.STAFF_NOTE -> SnapBlue
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1290,9 +1291,9 @@ fun PendingSuspensionRequestsCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isAdmin) {
-                            "Support Approval & Suspension Requests ($pendingCount Pending)"
+                            "Support Ban & Suspension Requests ($pendingCount Pending)"
                         } else {
-                            "Submitted Support Requests ($pendingCount Pending)"
+                            "Submitted Ban & Suspension Requests ($pendingCount Pending)"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -1300,9 +1301,9 @@ fun PendingSuspensionRequestsCard(
                     )
                     Text(
                         text = if (isAdmin) {
-                            "Review Support suspension requests and Business Account approval requests (Edit, Remove, Suspend, Ban)."
+                            "Review Support ban requests and suspension requests to approve permanent ban, timed suspension, or lift."
                         } else {
-                            "Standard requests suspend pending review; Business Account actions wait for App Admin approval."
+                            "Ban and suspension requests immediately suspend the user until an App Admin reviews and approves."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1362,13 +1363,20 @@ fun PendingSuspensionRequestsCard(
                                             BusinessAccountBadge()
                                         }
                                     }
-                                    if (isBizReq) {
-                                        Text(
-                                            text = "Action Requested: ${req.businessActionLabel()}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = businessGold
-                                        )
+                                    val isBanReq = req.isBanRequest()
+                                    if (isBanReq) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = LiveCoral.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "BAN REQUEST · ADMIN APPROVAL NEEDED",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = LiveCoral,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "Requested by ${req.requestedByName.ifBlank { "Support" }} · ${formatTimestampShort(req.createdAt)}",
@@ -1417,7 +1425,7 @@ fun PendingSuspensionRequestsCard(
                                         .testTag("admin_review_suspension_${req.id}")
                                 ) {
                                     Text(
-                                        text = if (isBizReq) "Review Business Approval Request" else "Review Suspension Request",
+                                        text = if (req.isBanRequest()) "Review Ban Request" else "Review Suspension Request",
                                         fontWeight = FontWeight.Bold
                                     )
                                 }

@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CardMembership
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -70,7 +73,7 @@ fun formatPostDateTime(ts: Timestamp?): String {
     return formatter.format(date)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfilePostCard(
     post: ProfilePost,
@@ -88,6 +91,8 @@ fun ProfilePostCard(
     onBoostPost: (() -> Unit)? = null,
     onOpenComments: (() -> Unit)? = null,
     onSharePost: (() -> Unit)? = null,
+    onToggleReaction: ((String) -> Unit)? = null,
+    onLongPressReaction: ((emoji: String, userIds: List<String>) -> Unit)? = null,
     isStaffFreePerks: Boolean = false,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
@@ -99,6 +104,8 @@ fun ProfilePostCard(
     val effectiveAvatarPhoto = latestAuthorPhotoBase64?.ifBlank { post.authorPhotoBase64 } ?: post.authorPhotoBase64
     val postImageBitmap = rememberBase64ImageBitmap(post.imageBase64)
     var showFullPhoto by remember { mutableStateOf(false) }
+    var showReactionPicker by remember(post.id) { mutableStateOf(false) }
+    val activeReactions = remember(post.reactionsByEmoji) { post.nonEmptyReactions() }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -263,13 +270,102 @@ fun ProfilePostCard(
                 }
             }
 
-            // Action Footer: Heart/Like · Comment · Share (unlocked only) · Boost to Top (author only)
+            // Active Emoji Reaction Pills (with count + long-press to see who reacted)
+            if (activeReactions.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    activeReactions.forEach { (emoji, uids) ->
+                        val mine = uids.contains(currentUserId)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (mine) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (mine) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .combinedClickable(
+                                    onClick = { onToggleReaction?.invoke(emoji) },
+                                    onLongClick = { onLongPressReaction?.invoke(emoji, uids) }
+                                )
+                                .testTag("post_reaction_chip_${post.id}_$emoji")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                Text(
+                                    text = "${uids.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (mine) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expandable Emoji Picker Strip for Post Reactions
+            if (showReactionPicker && onToggleReaction != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("post_reaction_picker_${post.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
+                            val reacted = post.hasReacted(emoji, currentUserId)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (reacted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        showReactionPicker = false
+                                        onToggleReaction(emoji)
+                                    }
+                                    .testTag("post_react_pick_${post.id}_$emoji")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = emoji,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Action Footer: Heart/Like · React · Comment · Share · Boost to Top
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Heart / Like Pill
+                // Heart / Like Pill (tap to toggle, long-press to see who liked)
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (liked) {
@@ -279,7 +375,14 @@ fun ProfilePostCard(
                     },
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onToggleLike)
+                        .combinedClickable(
+                            onClick = onToggleLike,
+                            onLongClick = {
+                                if (post.likedByUserIds.isNotEmpty()) {
+                                    onLongPressReaction?.invoke("❤️", post.likedByUserIds)
+                                }
+                            }
+                        )
                         .testTag("like_post_${post.id}")
                 ) {
                     Row(
@@ -298,6 +401,42 @@ fun ProfilePostCard(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = if (liked) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                // Quick Emoji React Pill
+                if (onToggleReaction != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (showReactionPicker) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showReactionPicker = !showReactionPicker }
+                            .testTag("react_post_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddReaction,
+                                contentDescription = "React to post",
+                                tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = "React",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 

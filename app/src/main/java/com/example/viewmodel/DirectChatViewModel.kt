@@ -233,32 +233,8 @@ class DirectChatViewModel(
         displayedTier: StaffTier,
         isInvisible: Boolean
     ) {
-        if (thread == null || isInvisible || thread.voxOfficial) return
-        if (!thread.participantIds.contains(currentUserId)) return
-        if (thread.hasAnyBlock() ||
-            thread.isUserKicked(currentUserId) ||
-            thread.isBannedInGroup(currentUserId) ||
-            thread.isBouncedInGroup(currentUserId) ||
-            thread.isMutedInGroup(currentUserId)
-        ) {
-            return
-        }
-        val cleanName = displayName.trim().ifBlank { "Member" }.take(40)
-        latestPresenceInfo = PresenceAnnouncementInfo(
-            thread = thread,
-            displayName = cleanName,
-            displayedTier = displayedTier
-        )
-        if (hasAnnouncedEnter) return
-        hasAnnouncedEnter = true
-        viewModelScope.launch {
-            repository.sendDirectPresenceNotice(
-                thread = thread,
-                senderName = cleanName,
-                senderTier = displayedTier,
-                text = "$cleanName entered the chat"
-            )
-        }
+        // Private DMs and Group DMs do not post user enter/exit presence notices.
+        return
     }
 
     fun markReadIfNeeded(thread: DirectThread?, sendReadReceipt: Boolean = true) {
@@ -408,13 +384,87 @@ class DirectChatViewModel(
         }
     }
 
+    fun sendVoxOfficialReply(
+        text: String,
+        senderName: String,
+        senderTier: StaffTier,
+        onSent: () -> Unit = {}
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.voxOfficial) return
+        if (!senderTier.isStaff()) {
+            _snackbarEvents.tryEmit("Only VOX Support Staff and Admins can reply here.")
+            return
+        }
+        val clean = text.trim()
+        if (clean.isEmpty() || _isSending.value) return
+        viewModelScope.launch {
+            _isSending.value = true
+            repository.replyToVoxOfficialChannel(
+                text = clean,
+                senderName = senderName,
+                senderTier = senderTier
+            ).onSuccess { count ->
+                _snackbarEvents.tryEmit("Reply delivered to $count VOX users.")
+                onSent()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not send reply")
+            }
+            _isSending.value = false
+        }
+    }
+
+    fun editVoxOfficialMessage(
+        message: DirectMessage,
+        newText: String,
+        actorTier: StaffTier,
+        newSenderName: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.voxOfficial) return
+        viewModelScope.launch {
+            repository.editVoxOfficialMessage(
+                message = message,
+                newText = newText,
+                actorTier = actorTier,
+                newSenderName = newSenderName
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Message updated across all VOX inboxes.")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not edit message")
+            }
+        }
+    }
+
+    fun deleteVoxOfficialMessage(
+        message: DirectMessage,
+        actorTier: StaffTier,
+        onDeleted: () -> Unit = {}
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.voxOfficial) return
+        viewModelScope.launch {
+            repository.deleteVoxOfficialMessage(
+                message = message,
+                actorTier = actorTier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Message removed from all VOX inboxes.")
+                onDeleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not delete message")
+            }
+        }
+    }
+
     fun sendScreenshotNotice(
         userName: String,
         senderTier: StaffTier,
         displayedSenderTier: StaffTier = senderTier
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (!thread.participantIds.contains(currentUserId)) return
+        if (thread.voxOfficial || !thread.participantIds.contains(currentUserId)) return
         val safeName = userName.trim().ifBlank { "Someone" }
         viewModelScope.launch {
             repository.sendDirectMessage(
@@ -1208,19 +1258,6 @@ class DirectChatViewModel(
     override fun onCleared() {
         super.onCleared()
         clearTypingNow(useExternalScope = true)
-        val exitInfo = if (hasAnnouncedEnter) latestPresenceInfo else null
-        if (exitInfo != null) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                runCatching {
-                    repository.sendDirectPresenceNotice(
-                        thread = exitInfo.thread,
-                        senderName = exitInfo.displayName,
-                        senderTier = exitInfo.displayedTier,
-                        text = "${exitInfo.displayName} exited the chat"
-                    )
-                }
-            }
-        }
         LivePttSessionManager.clearPrivateCallSuppression(threadId)
         if (!PrivateCallForegroundService.isPttMode && PrivateCallForegroundService.activeThreadId == threadId) {
             PrivateCallForegroundService.stop(appContext)

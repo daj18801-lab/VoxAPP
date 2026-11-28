@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CardMembership
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -57,7 +61,9 @@ import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -255,7 +261,8 @@ fun ProfileScreen(
     onDeleteAccount: (
         onCompleted: (hadReports: Boolean) -> Unit,
         onError: (String) -> Unit
-    ) -> Unit = { _, _ -> }
+    ) -> Unit = { _, _ -> },
+    onTogglePostReaction: (ProfilePost, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -270,7 +277,10 @@ fun ProfileScreen(
     var showNeedPointsForBoostDialog by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
+    var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var settingsSubTab by remember { mutableIntStateOf(0) } // 0=Profile, 1=VIP & Points, 2=PTT & Alerts, 3=Privacy & Team
+    var vipSectionTab by remember { mutableIntStateOf(0) } // 0=Membership, 1=Wallet & Shop, 2=Rewards
+    var pttAlertsSectionTab by remember { mutableIntStateOf(0) } // 0=PTT Controls, 1=Alerts, 2=Themes & Sounds
 
     var dmNotificationsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isDmNotificationsEnabled(context))
@@ -280,6 +290,9 @@ fun ProfileScreen(
     }
     var friendAttentionAlertsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isFriendAttentionAlertsEnabled(context))
+    }
+    var friendOnlineNotifyEnabled by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.isFriendOnlineNotifyEnabled(context))
     }
     var readReceiptsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isReadReceiptsEnabled(context))
@@ -407,6 +420,7 @@ fun ProfileScreen(
 
     val myPosts = (myPostsState as? UiState.Success)?.data.orEmpty()
     val currentPhotoBase64 = userProfile?.photoBase64.orEmpty()
+    val profileListState = rememberLazyListState()
 
     Box(
         modifier = Modifier
@@ -415,6 +429,7 @@ fun ProfileScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = profileListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
@@ -422,20 +437,143 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "profile_title") {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "My Profile",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    TopBarSafetyShieldButton(
-                        badgeCount = safetyBadgeCount,
-                        onClick = onOpenSafety
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "My Profile",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    selectedTab = 1
+                                    settingsSubTab = 0
+                                    scope.launch { profileListState.animateScrollToItem(3) }
+                                },
+                                shape = CircleShape,
+                                color = if (selectedTab == 1) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("profile_top_settings_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Open Profile Settings",
+                                        tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            TopBarSafetyShieldButton(
+                                badgeCount = safetyBadgeCount,
+                                onClick = onOpenSafety
+                            )
+                        }
+                    }
+
+                    // Top Icon Tab Switcher: My Posts & Settings
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_top_icon_tabs")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    val wasSettings = selectedTab != 0
+                                    selectedTab = 0
+                                    if (wasSettings) {
+                                        scope.launch { profileListState.animateScrollToItem(3) }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("profile_top_my_posts_tab")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DynamicFeed,
+                                        contentDescription = "My Posts tab",
+                                        tint = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "My Posts (${myPosts.size})",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    selectedTab = 1
+                                    scope.launch { profileListState.animateScrollToItem(3) }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("profile_top_settings_tab")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Settings tab",
+                                        tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Settings",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1204,6 +1342,8 @@ fun ProfileScreen(
                                     },
                                     onOpenComments = { activeCommentsPost = post },
                                     onSharePost = { activeSharePost = post },
+                                    onToggleReaction = { emoji -> onTogglePostReaction(post, emoji) },
+                                    onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                     isStaffFreePerks = staffCapabilities.isStaff,
                                     onToggleLike = { onToggleLikePost(post) },
                                     onDelete = { onDeletePost(post) }
@@ -1219,7 +1359,7 @@ fun ProfileScreen(
                         Triple(0, "Profile", Icons.Rounded.Person),
                         Triple(1, "VIP & Points", Icons.Rounded.Stars),
                         Triple(2, "PTT & Alerts", Icons.Rounded.RecordVoiceOver),
-                        Triple(3, "Privacy & Team", Icons.Rounded.Security)
+                        Triple(3, "Privacy", Icons.Rounded.Security)
                     )
                     Row(
                         modifier = Modifier
@@ -1326,7 +1466,7 @@ fun ProfileScreen(
                             }
                         }
 
-                        item(key = "edit_profile_form") {
+                        item(key = "edit_profile_identity_card") {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -1337,10 +1477,36 @@ fun ProfileScreen(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = "Stage Profile & Preferences",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = "Profile Identity",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Profile Identity",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                            )
+                                            Text(
+                                                text = "Name, handle, bio & Discovery details",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
 
                                     val hasAdminStyledName = !staffCapabilities.isAdmin &&
                                         displayName == (userProfile?.displayName ?: "") &&
@@ -1394,6 +1560,14 @@ fun ProfileScreen(
                                             .testTag("profile_bio_input")
                                     )
 
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                    Text(
+                                        text = "Discovery Info",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+
                                     OutlinedTextField(
                                         value = ageInput,
                                         onValueChange = { raw ->
@@ -1408,7 +1582,7 @@ fun ProfileScreen(
                                             .testTag("profile_age_input")
                                     )
 
-                                    Text("Sex (used for Discovery filters)", style = MaterialTheme.typography.labelLarge)
+                                    Text("Sex", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1428,7 +1602,13 @@ fun ProfileScreen(
                                         }
                                     }
 
-                                    Text("Avatar Ring Color", style = MaterialTheme.typography.labelLarge)
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                    Text(
+                                        text = "Avatar Ring Color",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1450,6 +1630,65 @@ fun ProfileScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        item(key = "edit_profile_defaults_card") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = "Appearance and Stage Defaults",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Appearance & Stage Defaults",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                            )
+                                            Text(
+                                                text = "Theme, room entry & microphone defaults",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    ToggleSettingRow(
+                                        title = "Night Blue Dark Mode",
+                                        subtitle = "Off = Crisp Blue & White (default) · On = Deep Navy Night theme",
+                                        checked = nightModeEnabled,
+                                        onCheckedChange = { nightModeEnabled = it }
+                                    )
+
+                                    ToggleSettingRow(
+                                        title = "Default to Push-to-Talk",
+                                        subtitle = "Hold button to transmit voice on stage (classic Paltalk style)",
+                                        checked = pushToTalkPreferred,
+                                        onCheckedChange = { pushToTalkPreferred = it }
+                                    )
 
                                     if (staffCapabilities.effectiveCanEnterInvisible) {
                                         ToggleSettingRow(
@@ -1463,20 +1702,6 @@ fun ProfileScreen(
                                             onCheckedChange = { invisibleModePreferred = it }
                                         )
                                     }
-
-                                    ToggleSettingRow(
-                                        title = "Default to Push-to-Talk",
-                                        subtitle = "Hold button to transmit voice on stage (classic Paltalk style)",
-                                        checked = pushToTalkPreferred,
-                                        onCheckedChange = { pushToTalkPreferred = it }
-                                    )
-
-                                    ToggleSettingRow(
-                                        title = "Night Blue Dark Mode",
-                                        subtitle = "Off = Crisp Blue & White (default) · On = Deep Navy Night theme",
-                                        checked = nightModeEnabled,
-                                        onCheckedChange = { nightModeEnabled = it }
-                                    )
 
                                     Button(
                                         onClick = {
@@ -1508,94 +1733,85 @@ fun ProfileScreen(
                             }
                         }
 
-                        // 18+ AGE VERIFICATION STATUS CARD
-                        item(key = "age_verification_card") {
+                        // VERIFICATION & DEVICE READINESS CARD (grouped cleanly)
+                        item(key = "verification_and_readiness_card") {
                             val isAdultVerified = userProfile?.isAdult18Plus() == true
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isAdultVerified) SafetyEmerald.copy(alpha = 0.5f)
+                                    if (isAdultVerified) MaterialTheme.colorScheme.outlineVariant
                                     else ModAmber.copy(alpha = 0.55f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_age_verification_card")
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (isAdultVerified) SafetyEmerald.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.16f),
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.VerifiedUser,
-                                                contentDescription = "18+ age verification status",
-                                                tint = if (isAdultVerified) SafetyEmerald else ModAmber,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isAdultVerified) "18+ Verified" else "18+ Verification Required",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isAdultVerified) SafetyEmerald else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = if (isAdultVerified) {
-                                                "Born ${userProfile?.birthYear} · Age verified for 18+ account features"
-                                            } else {
-                                                "Verify 18+ via your Google Account or Play Age Signals for age-restricted features"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (!isAdultVerified) {
-                                        Button(
-                                            onClick = onRequestAgeVerification,
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = ModAmber,
-                                                contentColor = Color.Black
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                            modifier = Modifier.testTag("settings_verify_age_button")
-                                        ) {
-                                            Text(
-                                                text = "Verify 18+",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item(key = "hardware_readiness") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Text(
-                                        text = "Audio & Video Readiness",
-                                        style = MaterialTheme.typography.titleMedium
+                                        text = "Verification & Device Permissions",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                                     )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isAdultVerified) SafetyEmerald.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.16f),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VerifiedUser,
+                                                    contentDescription = "18+ age verification status",
+                                                    tint = if (isAdultVerified) SafetyEmerald else ModAmber,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isAdultVerified) "18+ Verified" else "18+ Verification Required",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isAdultVerified) SafetyEmerald else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (isAdultVerified) {
+                                                    "Born ${userProfile?.birthYear} · Verified for 18+ features"
+                                                } else {
+                                                    "Verify 18+ via Google Account or Play Age Signals"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!isAdultVerified) {
+                                            Button(
+                                                onClick = onRequestAgeVerification,
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = ModAmber,
+                                                    contentColor = Color.Black
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                                modifier = Modifier.testTag("settings_verify_age_button")
+                                            ) {
+                                                Text(
+                                                    text = "Verify 18+",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
                                     HardwarePermissionRow(
                                         icon = Icons.Rounded.Mic,
                                         title = "Microphone (Voice Stage)",
@@ -1612,440 +1828,762 @@ fun ProfileScreen(
                             }
                         }
 
-                        item(key = "sign_out_card") {
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
-                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("sign_out_button")
+                        // ACCOUNT ACTIONS CARD
+                        item(key = "account_actions_card") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                    contentDescription = "Sign Out",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sign Out")
-                            }
-                        }
-
-                        if (!realStaffCapabilities.isAdmin) {
-                            item(key = "delete_account_card") {
-                                Button(
-                                    onClick = { showDeleteAccountDialog = true },
-                                    enabled = !isDeletingAccount,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = LiveCoral.copy(alpha = 0.14f),
-                                        contentColor = LiveCoral
-                                    ),
-                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f)),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .testTag("delete_account_button")
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteForever,
-                                        contentDescription = "Delete Account",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Delete Account",
-                                        fontWeight = FontWeight.Bold
+                                        text = "Account",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                                     )
+                                    OutlinedButton(
+                                        onClick = onSignOut,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
+                                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("sign_out_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                            contentDescription = "Sign Out",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Sign Out")
+                                    }
+                                    if (!realStaffCapabilities.isAdmin) {
+                                        Button(
+                                            onClick = { showDeleteAccountDialog = true },
+                                            enabled = !isDeletingAccount,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = LiveCoral.copy(alpha = 0.14f),
+                                                contentColor = LiveCoral
+                                            ),
+                                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f)),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("delete_account_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteForever,
+                                                contentDescription = "Delete Account",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Delete Account",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Admin accounts are protected from self-deletion. Regular members see the Delete Account button here.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("admin_delete_account_protected_note")
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
                     1 -> {
-                        // SUB-TAB 1: VIP PRO MEMBERSHIP, NAME COLOR, POINTS WALLET, FRAMES, STREAKS & REFERRALS
-                        item(key = "pro_membership_card") {
-                            ProMembershipCard(
-                                userProfile = userProfile,
-                                staffCapabilities = staffCapabilities,
-                                isProcessingWallet = isProcessingWallet,
-                                playBillingManager = playBillingManager,
-                                onUpgradeToProPlay = onUpgradeToProPlay,
-                                onUpgradeToVipProPlay = onUpgradeToVipProPlay,
-                                onActivateProWithPoints = onActivateProWithPoints
-                            )
-                        }
-
-                        item(key = "vip_pro_username_color_card") {
-                            VipProUsernameColorCard(
-                                userProfile = userProfile,
-                                staffTier = staffCapabilities.tier,
-                                onSelectColorHex = onSelectVipProNameColor,
-                                onUpgradeToVipPro = onUpgradeToVipProPlay
-                            )
-                        }
-
-                        item(key = "points_wallet_card") {
-                            PointsWalletSettingsCard(
-                                currentUserId = currentUserId,
-                                userProfile = userProfile,
-                                isAdmin = staffCapabilities.isAdmin,
-                                isStaffFreePerks = staffCapabilities.isStaff,
-                                activeSubscriptions = mySubscriptions.filter { it.isCurrentlyActive() },
-                                recentTransactions = myTransactions.take(6),
-                                appOwnerRevenueCents = allTransactionsForAdmin.sumOf { it.platformShareCents },
-                                isProcessingWallet = isProcessingWallet,
-                                playBillingManager = playBillingManager,
-                                onBuyPoints = onBuyPoints,
-                                onBoostMyProfile = {
-                                    onBoostMyProfile { showNeedPointsForBoostDialog = true }
-                                }
-                            )
-                        }
-
-                        item(key = "gifted_pro_pass_store_card") {
-                            GiftedProPassStoreCard(
-                                currentUserId = currentUserId,
-                                userProfile = userProfile,
-                                directoryEntries = directoryEntries,
-                                acceptedFriendIds = acceptedFriendIds,
-                                liveRoomHostIds = liveRoomHostIds,
-                                isProcessingWallet = isProcessingWallet,
-                                onGiftProPass = { targetUserId, targetName, giftNote, onFinished ->
-                                    onGiftProPass(
-                                        targetUserId,
-                                        targetName,
-                                        giftNote,
-                                        {
-                                            onFinished()
-                                            showNeedPointsForBoostDialog = true
-                                        },
-                                        onFinished
-                                    )
-                                }
-                            )
-                        }
-
-                        item(key = "spotlight_frame_shop_card") {
-                            SpotlightFrameShopCard(
-                                userProfile = userProfile,
-                                isProcessingWallet = isProcessingWallet,
-                                isStaffFreePerks = staffCapabilities.isStaff,
-                                onBuySpotlightFrame = { color ->
-                                    onBuySpotlightFrame(color) { showNeedPointsForBoostDialog = true }
-                                }
-                            )
-                        }
-
-                        item(key = "daily_login_streak_card") {
-                            DailyLoginStreakCard(
-                                userProfile = userProfile,
-                                staffTier = staffCapabilities.tier
-                            )
-                        }
-
-                        item(key = "invite_friend_referral_card") {
-                            InviteFriendReferralCard(
-                                currentUserId = currentUserId,
-                                userProfile = userProfile,
-                                isEmailVerified = userEmailVerified,
-                                incomingReferral = incomingReferral,
-                                invitedReferrals = invitedReferrals,
-                                onRedeemReferralCode = onRedeemReferralCode
-                            )
-                        }
-                    }
-
-                    2 -> {
-                        // SUB-TAB 2: PUSH-TO-TALK HARDWARE, LOCK-SCREEN, CUSTOMIZATION & NOTIFICATIONS
-                        item(key = "user_ptt_volume_key_settings_card") {
+                        // SUB-TAB 1: VIP & POINTS — SUMMARY STRIP + 3 FOCUSED SECTIONS
+                        item(key = "vip_points_summary_strip") {
+                            val currentTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
+                            val balancePts = userProfile?.pointsBalance ?: 0L
+                            val streakDays = userProfile?.loginStreakDays ?: 0
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("user_ptt_hardware_settings_card")
+                                    .testTag("vip_points_summary_strip")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { vipSectionTab = 0 }
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.VolumeUp,
-                                                contentDescription = "PTT Hardware & Lock-Screen Controls",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Push-to-Talk & Lock-Screen Controls",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "Hardware buttons, lock-screen radio & beep preferences",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    Box(modifier = Modifier.testTag("toggle_volume_down_ptt")) {
-                                        ToggleSettingRow(
-                                            title = "Use Volume Key for Push-to-Talk",
-                                            subtitle = if (volumeDownPttEnabled) {
-                                                "On: Hold Volume Down to talk when PTT is active. Turn off to use your volume button normally."
-                                            } else {
-                                                "Off: Volume key will NOT trigger Push-to-Talk — your volume buttons adjust sound normally."
+                                        Text(
+                                            text = when (currentTier) {
+                                                ProTier.BUSINESS -> "Business"
+                                                ProTier.VIP_PRO -> "VIP Pro"
+                                                ProTier.PRO -> "VOX Pro"
+                                                ProTier.FREE -> "Free"
                                             },
-                                            checked = volumeDownPttEnabled,
-                                            onCheckedChange = { enable ->
-                                                LivePttSessionManager.setVolumeDownPttEnabled(context, enable)
-                                            }
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Tier",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-
-                                    Box(modifier = Modifier.testTag("toggle_lock_screen_ptt")) {
-                                        ToggleSettingRow(
-                                            title = "Lock-Screen Push-to-Talk Button",
-                                            subtitle = "Show a hold-to-talk PTT button over your lock screen if your phone locks during live PTT",
-                                            checked = lockScreenPttEnabled,
-                                            onCheckedChange = { enable ->
-                                                LivePttSessionManager.setLockScreenPttEnabled(context, enable)
-                                            }
-                                        )
-                                    }
-
-                                    Box(modifier = Modifier.testTag("toggle_lock_screen_recent_dm")) {
-                                        ToggleSettingRow(
-                                            title = "Show Recent DM on Lock Screen",
-                                            subtitle = "Display your last incoming DM on the lock screen so you can tap it and hold PTT to send a voice-to-text reply without unlocking",
-                                            checked = lockScreenRecentDmEnabled,
-                                            onCheckedChange = { enable ->
-                                                lockScreenRecentDmEnabled = enable
-                                                DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(context, enable)
-                                            }
-                                        )
-                                    }
-
-                                    Box(modifier = Modifier.testTag("toggle_silence_ptt_beep")) {
-                                        ToggleSettingRow(
-                                            title = "Silence PTT Beep Noise",
-                                            subtitle = "Mute incoming Push-to-Talk beep pings (by default beeps still come through even in PTT Silent Mode)",
-                                            checked = pttBeepSilenced,
-                                            onCheckedChange = { silence ->
-                                                pttBeepSilenced = silence
-                                                LivePttSessionManager.setBeepSilenced(context, silence)
-                                            }
-                                        )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("profile_preview_lock_screen_ptt_button")
+                                            .weight(1f)
+                                            .clickable { vipSectionTab = 1 }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Lock,
-                                            contentDescription = "Open Lock-Screen PTT and Recent DM",
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = "$balancePts pts",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = SafetyEmerald
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Open Lock-Screen PTT & Recent DM")
+                                        Text(
+                                            text = "Balance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            val msg = VoxPttWidgetHelper.requestPinPttWidget(context)
-                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("profile_add_ptt_widget_button")
+                                            .weight(1f)
+                                            .clickable { vipSectionTab = 2 }
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Mic,
-                                            contentDescription = "Add Home Screen PTT Widget",
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = "${streakDays}d",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = ModAmber
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Add Home Screen PTT Widget")
+                                        Text(
+                                            text = "Streak",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        item(key = "ptt_customization_shop_card") {
-                            PttCustomizationShopCard(
-                                userProfile = userProfile,
-                                isProcessingWallet = isProcessingWallet,
-                                onSelectOrBuyTheme = { theme ->
-                                    onSelectOrBuyPttTheme(theme) { showNeedPointsForBoostDialog = true }
-                                },
-                                onSelectOrBuyChirp = { chirp ->
-                                    onSelectOrBuyPttChirp(chirp) { showNeedPointsForBoostDialog = true }
-                                }
+                        item(key = "vip_points_section_chips") {
+                            val vipTabs = listOf(
+                                Triple(0, "Membership", Icons.Rounded.CardMembership),
+                                Triple(1, "Wallet & Shop", Icons.Rounded.AccountBalanceWallet),
+                                Triple(2, "Rewards", Icons.Rounded.CardGiftcard)
                             )
-                        }
-
-                        item(key = "dm_alerts_preferences_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("dm_alerts_preferences_card")
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("vip_points_section_chips"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.NotificationsActive,
-                                                contentDescription = "Notifications and Alerts",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
+                                vipTabs.forEach { (idx, label, icon) ->
+                                    val selected = vipSectionTab == idx
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { vipSectionTab = idx },
+                                        label = {
                                             Text(
-                                                text = "Notifications & Chirp Alerts",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                )
                                             )
-                                            Text(
-                                                text = "Private message notifications, read receipts & close-friend alerts",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    ToggleSettingRow(
-                                        title = "Private Message Notifications",
-                                        subtitle = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            "Tap to grant phone notification permission for background private messages"
-                                        } else {
-                                            "Send phone notifications for incoming private messages even in the background"
                                         },
-                                        checked = dmNotificationsEnabled && hasNotificationPermission,
-                                        onCheckedChange = { enable ->
-                                            if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                !DirectMessageNotificationHelper.hasNotificationPermission(context)
-                                            ) {
-                                                dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            } else {
-                                                dmNotificationsEnabled = enable
-                                                DirectMessageNotificationPrefs.setDmNotificationsEnabled(context, enable)
-                                                if (enable) {
-                                                    DirectMessageNotificationHelper.ensureChannel(context)
-                                                    DirectMessageSyncWorker.schedule(context)
-                                                }
-                                            }
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                                        ),
+                                        modifier = Modifier.testTag("vip_points_section_$idx")
+                                    )
+                                }
+                            }
+                        }
+
+                        when (vipSectionTab) {
+                            0 -> {
+                                item(key = "pro_membership_card") {
+                                    ProMembershipCard(
+                                        userProfile = userProfile,
+                                        staffCapabilities = staffCapabilities,
+                                        isProcessingWallet = isProcessingWallet,
+                                        playBillingManager = playBillingManager,
+                                        onUpgradeToProPlay = onUpgradeToProPlay,
+                                        onUpgradeToVipProPlay = onUpgradeToVipProPlay,
+                                        onActivateProWithPoints = onActivateProWithPoints
+                                    )
+                                }
+                                item(key = "vip_pro_username_color_card") {
+                                    VipProUsernameColorCard(
+                                        userProfile = userProfile,
+                                        staffTier = staffCapabilities.tier,
+                                        onSelectColorHex = onSelectVipProNameColor,
+                                        onUpgradeToVipPro = onUpgradeToVipProPlay
+                                    )
+                                }
+                            }
+                            1 -> {
+                                item(key = "points_wallet_card") {
+                                    PointsWalletSettingsCard(
+                                        currentUserId = currentUserId,
+                                        userProfile = userProfile,
+                                        isAdmin = staffCapabilities.isAdmin,
+                                        isStaffFreePerks = staffCapabilities.isStaff,
+                                        activeSubscriptions = mySubscriptions.filter { it.isCurrentlyActive() },
+                                        recentTransactions = myTransactions.take(6),
+                                        appOwnerRevenueCents = allTransactionsForAdmin.sumOf { it.platformShareCents },
+                                        isProcessingWallet = isProcessingWallet,
+                                        playBillingManager = playBillingManager,
+                                        onBuyPoints = onBuyPoints,
+                                        onBoostMyProfile = {
+                                            onBoostMyProfile { showNeedPointsForBoostDialog = true }
                                         }
                                     )
+                                }
+                                item(key = "gifted_pro_pass_store_card") {
+                                    GiftedProPassStoreCard(
+                                        currentUserId = currentUserId,
+                                        userProfile = userProfile,
+                                        directoryEntries = directoryEntries,
+                                        acceptedFriendIds = acceptedFriendIds,
+                                        liveRoomHostIds = liveRoomHostIds,
+                                        isProcessingWallet = isProcessingWallet,
+                                        onGiftProPass = { targetUserId, targetName, giftNote, onFinished ->
+                                            onGiftProPass(
+                                                targetUserId,
+                                                targetName,
+                                                giftNote,
+                                                {
+                                                    onFinished()
+                                                    showNeedPointsForBoostDialog = true
+                                                },
+                                                onFinished
+                                            )
+                                        }
+                                    )
+                                }
+                                item(key = "spotlight_frame_shop_card") {
+                                    SpotlightFrameShopCard(
+                                        userProfile = userProfile,
+                                        isProcessingWallet = isProcessingWallet,
+                                        isStaffFreePerks = staffCapabilities.isStaff,
+                                        onBuySpotlightFrame = { color ->
+                                            onBuySpotlightFrame(color) { showNeedPointsForBoostDialog = true }
+                                        }
+                                    )
+                                }
+                            }
+                            else -> {
+                                item(key = "daily_login_streak_card") {
+                                    DailyLoginStreakCard(
+                                        userProfile = userProfile,
+                                        staffTier = staffCapabilities.tier
+                                    )
+                                }
+                                item(key = "invite_friend_referral_card") {
+                                    InviteFriendReferralCard(
+                                        currentUserId = currentUserId,
+                                        userProfile = userProfile,
+                                        isEmailVerified = userEmailVerified,
+                                        incomingReferral = incomingReferral,
+                                        invitedReferrals = invitedReferrals,
+                                        onRedeemReferralCode = onRedeemReferralCode
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                                    Box(modifier = Modifier.testTag("toggle_dm_popup_quick_reply")) {
-                                        ToggleSettingRow(
-                                            title = "Background Message Pop-ups & Quick Reply",
-                                            subtitle = "Pop open message details with inline Quick Reply when a private message arrives",
-                                            checked = quickReplyPopupEnabled,
-                                            onCheckedChange = { enable ->
-                                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                    !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                    2 -> {
+                        // SUB-TAB 2: PTT & ALERTS — ORGANIZED INTO 3 CLEAN SECTIONS
+                        item(key = "ptt_alerts_section_chips") {
+                            val pttTabs = listOf(
+                                Triple(0, "PTT Controls", Icons.Rounded.RecordVoiceOver),
+                                Triple(1, "Alerts", Icons.Rounded.NotificationsActive),
+                                Triple(2, "Themes & Sounds", Icons.Rounded.Palette)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("ptt_alerts_section_chips"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pttTabs.forEach { (idx, label, icon) ->
+                                    val selected = pttAlertsSectionTab == idx
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { pttAlertsSectionTab = idx },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                                        ),
+                                        modifier = Modifier.testTag("ptt_alerts_section_$idx")
+                                    )
+                                }
+                            }
+                        }
+
+                        when (pttAlertsSectionTab) {
+                            0 -> {
+                                item(key = "user_ptt_volume_key_settings_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("user_ptt_hardware_settings_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.VolumeUp,
+                                                        contentDescription = "Hardware and Audio Controls",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 }
-                                                quickReplyPopupEnabled = enable
-                                                DirectMessageNotificationPrefs.setQuickReplyPopupEnabled(context, enable)
-                                                if (enable) {
-                                                    DirectMessageNotificationHelper.ensureChannel(context)
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Hardware & Audio",
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Volume key PTT & incoming beep preferences",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
                                                 }
                                             }
-                                        )
-                                    }
 
-                                    Box(modifier = Modifier.testTag("toggle_friend_attention_alerts")) {
-                                        ToggleSettingRow(
-                                            title = "Friend Attention Alerts (Ring & Vibrate)",
-                                            subtitle = "Allow accepted friends to ring and vibrate your phone from private chat (max 1 every 5 min)",
-                                            checked = friendAttentionAlertsEnabled,
-                                            onCheckedChange = { enable ->
-                                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                    !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                            Box(modifier = Modifier.testTag("toggle_volume_down_ptt")) {
+                                                ToggleSettingRow(
+                                                    title = "Use Volume Key for Push-to-Talk",
+                                                    subtitle = if (volumeDownPttEnabled) {
+                                                        "On: Hold Volume Down to talk when PTT is active (works minimized too)."
+                                                    } else {
+                                                        "Off: Volume buttons adjust sound normally."
+                                                    },
+                                                    checked = volumeDownPttEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        LivePttSessionManager.setVolumeDownPttEnabled(context, enable)
+                                                    }
+                                                )
+                                            }
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                            Box(modifier = Modifier.testTag("toggle_silence_ptt_beep")) {
+                                                ToggleSettingRow(
+                                                    title = "Silence PTT Beep Noise",
+                                                    subtitle = "Mute incoming Push-to-Talk beep pings (by default beeps still come through in PTT Silent Mode)",
+                                                    checked = pttBeepSilenced,
+                                                    onCheckedChange = { silence ->
+                                                        pttBeepSilenced = silence
+                                                        LivePttSessionManager.setBeepSilenced(context, silence)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "user_ptt_lock_screen_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("user_ptt_lock_screen_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "Lock Screen and Widget",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 }
-                                                friendAttentionAlertsEnabled = enable
-                                                DirectMessageNotificationPrefs.setFriendAttentionAlertsEnabled(context, enable)
-                                                if (enable) {
-                                                    DirectMessageNotificationHelper.ensureChannel(context)
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Lock Screen & Home Widget",
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Quick radio access without unlocking",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
                                                 }
                                             }
-                                        )
-                                    }
 
-                                    Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {
-                                        ToggleSettingRow(
-                                            title = "Private Message Read Receipts",
-                                            subtitle = "Let others see when you've read their private messages (can also be toggled per chat)",
-                                            checked = readReceiptsEnabled,
-                                            onCheckedChange = { enable ->
-                                                readReceiptsEnabled = enable
-                                                DirectMessageNotificationPrefs.setReadReceiptsEnabled(context, enable)
+                                            Box(modifier = Modifier.testTag("toggle_lock_screen_ptt")) {
+                                                ToggleSettingRow(
+                                                    title = "Lock-Screen Push-to-Talk Button",
+                                                    subtitle = "Show a hold-to-talk PTT button over your lock screen during live PTT",
+                                                    checked = lockScreenPttEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        LivePttSessionManager.setLockScreenPttEnabled(context, enable)
+                                                    }
+                                                )
                                             }
-                                        )
-                                    }
 
-                                    Box(modifier = Modifier.testTag("toggle_priority_chirp_opt_in")) {
-                                        ToggleSettingRow(
-                                            title = "Close Friends Priority Break-In Chirps",
-                                            subtitle = "Allow close friends to spend 1–2 points to send a two-tone radio alert pinned to the top of your Chats inbox",
-                                            checked = userProfile?.priorityChirpOptIn == true,
-                                            onCheckedChange = { enable ->
-                                                onSetPriorityChirpOptIn(enable)
+                                            Box(modifier = Modifier.testTag("toggle_lock_screen_recent_dm")) {
+                                                ToggleSettingRow(
+                                                    title = "Show Recent DM on Lock Screen",
+                                                    subtitle = "Tap your last incoming DM on the lock screen and hold PTT for a voice-to-text reply",
+                                                    checked = lockScreenRecentDmEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        lockScreenRecentDmEnabled = enable
+                                                        DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(context, enable)
+                                                    }
+                                                )
                                             }
-                                        )
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                            OutlinedButton(
+                                                onClick = {
+                                                    context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("profile_preview_lock_screen_ptt_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = "Open Lock-Screen PTT and Recent DM",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Open Lock-Screen PTT & Recent DM")
+                                            }
+
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val msg = VoxPttWidgetHelper.requestPinPttWidget(context)
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("profile_add_ptt_widget_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Mic,
+                                                    contentDescription = "Add Home Screen PTT Widget",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Add Home Screen PTT Widget")
+                                            }
+                                        }
                                     }
+                                }
+                            }
+
+                            1 -> {
+                                item(key = "dm_alerts_preferences_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("dm_alerts_preferences_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.NotificationsActive,
+                                                        contentDescription = "Message Notifications",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Private Message Notifications",
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Background delivery, quick reply & read receipts",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            ToggleSettingRow(
+                                                title = "Private Message Notifications",
+                                                subtitle = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                    "Tap to grant phone notification permission for background private messages"
+                                                } else {
+                                                    "Send phone notifications for incoming private messages even in the background"
+                                                },
+                                                checked = dmNotificationsEnabled && hasNotificationPermission,
+                                                onCheckedChange = { enable ->
+                                                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                        !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                    ) {
+                                                        dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                    } else {
+                                                        dmNotificationsEnabled = enable
+                                                        DirectMessageNotificationPrefs.setDmNotificationsEnabled(context, enable)
+                                                        if (enable) {
+                                                            DirectMessageNotificationHelper.ensureChannel(context)
+                                                            DirectMessageSyncWorker.schedule(context)
+                                                        }
+                                                    }
+                                                }
+                                            )
+
+                                            Box(modifier = Modifier.testTag("toggle_dm_popup_quick_reply")) {
+                                                ToggleSettingRow(
+                                                    title = "Background Message Pop-ups & Quick Reply",
+                                                    subtitle = "Pop open message details with inline Quick Reply when a private message arrives",
+                                                    checked = quickReplyPopupEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                        ) {
+                                                            dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                        quickReplyPopupEnabled = enable
+                                                        DirectMessageNotificationPrefs.setQuickReplyPopupEnabled(context, enable)
+                                                        if (enable) {
+                                                            DirectMessageNotificationHelper.ensureChannel(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+
+                                            Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {
+                                                ToggleSettingRow(
+                                                    title = "Private Message Read Receipts",
+                                                    subtitle = "Let others see when you've read their private messages (can also be toggled per chat)",
+                                                    checked = readReceiptsEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        readReceiptsEnabled = enable
+                                                        DirectMessageNotificationPrefs.setReadReceiptsEnabled(context, enable)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "friend_priority_alerts_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("friend_priority_alerts_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Campaign,
+                                                        contentDescription = "Friend and Priority Alerts",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Friend & Priority Alerts",
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Online notifications, attention rings & break-in chirps",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            Box(modifier = Modifier.testTag("toggle_friend_online_notify")) {
+                                                ToggleSettingRow(
+                                                    title = "Notify When a Friend Comes Online",
+                                                    subtitle = "Send a phone notification whenever one of your accepted friends signs on",
+                                                    checked = friendOnlineNotifyEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                        ) {
+                                                            dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                        friendOnlineNotifyEnabled = enable
+                                                        DirectMessageNotificationPrefs.setFriendOnlineNotifyEnabled(context, enable)
+                                                        if (enable) {
+                                                            DirectMessageNotificationHelper.ensureChannel(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+
+                                            Box(modifier = Modifier.testTag("toggle_friend_attention_alerts")) {
+                                                ToggleSettingRow(
+                                                    title = "Friend Attention Alerts (Ring & Vibrate)",
+                                                    subtitle = "Allow accepted friends to ring and vibrate your phone from private chat (max 1 every 5 min)",
+                                                    checked = friendAttentionAlertsEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                        ) {
+                                                            dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                        friendAttentionAlertsEnabled = enable
+                                                        DirectMessageNotificationPrefs.setFriendAttentionAlertsEnabled(context, enable)
+                                                        if (enable) {
+                                                            DirectMessageNotificationHelper.ensureChannel(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+
+                                            Box(modifier = Modifier.testTag("toggle_priority_chirp_opt_in")) {
+                                                ToggleSettingRow(
+                                                    title = "Close Friends Priority Break-In Chirps",
+                                                    subtitle = "Allow close friends to spend 1–2 points to send a two-tone radio alert pinned to the top of your Chats inbox",
+                                                    checked = userProfile?.priorityChirpOptIn == true,
+                                                    onCheckedChange = { enable ->
+                                                        onSetPriorityChirpOptIn(enable)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                item(key = "ptt_customization_shop_card") {
+                                    PttCustomizationShopCard(
+                                        userProfile = userProfile,
+                                        isProcessingWallet = isProcessingWallet,
+                                        onSelectOrBuyTheme = { theme ->
+                                            onSelectOrBuyPttTheme(theme) { showNeedPointsForBoostDialog = true }
+                                        },
+                                        onSelectOrBuyChirp = { chirp ->
+                                            onSelectOrBuyPttChirp(chirp) { showNeedPointsForBoostDialog = true }
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
 
                     else -> {
-                        // SUB-TAB 3: PRIVATE MESSAGE PRIVACY & COMPANY SUB-ACCOUNTS
+                        // SUB-TAB 3: PRIVATE MESSAGE PRIVACY
                         item(key = "private_message_privacy_card") {
                             PrivateMessageSettingsCard(
                                 currentPolicy = userProfile?.dmPolicyEnum() ?: DmPolicy.OPEN,
@@ -2053,91 +2591,6 @@ fun ProfileScreen(
                                 onSelectPolicy = onSetDmPolicy,
                                 onKickMember = onKickPaidDmMember
                             )
-                        }
-
-                        item(key = "company_workspace_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Groups,
-                                                contentDescription = "Company Sub-Accounts",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Company Employee Sub-Accounts",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = if (canManageCompany || isCompanySupervisor) {
-                                                    "Create sub-names, appoint supervisors, send work orders/notes, and review employee requests."
-                                                } else {
-                                                    "VIP Pro unlocks Company Sub-Accounts with 60s PTT, Supervisors & Work Orders. Employees can link a sub-name code below."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        if (canManageCompany || isCompanySupervisor) {
-                                            Button(
-                                                onClick = onOpenCompanyConsole,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("profile_open_company_console_button")
-                                            ) {
-                                                Text(
-                                                    text = if (canManageCompany) "Manage Company Team" else "Supervisor Console",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        } else {
-                                            OutlinedButton(
-                                                onClick = { showJoinCompanyDialog = true },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("profile_join_company_sub_account_button")
-                                            ) {
-                                                Text(
-                                                    text = "Join Company Sub-Account",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -2199,6 +2652,25 @@ fun ProfileScreen(
                 onDeletePostComment(post.id, commentId)
             },
             onDismiss = { activeCommentsPost = null }
+        )
+    }
+
+    reactionUsersTarget?.let { (emoji, uids) ->
+        val directoryByUid = remember(directoryEntries) { directoryEntries.associateBy { it.userId } }
+        val reactors = remember(emoji, uids, directoryByUid, userProfile) {
+            com.example.ui.components.resolveReactionReactors(
+                userIds = uids,
+                currentUserId = currentUserId,
+                myProfile = userProfile,
+                directoryByUid = directoryByUid
+            )
+        }
+        com.example.ui.components.ReactionUsersDialog(
+            emoji = emoji,
+            reactors = reactors,
+            currentUserId = currentUserId,
+            onDismiss = { reactionUsersTarget = null },
+            onOpenUserProfile = onOpenUserProfile
         )
     }
 
@@ -2276,6 +2748,8 @@ fun ProfileScreen(
                     onClick = {
                         showNeedPointsForBoostDialog = false
                         selectedTab = 1
+                        settingsSubTab = 1
+                        vipSectionTab = 1
                     },
                     modifier = Modifier.testTag("profile_boost_go_buy_points")
                 ) {
@@ -2290,15 +2764,6 @@ fun ProfileScreen(
         )
     }
 
-    if (showJoinCompanyDialog) {
-        JoinCompanySubAccountDialog(
-            onDismiss = { showJoinCompanyDialog = false },
-            onClaim = { subName, accessCode ->
-                showJoinCompanyDialog = false
-                onJoinCompanySubAccount(subName, accessCode)
-            }
-        )
-    }
 }
 
 @Composable
@@ -2511,7 +2976,7 @@ private fun ProMembershipCard(
                     Text(
                         text = "• Group DMs up to 15 users (Free max 5)\n" +
                             "• Private Chat Rooms up to 50 users (Free max 25)\n" +
-                            "• 1-minute Push-to-Talk clips (Free gets 5s), Reels, Who Viewed My Profile & Blue badge",
+                            "• 1-minute Push-to-Talk clips (Free gets 5s), Who Viewed My Profile & Blue badge",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2587,7 +3052,7 @@ private fun ProMembershipCard(
                         )
                     }
                     Text(
-                        text = "• Company Code + Unique Employee PIN generator for your first 10 sub-accounts\n" +
+                        text = "• Custom VIP Pro username color palette (12 exclusive colors)\n" +
                             "• Group DMs up to 25 users (required above 15 users) & Private Rooms up to 75 users\n" +
                             "• Admin Push-to-Talk speaker selection & all VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,
@@ -3168,6 +3633,16 @@ private fun PrivateMessageSettingsCard(
                 accentColor = MaterialTheme.colorScheme.primary,
                 onClick = { onSelectPolicy(DmPolicy.OPEN) },
                 testTag = "dm_policy_open"
+            )
+
+            DmPolicyOptionRow(
+                title = "Friends Only",
+                subtitle = "Only people on your accepted friends list can send you private messages",
+                icon = Icons.Rounded.Groups,
+                selected = currentPolicy == DmPolicy.FRIENDS_ONLY,
+                accentColor = SafetyEmerald,
+                onClick = { onSelectPolicy(DmPolicy.FRIENDS_ONLY) },
+                testTag = "dm_policy_friends_only"
             )
 
             DmPolicyOptionRow(

@@ -68,6 +68,7 @@ fun GroupDmAdminControlsSheet(
     currentUserId: String,
     isGroupAdminOrAppAdmin: Boolean,
     isAppStaff: Boolean = false,
+    isAppAdmin: Boolean = false,
     directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
     canManageWorkOrders: Boolean = false,
     onDismiss: () -> Unit,
@@ -95,10 +96,15 @@ fun GroupDmAdminControlsSheet(
         mutableStateOf(thread.groupDisabledReason)
     }
     val manageableMembers = thread.participantIds.filter { memberUid ->
+        val memberTier = com.example.data.StaffTier.fromRaw(directoryByUid[memberUid]?.staffTier)
         if (memberUid == currentUserId) {
             false
+        } else if (memberTier == com.example.data.StaffTier.ADMIN) {
+            false
+        } else if (memberTier == com.example.data.StaffTier.SUPPORT && !isAppAdmin) {
+            false
         } else if (isAppStaff) {
-            // App Admin & Support Staff can moderate any member in the Group DM
+            // App Admin & Support Staff can moderate regular members in the Group DM
             true
         } else if (memberUid == adminUid) {
             false
@@ -431,6 +437,7 @@ fun GroupDmAdminControlsSheet(
                     val isSupervisor = thread.isGroupSupervisor(memberUid)
                     val isDnd = directoryByUid[memberUid]?.doNotDisturb == true
                     val isPttSpeaker = thread.pttAllowedUserIds.contains(memberUid)
+                    val memberStaffTier = com.example.data.StaffTier.fromRaw(directoryByUid[memberUid]?.staffTier)
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -564,11 +571,12 @@ fun GroupDmAdminControlsSheet(
                                 }
                             }
 
-                            if (isGroupAdminOrAppAdmin) {
+                            if (isGroupAdminOrAppAdmin && (!memberStaffTier.isStaff() || requiresPttSelection)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    if (!memberStaffTier.isStaff()) {
                                     OutlinedButton(
                                         onClick = { onToggleSupportStaff(memberUid, name, !isSupport) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -597,6 +605,7 @@ fun GroupDmAdminControlsSheet(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
                                     }
 
                                     if (requiresPttSelection) {
@@ -638,7 +647,7 @@ fun GroupDmAdminControlsSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    if (isGroupAdminOrAppAdmin) {
+                                    if (isGroupAdminOrAppAdmin && !memberStaffTier.isStaff()) {
                                         OutlinedButton(
                                             onClick = { onToggleSupervisor(memberUid, name, !isSupervisor) },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),

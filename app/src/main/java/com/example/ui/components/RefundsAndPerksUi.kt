@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -146,14 +147,18 @@ fun AdminNotificationsCard(
             } else {
                 notifications.take(15).forEach { notif ->
                     val notifType = notif.typeEnum()
-                    val isUrgentAlert = notifType == AdminNotificationType.SUPPORT_PERK_THRESHOLD_30_IN_5D ||
+                    val isOwnerAlert = notifType == AdminNotificationType.OWNER_PROTECTION_ALERT
+                    val isUrgentAlert = isOwnerAlert ||
+                        notifType == AdminNotificationType.SUPPORT_PERK_THRESHOLD_30_IN_5D ||
                         notifType == AdminNotificationType.SUPPORT_PRO_PACKAGES_5_IN_5D ||
                         notifType == AdminNotificationType.SUPPORT_POINTS_50_IN_5D ||
                         notifType == AdminNotificationType.AUTOMOD_ROOM_FLOOD_SUSPENSION ||
                         notifType == AdminNotificationType.DELETED_ACCOUNT_WITH_REPORTS ||
                         notifType == AdminNotificationType.RETURNING_REPORTED_DEVICE ||
                         notifType == AdminNotificationType.ADULT_TO_MINOR_DM ||
-                        notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION
+                        notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION ||
+                        notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION ||
+                        notifType == AdminNotificationType.STAFF_BAN_REQUEST
                     val accent = if (isUrgentAlert) LiveCoral else ModAmber
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -177,7 +182,11 @@ fun AdminNotificationsCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isUrgentAlert) Icons.Rounded.WarningAmber else Icons.Rounded.CurrencyExchange,
+                                    imageVector = when {
+                                        isOwnerAlert -> Icons.Rounded.Shield
+                                        isUrgentAlert -> Icons.Rounded.WarningAmber
+                                        else -> Icons.Rounded.CurrencyExchange
+                                    },
                                     contentDescription = notif.typeEnum().label,
                                     tint = accent,
                                     modifier = Modifier.size(18.dp)

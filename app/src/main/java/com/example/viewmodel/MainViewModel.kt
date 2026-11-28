@@ -15,6 +15,7 @@ import com.example.data.CompanyCode
 import com.example.data.CompanySubAccount
 import com.example.data.CompanySubAccountFileNote
 import com.example.data.CreatorSubscription
+import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.DmAccessPass
@@ -284,6 +285,18 @@ class MainViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyList()
         )
+
+    val massVoxMessagesState: StateFlow<List<DirectMessage>> =
+        repository.observeMassVoxMessages(currentUserId)
+            .catch { error ->
+                Log.w(TAG, "Error observing mass VOX messages", unwrapFirestoreError(error))
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val reelsState: StateFlow<UiState<List<Reel>>> = repository.observeReels()
         .catch { error ->
@@ -966,6 +979,16 @@ class MainViewModel(
                 _snackbarEvents.tryEmit("$otherName has private messages turned off.")
                 return
             }
+            if (targetPolicy == DmPolicy.FRIENDS_ONLY) {
+                val isAcceptedFriend = friendshipsState.value.any { f ->
+                    f.isAccepted() &&
+                        f.otherUserId(currentUserId) == otherUserId
+                } || (targetDir?.acceptedFriendIds?.contains(currentUserId) == true)
+                if (!isAcceptedFriend) {
+                    _snackbarEvents.tryEmit("$otherName only accepts private messages from friends. Add them as a friend first.")
+                    return
+                }
+            }
             if (targetPolicy == DmPolicy.PAID) {
                 val pass = myDmAccessPassesState.value.firstOrNull { it.recipientId == otherUserId }
                 if (pass != null && pass.kicked) {
@@ -1049,6 +1072,7 @@ class MainViewModel(
             ).onSuccess {
                 val msg = when (policy) {
                     DmPolicy.OPEN -> "Private messages are now OPEN to everyone"
+                    DmPolicy.FRIENDS_ONLY -> "Private messages are now limited to FRIENDS ONLY"
                     DmPolicy.PAID -> "Private messages LOCKED to \$5 paid users (you earn +1 usable point per user)"
                     DmPolicy.DISABLED -> "Private messages turned OFF"
                 }
@@ -1772,6 +1796,15 @@ class MainViewModel(
         }
     }
 
+    fun togglePostReaction(post: ProfilePost, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleProfilePostReaction(post, emoji)
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update reaction")
+                }
+        }
+    }
+
     fun deleteProfilePost(post: ProfilePost) {
         viewModelScope.launch {
             repository.deleteProfilePost(post)
@@ -1881,6 +1914,27 @@ class MainViewModel(
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not update staff role")
             }
+        }
+    }
+
+    fun isCurrentUserAppOwner(): Boolean = repository.isCurrentUserAppOwner()
+
+    fun reportAppOwnerProtectionAttempt(ownerUserId: String, attemptedAction: String) {
+        _snackbarEvents.tryEmit(
+            "Protected: The App Owner cannot be removed as admin or edited. The App Owner has been notified."
+        )
+        if (isCurrentUserAppOwner()) return
+        val actorName = currentActorName()
+        val actorTier = realStaffCapabilities.value.tier.let {
+            if (it.isStaff()) it else staffCapabilities.value.tier
+        }
+        viewModelScope.launch {
+            repository.reportAttemptToModifyAppOwner(
+                ownerUserId = ownerUserId,
+                attemptedAction = attemptedAction,
+                actorName = actorName,
+                actorTier = actorTier
+            )
         }
     }
 
@@ -2630,22 +2684,74 @@ class MainViewModel(
         title: String,
         message: String,
         isUrgentAlert: Boolean,
+        attachSenderName: Boolean = false,
         onSent: () -> Unit = {}
     ) {
         if (!staffCapabilities.value.isAdmin) {
             _snackbarEvents.tryEmit("Only Administrators can send mass VOX private messages.")
             return
         }
+        val adminName = currentActorName()
         viewModelScope.launch {
             repository.sendMassVoxPrivateMessageToAllUsers(
                 title = title,
                 message = message,
-                isUrgentAlert = isUrgentAlert
+                isUrgentAlert = isUrgentAlert,
+                attachSenderName = attachSenderName,
+                senderDisplayName = adminName
             ).onSuccess { count ->
-                _snackbarEvents.tryEmit("VOX private message delivered to $count users (read-only)!")
+                _snackbarEvents.tryEmit("VOX private message delivered to $count users!")
                 onSent()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not send mass VOX private message")
+            }
+        }
+    }
+
+    fun editMassVoxMessage(
+        message: DirectMessage,
+        newText: String,
+        newSenderName: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
+        val tier = staffCapabilities.value.tier
+        if (!tier.isStaff()) {
+            _snackbarEvents.tryEmit("Only Staff and Administrators can edit official VOX messages.")
+            return
+        }
+        viewModelScope.launch {
+            repository.editVoxOfficialMessage(
+                message = message,
+                newText = newText,
+                actorTier = tier,
+                newSenderName = newSenderName
+            ).onSuccess { updatedCount ->
+                _snackbarEvents.tryEmit("Official VOX message updated across $updatedCount inboxes.")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not edit official VOX message")
+            }
+        }
+    }
+
+    fun deleteMassVoxMessage(
+        message: DirectMessage,
+        onDeleted: () -> Unit = {}
+    ) {
+        val tier = staffCapabilities.value.tier
+        if (!tier.isStaff()) {
+            _snackbarEvents.tryEmit("Only Staff and Administrators can delete official VOX messages.")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteVoxOfficialMessage(
+                message = message,
+                actorTier = tier
+            ).onSuccess { removedCount ->
+                _snackbarEvents.tryEmit("Official VOX message deleted from $removedCount inboxes.")
+                onDeleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not delete official VOX message")
             }
         }
     }
@@ -3160,15 +3266,243 @@ class MainViewModel(
                 requestType = requestType,
                 isBusinessAccount = isBusinessAccount
             ).onSuccess {
-                val msg = if (isBusinessAccount || requestType.startsWith("BUSINESS_")) {
-                    "Business Account approval request sent to App Admins for $targetName (no changes applied yet)."
-                } else {
-                    "$targetName suspended immediately pending Admin review."
+                val msg = when {
+                    requestType.equals("BAN_REQUEST", ignoreCase = true) ->
+                        "$targetName suspended immediately. Ban request sent to App Admins for approval."
+                    else ->
+                        "$targetName suspended immediately pending Admin review."
                 }
                 _snackbarEvents.tryEmit(msg)
                 onSubmitted()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not submit review request")
+            }
+        }
+    }
+
+    fun addStaffNoteToUserFile(
+        targetUserId: String,
+        targetName: String,
+        noteText: String,
+        reportId: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can add notes to a user's file.")
+            return
+        }
+        viewModelScope.launch {
+            repository.addStaffNoteToUserFile(
+                targetUserId = targetUserId,
+                targetName = targetName,
+                staffName = effectiveMyProfile().displayName,
+                staffTier = caps.tier,
+                noteText = noteText,
+                reportId = reportId
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Staff note added to $targetName's file.")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not save staff note")
+            }
+        }
+    }
+
+    fun requestAdminForReport(
+        targetUserId: String,
+        targetName: String,
+        openReportCount: Int,
+        firstReportId: String,
+        reason: String,
+        onRequested: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can request an Admin.")
+            return
+        }
+        viewModelScope.launch {
+            repository.requestAdminForReport(
+                targetUserId = targetUserId,
+                targetName = targetName,
+                staffName = effectiveMyProfile().displayName,
+                staffTier = caps.tier,
+                openReportCount = openReportCount,
+                firstReportId = firstReportId,
+                reason = reason
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Admin notified to review and resolve $targetName's report.")
+                onRequested()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not notify Admin")
+            }
+        }
+    }
+
+    fun resolveReportsForUser(
+        reportIds: List<String>,
+        status: ReportStatus,
+        resolutionNote: String,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can update reports.")
+            onFinished(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.resolveReportsForUser(
+                reportIds = reportIds,
+                newStatus = status,
+                resolutionNote = resolutionNote
+            ).onSuccess {
+                val msg = if (status == ReportStatus.RESOLVED) {
+                    "Report closed and marked as resolved."
+                } else {
+                    "Report closed (no action taken)."
+                }
+                _snackbarEvents.tryEmit(msg)
+                onFinished(true)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update report")
+                onFinished(false)
+            }
+        }
+    }
+
+    fun staffMuteUserFromReport(
+        targetUserId: String,
+        targetName: String,
+        durationMinutes: Long,
+        reason: String,
+        reportIdsToResolve: List<String>,
+        onFinished: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can mute users.")
+            return
+        }
+        viewModelScope.launch {
+            repository.staffMuteUserAcrossApp(
+                targetUserId = targetUserId,
+                targetName = targetName,
+                actorName = effectiveMyProfile().displayName,
+                actorTier = caps.tier,
+                durationMinutes = durationMinutes,
+                reason = reason
+            ).onSuccess {
+                if (reportIdsToResolve.isNotEmpty()) {
+                    repository.resolveReportsForUser(
+                        reportIds = reportIdsToResolve,
+                        newStatus = ReportStatus.RESOLVED,
+                        resolutionNote = "Muted ${durationMinutes}m: ${reason.trim().ifBlank { "Staff mute" }}"
+                    )
+                }
+                _snackbarEvents.tryEmit("$targetName muted for ${durationMinutes}m and report resolved.")
+                onFinished()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not mute user")
+            }
+        }
+    }
+
+    fun suspendUserFromReport(
+        targetUserId: String,
+        targetName: String,
+        durationMinutes: Long,
+        reason: String,
+        reportIdsToResolve: List<String>,
+        onFinished: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can suspend users.")
+            return
+        }
+        viewModelScope.launch {
+            repository.suspendUserForMinutes(
+                targetUserId = targetUserId,
+                targetName = targetName,
+                actorName = effectiveMyProfile().displayName,
+                actorTier = caps.tier,
+                durationMinutes = durationMinutes,
+                reason = reason
+            ).onSuccess {
+                if (reportIdsToResolve.isNotEmpty()) {
+                    repository.resolveReportsForUser(
+                        reportIds = reportIdsToResolve,
+                        newStatus = ReportStatus.RESOLVED,
+                        resolutionNote = "Suspended ${durationMinutes}m: ${reason.trim().ifBlank { "Staff suspension" }}"
+                    )
+                }
+                _snackbarEvents.tryEmit("$targetName suspended for ${durationMinutes}m and report resolved.")
+                onFinished()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not suspend user")
+            }
+        }
+    }
+
+    fun requestBanOrAdminBanFromReport(
+        targetUserId: String,
+        targetName: String,
+        reason: String,
+        reportIdsToResolve: List<String>,
+        onFinished: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can take ban actions.")
+            return
+        }
+        val cleanReason = reason.trim().ifBlank { "Severe policy violation on open safety report" }
+        viewModelScope.launch {
+            if (caps.isAdmin) {
+                repository.adminBanReportedUserDevice(
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    reason = cleanReason,
+                    adminName = effectiveMyProfile().displayName
+                ).onSuccess {
+                    if (reportIdsToResolve.isNotEmpty()) {
+                        repository.resolveReportsForUser(
+                            reportIds = reportIdsToResolve,
+                            newStatus = ReportStatus.RESOLVED,
+                            resolutionNote = "Permanently banned by Admin: $cleanReason"
+                        )
+                    }
+                    _snackbarEvents.tryEmit("$targetName permanently banned and report resolved.")
+                    onFinished()
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not ban user")
+                }
+            } else {
+                // Staff cannot ban users directly: suspend immediately and notify Admin to approve the ban
+                repository.submitSupportSuspensionRequest(
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    requestedByName = effectiveMyProfile().displayName,
+                    requesterTier = caps.tier,
+                    reason = cleanReason,
+                    roomId = "",
+                    requestType = "BAN_REQUEST",
+                    isBusinessAccount = false
+                ).onSuccess {
+                    if (reportIdsToResolve.isNotEmpty()) {
+                        repository.resolveReportsForUser(
+                            reportIds = reportIdsToResolve,
+                            newStatus = ReportStatus.RESOLVED,
+                            resolutionNote = "Suspended — Ban requested for Admin approval: $cleanReason"
+                        )
+                    }
+                    _snackbarEvents.tryEmit("$targetName suspended immediately. Ban request sent to Admin for approval.")
+                    onFinished()
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not submit ban request")
+                }
             }
         }
     }

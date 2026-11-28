@@ -13,7 +13,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class VoxStageRepository(
     private val db: FirebaseFirestore,
@@ -44,6 +48,146 @@ class VoxStageRepository(
 
     fun isBootstrappedAdmin(email: String?, emailVerified: Boolean): Boolean =
         emailVerified && email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+
+    fun isCurrentUserAppOwner(): Boolean {
+        val user = auth.currentUser ?: return false
+        return isBootstrappedAdmin(user.email, user.isEmailVerified)
+    }
+
+    suspend fun isTargetAppOwner(targetUserId: String): Boolean {
+        if (targetUserId.isBlank()) return false
+        val snap = runCatching {
+            db.collection("staffRoles").document(targetUserId).get().await()
+        }.getOrNull()
+        return snap?.exists() == true &&
+            snap.getString("email").equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+    }
+
+    private suspend fun resolveAppOwnerUid(): String? {
+        val snap = runCatching {
+            db.collection("staffRoles")
+                .whereEqualTo("email", BOOTSTRAPPED_ADMIN_EMAIL)
+                .limit(1)
+                .get()
+                .await()
+        }.getOrNull()
+        return snap?.documents?.firstOrNull()?.id
+    }
+
+    /**
+     * Notifies the App Owner via both an urgent direct UserAlert (pops up immediately + OS push)
+     * and a permanent OWNER_PROTECTION_ALERT in adminNotifications whenever another Admin or
+     * Support Staff member attempts to remove the App Owner as admin or edit/restrict their account.
+     */
+    suspend fun notifyAppOwnerOfTamperAttempt(
+        ownerUserId: String,
+        attemptedAction: String,
+        actorName: String = "",
+        actorTier: StaffTier? = null,
+        details: String = ""
+    ) {
+        val actorUid = auth.currentUser?.uid ?: return
+        if (isCurrentUserAppOwner() || ownerUserId.isBlank() || ownerUserId == actorUid) return
+
+        val resolvedTier = when {
+            actorTier == StaffTier.ADMIN || actorTier == StaffTier.SUPPORT -> actorTier
+            else -> resolveRealStaffTier(actorUid).let {
+                if (it == StaffTier.ADMIN || it == StaffTier.SUPPORT) it else StaffTier.SUPPORT
+            }
+        }
+        val safeActor = actorName.trim()
+            .ifBlank { auth.currentUser?.displayName?.trim().orEmpty() }
+            .ifBlank { "Staff Member" }
+            .take(40)
+        val roleLabel = if (resolvedTier == StaffTier.ADMIN) "App Admin" else "Support Staff"
+        val cleanAction = attemptedAction.trim().ifBlank { "modify the App Owner account" }.take(120)
+        val cleanDetails = details.trim().take(180)
+        val alertTitle = "App Owner Protection Alert"
+        val alertMessage = buildString {
+            append("$safeActor ($roleLabel) tried to $cleanAction. The action was blocked.")
+            if (cleanDetails.isNotBlank()) {
+                append(" ($cleanDetails)")
+            }
+        }.take(500)
+
+        // 1. Permanent Owner Protection Alert in adminNotifications (only App Owner can mark read or delete)
+        runCatching {
+            db.collection("adminNotifications").document().set(
+                mapOf(
+                    "type" to AdminNotificationType.OWNER_PROTECTION_ALERT.name,
+                    "title" to alertTitle,
+                    "message" to alertMessage,
+                    "createdById" to actorUid,
+                    "createdByName" to safeActor,
+                    "targetUserId" to ownerUserId,
+                    "targetName" to "App Owner",
+                    "referenceId" to cleanAction,
+                    "countValue" to 1,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+        // 2. Urgent real-time UserAlert directly to the App Owner (triggers instant popup + system notification)
+        runCatching {
+            sendUserAlert(
+                targetUserId = ownerUserId,
+                targetName = "App Owner",
+                senderName = safeActor,
+                senderTier = resolvedTier,
+                roomId = "",
+                title = alertTitle,
+                message = alertMessage,
+                severity = AlertSeverity.URGENT
+            )
+        }
+    }
+
+    /**
+     * Checks whether [targetUserId] is the protected App Owner when the caller is not the App Owner.
+     * If so, blocks the action and notifies the App Owner immediately.
+     */
+    suspend fun guardAppOwnerProtection(
+        targetUserId: String,
+        attemptedAction: String,
+        actorName: String = "",
+        actorTier: StaffTier? = null,
+        details: String = ""
+    ): Result<Unit>? {
+        if (targetUserId.isBlank() || isCurrentUserAppOwner()) return null
+        if (!isTargetAppOwner(targetUserId)) return null
+        notifyAppOwnerOfTamperAttempt(
+            ownerUserId = targetUserId,
+            attemptedAction = attemptedAction,
+            actorName = actorName,
+            actorTier = actorTier,
+            details = details
+        )
+        return Result.failure(
+            SecurityException("Protected: The App Owner cannot be removed as admin or edited. The App Owner has been notified.")
+        )
+    }
+
+    suspend fun reportAttemptToModifyAppOwner(
+        ownerUserId: String,
+        attemptedAction: String,
+        actorName: String,
+        actorTier: StaffTier,
+        details: String = ""
+    ) {
+        if (isCurrentUserAppOwner()) return
+        val resolvedOwnerId = ownerUserId.ifBlank { resolveAppOwnerUid().orEmpty() }
+        if (resolvedOwnerId.isBlank()) return
+        notifyAppOwnerOfTamperAttempt(
+            ownerUserId = resolvedOwnerId,
+            attemptedAction = attemptedAction,
+            actorName = actorName,
+            actorTier = actorTier,
+            details = details
+        )
+    }
 
     // --- STAFF ROLES, INVITES & CAPABILITIES ---
 
@@ -74,6 +218,20 @@ class VoxStageRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                } else {
+                    val existingEmail = existingRole.getString("email").orEmpty()
+                    val existingTier = existingRole.getString("staffTier").orEmpty()
+                    if (!existingEmail.equals(cleanEmail, ignoreCase = true) || existingTier != StaffTier.ADMIN.name) {
+                        roleRef.update(
+                            mapOf(
+                                "email" to cleanEmail,
+                                "displayName" to existingRole.getString("displayName").orEmpty().ifBlank { safeName },
+                                "staffTier" to StaffTier.ADMIN.name,
+                                "canEnterInvisible" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                 }
                 return Result.success(Unit)
             }
@@ -227,6 +385,19 @@ class VoxStageRepository(
                 "Enter a valid Google email address."
             }
             require(docId.isNotEmpty()) { "Invalid email format." }
+            if (!isCurrentUserAppOwner() && cleanEmail.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)) {
+                resolveAppOwnerUid()?.let { ownerUid ->
+                    notifyAppOwnerOfTamperAttempt(
+                        ownerUserId = ownerUid,
+                        attemptedAction = "change App Owner role via staff invite (${resolvedTier.name})",
+                        actorName = adminName,
+                        actorTier = StaffTier.ADMIN
+                    )
+                }
+                return Result.failure(
+                    SecurityException("Protected: The App Owner's Admin role cannot be modified. The App Owner has been notified.")
+                )
+            }
 
             db.collection("staffInvites").document(docId).set(
                 mapOf(
@@ -291,6 +462,16 @@ class VoxStageRepository(
         val path = "staffRoles/$targetUserId"
         return try {
             require(targetUserId.isNotBlank()) { "Target user ID required." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = when (tier) {
+                    StaffTier.USER -> "remove the App Owner as Admin"
+                    StaffTier.SUPPORT -> "demote the App Owner to Support Staff"
+                    StaffTier.ADMIN -> "modify the App Owner's Admin role"
+                },
+                actorName = adminName,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             val roleRef = db.collection("staffRoles").document(targetUserId)
 
             if (tier == StaffTier.USER) {
@@ -375,6 +556,11 @@ class VoxStageRepository(
         val path = "staffRoles/$targetUserId"
         return try {
             requireUserId()
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "change the App Owner's invisible room permission",
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             db.collection("staffRoles").document(targetUserId).update(
                 mapOf(
                     "canEnterInvisible" to canEnterInvisible,
@@ -1542,6 +1728,12 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "edit the App Owner's profile or restrictions",
+                actorName = actorName,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             val trimmedName = displayName.trim()
             UsernamePolicy.validate(trimmedName, allowSymbols = true)?.let { err ->
                 return Result.failure(IllegalArgumentException(err))
@@ -1693,6 +1885,12 @@ class VoxStageRepository(
         val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "edit the App Owner's suspension status",
+                actorName = safeActor,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             val userRef = db.collection("users").document(targetUserId)
             val userSnap = userRef.get().await()
             if (userSnap.exists()) {
@@ -1765,6 +1963,23 @@ class VoxStageRepository(
                         )
                     )
                     batch.commit().await()
+                }
+            }
+
+            // Clear any suspension review appeal messages submitted by this user so they disappear from the queue
+            runCatching {
+                val appealSnap = db.collection("supportTickets")
+                    .whereEqualTo("requesterId", targetUserId)
+                    .get()
+                    .await()
+                val appealDocs = appealSnap.documents.filter { doc ->
+                    doc.id.startsWith("susp_appeal_") ||
+                        doc.getString("subject").orEmpty().startsWith("Suspension Review", ignoreCase = true)
+                }
+                if (appealDocs.isNotEmpty()) {
+                    val deleteBatch = db.batch()
+                    appealDocs.forEach { doc -> deleteBatch.delete(doc.reference) }
+                    deleteBatch.commit().await()
                 }
             }
             Result.success(Unit)
@@ -1900,16 +2115,26 @@ class VoxStageRepository(
                     )
                 ).await()
             }
-        } else if (existingBan?.exists() == true && existingBan.getBoolean("active") == true) {
-            banRef.update(
-                mapOf(
-                    "active" to false,
-                    "reason" to safeReason.ifBlank { "Device ban lifted by Admin" },
-                    "bannedByUid" to actorUid,
-                    "bannedByName" to safeActor,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+        } else if (existingBan?.exists() == true) {
+            val isActiveBan = existingBan.getBoolean("active") == true
+            val hasTimedSusp = (existingBan.getLong("suspendedUntilMillis") ?: 0L) > 0L
+            val hasBounceFlag = existingBan.getBoolean("bounceEvasionFlag") == true
+            val hasReturningFlag = existingBan.getBoolean("returningFlagActive") == true
+            if (isActiveBan || hasTimedSusp || hasBounceFlag || hasReturningFlag) {
+                banRef.update(
+                    mapOf(
+                        "active" to false,
+                        "suspendedUntilMillis" to 0L,
+                        "bounceEvasionFlag" to false,
+                        "returningFlagActive" to false,
+                        "staffReviewStatus" to "CLEARED_BY_ADMIN",
+                        "reason" to safeReason.ifBlank { "Device ban lifted by Admin" },
+                        "bannedByUid" to actorUid,
+                        "bannedByName" to safeActor,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         }
     }
 
@@ -2338,6 +2563,12 @@ class VoxStageRepository(
         val safeReason = reason.trim().ifBlank { "Banned by $safeActor after returning on a reported device." }.take(240)
         val path = "bannedDevices/$safeHash"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "ban the App Owner's account or device",
+                actorName = safeActor,
+                actorTier = actorTier
+            )?.let { return it }
             db.collection("bannedDevices").document(safeHash).update(
                 mapOf(
                     "active" to true,
@@ -2405,6 +2636,11 @@ class VoxStageRepository(
         }
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "edit the App Owner's feature restrictions",
+                actorTier = actorTier
+            )?.let { return it }
             if (actorTier != StaffTier.ADMIN && isTargetUserBusinessAccount(targetUserId)) {
                 return Result.failure(
                     IllegalStateException(
@@ -2476,6 +2712,11 @@ class VoxStageRepository(
         }
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = if (disabled) "disable the App Owner's messaging" else "edit the App Owner's messaging permissions",
+                actorTier = actorTier
+            )?.let { return it }
             val snap = db.collection("users").document(targetUserId).get().await()
             val existing = snap.toObject(UserProfile::class.java)?.disabledFeatures.orEmpty()
             val nextDisabled = if (disabled) {
@@ -2710,6 +2951,12 @@ class VoxStageRepository(
         val path = "users/$targetUserId"
         return try {
             require(actorTier.isStaff()) { "Only Admin or Support staff can suspend users." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "suspend the App Owner for ${durationMinutes}m",
+                actorName = actorName,
+                actorTier = actorTier
+            )?.let { return it }
             if (actorTier != StaffTier.ADMIN && isTargetUserBusinessAccount(targetUserId)) {
                 return Result.failure(
                     IllegalStateException(
@@ -3378,11 +3625,19 @@ class VoxStageRepository(
                     )
                 }
                 // Bounce-Evasion Protection:
-                // If this device was bounced from this room and the user tries to re-enter
-                // under a different account/username, flag the user, notify Staff, and impose
-                // a 5-day device suspension per VOX safety protocol.
-                if (cleanDeviceHash.length >= 16 && room.isDeviceBouncedOut(cleanDeviceHash)) {
-                    val nowMs = System.currentTimeMillis()
+                // Only trigger if this device has an active bounce entry whose timestamp still matches
+                // an active user bounce in bouncedUntilByUserId (so removing a user's bounce never
+                // falsely triggers a suspension when they re-enter the room).
+                val nowCheckMs = System.currentTimeMillis()
+                val deviceBounceUntilMs = if (cleanDeviceHash.length >= 16) {
+                    room.bouncedDevicesByHash[cleanDeviceHash] ?: 0L
+                } else {
+                    0L
+                }
+                val hasMatchingActiveBounce = deviceBounceUntilMs > nowCheckMs &&
+                    room.bouncedUntilByUserId.values.any { it == deviceBounceUntilMs && it > nowCheckMs }
+                if (cleanDeviceHash.length >= 16 && hasMatchingActiveBounce) {
+                    val nowMs = nowCheckMs
                     val suspendUntilMs = nowMs + 5L * 24L * 60L * 60L * 1000L
                     val currentName = profile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
                     val evasionReason = "VOX Safety Protocol Violation: Attempted to re-enter \"${room.displayTitle().take(32)}\" under another username while this device was bounced. Your device is suspended for 5 days."
@@ -3644,7 +3899,7 @@ class VoxStageRepository(
             val assignedRole = when {
                 room.hostId == uid -> ParticipantRole.HOST
                 actuallyInvisible -> ParticipantRole.LISTENER
-                room.moderatorIds.contains(uid) || staffCapabilities.isStaff -> ParticipantRole.MODERATOR
+                room.moderatorIds.contains(uid) && !staffCapabilities.isStaff -> ParticipantRole.MODERATOR
                 else -> ParticipantRole.SPEAKER
             }
             val isMuted = room.mutedUserIds.contains(uid)
@@ -3950,6 +4205,14 @@ class VoxStageRepository(
 
     // --- MODERATION ACTIONS (BOUNCE, MUTE, KICK, BAN, ROLE) ---
 
+    private suspend fun resolveRealStaffTier(targetUserId: String): StaffTier {
+        if (targetUserId.isBlank()) return StaffTier.USER
+        val snap = runCatching {
+            db.collection("staffRoles").document(targetUserId).get().await()
+        }.getOrNull()
+        return StaffTier.fromRaw(snap?.getString("staffTier"))
+    }
+
     suspend fun setParticipantMuted(
         room: ChatRoom,
         targetUserId: String,
@@ -3963,7 +4226,20 @@ class VoxStageRepository(
         return try {
             val uid = requireUserId()
             require(room.hasModPrivileges(uid, actorTier)) { "Moderator or staff privileges required." }
+            if (actorTier.isStaff()) {
+                guardAppOwnerProtection(
+                    targetUserId = targetUserId,
+                    attemptedAction = if (mute) "mute the App Owner in room ${room.title}" else "change the App Owner's room mute status",
+                    actorName = actorName,
+                    actorTier = actorTier
+                )?.let { return it }
+            }
             require(targetUserId != room.hostId || actorTier.isStaff()) { "Cannot mute the room host." }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot mute an App Administrator." }
+            require(!targetRealTier.isStaff() || actorTier.isAdmin()) {
+                "Room Admins cannot mute VOX Support Staff or Admins."
+            }
 
             val updatedMuted = if (mute) {
                 (room.mutedUserIds + targetUserId).distinct().take(100)
@@ -4026,6 +4302,16 @@ class VoxStageRepository(
             val uid = requireUserId()
             require(room.hasModPrivileges(uid, actorTier)) { "Moderator or staff privileges required." }
             require(targetUserId != room.hostId) { "Cannot change host role." }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot change an App Administrator's room role." }
+            if (newRole == ParticipantRole.MODERATOR) {
+                require(!targetRealTier.isStaff()) {
+                    "VOX Support Staff and App Admins cannot be assigned as Room Co-Admins."
+                }
+            }
+            require(!targetRealTier.isStaff() || actorTier.isAdmin()) {
+                "Room Admins cannot modify VOX Support Staff or Admins."
+            }
 
             if (newRole == ParticipantRole.MODERATOR || room.moderatorIds.contains(targetUserId)) {
                 require(room.canManageCoAdmins(uid, actorTier)) {
@@ -4094,7 +4380,20 @@ class VoxStageRepository(
         return try {
             val uid = requireUserId()
             require(room.hasModPrivileges(uid, actorTier)) { "Moderator or staff privileges required." }
+            if (actorTier.isStaff()) {
+                guardAppOwnerProtection(
+                    targetUserId = targetUserId,
+                    attemptedAction = "bounce the App Owner from room ${room.title}",
+                    actorName = actorName,
+                    actorTier = actorTier
+                )?.let { return it }
+            }
             require(targetUserId != room.hostId || actorTier.isStaff()) { "Cannot bounce the room host." }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot remove an App Administrator from the room." }
+            require(!targetRealTier.isStaff() || actorTier.isAdmin()) {
+                "Room Admins cannot remove VOX Support Staff or Admins from the room."
+            }
 
             val participantRef = db.collection("rooms").document(room.id)
                 .collection("participants").document(targetUserId)
@@ -4209,18 +4508,61 @@ class VoxStageRepository(
                 "Only the Room Administrator or App Administrator can remove a room bounce."
             }
             val nowMs = System.currentTimeMillis()
-            val updatedBounces = room.bouncedUntilByUserId
+            val roomRef = db.collection("rooms").document(room.id)
+            val freshSnap = runCatching { roomRef.get().await() }.getOrNull()
+            val currentBounces = (freshSnap?.get("bouncedUntilByUserId") as? Map<*, *>)
+                ?.mapNotNull { (k, v) ->
+                    val key = k as? String ?: return@mapNotNull null
+                    val num = (v as? Number)?.toLong() ?: return@mapNotNull null
+                    key to num
+                }?.toMap() ?: room.bouncedUntilByUserId
+            val currentBounceNames = (freshSnap?.get("bouncedNamesByUserId") as? Map<*, *>)
+                ?.mapNotNull { (k, v) ->
+                    val key = k as? String ?: return@mapNotNull null
+                    val value = v as? String ?: return@mapNotNull null
+                    key to value
+                }?.toMap() ?: room.bouncedNamesByUserId
+            val currentBounceDevices = (freshSnap?.get("bouncedDevicesByHash") as? Map<*, *>)
+                ?.mapNotNull { (k, v) ->
+                    val key = k as? String ?: return@mapNotNull null
+                    val num = (v as? Number)?.toLong() ?: return@mapNotNull null
+                    key to num
+                }?.toMap() ?: room.bouncedDevicesByHash
+
+            val targetBounceUntil = currentBounces[targetUserId]
+            val updatedBounces = currentBounces
                 .filter { (k, v) -> k != targetUserId && v > nowMs }
-            val updatedBounceNames = room.bouncedNamesByUserId
+            val updatedBounceNames = currentBounceNames
                 .filterKeys { updatedBounces.containsKey(it) }
-            db.collection("rooms").document(room.id).update(
+            val targetDeviceHash = if (actorTier.isStaff()) {
+                runCatching {
+                    db.collection("users").document(targetUserId).get().await()
+                        .getString("lastDeviceId").orEmpty().trim().take(128)
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+            val remainingBounceTimestamps = updatedBounces.values.toSet()
+            val updatedBounceDevices = if (updatedBounces.isEmpty()) {
+                emptyMap()
+            } else {
+                currentBounceDevices.filter { (hash, untilMs) ->
+                    untilMs > nowMs &&
+                        (targetDeviceHash.isBlank() || hash != targetDeviceHash) &&
+                        (targetBounceUntil == null || untilMs != targetBounceUntil) &&
+                        untilMs in remainingBounceTimestamps
+                }
+            }
+            roomRef.update(
                 mapOf(
                     "bouncedUntilByUserId" to updatedBounces,
                     "bouncedNamesByUserId" to updatedBounceNames,
+                    "bouncedDevicesByHash" to updatedBounceDevices,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            val safeName = targetName.ifBlank { room.bouncedNamesByUserId[targetUserId].orEmpty().ifBlank { targetUserId.take(16) } }
+            RoomJoinFloodTracker.clearForUserRoom(targetUserId, room.id)
+            val safeName = targetName.ifBlank { currentBounceNames[targetUserId].orEmpty().ifBlank { targetUserId.take(16) } }
             writeModLog(
                 roomId = room.id,
                 actorId = uid,
@@ -4306,12 +4648,25 @@ class VoxStageRepository(
         return try {
             val uid = requireUserId()
             require(room.hasModPrivileges(uid, actorTier)) { "Moderator or staff privileges required." }
+            if (actorTier.isStaff()) {
+                guardAppOwnerProtection(
+                    targetUserId = targetUserId,
+                    attemptedAction = if (ban) "ban the App Owner from room ${room.title}" else "kick the App Owner from room ${room.title}",
+                    actorName = actorName,
+                    actorTier = actorTier
+                )?.let { return it }
+            }
             if (ban) {
                 require(room.canBanInRoom(uid, actorTier)) {
                     "Only the Room Administrator or App Administrator can ban users."
                 }
             }
             require(targetUserId != room.hostId || actorTier == StaffTier.ADMIN) { "Cannot remove the Room Administrator." }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot remove an App Administrator from the room." }
+            require(!targetRealTier.isStaff() || actorTier.isAdmin()) {
+                "Room Admins cannot remove VOX Support Staff or Admins from the room."
+            }
 
             if (ban) {
                 val updatedBanned = (room.bannedUserIds + targetUserId).distinct().take(100)
@@ -4320,14 +4675,22 @@ class VoxStageRepository(
                     .toMutableMap()
                     .apply { put(targetUserId, targetName.trim().ifBlank { "Member" }.take(40)) }
                 val updatedMuted = room.mutedUserIds.filterNot { it == targetUserId }
-                val updatedBounces = room.bouncedUntilByUserId.filterKeys { it != targetUserId }
-                val updatedBounceNames = room.bouncedNamesByUserId.filterKeys { it != targetUserId }
+                val nowBanMs = System.currentTimeMillis()
+                val updatedBounces = room.bouncedUntilByUserId.filter { (k, v) -> k != targetUserId && v > nowBanMs }
+                val updatedBounceNames = room.bouncedNamesByUserId.filterKeys { updatedBounces.containsKey(it) }
+                val remainingTs = updatedBounces.values.toSet()
+                val updatedBounceDevices = if (updatedBounces.isEmpty()) {
+                    emptyMap()
+                } else {
+                    room.bouncedDevicesByHash.filterValues { it > nowBanMs && it in remainingTs }
+                }
                 db.collection("rooms").document(room.id).update(
                     mapOf(
                         "bannedUserIds" to updatedBanned,
                         "bannedNamesByUserId" to updatedBannedNames,
                         "bouncedUntilByUserId" to updatedBounces,
                         "bouncedNamesByUserId" to updatedBounceNames,
+                        "bouncedDevicesByHash" to updatedBounceDevices,
                         "mutedUserIds" to updatedMuted,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -4387,12 +4750,24 @@ class VoxStageRepository(
                 "Only the Room Administrator or App Administrator can manage room bans."
             }
             val safeName = room.bannedDisplayName(targetUserId)
+            val nowUnbanMs = System.currentTimeMillis()
             val updatedBanned = room.bannedUserIds.filterNot { it == targetUserId }
             val updatedBannedNames = room.bannedNamesByUserId.filterKeys { updatedBanned.contains(it) }
+            val activeBounces = room.bouncedUntilByUserId.filter { (k, v) -> k != targetUserId && v > nowUnbanMs }
+            val activeBounceNames = room.bouncedNamesByUserId.filterKeys { activeBounces.containsKey(it) }
+            val activeBounceTs = activeBounces.values.toSet()
+            val activeBounceDevices = if (activeBounces.isEmpty()) {
+                emptyMap()
+            } else {
+                room.bouncedDevicesByHash.filterValues { it > nowUnbanMs && it in activeBounceTs }
+            }
             db.collection("rooms").document(room.id).update(
                 mapOf(
                     "bannedUserIds" to updatedBanned,
                     "bannedNamesByUserId" to updatedBannedNames,
+                    "bouncedUntilByUserId" to activeBounces,
+                    "bouncedNamesByUserId" to activeBounceNames,
+                    "bouncedDevicesByHash" to activeBounceDevices,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -6287,8 +6662,9 @@ class VoxStageRepository(
         val commentRef = postRef.collection("comments").document()
         val path = commentRef.path
         return try {
-            val safeName = myProfile.displayName.trim().ifBlank { "Member" }.take(40)
-            val safeHandle = myProfile.handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
+            val safeName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val rawHandle = myProfile.handle.trim().replace(" ", "_").take(30)
+            val safeHandle = if (rawHandle.length >= 2) rawHandle else "vox_user"
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
             val safeAvatarPhoto = if (myProfile.photoBase64.length <= 140_000) myProfile.photoBase64 else ""
 
@@ -6477,6 +6853,56 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleProfilePostReaction(post: ProfilePost, emoji: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (emoji !in ProfilePost.ALLOWED_REACTIONS) {
+            return Result.failure(IllegalArgumentException("Unsupported reaction emoji"))
+        }
+        val postRef = db.collection("profilePosts").document(post.id)
+        val path = postRef.path
+        return try {
+            db.runTransaction { tx ->
+                val snap = tx.get(postRef)
+                if (!snap.exists()) throw IllegalStateException("Post not found")
+                val rawMap = snap.get("reactionsByEmoji") as? Map<*, *>
+                val nextMap = mutableMapOf<String, List<String>>()
+                rawMap?.forEach { (k, v) ->
+                    val keyStr = k as? String ?: return@forEach
+                    if (keyStr !in ProfilePost.ALLOWED_REACTIONS) return@forEach
+                    val list = (v as? List<*>)?.filterIsInstance<String>()?.distinct() ?: emptyList()
+                    if (list.isNotEmpty()) {
+                        nextMap[keyStr] = list
+                    }
+                }
+                val current = nextMap[emoji]?.toMutableList() ?: mutableListOf()
+                if (current.contains(uid)) {
+                    current.remove(uid)
+                } else {
+                    if (current.size < 500) current.add(uid)
+                }
+                if (current.isEmpty()) {
+                    nextMap.remove(emoji)
+                } else {
+                    nextMap[emoji] = current.distinct()
+                }
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "reactionsByEmoji" to nextMap,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -7862,15 +8288,17 @@ class VoxStageRepository(
 
     /**
      * App Admin mass private message to EVERY user in VOX.
-     * Delivered into each user's Chats inbox as an official read-only "VOX" private message
-     * (`directThreads/vox_official_<uid>`, `voxOfficial = true`) that users cannot reply to.
-     * Uses two batch waves (threads first, then messages) so Firestore security rules always see
-     * the thread document before each message is written.
+     * Delivered into each user's Chats inbox as an official "VOX" private message
+     * (`directThreads/vox_official_<uid>`, `voxOfficial = true`).
+     * Uses a shared deterministic message ID across every recipient thread so Admins can
+     * edit or delete sent messages globally, and Support/Admins can chime in cleanly.
      */
     suspend fun sendMassVoxPrivateMessageToAllUsers(
         title: String,
         message: String,
-        isUrgentAlert: Boolean
+        isUrgentAlert: Boolean,
+        attachSenderName: Boolean = false,
+        senderDisplayName: String = ""
     ): Result<Int> {
         val adminUid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -7879,16 +8307,23 @@ class VoxStageRepository(
         if (cleanBody.isEmpty()) {
             return Result.failure(IllegalArgumentException("Please enter a message to send."))
         }
+        val cleanSender = senderDisplayName.trim().take(32)
+        val senderLabel = if (attachSenderName && cleanSender.isNotEmpty()) {
+            "VOX · $cleanSender".take(40)
+        } else {
+            "VOX"
+        }
         val prefix = if (isUrgentAlert) "🚨 VOX ALERT" else "📢 VOX UPDATE"
         val formattedFull = if (cleanTitle.isNotEmpty()) {
             "$prefix • $cleanTitle\n$cleanBody"
         } else {
             "$prefix\n$cleanBody"
         }.take(500)
+        val previewPrefix = if (senderLabel != "VOX") "$senderLabel • $prefix" else prefix
         val previewText = if (cleanTitle.isNotEmpty()) {
-            "$prefix: $cleanTitle — $cleanBody"
+            "$previewPrefix: $cleanTitle — $cleanBody"
         } else {
-            "$prefix: $cleanBody"
+            "$previewPrefix: $cleanBody"
         }.take(300)
 
         return try {
@@ -7937,6 +8372,31 @@ class VoxStageRepository(
                 }
             }
 
+            val staffSnap = runCatching { db.collection("staffRoles").get().await() }.getOrNull()
+            staffSnap?.documents?.forEach { doc ->
+                val uid = doc.id.trim()
+                if (uid.isNotBlank() && uid != DirectThread.VOX_OFFICIAL_SENDER_ID && !recipientsByUid.containsKey(uid)) {
+                    val name = doc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() } ?: "Staff"
+                    val rawTier = doc.getString("tier")?.trim().orEmpty()
+                    val safeTier = if (rawTier in setOf("SUPPORT", "ADMIN")) rawTier else StaffTier.SUPPORT.name
+                    recipientsByUid[uid] = RecipientInfo(
+                        uid = uid,
+                        name = name.take(40),
+                        colorHex = "#0088FF",
+                        tier = safeTier
+                    )
+                }
+            }
+
+            if (!recipientsByUid.containsKey(adminUid)) {
+                recipientsByUid[adminUid] = RecipientInfo(
+                    uid = adminUid,
+                    name = cleanSender.ifBlank { "Admin" },
+                    colorHex = "#0088FF",
+                    tier = StaffTier.ADMIN.name
+                )
+            }
+
             if (recipientsByUid.isEmpty()) {
                 return Result.failure(IllegalStateException("No users found to receive the VOX private message."))
             }
@@ -7954,6 +8414,7 @@ class VoxStageRepository(
 
             val recipients = recipientsByUid.values.toList()
             val batchSize = 180
+            val sharedMsgId = "vox_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
 
             // Wave 1: Create or update every user's official VOX private thread
             recipients.chunked(batchSize).forEach { chunk ->
@@ -7961,13 +8422,14 @@ class VoxStageRepository(
                 chunk.forEach { r ->
                     val threadId = DirectThread.voxOfficialThreadId(r.uid)
                     val threadRef = db.collection("directThreads").document(threadId)
+                    val unreadList = if (r.uid == adminUid) emptyList() else listOf(r.uid)
                     if (existingOfficialThreadIds.contains(threadId)) {
                         batch.update(
                             threadRef,
                             mapOf(
                                 "lastMessageText" to previewText,
                                 "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
-                                "unreadByUserIds" to listOf(r.uid),
+                                "unreadByUserIds" to unreadList,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -7989,7 +8451,7 @@ class VoxStageRepository(
                                 "userBTier" to r.tier,
                                 "lastMessageText" to previewText,
                                 "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
-                                "unreadByUserIds" to listOf(r.uid),
+                                "unreadByUserIds" to unreadList,
                                 "createdAt" to FieldValue.serverTimestamp(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
@@ -7999,7 +8461,7 @@ class VoxStageRepository(
                 batch.commit().await()
             }
 
-            // Wave 2: Append the official VOX message into every user's thread
+            // Wave 2: Append the official VOX message with a shared deterministic ID into every user's thread
             recipients.chunked(batchSize).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { r ->
@@ -8008,14 +8470,14 @@ class VoxStageRepository(
                     val msgRef = db.collection("directThreads")
                         .document(threadId)
                         .collection("messages")
-                        .document()
+                        .document(sharedMsgId)
                     batch.set(
                         msgRef,
                         mapOf(
                             "threadId" to threadId,
                             "participantIds" to participants,
                             "senderId" to adminUid,
-                            "senderName" to "VOX",
+                            "senderName" to senderLabel,
                             "senderTier" to StaffTier.ADMIN.name,
                             "text" to formattedFull,
                             "createdAt" to FieldValue.serverTimestamp()
@@ -8030,6 +8492,380 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "directThreads/vox_official_mass")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Observes the live history of Official VOX Private Messages (newest first) from the
+     * current Admin's own official VOX thread.
+     */
+    fun observeMassVoxMessages(userId: String): Flow<List<DirectMessage>> = flow {
+        val uid = userId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val threadId = DirectThread.voxOfficialThreadId(uid)
+        val path = "directThreads/$threadId/messages"
+        emitAll(
+            db.collection("directThreads")
+                .document(threadId)
+                .collection("messages")
+                .whereArrayContains("participantIds", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DirectMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val unwrapped = unwrapFirestoreError(error)
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(unwrapped, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    /**
+     * Lets Support Staff and Admins chime in directly from their own VOX Official DM thread.
+     * Their username and real staff tier are attached and delivered into every user's official VOX thread.
+     */
+    suspend fun replyToVoxOfficialChannel(
+        text: String,
+        senderName: String,
+        senderTier: StaffTier
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!senderTier.isStaff()) {
+            return Result.failure(SecurityException("Only VOX Support Staff and Admins can reply here."))
+        }
+        val cleanText = text.trim().take(500)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please enter a message to send."))
+        }
+        val safeName = senderName.trim()
+            .ifBlank { if (senderTier == StaffTier.ADMIN) "Admin" else "Support" }
+            .take(40)
+        val enforcedTier = if (senderTier == StaffTier.ADMIN) StaffTier.ADMIN.name else StaffTier.SUPPORT.name
+        val previewText = "$safeName: $cleanText".take(300)
+
+        return try {
+            val officialDocs = db.collection("directThreads")
+                .whereEqualTo("voxOfficial", true)
+                .get()
+                .await()
+                .documents
+
+            if (officialDocs.isEmpty()) {
+                return Result.failure(IllegalStateException("No official VOX message threads found."))
+            }
+
+            val sharedMsgId = "vox_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+            val batchSize = 180
+
+            officialDocs.chunked(batchSize).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    val threadId = doc.id
+                    val participants = (doc.get("participantIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.filter { it.isNotBlank() }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: return@forEach
+                    val recipientUid = participants.firstOrNull { it != DirectThread.VOX_OFFICIAL_SENDER_ID }.orEmpty()
+                    val unreadList = if (recipientUid.isBlank() || recipientUid == uid) emptyList() else listOf(recipientUid)
+
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "lastMessageText" to previewText,
+                            "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
+                            "unreadByUserIds" to unreadList,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    val msgRef = doc.reference.collection("messages").document(sharedMsgId)
+                    batch.set(
+                        msgRef,
+                        mapOf(
+                            "threadId" to threadId,
+                            "participantIds" to participants,
+                            "senderId" to uid,
+                            "senderName" to safeName,
+                            "senderTier" to enforcedTier,
+                            "text" to cleanText,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            Result.success(officialDocs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "directThreads/vox_official_reply")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Edits a message across all users' Official VOX DM threads.
+     * Support Staff can ONLY edit their own messages and can NEVER edit an Admin's message.
+     * Admins can edit any message in the Official VOX channel (and optionally update senderName).
+     */
+    suspend fun editVoxOfficialMessage(
+        message: DirectMessage,
+        newText: String,
+        actorTier: StaffTier,
+        newSenderName: String? = null
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!actorTier.isStaff()) {
+            return Result.failure(SecurityException("Only VOX Staff and Admins can edit official messages."))
+        }
+        if (actorTier != StaffTier.ADMIN &&
+            (message.senderId != uid || message.senderTierEnum() == StaffTier.ADMIN)
+        ) {
+            return Result.failure(
+                SecurityException("Support Staff can only edit their own messages and cannot edit an Admin's message.")
+            )
+        }
+        val cleanText = newText.trim().take(500)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Message text cannot be empty."))
+        }
+        if (message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message ID."))
+        }
+
+        val updates = LinkedHashMap<String, Any>()
+        updates["text"] = cleanText
+        val effectiveSenderName = if (actorTier == StaffTier.ADMIN && !newSenderName.isNullOrBlank()) {
+            newSenderName.trim().take(40).also { updates["senderName"] = it }
+        } else {
+            message.senderName.ifBlank { "VOX" }
+        }
+        val oldText = message.text
+        val oldSnippet = oldText.lineSequence().firstOrNull()?.take(48).orEmpty()
+        val updatedPreview = if (effectiveSenderName == "VOX") {
+            cleanText.replace('\n', ' ').take(300)
+        } else {
+            "$effectiveSenderName: ${cleanText.replace('\n', ' ')}".take(300)
+        }
+
+        return try {
+            // 1. Update actor's own thread copy first so any permission error fails fast
+            val myThreadId = DirectThread.voxOfficialThreadId(uid)
+            db.collection("directThreads")
+                .document(myThreadId)
+                .collection("messages")
+                .document(message.id)
+                .update(updates)
+                .await()
+
+            val officialDocs = db.collection("directThreads")
+                .whereEqualTo("voxOfficial", true)
+                .get()
+                .await()
+                .documents
+
+            var updatedCount = 1
+            val isLegacyId = !message.id.startsWith("vox_")
+
+            coroutineScope {
+                officialDocs.chunked(25).forEach { chunk ->
+                    val results = chunk.map { doc ->
+                        async {
+                            val tid = doc.id
+                            var touched = (tid == myThreadId)
+                            if (tid != myThreadId) {
+                                val directOk = runCatching {
+                                    doc.reference.collection("messages")
+                                        .document(message.id)
+                                        .update(updates)
+                                        .await()
+                                }.isSuccess
+                                if (directOk) {
+                                    touched = true
+                                } else if (isLegacyId && actorTier == StaffTier.ADMIN) {
+                                    val matchSnap = runCatching {
+                                        doc.reference.collection("messages")
+                                            .whereEqualTo("senderId", message.senderId)
+                                            .get()
+                                            .await()
+                                    }.getOrNull()
+                                    val matchingDoc = matchSnap?.documents?.firstOrNull {
+                                        it.getString("text") == oldText
+                                    }
+                                    if (matchingDoc != null) {
+                                        touched = runCatching {
+                                            matchingDoc.reference.update(updates).await()
+                                        }.isSuccess
+                                    }
+                                }
+                            }
+                            if (touched) {
+                                val currentLast = doc.getString("lastMessageText").orEmpty()
+                                val shouldRefreshPreview = currentLast.isNotBlank() &&
+                                    (oldSnippet.isNotBlank() && currentLast.contains(oldSnippet))
+                                if (shouldRefreshPreview) {
+                                    runCatching {
+                                        doc.reference.update(
+                                            mapOf(
+                                                "lastMessageText" to updatedPreview,
+                                                "updatedAt" to FieldValue.serverTimestamp()
+                                            )
+                                        ).await()
+                                    }
+                                }
+                            }
+                            if (touched && tid != myThreadId) 1 else 0
+                        }
+                    }.awaitAll()
+                    updatedCount += results.sum()
+                }
+            }
+
+            Result.success(updatedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "directThreads/vox_official_edit")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Deletes a message across all users' Official VOX DM threads.
+     * Support Staff can ONLY delete their own messages and can NEVER delete an Admin's message.
+     * Admins can delete any message in the Official VOX channel.
+     */
+    suspend fun deleteVoxOfficialMessage(
+        message: DirectMessage,
+        actorTier: StaffTier
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!actorTier.isStaff()) {
+            return Result.failure(SecurityException("Only VOX Staff and Admins can delete official messages."))
+        }
+        if (actorTier != StaffTier.ADMIN &&
+            (message.senderId != uid || message.senderTierEnum() == StaffTier.ADMIN)
+        ) {
+            return Result.failure(
+                SecurityException("Support Staff can only delete their own messages and cannot delete an Admin's message.")
+            )
+        }
+        if (message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message ID."))
+        }
+
+        val oldText = message.text
+        val oldSnippet = oldText.lineSequence().firstOrNull()?.take(48).orEmpty()
+
+        return try {
+            val myThreadId = DirectThread.voxOfficialThreadId(uid)
+            db.collection("directThreads")
+                .document(myThreadId)
+                .collection("messages")
+                .document(message.id)
+                .delete()
+                .await()
+
+            val remainingLatest = runCatching {
+                db.collection("directThreads")
+                    .document(myThreadId)
+                    .collection("messages")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                    .toObjects(DirectMessage::class.java)
+                    .maxByOrNull { it.createdAt ?: Timestamp(0, 0) }
+            }.getOrNull()
+            val fallbackPreview = if (remainingLatest != null) {
+                val snippet = remainingLatest.text.replace('\n', ' ')
+                if (remainingLatest.senderName == "VOX") {
+                    snippet.take(300)
+                } else {
+                    "${remainingLatest.senderName}: $snippet".take(300)
+                }
+            } else {
+                "Official VOX Announcements"
+            }
+
+            val officialDocs = db.collection("directThreads")
+                .whereEqualTo("voxOfficial", true)
+                .get()
+                .await()
+                .documents
+
+            var deletedCount = 1
+            val isLegacyId = !message.id.startsWith("vox_")
+
+            coroutineScope {
+                officialDocs.chunked(25).forEach { chunk ->
+                    val results = chunk.map { doc ->
+                        async {
+                            val tid = doc.id
+                            var removed = (tid == myThreadId)
+                            if (tid != myThreadId) {
+                                val directOk = runCatching {
+                                    doc.reference.collection("messages")
+                                        .document(message.id)
+                                        .delete()
+                                        .await()
+                                }.isSuccess
+                                if (directOk) {
+                                    removed = true
+                                }
+                                if (isLegacyId && actorTier == StaffTier.ADMIN) {
+                                    val matchSnap = runCatching {
+                                        doc.reference.collection("messages")
+                                            .whereEqualTo("senderId", message.senderId)
+                                            .get()
+                                            .await()
+                                    }.getOrNull()
+                                    val matchingDoc = matchSnap?.documents?.firstOrNull {
+                                        it.getString("text") == oldText
+                                    }
+                                    if (matchingDoc != null) {
+                                        if (runCatching { matchingDoc.reference.delete().await() }.isSuccess) {
+                                            removed = true
+                                        }
+                                    }
+                                }
+                            }
+                            val currentLast = doc.getString("lastMessageText").orEmpty()
+                            if (oldSnippet.isNotBlank() && currentLast.contains(oldSnippet)) {
+                                runCatching {
+                                    doc.reference.update(
+                                        mapOf(
+                                            "lastMessageText" to fallbackPreview,
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    ).await()
+                                }
+                            }
+                            if (removed && tid != myThreadId) 1 else 0
+                        }
+                    }.awaitAll()
+                    deletedCount += results.sum()
+                }
+            }
+
+            Result.success(deletedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "directThreads/vox_official_delete")
             Result.failure(e)
         }
     }
@@ -9532,7 +10368,10 @@ class VoxStageRepository(
             val dayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }.format(java.util.Date(now))
-            val safeName = viewerProfile.displayName.trim().ifBlank { "Member" }.take(40)
+            val safeName = viewerProfile.effectiveDisplayName().trim()
+                .ifBlank { viewerProfile.displayName.trim() }
+                .ifBlank { "Member" }
+                .take(40)
             val rawHandle = viewerProfile.handle.trim().replace(" ", "_").take(30)
             val safeHandle = if (rawHandle.length >= 2) rawHandle else "vox_user"
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(viewerProfile.avatarColorHex)) {
@@ -10327,16 +11166,18 @@ class VoxStageRepository(
         return try {
             require(requesterTier.isStaff()) { "Only Support Staff or Admins can submit a review request." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select a valid member." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "submit a suspension request against the App Owner",
+                actorName = requestedByName,
+                actorTier = requesterTier
+            )?.let { return it }
             val cleanReason = reason.trim().take(400)
             require(cleanReason.length >= 3) { "Please provide a clear reason (at least 3 characters)." }
 
-            val targetIsBusiness = isBusinessAccount || isTargetUserBusinessAccount(targetUserId)
-            val resolvedRequestType = if (targetIsBusiness) {
-                val allowedBizTypes = setOf("BUSINESS_EDIT", "BUSINESS_REMOVE", "BUSINESS_SUSPEND", "BUSINESS_BAN")
-                if (requestType.uppercase() in allowedBizTypes) requestType.uppercase() else "BUSINESS_SUSPEND"
-            } else {
-                "SUSPENSION"
-            }
+            val targetIsBusiness = false
+            val isBanRequest = requestType.equals("BAN_REQUEST", ignoreCase = true)
+            val resolvedRequestType = if (isBanRequest) "BAN_REQUEST" else "SUSPENSION"
 
             val reqRef = db.collection("suspensionRequests").document()
             val modRef = db.collection("userModerationFiles").document(targetUserId)
@@ -10346,32 +11187,12 @@ class VoxStageRepository(
 
             val safeTargetName = targetName.trim().ifBlank { existingFile?.targetName.orEmpty().ifBlank { "Member" } }.take(40)
             val safeRequester = requestedByName.trim().ifBlank { requesterTier.name }.take(40)
-            val suspensionMsg = "Support requested suspension pending Admin review: $cleanReason".take(240)
-            val actorRole = if (requesterTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT"
-
-            if (targetIsBusiness) {
-                // Support Staff cannot remove, ban, edit, or immediately suspend a Business Account.
-                // Write ONLY the approval request for an App Admin to review.
-                reqRef.set(
-                    mapOf(
-                        "targetUserId" to targetUserId,
-                        "targetName" to safeTargetName,
-                        "requestedById" to uid,
-                        "requestedByName" to safeRequester,
-                        "reason" to cleanReason,
-                        "roomId" to roomId.take(260),
-                        "requestType" to resolvedRequestType,
-                        "isBusinessAccount" to true,
-                        "status" to SuspensionRequestStatus.PENDING.name,
-                        "reviewedByAdminId" to "",
-                        "reviewedByAdminName" to "",
-                        "adminDecisionNote" to "",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                return Result.success(Unit)
+            val suspensionMsg = if (isBanRequest) {
+                "Suspended — Staff requested Ban pending Admin approval: $cleanReason".take(240)
+            } else {
+                "Support requested suspension pending Admin review: $cleanReason".take(240)
             }
+            val actorRole = if (requesterTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT"
 
             val batch = db.batch()
             batch.set(
@@ -10437,8 +11258,8 @@ class VoxStageRepository(
                     "reportId" to reqRef.id,
                     "strikeNumber" to (existingFile?.reportCount ?: 0),
                     "actionTaken" to FileNoteAction.SUPPORT_SUSPENSION_REQUESTED.name,
-                    "category" to "SUSPENSION_REQUEST",
-                    "reason" to cleanReason,
+                    "category" to if (isBanRequest) "BAN_REQUEST" else "SUSPENSION_REQUEST",
+                    "reason" to if (isBanRequest) "Requested Ban (Admin approval required): $cleanReason".take(450) else cleanReason,
                     "reporterId" to uid,
                     "reporterName" to safeRequester,
                     "actorRole" to actorRole,
@@ -10446,6 +11267,28 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
+
+            // Notify App Admins immediately when Support submits a Ban Request
+            if (isBanRequest) {
+                runCatching {
+                    db.collection("adminNotifications").document().set(
+                        mapOf(
+                            "type" to AdminNotificationType.STAFF_BAN_REQUEST.name,
+                            "title" to "Ban Approval Needed: $safeTargetName".take(120),
+                            "message" to "$safeRequester requested a permanent ban for $safeTargetName (account suspended pending your approval). Reason: $cleanReason".take(500),
+                            "createdById" to uid,
+                            "createdByName" to safeRequester,
+                            "targetUserId" to targetUserId,
+                            "targetName" to safeTargetName,
+                            "referenceId" to reqRef.id,
+                            "countValue" to 1,
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
 
             // Also remove from room immediately if submitted inside a live room
             if (roomId.isNotBlank() && !roomId.contains("_")) {
@@ -10465,6 +11308,242 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun addStaffNoteToUserFile(
+        targetUserId: String,
+        targetName: String,
+        staffName: String,
+        staffTier: StaffTier,
+        noteText: String,
+        reportId: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "userModerationFiles/$targetUserId/notes"
+        return try {
+            require(staffTier.isStaff()) { "Only Support Staff or Admins can add file notes." }
+            require(targetUserId.isNotBlank()) { "Select a valid member." }
+            val cleanNote = noteText.trim().take(450)
+            require(cleanNote.length >= 2) { "Please enter a note (at least 2 characters)." }
+
+            val safeTargetName = targetName.trim().ifBlank { "Member" }.take(40)
+            val safeStaffName = staffName.trim().ifBlank { staffTier.name }.take(40)
+            val actorRole = if (staffTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT"
+
+            val modRef = db.collection("userModerationFiles").document(targetUserId)
+            val existingFile = runCatching { modRef.get().await() }.getOrNull()
+                ?.takeIf { it.exists() }
+                ?.toObject(UserModerationFile::class.java)
+
+            if (existingFile == null) {
+                runCatching {
+                    modRef.set(
+                        mapOf(
+                            "userId" to targetUserId,
+                            "targetName" to safeTargetName,
+                            "reportCount" to 0,
+                            "warningCount" to 0,
+                            "investigationActive" to false,
+                            "investigationStatus" to InvestigationStatus.NONE.name,
+                            "suspendedUntilMillis" to 0L,
+                            "suspendedUntilInvestigationResolved" to false,
+                            "pendingAdminReview" to false,
+                            "pendingSuspensionRequestId" to "",
+                            "suspensionReason" to "",
+                            "lastWarningMessage" to "",
+                            "lastWarningAtMillis" to 0L,
+                            "lastWarningAcknowledgedAtMillis" to 0L,
+                            "lastReportId" to reportId.take(128),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            modRef.collection("notes").document().set(
+                mapOf(
+                    "targetUserId" to targetUserId,
+                    "reportId" to reportId.take(128),
+                    "strikeNumber" to (existingFile?.reportCount ?: 0),
+                    "actionTaken" to FileNoteAction.STAFF_NOTE.name,
+                    "category" to "STAFF_NOTE",
+                    "reason" to cleanNote,
+                    "reporterId" to uid,
+                    "reporterName" to safeStaffName,
+                    "actorRole" to actorRole,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestAdminForReport(
+        targetUserId: String,
+        targetName: String,
+        staffName: String,
+        staffTier: StaffTier,
+        openReportCount: Int,
+        firstReportId: String,
+        reason: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "adminNotifications"
+        return try {
+            require(staffTier.isStaff()) { "Only Support Staff or Admins can request an Admin." }
+            require(targetUserId.isNotBlank()) { "Select a valid member." }
+            val safeTargetName = targetName.trim().ifBlank { "Member" }.take(40)
+            val safeStaffName = staffName.trim().ifBlank { staffTier.name }.take(40)
+            val cleanReason = reason.trim().ifBlank { "Needs Admin review to resolve open report." }.take(300)
+            val count = openReportCount.coerceAtLeast(1)
+
+            db.collection("adminNotifications").document().set(
+                mapOf(
+                    "type" to AdminNotificationType.STAFF_ADMIN_ESCALATION.name,
+                    "title" to "Admin Requested: Report on $safeTargetName".take(120),
+                    "message" to "$safeStaffName asked an Admin to resolve $count open report(s) on $safeTargetName. Note: $cleanReason".take(500),
+                    "createdById" to uid,
+                    "createdByName" to safeStaffName,
+                    "targetUserId" to targetUserId,
+                    "targetName" to safeTargetName,
+                    "referenceId" to firstReportId.take(260),
+                    "countValue" to count,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                addStaffNoteToUserFile(
+                    targetUserId = targetUserId,
+                    targetName = safeTargetName,
+                    staffName = safeStaffName,
+                    staffTier = staffTier,
+                    noteText = "Requested Admin to resolve report: $cleanReason",
+                    reportId = firstReportId
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveReportsForUser(
+        reportIds: List<String>,
+        newStatus: ReportStatus,
+        resolutionNote: String
+    ): Result<Unit> {
+        val cleanIds = reportIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        val path = "safetyReports"
+        return try {
+            requireUserId()
+            require(newStatus == ReportStatus.RESOLVED || newStatus == ReportStatus.DISMISSED) {
+                "Report can only transition to RESOLVED or DISMISSED."
+            }
+            val cleanNote = resolutionNote.trim().take(200)
+            cleanIds.chunked(200).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { rId ->
+                    batch.update(
+                        db.collection("safetyReports").document(rId),
+                        mapOf(
+                            "status" to newStatus.name,
+                            "resolutionNote" to cleanNote,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun staffMuteUserAcrossApp(
+        targetUserId: String,
+        targetName: String,
+        actorName: String,
+        actorTier: StaffTier,
+        durationMinutes: Long,
+        reason: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$targetUserId"
+        return try {
+            require(actorTier.isStaff()) { "Only Support Staff or Admins can mute users." }
+            require(targetUserId.isNotBlank() && targetUserId != uid) { "Select a valid member." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "mute the App Owner",
+                actorName = actorName,
+                actorTier = actorTier
+            )?.let { return it }
+            val mins = durationMinutes.coerceIn(5L, 43_200L)
+            val nowMs = System.currentTimeMillis()
+            val untilMs = nowMs + mins * 60_000L
+            val existingProfile = fetchUserProfileOnce(targetUserId).getOrNull()
+            val mergedSuspensions = existingProfile?.featureSuspensions
+                ?.filterValues { it > nowMs }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            mergedSuspensions[RestrictableFeature.PTT.key] = untilMs
+            mergedSuspensions[RestrictableFeature.DM.key] = untilMs
+            val cleanReason = reason.trim().ifBlank { "Muted for ${mins}m by $actorName" }.take(240)
+            updateUserFeatureRestrictions(
+                targetUserId = targetUserId,
+                actorTier = actorTier,
+                disabledFeatures = null,
+                featureSuspensions = mergedSuspensions,
+                reason = cleanReason
+            ).getOrThrow()
+
+            runCatching {
+                sendUserAlert(
+                    targetUserId = targetUserId,
+                    targetName = targetName.ifBlank { "Member" },
+                    senderName = actorName,
+                    senderTier = actorTier,
+                    roomId = "",
+                    title = "Muted by Staff (${mins}m)",
+                    message = "Your voice (PTT) and messaging have been muted for ${mins} minutes. Reason: $cleanReason".take(300),
+                    severity = AlertSeverity.WARNING
+                )
+            }
+            runCatching {
+                addStaffNoteToUserFile(
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    staffName = actorName,
+                    staffTier = actorTier,
+                    noteText = "Muted PTT & Messaging for ${mins}m: $cleanReason"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun adminRevokeBusinessAccount(
         targetUserId: String,
         targetName: String,
@@ -10479,6 +11558,12 @@ class VoxStageRepository(
         val cleanReason = reason.trim().ifBlank { "Business Account removed by App Admin ($adminName)." }.take(240)
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "revoke the App Owner's Business Account",
+                actorName = adminName,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             val userRef = db.collection("users").document(targetUserId)
             if (userRef.get().await().exists()) {
                 userRef.update(
@@ -10559,6 +11644,12 @@ class VoxStageRepository(
         val path = "suspensionRequests/${request.id}"
         return try {
             require(decision != SuspensionRequestStatus.PENDING) { "Choose a final Admin decision." }
+            guardAppOwnerProtection(
+                targetUserId = request.targetUserId,
+                attemptedAction = "apply a suspension review decision to the App Owner",
+                actorName = adminName,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             val cleanNote = adminNote.trim().ifBlank { decision.label }.take(300)
             val safeAdmin = adminName.trim().ifBlank { "Admin" }.take(40)
             val reqRef = db.collection("suspensionRequests").document(request.id)
@@ -10793,6 +11884,12 @@ class VoxStageRepository(
             require(thread.isGroup) { "Group DM moderation is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot mute yourself." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "You cannot mute the Group DM Administrator." }
+            val actorRealTier = resolveRealStaffTier(uid)
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot mute an App Administrator." }
+            require(!targetRealTier.isStaff() || actorRealTier.isAdmin()) {
+                "Room Admins cannot mute VOX Support Staff or Admins."
+            }
             if (!thread.isGroupAdmin(uid) && thread.isGroupSupport(targetUserId)) {
                 return Result.failure(IllegalStateException("Group Support Staff cannot mute other Group Support Staff."))
             }
@@ -10831,6 +11928,12 @@ class VoxStageRepository(
             require(thread.isGroup) { "Group DM bounce is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot bounce yourself." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "You cannot bounce the Group DM Administrator." }
+            val actorRealTier = resolveRealStaffTier(uid)
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot bounce an App Administrator." }
+            require(!targetRealTier.isStaff() || actorRealTier.isAdmin()) {
+                "Room Admins cannot remove VOX Support Staff or Admins."
+            }
             if (!thread.isGroupAdmin(uid) && thread.isGroupSupport(targetUserId)) {
                 return Result.failure(IllegalStateException("Group Support Staff cannot bounce other Group Support Staff."))
             }
@@ -10910,6 +12013,19 @@ class VoxStageRepository(
         return try {
             require(thread.isGroup) { "Group DM ban is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot ban yourself." }
+            val actorRealTier = resolveRealStaffTier(uid)
+            if (actorRealTier.isStaff()) {
+                guardAppOwnerProtection(
+                    targetUserId = targetUserId,
+                    attemptedAction = "ban the App Owner from a Group DM",
+                    actorTier = actorRealTier
+                )?.let { return it }
+            }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin()) { "Cannot remove or ban an App Administrator." }
+            require(!targetRealTier.isStaff() || actorRealTier.isAdmin()) {
+                "Room Admins cannot remove VOX Support Staff or Admins."
+            }
             val nextBanned = (thread.bannedUserIds + targetUserId).distinct()
             val safeName = targetName.trim().ifBlank { "Member" }.take(40)
             val nextBannedNames = thread.bannedNamesByUserId.toMutableMap().apply {
@@ -10992,6 +12108,11 @@ class VoxStageRepository(
         return try {
             require(thread.isGroup) { "Only Group DM members can be removed." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another member to remove." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "remove the App Owner from a Group DM",
+                actorName = actorName
+            )?.let { return it }
             if (thread.companyOwnerId.isNotBlank() && targetUserId == thread.companyOwnerId) {
                 return Result.failure(IllegalStateException("Cannot remove the Business Account owner directly."))
             }
@@ -11034,6 +12155,15 @@ class VoxStageRepository(
         val path = "directThreads/${thread.id}"
         return try {
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another user to remove." }
+            val actorTierCheck = if (isAppAdmin) StaffTier.ADMIN else resolveRealStaffTier(uid)
+            if (actorTierCheck.isStaff()) {
+                guardAppOwnerProtection(
+                    targetUserId = targetUserId,
+                    attemptedAction = "remove the App Owner from a DM thread",
+                    actorName = actorName,
+                    actorTier = actorTierCheck
+                )?.let { return it }
+            }
             val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
             val safeActor = actorName.trim().ifBlank { "Member" }.take(40)
             if (thread.isGroup) {
@@ -11198,6 +12328,12 @@ class VoxStageRepository(
             require(thread.isGroup) { "Group Support Staff is only available in group DMs." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another group member." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "The Group DM Administrator already has full control." }
+            if (promote) {
+                val targetRealTier = resolveRealStaffTier(targetUserId)
+                require(!targetRealTier.isStaff()) {
+                    "VOX Support Staff and App Admins cannot be assigned as Group Support or Co-Admins."
+                }
+            }
             val nextSupport = thread.groupSupportIds.toMutableSet().apply {
                 if (promote) add(targetUserId) else remove(targetUserId)
             }.toList()
@@ -11913,6 +13049,12 @@ class VoxStageRepository(
                 "Only App Admins and Support Staff can grant app perks."
             }
             require(targetUserId.isNotBlank()) { "Select a user to receive this perk." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "modify the App Owner's account perks (${perkType.name})",
+                actorName = granterName,
+                actorTier = granterTier
+            )?.exceptionOrNull()?.let { return Result.failure(it) }
             val safeTargetName = targetName.trim().ifBlank { "Member" }.take(40)
             val safeGranterName = granterName.trim().ifBlank { "Staff" }.take(40)
             val safeReason = reason.trim().take(300)
@@ -12489,6 +13631,12 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
+            if (makeSupervisor) {
+                val targetRealTier = resolveRealStaffTier(targetUserId)
+                require(!targetRealTier.isStaff()) {
+                    "VOX Support Staff and App Admins cannot be assigned as Room Admins or Co-Admins."
+                }
+            }
             val nextSupervisors = if (makeSupervisor) {
                 (thread.groupSupervisorIds + targetUserId).distinct().take(50)
             } else {
@@ -13680,6 +14828,11 @@ class VoxStageRepository(
         val cleanReason = reason.trim().ifBlank { "Removed by VOX Staff following a reported message." }.take(240)
         val groupThreadId = "company_$businessOwnerId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "remove the App Owner from a Business Account",
+                actorTier = actorTier
+            )?.let { return it }
             // 1. Deactivate & ban any matching companySubAccount records so their unique PIN can never be reused
             val subsSnap = db.collection("companySubAccounts")
                 .whereEqualTo("ownerId", businessOwnerId)
@@ -13749,6 +14902,12 @@ class VoxStageRepository(
         val cleanReason = reason.trim().ifBlank { "Device banned by App Admin following reported message." }.take(240)
         val path = "users/$targetUserId"
         return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "ban the App Owner's device",
+                actorName = adminName,
+                actorTier = StaffTier.ADMIN
+            )?.let { return it }
             db.collection("users").document(targetUserId).update(
                 mapOf(
                     "globallyBanned" to true,
