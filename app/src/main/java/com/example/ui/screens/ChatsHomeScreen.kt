@@ -274,6 +274,16 @@ fun ChatsHomeScreen(
     val unreadCount = remember(allThreads, currentUserId) {
         allThreads.count { it.isUnreadFor(currentUserId) }
     }
+    val unreadFriendsCount = remember(allThreads, acceptedFriendIds, currentUserId) {
+        allThreads.count { thread ->
+            if (!thread.isUnreadFor(currentUserId)) return@count false
+            if (thread.isGroup) {
+                thread.participantIds.any { it != currentUserId && acceptedFriendIds.contains(it) }
+            } else {
+                acceptedFriendIds.contains(thread.otherUserId(currentUserId))
+            }
+        }
+    }
     val hasAnyRemoteTyping = allThreads.any { thread ->
         thread.typingByUserId.any { (uid, _) -> uid.isNotBlank() && uid != currentUserId }
     }
@@ -694,7 +704,7 @@ fun ChatsHomeScreen(
                                     val tabs = listOf(
                                         "All" to allThreads.size,
                                         "Unread" to unreadCount,
-                                        "Friends" to acceptedFriends.size
+                                        "Friends" to unreadFriendsCount
                                     )
                                     tabs.forEachIndexed { idx, (label, count) ->
                                         val isSelected = selectedFilter == idx

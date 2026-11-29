@@ -839,7 +839,7 @@ private fun LiveRoomCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
                 )
-                val countText = if (room.visibilityEnum() == RoomVisibility.PRIVATE && room.maxPrivateUsers > 0L) {
+                val countText = if (!room.officialVoxChat && room.maxPrivateUsers > 0L) {
                     "${room.participantCount}/${room.maxPrivateUsers}"
                 } else {
                     "${room.participantCount}"
@@ -1100,29 +1100,27 @@ private fun CreateRoomSheetContent(
             }
         }
 
-        if (visibility == RoomVisibility.PRIVATE) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("private_room_tier_caps_card")
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("private_room_tier_caps_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Private Room Capacity (Your Limit: $myPrivateRoomCap users)",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Free: 25 users · Pro: 50 users · VIP: 75 users · Elite: 100 users",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Public/Private Chat Capacity (Your Limit: $myPrivateRoomCap users)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Free: 25 users · VOX Pro: 50 users · VIP Pro: 75 users",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

@@ -206,8 +206,10 @@ fun usernameColor(
 
 @Composable
 fun BusinessAccountBadge(
+    tier: StaffTier = StaffTier.USER,
     modifier: Modifier = Modifier
 ) {
+    if (tier.isStaff()) return
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val gold = if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
     Surface(
@@ -228,8 +230,10 @@ fun BusinessAccountBadge(
 
 @Composable
 fun ProMemberBadge(
+    tier: StaffTier = StaffTier.USER,
     modifier: Modifier = Modifier
 ) {
+    if (tier.isStaff()) return
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val tint = if (isDark) UserNameBlueDark else UserNameBlueLight
     Surface(

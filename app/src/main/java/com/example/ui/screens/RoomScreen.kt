@@ -102,9 +102,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -913,7 +916,9 @@ fun RoomScreen(
                             staffCapabilities = staffCapabilities,
                             isCurrentlyInvisible = isCurrentlyInvisible,
                             messageInput = messageInput,
-                            onMessageInputChange = { messageInput = it.take(500) },
+                            onMessageInputChange = {
+                                messageInput = it.take(ChatMessage.maxMessageLengthFor(staffCapabilities.tier))
+                            },
                             slowModeCountdown = slowModeCountdown,
                             isMicActive = isMicActive,
                             isCamActive = isCamActive,
@@ -2228,6 +2233,11 @@ private fun ChatMessageBubble(
         val isBanOrBounce = type == MessageType.MOD_NOTICE &&
             (lower.contains("banned") || lower.contains("bounced") || lower.contains("kicked"))
         val isJoin = type == MessageType.JOIN_LEAVE && lower.contains("joined")
+        val isLeave = type == MessageType.JOIN_LEAVE && lower.contains("left")
+        val noticeSenderTier = message.senderTierEnum()
+        val isStaffJoinLeave = type == MessageType.JOIN_LEAVE &&
+            (noticeSenderTier == StaffTier.ADMIN || noticeSenderTier == StaffTier.SUPPORT)
+        val staffHighlightColor = usernameColor(noticeSenderTier, userId = message.senderId)
         val pillTint = when {
             isBanOrBounce -> LiveCoral
             type == MessageType.MOD_NOTICE -> ModAmber
@@ -2237,9 +2247,16 @@ private fun ChatMessageBubble(
         val pillBg = when {
             isBanOrBounce -> LiveCoral.copy(alpha = 0.14f)
             type == MessageType.MOD_NOTICE -> ModAmber.copy(alpha = 0.16f)
+            isStaffJoinLeave -> staffHighlightColor.copy(alpha = 0.14f)
             isJoin -> SafetyEmerald.copy(alpha = 0.12f)
             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
         }
+        val borderColor = if (isStaffJoinLeave) {
+            staffHighlightColor.copy(alpha = 0.52f)
+        } else {
+            pillTint.copy(alpha = 0.28f)
+        }
+        val timeLabel = formatTimestampShort(message.createdAt)
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
@@ -2247,16 +2264,72 @@ private fun ChatMessageBubble(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = pillBg,
-                border = BorderStroke(1.dp, pillTint.copy(alpha = 0.28f))
+                border = BorderStroke(if (isStaffJoinLeave) 1.25.dp else 1.dp, borderColor)
             ) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (type == MessageType.MOD_NOTICE) FontWeight.Bold else FontWeight.SemiBold
-                    ),
-                    color = pillTint,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
+                if (type == MessageType.JOIN_LEAVE) {
+                    val baseName = message.senderName.trim().ifBlank {
+                        message.text
+                            .removeSuffix(" joined the room")
+                            .removeSuffix(" left the room")
+                            .trim()
+                    }
+                    val roleTag = when (noticeSenderTier) {
+                        StaffTier.ADMIN -> " (admin)"
+                        StaffTier.SUPPORT -> " (support)"
+                        else -> ""
+                    }
+                    val annotatedNotice = buildAnnotatedString {
+                        if ((isJoin || isLeave) && baseName.isNotBlank()) {
+                            val actionText = if (isJoin) " joined the room" else " left the room"
+                            if (isStaffJoinLeave) {
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = staffHighlightColor
+                                    )
+                                ) {
+                                    append("$baseName$roleTag")
+                                }
+                            } else {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                    append(baseName)
+                                }
+                            }
+                            append(actionText)
+                        } else {
+                            append(message.text)
+                        }
+                        if (timeLabel.isNotBlank()) {
+                            withStyle(
+                                SpanStyle(
+                                    fontWeight = FontWeight.Normal,
+                                    color = pillTint.copy(alpha = 0.78f)
+                                )
+                            ) {
+                                append(" · $timeLabel")
+                            }
+                        }
+                    }
+                    Text(
+                        text = annotatedNotice,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isStaffJoinLeave) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        color = pillTint,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("room_join_leave_notice_${message.id}")
+                    )
+                } else {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = pillTint,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
         return

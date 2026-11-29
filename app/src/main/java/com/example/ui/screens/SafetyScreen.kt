@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -93,8 +95,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
 import com.example.data.AdminNotification
 import com.example.data.AlertSeverity
@@ -284,6 +288,7 @@ fun SafetyScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onAcknowledgeRefundReport: (String) -> Unit = {},
     onMarkAdminNotificationRead: (String) -> Unit = {},
+    onAcknowledgePersonalAlert: (String) -> Unit = {},
     isAppOwner: Boolean = false,
     onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit = { _, _ -> },
     onGrantAppPerk: (
@@ -574,90 +579,270 @@ fun SafetyScreen(
             // Full Admin Command Console (only visible to Main App Owner Administrator)
             if (staffCapabilities.isAdmin) {
                 val pendingSuspCount = suspensionRequests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
+                val pendingAppealsCount = supportTickets.count { it.isSuspensionAppeal() && it.staffResponse.isBlank() }
                 val activeInvCount = moderationFiles.count { !it.deletedAccount && (it.investigationActive || it.suspendedUntilInvestigationResolved) }
-                val pendingFlaggedDevCount = deviceRecords.count { it.isPendingStaffReview() }
+                val pendingFlaggedDevCount = deviceRecords.count { it.isPendingStaffReview() || it.isTimedSuspended(nowMillis) }
                 val pendingDeletedFilesCount = moderationFiles.count { it.deletedAccount && !it.deletedFileDecision.equals("KEPT", ignoreCase = true) }
-                val reportsTabBadge = openCount + pendingSuspCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
-                val alertsTabBadge = adminNotifications.count { !it.read }
+                val unreadAdminNotifCount = adminNotifications.count { !it.read }
+                val unreadPersonalAlerts = allAlerts.filter { it.targetUserId == currentUserId && !it.acknowledged }
+                val reportsTabBadge = openCount + pendingSuspCount + pendingAppealsCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
+                val alertsTabBadge = unreadAdminNotifCount + unreadPersonalAlerts.size
+                val totalAdminNeedsAttention = reportsTabBadge + alertsTabBadge
                 val adminTabs = listOf(
                     Triple(0, "Users", "admin_tab_users") to (Icons.Rounded.ManageAccounts to 0),
                     Triple(1, "Reports", "admin_tab_reports") to (Icons.Rounded.Flag to reportsTabBadge),
                     Triple(7, "Identity", "admin_tab_identity") to (Icons.Rounded.SwapHoriz to 0),
-                    Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to staffRoles.size),
+                    Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to 0),
                     Triple(3, "Alerts", "admin_tab_alerts") to (Icons.Rounded.NotificationsActive to alertsTabBadge),
                     Triple(4, "Billing", "admin_tab_billing") to (Icons.Rounded.Verified to 0),
                     Triple(6, "App", "admin_tab_app_config") to (Icons.Rounded.Tune to 0)
                 )
                 item(key = "admin_console_header") {
+                    val adminColor = usernameColor(StaffTier.ADMIN)
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = usernameColor(StaffTier.ADMIN).copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, usernameColor(StaffTier.ADMIN).copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(16.dp),
+                        color = adminColor.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, adminColor.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AdminPanelSettings,
                                     contentDescription = "Admin console",
-                                    tint = usernameColor(StaffTier.ADMIN),
-                                    modifier = Modifier.size(22.dp)
+                                    tint = adminColor,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "App Owner Admin Console",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = usernameColor(StaffTier.ADMIN)
-                                    )
-                                    Text(
-                                        text = "Swipe tabs below to switch between sections",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Text(
+                                    text = "Admin Console",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = adminColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (totalAdminNeedsAttention > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = LiveCoral
+                                    ) {
+                                        Text(
+                                            text = "$totalAdminNeedsAttention pending",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                adminTabs.forEach { (tabMeta, iconAndBadge) ->
-                                    val (tabIndex, label, tag) = tabMeta
-                                    val (icon, badgeCount) = iconAndBadge
-                                    val selected = adminConsoleTab == tabIndex
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { adminConsoleTab = tabIndex },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(16.dp)
+                            if (totalAdminNeedsAttention > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = LiveCoral.copy(alpha = 0.10f),
+                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.38f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_needs_attention_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Needs Attention ($totalAdminNeedsAttention) — tap to jump right to it:",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = LiveCoral
+                                        )
+                                        @OptIn(ExperimentalLayoutApi::class)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            data class AttentionShortcut(
+                                                val label: String,
+                                                val tag: String,
+                                                val onClick: () -> Unit
                                             )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (badgeCount > 0) "$label ($badgeCount)" else label,
-                                                maxLines = 1,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = usernameColor(StaffTier.ADMIN),
-                                            selectedLabelColor = Color.White,
-                                            selectedLeadingIconColor = Color.White
-                                        ),
-                                        modifier = Modifier.testTag(tag)
-                                    )
+                                            val shortcuts = buildList {
+                                                if (openCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$openCount Open ${if (openCount == 1) "Report" else "Reports"}",
+                                                            tag = "admin_attention_open_reports"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 0
+                                                            reportQueueFilter = 0
+                                                        }
+                                                    )
+                                                }
+                                                if (pendingSuspCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$pendingSuspCount Suspension ${if (pendingSuspCount == 1) "Request" else "Requests"}",
+                                                            tag = "admin_attention_susp_requests"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 1
+                                                        }
+                                                    )
+                                                }
+                                                if (pendingAppealsCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$pendingAppealsCount Suspension ${if (pendingAppealsCount == 1) "Appeal" else "Appeals"}",
+                                                            tag = "admin_attention_appeals"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 1
+                                                        }
+                                                    )
+                                                }
+                                                if (activeInvCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$activeInvCount ${if (activeInvCount == 1) "Investigation" else "Investigations"}",
+                                                            tag = "admin_attention_investigations"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 2
+                                                        }
+                                                    )
+                                                }
+                                                if (pendingDeletedFilesCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$pendingDeletedFilesCount Deleted ${if (pendingDeletedFilesCount == 1) "Account File" else "Account Files"}",
+                                                            tag = "admin_attention_deleted_files"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 2
+                                                        }
+                                                    )
+                                                }
+                                                if (pendingFlaggedDevCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$pendingFlaggedDevCount Flagged ${if (pendingFlaggedDevCount == 1) "Device" else "Devices"}",
+                                                            tag = "admin_attention_devices"
+                                                        ) {
+                                                            adminConsoleTab = 1
+                                                            adminReportsSubTab = 3
+                                                        }
+                                                    )
+                                                }
+                                                if (unreadAdminNotifCount > 0) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "$unreadAdminNotifCount Admin ${if (unreadAdminNotifCount == 1) "Alert" else "Alerts"}",
+                                                            tag = "admin_attention_admin_alerts"
+                                                        ) {
+                                                            adminConsoleTab = 3
+                                                        }
+                                                    )
+                                                }
+                                                if (unreadPersonalAlerts.isNotEmpty()) {
+                                                    add(
+                                                        AttentionShortcut(
+                                                            label = "${unreadPersonalAlerts.size} Personal ${if (unreadPersonalAlerts.size == 1) "Alert" else "Alerts"}",
+                                                            tag = "admin_attention_personal_alerts"
+                                                        ) {
+                                                            adminConsoleTab = 3
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                            shortcuts.forEach { shortcut ->
+                                                Surface(
+                                                    onClick = shortcut.onClick,
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = LiveCoral,
+                                                    modifier = Modifier.testTag(shortcut.tag)
+                                                ) {
+                                                    Text(
+                                                        text = "${shortcut.label} →",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Compact 2-row grid so all 7 Admin tabs are immediately tappable with no horizontal scrolling
+                            val tabRows = listOf(adminTabs.take(4), adminTabs.drop(4))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                tabRows.forEach { rowTabs ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        rowTabs.forEach { (tabMeta, iconAndBadge) ->
+                                            val (tabIndex, label, tag) = tabMeta
+                                            val (icon, badgeCount) = iconAndBadge
+                                            val selected = adminConsoleTab == tabIndex
+                                            Surface(
+                                                onClick = { adminConsoleTab = tabIndex },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = when {
+                                                    selected -> adminColor
+                                                    badgeCount > 0 -> LiveCoral.copy(alpha = 0.12f)
+                                                    else -> MaterialTheme.colorScheme.surface
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (selected || badgeCount > 0) 1.25.dp else 1.dp,
+                                                    color = when {
+                                                        selected -> adminColor
+                                                        badgeCount > 0 -> LiveCoral.copy(alpha = 0.7f)
+                                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag(tag)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = label,
+                                                        tint = when {
+                                                            selected -> Color.White
+                                                            badgeCount > 0 -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = if (badgeCount > 0) "$label $badgeCount" else label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = if (selected || badgeCount > 0) FontWeight.Bold else FontWeight.Medium
+                                                        ),
+                                                        color = when {
+                                                            selected -> Color.White
+                                                            badgeCount > 0 -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1180,6 +1365,67 @@ fun SafetyScreen(
                     }
 
                     3 -> {
+                        if (unreadPersonalAlerts.isNotEmpty()) {
+                            item(key = "admin_personal_unread_alerts_section") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = LiveCoral.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_personal_unread_alerts_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Your Unread Account Alerts (${unreadPersonalAlerts.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = LiveCoral
+                                        )
+                                        unreadPersonalAlerts.forEach { alert ->
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = alert.title.ifBlank { "Account Alert" },
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (alert.message.isNotBlank()) {
+                                                            Text(
+                                                                text = alert.message,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { onAcknowledgePersonalAlert(alert.id) },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                        modifier = Modifier.testTag("admin_ack_personal_alert_${alert.id}")
+                                                    ) {
+                                                        Text("Mark Read", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item(key = "admin_notifications_section") {
                             AdminNotificationsCard(
                                 notifications = adminNotifications,
@@ -2366,94 +2612,82 @@ fun SafetyScreen(
                 }
             }
 
-            // Admin Reports tab (tab 1) — Organized into overview metrics + 4 focused sub-tabs
+            // Admin Reports tab (tab 1) — Single unified compact 4-column selector (no scrolling, no duplicate rows)
             if (staffCapabilities.isAdmin && adminConsoleTab == 1) {
-                item(key = "admin_reports_overview_metrics") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SafetyMetricCard(
-                            label = "Open Reports",
-                            value = "$openCount",
-                            accent = if (openCount > 0) ModAmber else SafetyEmerald,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { adminReportsSubTab = 0 }
-                                .testTag("admin_reports_metric_open")
-                        )
-                        SafetyMetricCard(
-                            label = "Suspensions",
-                            value = "$adminActiveSuspensionsCount",
-                            accent = if (adminActiveSuspensionsCount > 0) LiveCoral else SafetyEmerald,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { adminReportsSubTab = 1 }
-                                .testTag("admin_reports_metric_suspensions")
-                        )
-                        SafetyMetricCard(
-                            label = "Mod Files",
-                            value = "$adminActiveModFilesCount",
-                            accent = VoiceCyan,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { adminReportsSubTab = 2 }
-                                .testTag("admin_reports_metric_files")
-                        )
-                        SafetyMetricCard(
-                            label = "Devices",
-                            value = "$adminFlaggedDevicesCount",
-                            accent = if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { adminReportsSubTab = 3 }
-                                .testTag("admin_reports_metric_devices")
-                        )
-                    }
-                }
-
                 item(key = "admin_reports_subtabs") {
                     val reportSubTabs = listOf(
-                        Triple(0, "Reports (${openCount + businessHelpThreads.size})", Icons.Rounded.Flag),
-                        Triple(1, "Suspensions ($adminActiveSuspensionsCount)", Icons.Rounded.Gavel),
-                        Triple(2, "Mod Files ($adminActiveModFilesCount)", Icons.Rounded.Folder),
-                        Triple(3, "Devices ($adminFlaggedDevicesCount)", Icons.Rounded.PhonelinkErase)
+                        Triple(0, "Reports", openCount + businessHelpThreads.size) to
+                            (Icons.Rounded.Flag to (if (openCount > 0) ModAmber else SafetyEmerald)),
+                        Triple(1, "Suspends", adminActiveSuspensionsCount) to
+                            (Icons.Rounded.Gavel to (if (adminActiveSuspensionsCount > 0) LiveCoral else SafetyEmerald)),
+                        Triple(2, "Files", adminActiveModFilesCount) to
+                            (Icons.Rounded.Folder to VoiceCyan),
+                        Triple(3, "Devices", adminFlaggedDevicesCount) to
+                            (Icons.Rounded.PhonelinkErase to (if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant))
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .testTag("admin_reports_subtabs_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        reportSubTabs.forEach { (idx, label, icon) ->
+                        reportSubTabs.forEach { (meta, visual) ->
+                            val (idx, label, count) = meta
+                            val (icon, accent) = visual
                             val selected = adminReportsSubTab == idx
-                            FilterChip(
-                                selected = selected,
+                            Surface(
                                 onClick = { adminReportsSubTab = idx },
-                                label = {
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    accent.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_reports_subtab_$idx")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "$count",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = accent,
+                                            maxLines = 1
+                                        )
+                                    }
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelLarge.copy(
+                                        style = MaterialTheme.typography.labelSmall.copy(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
+                                        ),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("admin_reports_subtab_$idx")
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -2791,44 +3025,51 @@ fun SafetyScreen(
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Button(
                                     onClick = { onEnterBusinessHelpDm(bizThread, false) },
+                                    shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = SafetyEmerald,
                                         contentColor = Color.White
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(36.dp)
                                         .testTag("enter_business_help_dm_${bizThread.id}")
                                 ) {
-                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text("Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                                 }
                                 Button(
                                     onClick = { onEnterBusinessHelpDm(bizThread, true) },
+                                    shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.secondary,
                                         contentColor = MaterialTheme.colorScheme.onSecondary
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .height(36.dp)
                                         .testTag("enter_group_help_invisible_${bizThread.id}")
                                 ) {
-                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text("Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                                 }
                                 OutlinedButton(
                                     onClick = { onEndBusinessHelp(bizThread.id) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("end_business_help_dm_${bizThread.id}")
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .testTag("end_business_help_dm_${bizThread.id}")
                                 ) {
-                                    Text("End", style = MaterialTheme.typography.labelSmall)
+                                    Text("End", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
                         }
@@ -2837,44 +3078,61 @@ fun SafetyScreen(
             }
 
             item(key = "reports_heading") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Flag,
                             contentDescription = null,
                             tint = ModAmber,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Safety Reports Queue",
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FilterChip(
-                            selected = reportQueueFilter == 0,
-                            onClick = { reportQueueFilter = 0 },
-                            label = { Text("Open ($openCount)") },
-                            modifier = Modifier.testTag("reports_filter_open")
+                        val queueFilters = listOf(
+                            Triple(0, "Open ($openCount)", "reports_filter_open"),
+                            Triple(1, "Resolved ($resolvedCount)", "reports_filter_resolved"),
+                            Triple(2, "All (${reports.size})", "reports_filter_all")
                         )
-                        FilterChip(
-                            selected = reportQueueFilter == 1,
-                            onClick = { reportQueueFilter = 1 },
-                            label = { Text("Resolved ($resolvedCount)") },
-                            modifier = Modifier.testTag("reports_filter_resolved")
-                        )
-                        FilterChip(
-                            selected = reportQueueFilter == 2,
-                            onClick = { reportQueueFilter = 2 },
-                            label = { Text("All (${reports.size})") },
-                            modifier = Modifier.testTag("reports_filter_all")
-                        )
+                        queueFilters.forEach { (idx, label, tag) ->
+                            val selected = reportQueueFilter == idx
+                            Surface(
+                                onClick = { reportQueueFilter = idx },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(tag)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4129,35 +4387,10 @@ private fun AdminUserDirectoryCard(
                     ),
                     color = usernameColor(tier = tier, isBusiness = isBusinessAccount)
                 )
-                if (isBusinessAccount) {
-                    BusinessAccountBadge()
+                if (!tier.isStaff() && isBusinessAccount) {
+                    BusinessAccountBadge(tier = tier)
                 }
                 StaffTierBadge(tier = tier)
-                if (isPrimaryOwner) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = usernameColor(StaffTier.ADMIN).copy(alpha = 0.16f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = "App Owner Protected",
-                                tint = usernameColor(StaffTier.ADMIN),
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "OWNER",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = usernameColor(StaffTier.ADMIN)
-                            )
-                        }
-                    }
-                }
             }
             Text(
                 text = buildString {
@@ -4888,14 +5121,14 @@ private fun SafetyReportCard(
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -4908,14 +5141,14 @@ private fun SafetyReportCard(
                 ) {
                     Text(
                         text = status.label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
                 Text(
                     text = formatTimestampShort(report.createdAt),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -4923,19 +5156,19 @@ private fun SafetyReportCard(
             if (isBusinessDmReport || isGroupDmReport) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ModAmber.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = if (isBusinessDmReport) {
-                            "Business Group DM Report · Staff access unlocked (enter Visible or Invisible to moderate)"
+                            "Business Group DM · Staff access unlocked"
                         } else {
-                            "Group DM Report · Support & Admins can enter this Group DM (Visible or Invisible)"
+                            "Group DM Report · Enter Visible or Invisible"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = ModAmber,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -4946,20 +5179,25 @@ private fun SafetyReportCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "${report.categoryEnum().label} · Reported ${report.targetName}",
+                    text = "${report.categoryEnum().label} · ${report.targetName}",
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (targetIsBusinessAccount) FontWeight.ExtraBold else FontWeight.SemiBold
+                        fontWeight = if (targetIsBusinessAccount) FontWeight.ExtraBold else FontWeight.Bold
                     ),
-                    color = if (targetIsBusinessAccount) bizGold else MaterialTheme.colorScheme.onSurface
+                    color = if (targetIsBusinessAccount) bizGold else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (targetIsBusinessAccount) {
                     BusinessAccountBadge()
                 }
             }
             Text(
-                text = "Room: ${report.roomTitle} · Filed by ${report.reporterName}",
-                style = MaterialTheme.typography.labelMedium,
-                color = VoiceCyan
+                text = "Room: ${report.roomTitle} · By ${report.reporterName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = VoiceCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = report.details,
@@ -4970,7 +5208,7 @@ private fun SafetyReportCard(
             if (report.resolutionNote.isNotBlank()) {
                 Text(
                     text = "Outcome: ${report.resolutionNote}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = SafetyEmerald
                 )
             }
@@ -4978,181 +5216,206 @@ private fun SafetyReportCard(
             if (canEnterReportedGroupDm) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Button(
                         onClick = onEnterReportedGroupVisible,
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SafetyEmerald,
                             contentColor = Color.White
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(34.dp)
                             .testTag("report_enter_group_visible_${report.id}")
                     ) {
-                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Enter Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        Text("Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                     }
                     Button(
                         onClick = onEnterReportedGroupInvisible,
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(34.dp)
                             .testTag("report_enter_group_invisible_${report.id}")
                     ) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Enter Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        Text("Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                     }
                 }
             }
 
-            if (canManageFeatureRestrictions) {
-                OutlinedButton(
-                    onClick = onOpenFeatureRestrictions,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_feature_restrictions_${report.id}")
+            // Compact 2-column action grid for moderation tools (instead of tall stacked full-width buttons)
+            if (canManageFeatureRestrictions || canToggleMessaging) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isAdminViewer) Icons.Rounded.Tune else Icons.Rounded.Schedule,
-                        contentDescription = null,
-                        tint = if (isAdminViewer) LiveCoral else ModAmber,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isAdminViewer) {
-                            "Feature Restrictions / Timed Suspend (${report.targetName})"
-                        } else {
-                            "Timed Feature Suspension (${report.targetName})"
-                        },
-                        color = if (isAdminViewer) LiveCoral else ModAmber,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (canManageFeatureRestrictions) {
+                        OutlinedButton(
+                            onClick = onOpenFeatureRestrictions,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag("report_feature_restrictions_${report.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isAdminViewer) Icons.Rounded.Tune else Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = if (isAdminViewer) LiveCoral else ModAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Restrict",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isAdminViewer) LiveCoral else ModAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (canToggleMessaging) {
+                        OutlinedButton(
+                            onClick = onToggleMessaging,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag("report_toggle_messaging_${report.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Block,
+                                contentDescription = null,
+                                tint = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (targetMessagingDisabled) "Enable DM" else "Mute DM",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
-            if (canRequestBusinessAdminApproval) {
-                Button(
-                    onClick = onRequestBusinessAdminApproval,
-                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_request_biz_admin_${report.id}")
+            if (canBanDevice || canRemoveFromBusiness || canRequestBusinessAdminApproval) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AdminPanelSettings,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Request App Admin Approval (Business Account)", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (canRemoveFromBusiness) {
-                Button(
-                    onClick = onRemoveFromBusiness,
-                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_remove_from_business_${report.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PersonRemove,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Remove ${report.targetName} from Business Account", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (canBanDevice) {
-                Button(
-                    onClick = onBanDevice,
-                    colors = ButtonDefaults.buttonColors(containerColor = LiveCoral, contentColor = Color.White),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_ban_device_${report.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhonelinkErase,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Ban ${report.targetName}'s Device (Block All Logins)", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (canToggleMessaging) {
-                OutlinedButton(
-                    onClick = onToggleMessaging,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_toggle_messaging_${report.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Block,
-                        contentDescription = null,
-                        tint = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (targetMessagingDisabled) {
-                            "Re-enable Messaging for ${report.targetName}"
-                        } else {
-                            "Disable Messaging for ${report.targetName}"
-                        },
-                        color = if (targetMessagingDisabled) SafetyEmerald else LiveCoral
-                    )
+                    if (canRequestBusinessAdminApproval) {
+                        Button(
+                            onClick = onRequestBusinessAdminApproval,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag("report_request_biz_admin_${report.id}")
+                        ) {
+                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Admin Approval", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
+                    if (canRemoveFromBusiness) {
+                        Button(
+                            onClick = onRemoveFromBusiness,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag("report_remove_from_business_${report.id}")
+                        ) {
+                            Icon(Icons.Rounded.PersonRemove, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Remove Biz", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
+                    if (canBanDevice) {
+                        Button(
+                            onClick = onBanDevice,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LiveCoral, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag("report_ban_device_${report.id}")
+                        ) {
+                            Icon(Icons.Rounded.PhonelinkErase, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Ban Device", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                    }
                 }
             }
 
             if (status == ReportStatus.OPEN) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
                         enabled = !isResolving,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(36.dp)
                             .testTag("dismiss_report_${report.id}")
                     ) {
-                        Text("Dismiss")
+                        Text("Dismiss", style = MaterialTheme.typography.labelMedium)
                     }
                     Button(
                         onClick = onResolve,
                         enabled = !isResolving,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SafetyEmerald,
                             contentColor = Color(0xFF00261A)
                         ),
                         modifier = Modifier
                             .weight(1f)
+                            .height(36.dp)
                             .testTag("resolve_report_${report.id}")
                     ) {
                         if (isResolving) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
                                 color = Color(0xFF00261A)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Resolving...")
+                            Text("Resolving...", style = MaterialTheme.typography.labelMedium)
                         } else {
-                            Text(if (isHostOrAdmin) "Resolve" else "Mark Resolved")
+                            Text(
+                                text = if (isHostOrAdmin) "Resolve" else "Mark Resolved",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                            )
                         }
                     }
                 }

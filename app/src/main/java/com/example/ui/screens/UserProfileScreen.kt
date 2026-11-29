@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -97,9 +98,11 @@ import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopSnackbarOverlay
+import com.example.ui.components.UserConnectionsListDialog
 import com.example.ui.components.rememberBase64ImageBitmap
 import com.example.ui.components.rememberBlurredBase64ImageBitmap
 import com.example.ui.components.rememberPresenceClockMillis
+import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.openReportUsernameBorder
@@ -175,6 +178,7 @@ fun UserProfileScreen(
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
+    var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
     val nowMillis = rememberPresenceClockMillis()
 
     LaunchedEffect(Unit) {
@@ -348,8 +352,8 @@ fun UserProfileScreen(
                                                 modifier = Modifier.openReportUsernameBorder(user.userId)
                                             )
                                             StaffTierBadge(tier = tier)
-                                            if (user.isProActive()) {
-                                                ProMemberBadge()
+                                            if (!tier.isStaff() && user.isProActive()) {
+                                                ProMemberBadge(tier = tier)
                                             }
                                         }
 
@@ -419,21 +423,25 @@ fun UserProfileScreen(
                                             }
                                         }
 
-                                        // Followers & Following Counts Row
+                                        // Interactive Followers & Following Counts Row
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Surface(
+                                                onClick = { activeConnectionsPopup = "FOLLOWERS" },
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .heightIn(min = 54.dp)
                                                     .testTag("user_profile_followers_count")
                                             ) {
                                                 Column(
                                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
                                                         text = "${followers.size}",
@@ -448,15 +456,19 @@ fun UserProfileScreen(
                                                 }
                                             }
                                             Surface(
+                                                onClick = { activeConnectionsPopup = "FOLLOWING" },
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .heightIn(min = 54.dp)
                                                     .testTag("user_profile_following_count")
                                             ) {
                                                 Column(
                                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
                                                         text = "${following.size}",
@@ -1394,6 +1406,38 @@ fun UserProfileScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    activeConnectionsPopup?.let { mode ->
+        val isFollowersMode = mode == "FOLLOWERS"
+        val targetName = entry?.effectiveDisplayName()?.ifBlank { "This user" } ?: "This user"
+        val connectionUserIds = remember(mode, followers, following) {
+            if (isFollowersMode) {
+                followers.map { it.followerId }
+            } else {
+                following.map { it.followingId }
+            }
+        }
+        val resolvedItems = remember(connectionUserIds, directoryEntries, staffCapabilities.isStaff, nowMillis) {
+            resolveConnectionItemsFromUserIds(
+                userIds = connectionUserIds,
+                directoryEntries = directoryEntries,
+                viewerIsStaff = staffCapabilities.isStaff,
+                nowMillis = nowMillis
+            )
+        }
+        UserConnectionsListDialog(
+            title = if (isFollowersMode) "$targetName's Followers (${resolvedItems.size})" else "$targetName is Following (${resolvedItems.size})",
+            emptyMessage = if (isFollowersMode) {
+                "No one is following $targetName yet."
+            } else {
+                "$targetName is not following anyone yet."
+            },
+            items = resolvedItems,
+            currentUserId = viewModel.currentUserId,
+            onOpenUserProfile = onOpenUserProfile,
+            onDismiss = { activeConnectionsPopup = null }
         )
     }
 }

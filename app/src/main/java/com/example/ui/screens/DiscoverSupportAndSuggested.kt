@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,16 +25,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PendingActions
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,27 +61,125 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.example.data.DirectoryEntry
 import com.example.data.PresenceStatus
 import com.example.data.StaffTier
 import com.example.data.SupportTicket
 import com.example.data.SupportTicketCategory
 import com.example.data.SupportTicketStatus
+import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.StaffUserQuickControlsSection
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoiceCyan
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
+
+/**
+ * Shared Chat-tab-style rounded pill button used across Discover tabs, filters, and dialogs
+ * so Discovery buttons match the exact visual look & feel of ChatsHomeScreen.
+ */
+@Composable
+internal fun DiscoverChatStylePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    count: Int? = null,
+    badgeText: String? = null,
+    selectedColor: Color = MaterialTheme.colorScheme.primary,
+    accentAlert: Boolean = false
+) {
+    val containerColor = when {
+        selected -> selectedColor
+        accentAlert -> selectedColor.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderStroke = if (selected) {
+        null
+    } else {
+        BorderStroke(
+            width = 1.dp,
+            color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+        )
+    }
+    val contentColor = when {
+        selected -> Color.White
+        accentAlert -> selectedColor
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val resolvedBadge = badgeText ?: count?.takeIf { it > 0 }?.toString()
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        border = borderStroke,
+        modifier = modifier.heightIn(min = 36.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) Color.White else if (accentAlert) selectedColor else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected || accentAlert) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!resolvedBadge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        selected -> Color.White.copy(alpha = 0.24f)
+                        accentAlert -> selectedColor
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ) {
+                    Text(
+                        text = resolvedBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            selected || accentAlert -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
 internal data class SuggestedFriend(
     val entry: DirectoryEntry,
@@ -368,14 +478,18 @@ internal fun SupportStaffMemberCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SupportTicketCard(
     ticket: SupportTicket,
     currentUserId: String,
     isStaff: Boolean,
+    onViewTicket: () -> Unit,
+    onLongPressTicket: () -> Unit,
     onReplyTicket: () -> Unit,
     onCloseTicket: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val status = ticket.statusEnum()
     val category = ticket.categoryEnum()
     val statusColor = when (status) {
@@ -383,6 +497,7 @@ internal fun SupportTicketCard(
         SupportTicketStatus.IN_PROGRESS -> ModAmber
         SupportTicketStatus.RESOLVED -> SafetyEmerald
     }
+    val ticketBody = ticket.effectiveMessage()
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -390,6 +505,13 @@ internal fun SupportTicketCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
+            .combinedClickable(
+                onClick = onViewTicket,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPressTicket()
+                }
+            )
             .testTag("support_ticket_card_${ticket.id}")
     ) {
         Column(
@@ -401,26 +523,44 @@ internal fun SupportTicketCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = category.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                    ) {
+                        Text(
+                            text = category.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = status.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = statusColor.copy(alpha = 0.16f)
+                IconButton(
+                    onClick = onLongPressTicket,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("support_ticket_menu_${ticket.id}")
                 ) {
-                    Text(
-                        text = status.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Ticket options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -446,11 +586,13 @@ internal fun SupportTicketCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (ticket.details.isNotBlank()) {
+            if (ticketBody.isNotBlank()) {
                 Text(
-                    text = ticket.details,
+                    text = ticketBody,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -495,43 +637,697 @@ internal fun SupportTicketCard(
             }
 
             val canCloseMine = ticket.requesterId == currentUserId && status != SupportTicketStatus.RESOLVED
-            if (isStaff || canCloseMine) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isStaff) {
+                    DiscoverChatStylePill(
+                        label = "Reply",
+                        selected = true,
+                        icon = Icons.Rounded.Reply,
+                        onClick = onReplyTicket,
+                        modifier = Modifier.testTag("support_ticket_reply_${ticket.id}")
+                    )
+                }
+                if (canCloseMine) {
+                    DiscoverChatStylePill(
+                        label = "Mark Resolved",
+                        selected = false,
+                        icon = Icons.Rounded.CheckCircle,
+                        onClick = onCloseTicket,
+                        modifier = Modifier.testTag("support_ticket_resolve_${ticket.id}")
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "Hold for options",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SupportTicketLongPressMenuDialog(
+    ticket: SupportTicket,
+    currentUserId: String,
+    isStaff: Boolean,
+    requesterEntry: DirectoryEntry?,
+    onViewTicket: () -> Unit,
+    onReplyTicket: () -> Unit,
+    onEditTicket: () -> Unit,
+    onViewUserProfile: () -> Unit,
+    onDmUser: () -> Unit,
+    onDeleteTicket: () -> Unit,
+    onQuickUpdateStatus: (SupportTicketStatus) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val staffQuickActions = LocalStaffUserQuickActions.current
+    val requesterId = ticket.requesterId
+    val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
+    val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+    val isOwner = requesterId == currentUserId
+    val canEdit = isStaff || isOwner
+    val canDelete = isStaff || isOwner
+    val status = ticket.statusEnum()
+    val statusColor = when (status) {
+        SupportTicketStatus.OPEN -> LiveCoral
+        SupportTicketStatus.IN_PROGRESS -> ModAmber
+        SupportTicketStatus.RESOLVED -> SafetyEmerald
+    }
+    val showFullStaffUserControls = isStaff &&
+        staffQuickActions != null &&
+        staffQuickActions.isStaff &&
+        requesterId.isNotBlank() &&
+        requesterId != currentUserId
+    val staffSnapshot = if (showFullStaffUserControls) {
+        staffQuickActions!!.resolveSnapshot(
+            targetUserId = requesterId,
+            fallbackName = requesterName,
+            fallbackTier = requesterTier
+        )
+    } else {
+        null
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            shadowElevation = 16.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("support_ticket_long_press_popup")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isStaff) {
-                        Button(
-                            onClick = onReplyTicket,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("support_ticket_reply_${ticket.id}")
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = ticket.subject.ifBlank { "Support Request" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Reply, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reply / Update", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "By $requesterName",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = statusColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = status.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
-                    if (canCloseMine) {
-                        OutlinedButton(
-                            onClick = onCloseTicket,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("support_ticket_resolve_${ticket.id}")
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mark Resolved", style = MaterialTheme.typography.labelMedium)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("support_ticket_popup_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close ticket menu"
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // Core Ticket Options: View, Reply, Edit, View User Profile, DM User, Delete Ticket
+                SupportTicketPopupActionRow(
+                    icon = Icons.Rounded.Visibility,
+                    label = "View Ticket",
+                    tint = SnapBlue,
+                    testTag = "support_ticket_opt_view",
+                    onClick = {
+                        onDismiss()
+                        onViewTicket()
+                    }
+                )
+
+                if (isStaff) {
+                    SupportTicketPopupActionRow(
+                        icon = Icons.Rounded.Reply,
+                        label = "Reply to Ticket",
+                        tint = MaterialTheme.colorScheme.primary,
+                        testTag = "support_ticket_opt_reply",
+                        onClick = {
+                            onDismiss()
+                            onReplyTicket()
+                        }
+                    )
+                }
+
+                if (canEdit) {
+                    SupportTicketPopupActionRow(
+                        icon = Icons.Rounded.Edit,
+                        label = "Edit Ticket",
+                        tint = ModAmber,
+                        testTag = "support_ticket_opt_edit",
+                        onClick = {
+                            onDismiss()
+                            onEditTicket()
+                        }
+                    )
+                }
+
+                if (requesterId.isNotBlank()) {
+                    SupportTicketPopupActionRow(
+                        icon = Icons.Rounded.Person,
+                        label = "View User Profile",
+                        tint = SnapBlue,
+                        testTag = "support_ticket_opt_profile",
+                        onClick = {
+                            onDismiss()
+                            onViewUserProfile()
+                        }
+                    )
+                }
+
+                if (requesterId.isNotBlank() && requesterId != currentUserId) {
+                    SupportTicketPopupActionRow(
+                        icon = Icons.Rounded.Mail,
+                        label = "DM $requesterName",
+                        tint = VoiceCyan,
+                        testTag = "support_ticket_opt_dm",
+                        onClick = {
+                            onDismiss()
+                            onDmUser()
+                        }
+                    )
+                }
+
+                if (canDelete) {
+                    SupportTicketPopupActionRow(
+                        icon = Icons.Rounded.Delete,
+                        label = if (isStaff) "Delete Ticket (Logged)" else "Delete Ticket",
+                        tint = LiveCoral,
+                        testTag = "support_ticket_opt_delete",
+                        onClick = {
+                            onDismiss()
+                            onDeleteTicket()
+                        }
+                    )
+                }
+
+                // Staff & Admin Quick Ticket Resolution Commands
+                if (isStaff) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text(
+                        text = "Quick Ticket Commands",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (status != SupportTicketStatus.IN_PROGRESS) {
+                            DiscoverChatStylePill(
+                                label = "Claim / In Progress",
+                                selected = false,
+                                icon = Icons.Rounded.PendingActions,
+                                selectedColor = ModAmber,
+                                accentAlert = true,
+                                onClick = {
+                                    onDismiss()
+                                    onQuickUpdateStatus(SupportTicketStatus.IN_PROGRESS)
+                                },
+                                modifier = Modifier.testTag("support_ticket_cmd_in_progress")
+                            )
+                        }
+                        if (status != SupportTicketStatus.RESOLVED) {
+                            DiscoverChatStylePill(
+                                label = "Mark Resolved",
+                                selected = false,
+                                icon = Icons.Rounded.CheckCircle,
+                                selectedColor = SafetyEmerald,
+                                accentAlert = true,
+                                onClick = {
+                                    onDismiss()
+                                    onQuickUpdateStatus(SupportTicketStatus.RESOLVED)
+                                },
+                                modifier = Modifier.testTag("support_ticket_cmd_resolve")
+                            )
+                        }
+                        if (status == SupportTicketStatus.RESOLVED) {
+                            DiscoverChatStylePill(
+                                label = "Reopen Ticket",
+                                selected = false,
+                                icon = Icons.Rounded.Refresh,
+                                selectedColor = LiveCoral,
+                                accentAlert = true,
+                                onClick = {
+                                    onDismiss()
+                                    onQuickUpdateStatus(SupportTicketStatus.OPEN)
+                                },
+                                modifier = Modifier.testTag("support_ticket_cmd_reopen")
+                            )
                         }
                     }
+                }
+
+                // Full Admin & Staff User Controls (same full suite as Admin Console -> Users)
+                if (staffQuickActions != null && staffSnapshot != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    StaffUserQuickControlsSection(
+                        staffQuickActions = staffQuickActions,
+                        staffSnapshot = staffSnapshot,
+                        onDismissParent = onDismiss,
+                        sectionTitle = if (staffQuickActions.isAdmin) {
+                            "Admin Commands · $requesterName"
+                        } else {
+                            "Staff Commands · $requesterName"
+                        }
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SupportTicketPopupActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = tint.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.22f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ViewSupportTicketDialog(
+    ticket: SupportTicket,
+    currentUserId: String,
+    isStaff: Boolean,
+    onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onViewUserProfile: () -> Unit,
+    onDmUser: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val status = ticket.statusEnum()
+    val statusColor = when (status) {
+        SupportTicketStatus.OPEN -> LiveCoral
+        SupportTicketStatus.IN_PROGRESS -> ModAmber
+        SupportTicketStatus.RESOLVED -> SafetyEmerald
+    }
+    val canEdit = isStaff || ticket.requesterId == currentUserId
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = ticket.subject.ifBlank { "Support Request" },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                    ) {
+                        Text(
+                            text = ticket.categoryEnum().label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = status.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = buildString {
+                        append("Submitted by ${ticket.requesterName.ifBlank { "Member" }}")
+                        val created = formatSupportTicketTime(ticket.createdAt)
+                        if (created.isNotBlank()) append(" · $created")
+                        if (ticket.assignedStaffName.isNotBlank()) {
+                            append("\nAssigned to ${ticket.assignedStaffName}")
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = ticket.effectiveMessage().ifBlank { "No additional details provided." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                if (ticket.staffResponse.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SafetyEmerald.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.30f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (ticket.assignedStaffName.isNotBlank()) {
+                                    "Staff Reply · ${ticket.assignedStaffName}"
+                                } else {
+                                    "Staff Reply"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SafetyEmerald
+                            )
+                            Text(
+                                text = ticket.staffResponse,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (ticket.requesterId.isNotBlank()) {
+                        DiscoverChatStylePill(
+                            label = "Profile",
+                            selected = false,
+                            icon = Icons.Rounded.Person,
+                            onClick = {
+                                onDismiss()
+                                onViewUserProfile()
+                            }
+                        )
+                    }
+                    if (ticket.requesterId.isNotBlank() && ticket.requesterId != currentUserId) {
+                        DiscoverChatStylePill(
+                            label = "DM",
+                            selected = false,
+                            icon = Icons.Rounded.Mail,
+                            onClick = {
+                                onDismiss()
+                                onDmUser()
+                            }
+                        )
+                    }
+                    if (canEdit) {
+                        DiscoverChatStylePill(
+                            label = "Edit",
+                            selected = false,
+                            icon = Icons.Rounded.Edit,
+                            onClick = {
+                                onDismiss()
+                                onEdit()
+                            }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (isStaff) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onReply()
+                    },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("Reply")
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("Close")
+                }
+            }
+        },
+        dismissButton = {
+            if (isStaff) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditSupportTicketDialog(
+    ticket: SupportTicket,
+    onDismiss: () -> Unit,
+    onSubmit: (category: SupportTicketCategory, subject: String, details: String) -> Unit
+) {
+    var selectedCategory by remember(ticket.id) { mutableStateOf(ticket.categoryEnum()) }
+    var subject by remember(ticket.id) { mutableStateOf(ticket.subject) }
+    var details by remember(ticket.id) { mutableStateOf(ticket.effectiveMessage()) }
+    var isSaving by remember(ticket.id) { mutableStateOf(false) }
+
+    val isFormValid = subject.trim().length >= 2 && details.trim().length >= 4
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Edit Support Ticket")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Category",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SupportTicketCategory.entries.forEach { cat ->
+                        DiscoverChatStylePill(
+                            label = cat.label,
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            modifier = Modifier.testTag("edit_support_category_${cat.name}")
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = subject,
+                    onValueChange = { subject = it.take(100) },
+                    label = { Text("Subject") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_support_ticket_subject_input")
+                )
+                OutlinedTextField(
+                    value = details,
+                    onValueChange = { details = it.take(600) },
+                    label = { Text("Details") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_support_ticket_details_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (!isSaving && isFormValid) {
+                        isSaving = true
+                        onSubmit(selectedCategory, subject.trim(), details.trim())
+                    }
+                },
+                enabled = isFormValid && !isSaving,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("edit_support_ticket_save_button")
+            ) {
+                Text(if (isSaving) "Saving…" else "Save Changes")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+internal fun ConfirmDeleteSupportTicketDialog(
+    ticket: SupportTicket,
+    isStaff: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Delete,
+                contentDescription = "Delete ticket",
+                tint = LiveCoral
+            )
+        },
+        title = { Text("Delete Support Ticket?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Are you sure you want to permanently delete \"${ticket.subject.ifBlank { "Support Request" }}\"?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (isStaff) {
+                    Text(
+                        text = "This deletion will be permanently recorded in the Admin audit log.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ModAmber
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LiveCoral,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("confirm_delete_support_ticket_button")
+            ) {
+                Text("Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -623,14 +1419,10 @@ internal fun CreateSupportTicketDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     SupportTicketCategory.entries.forEach { cat ->
-                        FilterChip(
+                        DiscoverChatStylePill(
+                            label = cat.label,
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White
-                            ),
                             modifier = Modifier.testTag("support_category_${cat.name}")
                         )
                     }
@@ -742,14 +1534,10 @@ internal fun RespondSupportTicketDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     SupportTicketStatus.entries.forEach { st ->
-                        FilterChip(
+                        DiscoverChatStylePill(
+                            label = st.label,
                             selected = selectedStatus == st,
                             onClick = { selectedStatus = st },
-                            label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White
-                            ),
                             modifier = Modifier.testTag("support_reply_status_${st.name}")
                         )
                     }

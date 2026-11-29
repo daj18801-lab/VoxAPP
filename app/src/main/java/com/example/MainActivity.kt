@@ -28,6 +28,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +74,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -184,10 +186,13 @@ import com.example.ui.components.LocalOpenReportedUserIds
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.LocalSpotlightFrameByUserId
+import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
+import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
+import com.example.ui.components.rememberStaffUserQuickController
 import com.example.ui.components.showTopMessage
 import com.example.ui.screens.ChatsHomeScreen
 import com.example.ui.screens.CompanyTeamConsoleScreen
@@ -285,8 +290,6 @@ private fun triggerUrgentBuzzVibration(context: Context) {
 class MainActivity : ComponentActivity() {
     private val _pendingDmThreadId = MutableStateFlow<String?>(null)
     private val pendingDmThreadId = _pendingDmThreadId.asStateFlow()
-    private val _pendingQuickReplyPttThreadId = MutableStateFlow<String?>(null)
-    private val pendingQuickReplyPttThreadId = _pendingQuickReplyPttThreadId.asStateFlow()
     private val _pendingUserProfileId = MutableStateFlow<String?>(null)
     private val pendingUserProfileId = _pendingUserProfileId.asStateFlow()
     private var isVolumeDownPttHeld = false
@@ -297,6 +300,7 @@ class MainActivity : ComponentActivity() {
     private val foregroundScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+            com.example.media.LockScreenPttActivity.dismissedUntilNextScreenOff = false
             if (!isActivityForeground) return
             maybeLaunchLockScreenPttFromForeground()
         }
@@ -347,13 +351,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
-            val targetQuickReplyPttThreadId by pendingQuickReplyPttThreadId.collectAsStateWithLifecycle()
             val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
             VoxStageRoot(
                 pendingDmThreadId = targetDmThreadId,
                 onConsumePendingDmThread = { _pendingDmThreadId.value = null },
-                pendingQuickReplyPttThreadId = targetQuickReplyPttThreadId,
-                onConsumePendingQuickReplyPttThread = { _pendingQuickReplyPttThreadId.value = null },
                 pendingUserProfileId = targetUserProfileId,
                 onConsumePendingUserProfile = { _pendingUserProfileId.value = null }
             )
@@ -447,11 +448,6 @@ class MainActivity : ComponentActivity() {
             _pendingDmThreadId.value = threadId
             intent.removeExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID)
         }
-        val quickReplyPttThreadId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_QUICK_REPLY_PTT_THREAD_ID)
-        if (!quickReplyPttThreadId.isNullOrBlank()) {
-            _pendingQuickReplyPttThreadId.value = quickReplyPttThreadId
-            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_QUICK_REPLY_PTT_THREAD_ID)
-        }
         val profileUserId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_OPEN_USER_PROFILE_ID)
         if (!profileUserId.isNullOrBlank()) {
             _pendingUserProfileId.value = profileUserId
@@ -464,8 +460,6 @@ class MainActivity : ComponentActivity() {
 fun VoxStageRoot(
     pendingDmThreadId: String? = null,
     onConsumePendingDmThread: () -> Unit = {},
-    pendingQuickReplyPttThreadId: String? = null,
-    onConsumePendingQuickReplyPttThread: () -> Unit = {},
     pendingUserProfileId: String? = null,
     onConsumePendingUserProfile: () -> Unit = {}
 ) {
@@ -580,8 +574,6 @@ fun VoxStageRoot(
                 initialEmailVerified = user.isEmailVerified,
                 pendingDmThreadId = pendingDmThreadId,
                 onConsumePendingDmThread = onConsumePendingDmThread,
-                pendingQuickReplyPttThreadId = pendingQuickReplyPttThreadId,
-                onConsumePendingQuickReplyPttThread = onConsumePendingQuickReplyPttThread,
                 pendingUserProfileId = pendingUserProfileId,
                 onConsumePendingUserProfile = onConsumePendingUserProfile,
                 onRequestAdminRelogin = {
@@ -682,8 +674,6 @@ private fun AuthenticatedVoxStageApp(
     initialEmailVerified: Boolean,
     pendingDmThreadId: String?,
     onConsumePendingDmThread: () -> Unit,
-    pendingQuickReplyPttThreadId: String? = null,
-    onConsumePendingQuickReplyPttThread: () -> Unit = {},
     pendingUserProfileId: String? = null,
     onConsumePendingUserProfile: () -> Unit = {},
     onRequestAdminRelogin: () -> Unit = {}
@@ -721,7 +711,11 @@ private fun AuthenticatedVoxStageApp(
     val friendships by mainViewModel.friendshipsState.collectAsStateWithLifecycle()
     val directoryEntries by mainViewModel.userDirectoryState.collectAsStateWithLifecycle()
     val myPostsState by mainViewModel.myPostsState.collectAsStateWithLifecycle()
+    val recentPostsState by mainViewModel.recentPostsState.collectAsStateWithLifecycle()
+    val myFollowers by mainViewModel.myFollowersState.collectAsStateWithLifecycle()
+    val myFollowing by mainViewModel.myFollowingState.collectAsStateWithLifecycle()
     val isPublishingPost by mainViewModel.isPublishingPost.collectAsStateWithLifecycle()
+    val isUpdatingProfilePhoto by mainViewModel.isUpdatingPhoto.collectAsStateWithLifecycle()
     val isWalletBusy by mainViewModel.isProcessingWallet.collectAsStateWithLifecycle()
     val mySubscriptions by mainViewModel.mySubscriptionsState.collectAsStateWithLifecycle()
     val myTransactions by mainViewModel.myTransactionsState.collectAsStateWithLifecycle()
@@ -757,6 +751,8 @@ private fun AuthenticatedVoxStageApp(
     val companySubAccountDms by mainViewModel.companySubAccountDmsState.collectAsStateWithLifecycle()
     val myCompanyCodes by mainViewModel.myCompanyCodesState.collectAsStateWithLifecycle()
     val businessHelpThreads by mainViewModel.businessHelpThreadsState.collectAsStateWithLifecycle()
+    val incomingReferral by mainViewModel.incomingReferralState.collectAsStateWithLifecycle()
+    val invitedReferrals by mainViewModel.invitedReferralsState.collectAsStateWithLifecycle()
     val nowClockMs = rememberPresenceClockMillis()
 
     val playBillingManager = remember(context) { PlayBillingManager(context) }
@@ -803,6 +799,11 @@ private fun AuthenticatedVoxStageApp(
         activePendingBizReg = null
     }
 
+    LaunchedEffect(userProfile, staffCapabilities.tier) {
+        val unlocked = userProfile?.isProActive(staffCapabilities.tier) == true
+        DirectMessageNotificationPrefs.setLockScreenCustomBgUnlocked(context, unlocked)
+    }
+
     var lastAckBuzzMillis by remember(currentUserId) {
         mutableLongStateOf(System.currentTimeMillis() - 120_000L)
     }
@@ -830,8 +831,6 @@ private fun AuthenticatedVoxStageApp(
 
     var profileInitialTab by remember { mutableIntStateOf(0) }
     var showAge13PurchaseGate by remember { mutableStateOf(false) }
-    var incomingQuickReplyThread by remember { mutableStateOf<com.example.data.DirectThread?>(null) }
-    var quickReplyDraft by remember { mutableStateOf("") }
     var incomingFriendAlertThread by remember { mutableStateOf<com.example.data.DirectThread?>(null) }
     var incomingGroupUrgentAlertThread by remember { mutableStateOf<com.example.data.DirectThread?>(null) }
 
@@ -1077,7 +1076,7 @@ private fun AuthenticatedVoxStageApp(
         (safetyReportsState as? UiState.Success)?.data?.count { it.statusEnum() == ReportStatus.OPEN } ?: 0
     }
     val activeInvestigationsCount = remember(allModerationFiles) {
-        allModerationFiles.count { it.investigationActive || it.suspendedUntilInvestigationResolved }
+        allModerationFiles.count { !it.deletedAccount && (it.investigationActive || it.suspendedUntilInvestigationResolved) }
     }
     val pendingSuspensionRequestsCount = remember(suspensionRequests) {
         suspensionRequests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
@@ -1265,15 +1264,58 @@ private fun AuthenticatedVoxStageApp(
         )
 
     // Youth Safety Discovery & Search Filter:
-    // 13-17 users are hidden from search and Discovery for 18+ non-staff users.
+    // 13-17 users are hidden from search and Discovery for 18+ non-staff users,
+    // except once both sides are accepted friends (confirmed relative or family friend).
     val viewerIsAdult18Plus = userProfile?.isAdultViewer18Plus() == true
-    val visibleDirectoryEntries = remember(directoryEntries, viewerIsAdult18Plus, staffCapabilities.isStaff, currentUserId) {
+    val acceptedFriendIds = remember(friendships, currentUserId) {
+        friendships
+            .filter { it.isAccepted() }
+            .map { it.otherUserId(currentUserId) }
+            .toSet()
+    }
+    val visibleDirectoryEntries = remember(
+        directoryEntries,
+        viewerIsAdult18Plus,
+        staffCapabilities.isStaff,
+        currentUserId,
+        acceptedFriendIds
+    ) {
         directoryEntries.filter { entry ->
             entry.userId == currentUserId ||
+                entry.userId in acceptedFriendIds ||
                 entry.isVisibleToViewer(
                     viewerIsAdult18Plus = viewerIsAdult18Plus,
                     viewerIsStaff = staffCapabilities.isStaff
                 )
+        }
+    }
+
+    // Automatically purge expired (>12 hours) DM messages from Firestore once per session
+    // to keep server storage lean.
+    LaunchedEffect(directThreadsState) {
+        val loadedThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
+        if (loadedThreads.isNotEmpty()) {
+            mainViewModel.purgeExpiredDirectMessagesIfNeeded(loadedThreads)
+        }
+    }
+
+    var pendingFamilyFriendAccept by remember { mutableStateOf<com.example.data.Friendship?>(null) }
+    var familyFriendAgreementChecked by remember { mutableStateOf(false) }
+
+    fun handleAcceptFriendRequest(friendship: com.example.data.Friendship) {
+        val viewerIsMinor = userProfile?.isMinor13To17() == true && !staffCapabilities.isStaff
+        val requesterId = friendship.requesterId
+        val requesterDir = directoryEntries.firstOrNull { it.userId == requesterId }
+        val requesterIsNonStaffAdult = requesterDir != null &&
+            requesterDir.isAdult18Plus() &&
+            !requesterDir.tierEnum().isStaff()
+        val needsFamilyConfirm = friendship.familyFriendRequest ||
+            (viewerIsMinor && requesterIsNonStaffAdult)
+        if (needsFamilyConfirm) {
+            familyFriendAgreementChecked = false
+            pendingFamilyFriendAccept = friendship
+        } else {
+            mainViewModel.acceptFriendRequest(friendship, familyFriendConfirmed = false)
         }
     }
 
@@ -1451,7 +1493,18 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    LaunchedEffect(directThreadsState, userProfile, staffCapabilities.isAdmin, isSuspendedNow, isCompanySubAccountLockedOut, isSubPttBlocked, currentUserId) {
+    val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        directThreadsState,
+        userProfile,
+        staffCapabilities.isAdmin,
+        isSuspendedNow,
+        isCompanySubAccountLockedOut,
+        isSubPttBlocked,
+        currentUserId,
+        pendingDisablePttThreadIds
+    ) {
         if (isSuspendedNow || isCompanySubAccountLockedOut) {
             LivePttSessionManager.disconnect(context)
             return@LaunchedEffect
@@ -1474,7 +1527,8 @@ private fun AuthenticatedVoxStageApp(
 
         val broadcastThreads = if (!micBlocked && hasMicPermission) {
             threads.filter { thread ->
-                !thread.hasAnyBlock() &&
+                thread.id !in pendingDisablePttThreadIds &&
+                    !thread.hasAnyBlock() &&
                     !thread.isUserKicked(currentUserId) &&
                     thread.isPttEnabledFor(currentUserId) &&
                     thread.hasAnyLiveAudioListenerOtherThan(currentUserId) &&
@@ -1486,7 +1540,8 @@ private fun AuthenticatedVoxStageApp(
         val targetBroadcastThread = broadcastThreads.firstOrNull { it.id == activeTid } ?: broadcastThreads.firstOrNull()
 
         val listenOnlyThreads = threads.filter { thread ->
-            !thread.hasAnyBlock() &&
+            thread.id !in pendingDisablePttThreadIds &&
+                !thread.hasAnyBlock() &&
                 !thread.isUserKicked(currentUserId) &&
                 thread.isPttListenOnlyEnabledFor(currentUserId)
         }
@@ -1666,139 +1721,6 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    val quickReplyScope = rememberCoroutineScope()
-    var pendingQuickReplyPttStart by remember { mutableStateOf(false) }
-    val quickReplyMicPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val popupThread = incomingQuickReplyThread
-            if (pendingQuickReplyPttStart && popupThread != null && !popupThread.voxOfficial) {
-                LivePttSessionManager.setTransmitting(
-                    context = context,
-                    transmitting = true,
-                    threadId = popupThread.id,
-                    peerName = popupThread.displayTitle(currentUserId),
-                    myUserId = currentUserId,
-                    myDisplayName = userProfile?.effectiveDisplayName().orEmpty().ifBlank { initialDisplayName },
-                    forceVoiceToTextOnly = true
-                )
-            }
-        } else {
-            quickReplyScope.launch {
-                snackbarHostState.showTopMessage("Microphone permission is required for PTT Voice-to-Text.")
-            }
-        }
-        pendingQuickReplyPttStart = false
-    }
-
-    LaunchedEffect(pendingQuickReplyPttThreadId, directThreadsState) {
-        val targetTid = pendingQuickReplyPttThreadId
-        if (!targetTid.isNullOrBlank()) {
-            val threads = (directThreadsState as? UiState.Success)?.data.orEmpty()
-            val matched = threads.firstOrNull { it.id == targetTid }
-            if (matched != null) {
-                DirectMessageNotificationHelper.cancelThreadNotification(context, targetTid)
-                incomingQuickReplyThread = matched
-                quickReplyDraft = ""
-                onConsumePendingQuickReplyPttThread()
-            }
-        }
-    }
-
-    val quickReplySpeechFallbackLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val popupThread = incomingQuickReplyThread
-        if (result.resultCode == Activity.RESULT_OK && popupThread != null && !popupThread.voxOfficial) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (spoken.isNotBlank()) {
-                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(popupThread)
-                DirectMessageNotificationPrefs.markPopupMessageDismissed(
-                    context = context,
-                    uid = currentUserId,
-                    threadId = popupThread.id,
-                    key = msgKey
-                )
-                DirectMessageNotificationHelper.cancelThreadNotification(context, popupThread.id)
-                if (DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == popupThread.id) {
-                    DirectMessageNotificationHelper.clearRecentDm(context)
-                }
-                mainViewModel.sendQuickReplyToThread(
-                    thread = popupThread,
-                    replyText = "🎙️ $spoken".take(490)
-                )
-                incomingQuickReplyThread = null
-                quickReplyDraft = ""
-            }
-        }
-    }
-
-    LaunchedEffect(incomingQuickReplyThread?.id) {
-        val popupThread = incomingQuickReplyThread
-        if (popupThread != null && !popupThread.voxOfficial) {
-            LivePttSessionManager.clearPttTranscriptFeedback()
-            LivePttSessionManager.warmUpPttSpeechRecognizer(context)
-            LivePttSessionManager.speechFallbackRequests.collect { requestedThreadId ->
-                if (requestedThreadId == popupThread.id) {
-                    kotlinx.coroutines.delay(150L)
-                    val langTag = java.util.Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(
-                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                        )
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                        putExtra(
-                            RecognizerIntent.EXTRA_PROMPT,
-                            "Voice-to-Text reply to ${popupThread.displayTitle(currentUserId)}"
-                        )
-                    }
-                    runCatching { quickReplySpeechFallbackLauncher.launch(intent) }.onFailure {
-                        snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
-                    }
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        DirectMessageNotificationHelper.inAppPopupEvents.collect { thread ->
-            if (!latestIsDndActive) {
-                incomingQuickReplyThread = thread
-                quickReplyDraft = ""
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, cleanText) ->
-            val popupThread = incomingQuickReplyThread
-            if (popupThread != null && popupThread.id == sentThreadId) {
-                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(popupThread)
-                DirectMessageNotificationPrefs.markPopupMessageDismissed(
-                    context = context,
-                    uid = currentUserId,
-                    threadId = popupThread.id,
-                    key = msgKey
-                )
-                DirectMessageNotificationHelper.cancelThreadNotification(context, popupThread.id)
-                if (DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == popupThread.id) {
-                    DirectMessageNotificationHelper.clearRecentDm(context)
-                }
-                incomingQuickReplyThread = null
-                quickReplyDraft = ""
-                snackbarHostState.showTopMessage(
-                    "Voice reply sent to ${popupThread.displayTitle(currentUserId)}: \"$cleanText\""
-                )
-            }
-        }
-    }
-
     LaunchedEffect(Unit) {
         DirectMessageNotificationHelper.friendAlertEvents.collect { thread ->
             if (!latestIsDndActive) {
@@ -1821,6 +1743,57 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    val allLiveRoomsForStaffQuick = (publicRoomsState as? UiState.Success)?.data.orEmpty()
+    val staffUserQuickController = rememberStaffUserQuickController(
+        staffCapabilities = staffCapabilities,
+        currentUserId = currentUserId,
+        isAppOwner = isAppOwner,
+        allUsers = allUsers,
+        directoryEntries = directoryEntries,
+        staffRoles = staffRoles,
+        moderationFiles = allModerationFiles,
+        liveRooms = allLiveRoomsForStaffQuick,
+        businessUserIds = businessUserIds,
+        onObserveUserFileNotes = mainViewModel::observeUserFileNotes,
+        onDeleteUserFileNote = mainViewModel::deleteUserFileNote,
+        onResolveInvestigation = mainViewModel::resolveUserInvestigation,
+        onLoadUserProfile = mainViewModel::fetchUserProfileOnce,
+        onAdminEditUser = mainViewModel::adminEditUser,
+        onSetUserStaffTier = mainViewModel::setUserStaffTier,
+        onSuspendUser = mainViewModel::suspendUser,
+        onAdminRemoveUserSuspension = { targetUid, targetName ->
+            mainViewModel.adminRemoveUserSuspension(
+                targetUserId = targetUid,
+                targetName = targetName
+            )
+        },
+        onUpdateUserFeatureRestrictions = mainViewModel::updateUserFeatureRestrictions,
+        onToggleMessagingDisabled = mainViewModel::setUserMessagingDisabled,
+        onSendDirectAlert = mainViewModel::sendDirectAlert,
+        onSendUserToRoom = mainViewModel::sendUserToRoom,
+        onSendUserToSupportChat = mainViewModel::sendUserToSupportChat,
+        onAdminRevokeBusinessAccount = mainViewModel::adminRevokeBusinessAccount,
+        onSubmitSupportSuspensionRequest = { uid, name, reason, onSubmitted ->
+            mainViewModel.submitSupportSuspensionRequest(
+                targetUserId = uid,
+                targetName = name,
+                reason = reason,
+                onSubmitted = onSubmitted
+            )
+        },
+        onSubmitBusinessApprovalRequest = { uid, name, action, reason, onSubmitted ->
+            mainViewModel.submitSupportSuspensionRequest(
+                targetUserId = uid,
+                targetName = name,
+                reason = reason,
+                requestType = action.requestType,
+                isBusinessAccount = true,
+                onSubmitted = onSubmitted
+            )
+        },
+        onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt
+    )
+
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
         LocalBusinessUserIds provides businessUserIds,
@@ -1828,7 +1801,8 @@ private fun AuthenticatedVoxStageApp(
         LocalOpenReportedUserIds provides openReportedUserIds,
         LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
-        LocalCustomNameColors provides customNameColorsByUserId
+        LocalCustomNameColors provides customNameColorsByUserId,
+        LocalStaffUserQuickActions provides staffUserQuickController
     ) {
         VoxStageTheme(
             darkTheme = nightModeEnabled,
@@ -2232,15 +2206,15 @@ private fun AuthenticatedVoxStageApp(
                                         staffCapabilities = staffCapabilities,
                                         directoryEntries = visibleDirectoryEntries,
                                         friendships = friendships,
-                                        recentPostsState = UiState.Success(emptyList<ProfilePost>()),
+                                        recentPostsState = recentPostsState,
                                         myPointsBalance = userProfile?.pointsBalance ?: 0L,
                                         subscribedCreatorIds = subscribedCreatorIds,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
-                                        isProcessingWallet = false,
+                                        isProcessingWallet = isWalletBusy,
                                         onRequestAgeVerification = {},
                                         onOpenUserProfile = ::openUserProfile,
                                         onSendFriendRequest = mainViewModel::sendFriendRequest,
-                                        onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                        onAcceptFriendRequest = ::handleAcceptFriendRequest,
                                         onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
                                         onMessageUser = { otherUid, otherName, otherColor, otherTier ->
                                             mainViewModel.startPrivateChat(
@@ -2269,6 +2243,8 @@ private fun AuthenticatedVoxStageApp(
                                         supportTickets = supportTickets,
                                         onCreateSupportTicket = mainViewModel::createSupportTicket,
                                         onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
+                                        onEditSupportTicket = mainViewModel::editSupportTicket,
+                                        onDeleteSupportTicket = mainViewModel::deleteSupportTicket,
                                         onCloseSupportTicket = mainViewModel::closeMySupportTicket,
                                         myUserProfile = userProfile,
                                         isPublishingPost = isPublishingPost,
@@ -2293,9 +2269,13 @@ private fun AuthenticatedVoxStageApp(
                                         friendships = friendships,
                                         directoryEntries = visibleDirectoryEntries,
                                         viewerIsStaff = staffCapabilities.isStaff,
-                                        onSendFriendRequest = { _ -> },
-                                        onAcceptFriendRequest = { _ -> },
-                                        onRemoveOrDeclineFriendship = { _ -> },
+                                        viewerIsAdult18Plus = viewerIsAdult18Plus,
+                                        onSendFriendRequest = mainViewModel::sendFriendRequest,
+                                        onSendFriendRequestByHandle = { handle ->
+                                            mainViewModel.sendFriendRequestByHandle(handle)
+                                        },
+                                        onAcceptFriendRequest = ::handleAcceptFriendRequest,
+                                        onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
                                         onMessageUser = { otherUid, otherName, otherColor, otherTier ->
                                             mainViewModel.startPrivateChat(
                                                 otherUserId = otherUid,
@@ -2407,16 +2387,21 @@ private fun AuthenticatedVoxStageApp(
                                         userEmail = initialEmail,
                                         staffCapabilities = staffCapabilities,
                                         friendsCount = acceptedFriendIds.size,
+                                        followersCount = myFollowers.size,
+                                        followingCount = myFollowing.size,
+                                        myFollowers = myFollowers,
+                                        myFollowing = myFollowing,
+                                        acceptedFriendships = friendships.filter { it.isAccepted() },
                                         myPostsState = myPostsState,
                                         mySubscriptions = mySubscriptions,
                                         myTransactions = myTransactions,
                                         allTransactionsForAdmin = allTransactions,
                                         paidDmMembersForMe = emptyList<DmAccessPass>(),
                                         isPublishingPost = isPublishingPost,
-                                        isUpdatingPhoto = isUpdatingPhoto,
+                                        isUpdatingPhoto = isUpdatingProfilePhoto || isUpdatingPhoto,
                                         isProcessingWallet = isProcessingWallet || isWalletBusy,
                                         initialTabIndex = profileInitialTab,
-                                        onUpdateProfilePhoto = { _ -> isUpdatingPhoto = false },
+                                        onUpdateProfilePhoto = mainViewModel::updateProfilePhoto,
                                         onCreatePost = { text, imageBase64, locked, boostToTop, onInsufficientPoints, onPosted ->
                                             mainViewModel.createProfilePost(
                                                 text,
@@ -2460,13 +2445,23 @@ private fun AuthenticatedVoxStageApp(
                                         onActivateProWithPoints = {
                                             mainViewModel.activateProMembership(paidWithPoints = true)
                                         },
+                                        onBoostMyProfile = mainViewModel::boostMyProfile,
+                                        onSelectOrBuyPttTheme = mainViewModel::purchaseOrSelectPttTheme,
+                                        onSelectOrBuyPttChirp = mainViewModel::purchaseOrSelectPttChirp,
+                                        onBuySpotlightFrame = mainViewModel::buySpotlightFrame,
                                         profileViews = profileViews,
                                         onUnlockProfileViewers = mainViewModel::unlockProfileViewers,
+                                        onSetPriorityChirpOptIn = mainViewModel::setPriorityChirpOptIn,
+                                        incomingReferral = incomingReferral,
+                                        invitedReferrals = invitedReferrals,
+                                        onRedeemReferralCode = mainViewModel::redeemReferralCode,
                                         onRequestAgeVerification = {},
                                         onSetDmPolicy = mainViewModel::setDmPolicy,
                                         onKickPaidDmMember = mainViewModel::kickPaidDmMember,
                                         onSaveProfile = mainViewModel::updateProfile,
                                         onSelectVipProNameColor = mainViewModel::setVipProNameColor,
+                                        onSaveBio = mainViewModel::updateBio,
+                                        onChangeAppearanceStatus = mainViewModel::setAppearanceStatus,
                                         onSignOut = {
                                             val activeTid = LivePttSessionManager.activeThreadId.value
                                             if (!activeTid.isNullOrBlank()) {
@@ -2608,6 +2603,7 @@ private fun AuthenticatedVoxStageApp(
                                         },
                                         onAcknowledgeRefundReport = mainViewModel::acknowledgeRefundReport,
                                         onMarkAdminNotificationRead = mainViewModel::markAdminNotificationRead,
+                                        onAcknowledgePersonalAlert = mainViewModel::acknowledgeAlert,
                                         isAppOwner = isAppOwner,
                                         onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt,
                                         onGrantAppPerk = mainViewModel::grantAppPerk,
@@ -2708,18 +2704,29 @@ private fun AuthenticatedVoxStageApp(
                                             userId = currentUserId,
                                             displayName = initialDisplayName.ifBlank { "Studio Host" }
                                         )
+                                        val myAllDirectThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
                                         DirectChatScreen(
                                             viewModel = dmViewModel,
                                             userProfile = activeProfile,
                                             myStaffTier = staffCapabilities.tier,
                                             directoryEntries = directoryEntries,
                                             friendships = friendships,
+                                            allDirectThreads = myAllDirectThreads,
+                                            onAddUserToChat = { targetThread, addedUser ->
+                                                mainViewModel.addUserToPrivateChat(
+                                                    currentThread = targetThread,
+                                                    addedUser = addedUser,
+                                                    onOpenThread = { nextThreadId ->
+                                                        navController.navigate("dm/$nextThreadId")
+                                                    }
+                                                )
+                                            },
                                             onBlockContact = { targetUid, targetName ->
                                                 mainViewModel.blockContact(targetUid, targetName)
                                             },
                                             onUnblockContact = mainViewModel::unblockUser,
                                             onSendFriendRequest = mainViewModel::sendFriendRequest,
-                                            onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                            onAcceptFriendRequest = ::handleAcceptFriendRequest,
                                             onOpenPrivateMessage = { otherUid, otherName, otherColor, otherTier ->
                                                 mainViewModel.startPrivateChat(
                                                     otherUserId = otherUid,
@@ -2783,7 +2790,7 @@ private fun AuthenticatedVoxStageApp(
                                             directoryEntries = directoryEntries,
                                             friendships = friendships,
                                             onSendFriendRequest = mainViewModel::sendFriendRequest,
-                                            onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                            onAcceptFriendRequest = ::handleAcceptFriendRequest,
                                             onOpenPrivateMessage = { otherUid, otherName, otherColor, otherTier ->
                                                 mainViewModel.startPrivateChat(
                                                     otherUserId = otherUid,
@@ -2846,7 +2853,7 @@ private fun AuthenticatedVoxStageApp(
                                                 )
                                             },
                                             onSendFriendRequest = mainViewModel::sendFriendRequest,
-                                            onAcceptFriendRequest = mainViewModel::acceptFriendRequest,
+                                            onAcceptFriendRequest = ::handleAcceptFriendRequest,
                                             onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
                                             onUnlockPost = mainViewModel::unlockProfilePost,
                                             onBoostPost = mainViewModel::boostProfilePost,
@@ -2996,30 +3003,75 @@ private fun AuthenticatedVoxStageApp(
                     )
                 }
 
-                if (incomingQuickReplyThread != null || incomingFriendAlertThread != null || incomingGroupUrgentAlertThread != null) {
-                    val alertThread = incomingGroupUrgentAlertThread
-                        ?: incomingFriendAlertThread
-                        ?: incomingQuickReplyThread
-                    if (alertThread != null) {
-                        val isQuickReplyMode = incomingQuickReplyThread != null &&
-                            incomingGroupUrgentAlertThread == null &&
-                            incomingFriendAlertThread == null
-                        val canReplyInPopup = isQuickReplyMode && !alertThread.voxOfficial
-                        val isQuickReplyVttActive = canReplyInPopup &&
-                            (pttVttTargetThreadId == alertThread.id ||
-                                (pttIsTransmitting && pttActiveThreadId == alertThread.id))
-                        val latestQuickReplyVttActive by rememberUpdatedState(isQuickReplyVttActive)
-                        val latestAlertThread by rememberUpdatedState(alertThread)
-                        val myQuickReplyDisplayName = userProfile?.effectiveDisplayName().orEmpty()
-                            .ifBlank { initialDisplayName }
-                        val latestMyQuickReplyName by rememberUpdatedState(myQuickReplyDisplayName)
-
-                        val dismissPopupAndMarkRead: () -> Unit = {
-                            if (pttVttTargetThreadId == alertThread.id ||
-                                (pttIsTransmitting && pttActiveThreadId == alertThread.id)
-                            ) {
-                                LivePttSessionManager.cancelPttSpeechCapture()
+                val familyReq = pendingFamilyFriendAccept
+                if (familyReq != null) {
+                    val requesterName = familyReq.otherName(currentUserId).ifBlank { "This member" }
+                    AlertDialog(
+                        onDismissRequest = {
+                            pendingFamilyFriendAccept = null
+                            familyFriendAgreementChecked = false
+                        },
+                        title = { Text("Confirm Relative or Family Friend") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "$requesterName has an 18+ account and wants to add you as a relative or family friend so you can communicate.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            familyFriendAgreementChecked = !familyFriendAgreementChecked
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = familyFriendAgreementChecked,
+                                        onCheckedChange = { familyFriendAgreementChecked = it },
+                                        modifier = Modifier.testTag("family_friend_confirm_checkbox")
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "I agree that $requesterName is my relative or trusted family friend and I want to communicate with them.",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                             }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    mainViewModel.acceptFriendRequest(
+                                        friendship = familyReq,
+                                        familyFriendConfirmed = true
+                                    )
+                                    pendingFamilyFriendAccept = null
+                                    familyFriendAgreementChecked = false
+                                },
+                                enabled = familyFriendAgreementChecked,
+                                modifier = Modifier.testTag("family_friend_confirm_accept_button")
+                            ) {
+                                Text("Agree & Accept")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    pendingFamilyFriendAccept = null
+                                    familyFriendAgreementChecked = false
+                                }
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
+                }
+
+                if (incomingFriendAlertThread != null || incomingGroupUrgentAlertThread != null) {
+                    val alertThread = incomingGroupUrgentAlertThread ?: incomingFriendAlertThread
+                    if (alertThread != null) {
+                        val dismissAlertAndMarkRead: () -> Unit = {
                             val msgKey = DirectMessageNotificationPrefs.buildMessageKey(alertThread)
                             DirectMessageNotificationPrefs.markPopupMessageDismissed(
                                 context = context,
@@ -3035,230 +3087,23 @@ private fun AuthenticatedVoxStageApp(
                                 thread = alertThread,
                                 sendReadReceipt = DirectMessageNotificationPrefs.isReadReceiptsEnabled(context)
                             )
-                            incomingQuickReplyThread = null
                             incomingFriendAlertThread = null
                             incomingGroupUrgentAlertThread = null
-                            quickReplyDraft = ""
                         }
 
                         AlertDialog(
-                            onDismissRequest = { dismissPopupAndMarkRead() },
+                            onDismissRequest = { dismissAlertAndMarkRead() },
                             title = { Text(alertThread.displayTitle(currentUserId)) },
                             text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(
-                                        text = alertThread.lastMessageText.ifBlank { "New message alert" },
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    if (canReplyInPopup) {
-                                        OutlinedTextField(
-                                            value = quickReplyDraft,
-                                            onValueChange = { newText: String -> quickReplyDraft = newText.take(240) },
-                                            placeholder = { Text("Quick reply...") },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("quick_reply_text_input")
-                                        )
-
-                                        val pttContainerColor = when {
-                                            pttIsVttFinalizing && isQuickReplyVttActive -> MaterialTheme.colorScheme.tertiaryContainer
-                                            isQuickReplyVttActive -> LiveCoral.copy(alpha = 0.16f)
-                                            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                        }
-                                        val pttBorderColor = when {
-                                            isQuickReplyVttActive -> LiveCoral
-                                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                        }
-                                        val pttContentColor = when {
-                                            isQuickReplyVttActive -> LiveCoral
-                                            else -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        }
-
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = pttContainerColor,
-                                                border = BorderStroke(1.5.dp, pttBorderColor),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 52.dp)
-                                                    .semantics {
-                                                        role = Role.Button
-                                                        contentDescription = if (isQuickReplyVttActive) {
-                                                            "Stop listening and send voice-to-text reply"
-                                                        } else {
-                                                            "Press or hold PTT to send voice-to-text reply"
-                                                        }
-                                                    }
-                                                    .testTag("quick_reply_ptt_vtt_button")
-                                                    .pointerInput(alertThread.id, currentUserId) {
-                                                        awaitEachGesture {
-                                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                                            down.consume()
-                                                            val target = latestAlertThread
-                                                            val hasMic = ContextCompat.checkSelfPermission(
-                                                                context,
-                                                                Manifest.permission.RECORD_AUDIO
-                                                            ) == PackageManager.PERMISSION_GRANTED
-                                                            if (!hasMic) {
-                                                                pendingQuickReplyPttStart = true
-                                                                quickReplyMicPermissionLauncher.launch(
-                                                                    Manifest.permission.RECORD_AUDIO
-                                                                )
-                                                                return@awaitEachGesture
-                                                            }
-                                                            if (latestQuickReplyVttActive) {
-                                                                // Tap while hands-free listening: stop & send now
-                                                                LivePttSessionManager.setTransmitting(
-                                                                    context = context,
-                                                                    transmitting = false,
-                                                                    threadId = target.id,
-                                                                    peerName = target.displayTitle(currentUserId),
-                                                                    myUserId = currentUserId,
-                                                                    myDisplayName = latestMyQuickReplyName,
-                                                                    forceVoiceToTextOnly = true,
-                                                                    keepListeningIfNotReady = false
-                                                                )
-                                                                while (true) {
-                                                                    val event = awaitPointerEvent()
-                                                                    event.changes.forEach { it.consume() }
-                                                                    if (event.changes.all { !it.pressed }) break
-                                                                }
-                                                                return@awaitEachGesture
-                                                            }
-                                                            val pressedAt = SystemClock.elapsedRealtime()
-                                                            LivePttSessionManager.setTransmitting(
-                                                                context = context,
-                                                                transmitting = true,
-                                                                threadId = target.id,
-                                                                peerName = target.displayTitle(currentUserId),
-                                                                myUserId = currentUserId,
-                                                                myDisplayName = latestMyQuickReplyName,
-                                                                forceVoiceToTextOnly = true
-                                                            )
-                                                            while (true) {
-                                                                val event = awaitPointerEvent()
-                                                                event.changes.forEach { it.consume() }
-                                                                if (event.changes.all { !it.pressed }) break
-                                                            }
-                                                            val heldMs = SystemClock.elapsedRealtime() - pressedAt
-                                                            if (heldMs >= 450L) {
-                                                                LivePttSessionManager.setTransmitting(
-                                                                    context = context,
-                                                                    transmitting = false,
-                                                                    threadId = target.id,
-                                                                    peerName = target.displayTitle(currentUserId),
-                                                                    myUserId = currentUserId,
-                                                                    myDisplayName = latestMyQuickReplyName,
-                                                                    forceVoiceToTextOnly = true,
-                                                                    keepListeningIfNotReady = true
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = if (isQuickReplyVttActive) {
-                                                            LiveCoral
-                                                        } else {
-                                                            MaterialTheme.colorScheme.primary
-                                                        },
-                                                        modifier = Modifier.size(40.dp)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                imageVector = if (isQuickReplyVttActive) {
-                                                                    Icons.Rounded.Mic
-                                                                } else {
-                                                                    Icons.Rounded.RecordVoiceOver
-                                                                },
-                                                                contentDescription = null,
-                                                                tint = Color.White,
-                                                                modifier = Modifier.size(20.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = when {
-                                                                pttIsVttFinalizing && isQuickReplyVttActive -> "Sending voice reply…"
-                                                                isQuickReplyVttActive && pttLiveTranscript.isNotBlank() -> "\"$pttLiveTranscript\""
-                                                                isQuickReplyVttActive && pttIsSpeechReady -> "Listening… Speak now"
-                                                                isQuickReplyVttActive -> "Starting mic…"
-                                                                else -> "PTT Voice-to-Text Reply"
-                                                            },
-                                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                                fontWeight = FontWeight.Bold
-                                                            ),
-                                                            color = pttContentColor,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = if (isQuickReplyVttActive) {
-                                                                "Tap to send now or pause to auto-send"
-                                                            } else {
-                                                                "Press or hold PTT to send voice-to-text"
-                                                            },
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (isQuickReplyVttActive) {
-                                                IconButton(
-                                                    onClick = { LivePttSessionManager.cancelPttSpeechCapture() },
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .testTag("quick_reply_ptt_cancel_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = "Cancel voice-to-text",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        val popupVttFeedback = pttLastFeedback?.takeIf {
-                                            it.isNotBlank() && !isQuickReplyVttActive && !it.startsWith("Voice-to-Text sent:")
-                                        }
-                                        if (popupVttFeedback != null) {
-                                            Text(
-                                                text = popupVttFeedback,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = alertThread.lastMessageText.ifBlank { "New message alert" },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                             },
                             confirmButton = {
                                 Button(
                                     onClick = {
                                         val tid = alertThread.id
-                                        val draft = quickReplyDraft.trim()
-                                        if (pttVttTargetThreadId == tid ||
-                                            (pttIsTransmitting && pttActiveThreadId == tid)
-                                        ) {
-                                            LivePttSessionManager.cancelPttSpeechCapture()
-                                        }
                                         val msgKey = DirectMessageNotificationPrefs.buildMessageKey(alertThread)
                                         DirectMessageNotificationPrefs.markPopupMessageDismissed(
                                             context = context,
@@ -3267,16 +3112,9 @@ private fun AuthenticatedVoxStageApp(
                                             key = msgKey
                                         )
                                         DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
-                                        incomingQuickReplyThread = null
                                         incomingFriendAlertThread = null
                                         incomingGroupUrgentAlertThread = null
-                                        quickReplyDraft = ""
-                                        if (canReplyInPopup && draft.isNotBlank()) {
-                                            mainViewModel.sendQuickReplyToThread(
-                                                thread = alertThread,
-                                                replyText = draft
-                                            )
-                                        } else if (tid.isNotBlank()) {
+                                        if (tid.isNotBlank()) {
                                             navController.navigate("dm/$tid")
                                         }
                                     },
@@ -3285,12 +3123,12 @@ private fun AuthenticatedVoxStageApp(
                                     ),
                                     modifier = Modifier.testTag("quick_reply_confirm_button")
                                 ) {
-                                    Text(if (canReplyInPopup && quickReplyDraft.isNotBlank()) "Send" else "Open Chat")
+                                    Text("Open Chat")
                                 }
                             },
                             dismissButton = {
                                 TextButton(
-                                    onClick = { dismissPopupAndMarkRead() },
+                                    onClick = { dismissAlertAndMarkRead() },
                                     modifier = Modifier.testTag("quick_reply_dismiss_button")
                                 ) {
                                     Text("Dismiss", textAlign = TextAlign.Center)
@@ -3459,7 +3297,12 @@ private fun AuthenticatedVoxStageApp(
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    LivePttSessionManager.endPttSessionAndDisableInThread(context, closePttPrompt.threadId)
+                                    LivePttSessionManager.endPttSessionAndDisableInThread(
+                                        context = context,
+                                        threadId = closePttPrompt.threadId,
+                                        disconnectAllDmThreads = true,
+                                        notifyDmUsers = true
+                                    )
                                     scope.launch {
                                         snackbarHostState.showTopMessage("Push-to-Talk stream ended.")
                                     }
@@ -3490,6 +3333,8 @@ private fun AuthenticatedVoxStageApp(
                         }
                     )
                 }
+
+                StaffUserQuickControlsDialogHost(controller = staffUserQuickController)
 
                 TopSnackbarOverlay(
                     hostState = snackbarHostState,

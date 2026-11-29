@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
+import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.media.PttChirpSoundEngine
 import com.example.ui.theme.ModAmber
@@ -70,7 +71,8 @@ fun PttCustomizationShopCard(
     isProcessingWallet: Boolean,
     onSelectOrBuyTheme: (PttThemeStyle) -> Unit,
     onSelectOrBuyChirp: (PttChirpStyle) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    staffTier: StaffTier = StaffTier.USER
 ) {
     val activeTheme = userProfile?.selectedPttThemeEnum() ?: PttThemeStyle.CLASSIC
     val activeChirp = userProfile?.selectedPttChirpEnum() ?: PttChirpStyle.STANDARD
@@ -242,7 +244,7 @@ fun PttCustomizationShopCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     rowThemes.forEach { theme ->
-                        val owned = userProfile?.ownsPttTheme(theme) == true
+                        val owned = userProfile?.ownsPttTheme(theme, staffTier) == true || staffTier.isStaff()
                         val equipped = activeTheme == theme
                         val swatchColor = remember(theme) { parseHexColor(theme.standbyColorHex) }
                         val ringColor = remember(theme) { parseHexColor(theme.ringGlowHex) }
@@ -308,6 +310,7 @@ fun PttCustomizationShopCard(
                                         Text(
                                             text = when {
                                                 equipped -> "Equipped"
+                                                staffTier.isStaff() && theme.pricePoints > 0L -> "Free · Tap to equip"
                                                 owned -> "Owned · Tap to equip"
                                                 else -> "${theme.pricePoints} pts"
                                             },
@@ -346,7 +349,7 @@ fun PttCustomizationShopCard(
             )
 
             PttChirpStyle.entries.forEach { chirp ->
-                val owned = userProfile?.ownsPttChirp(chirp) == true
+                val owned = userProfile?.ownsPttChirp(chirp, staffTier) == true || staffTier.isStaff()
                 val equipped = activeChirp == chirp
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -361,6 +364,9 @@ fun PttCustomizationShopCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(enabled = !isProcessingWallet) {
+                            onSelectOrBuyChirp(chirp)
+                        }
                         .testTag("ptt_chirp_row_${chirp.id}")
                 ) {
                     Row(

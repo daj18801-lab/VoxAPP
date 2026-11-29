@@ -169,7 +169,7 @@ fun GiftedProPassStoreCard(
             }
 
             Text(
-                text = "Stack up $costPts points from streaks, referrals, or creator earnings and gift a full 30-day VOX Pro pass (1-min PTT, 15-member Group DMs, 50-user Private Rooms & Blue Pro badge) to any friend or live room host.",
+                text = "Stack up $costPts points from streaks, referrals, or creator earnings and gift a full 30-day VOX Pro pass (1-min PTT, 10-member Group DM, 50-user Public/Private Chat Rooms & Blue Pro badge) to any friend or live room host.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

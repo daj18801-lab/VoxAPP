@@ -26,6 +26,7 @@ import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.Friendship
 import com.example.data.PresenceStatus
+import com.example.data.StaffTier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -53,8 +54,96 @@ data class LockScreenRecentDm(
     val messageText: String,
     val timestampMillis: Long,
     val isGroup: Boolean = false,
-    val voxOfficial: Boolean = false
-)
+    val voxOfficial: Boolean = false,
+    val senderTier: String = StaffTier.USER.name,
+    val peerUserId: String = ""
+) {
+    fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+}
+
+/**
+ * Lock screen background themes. Default Midnight Navy is free for all users;
+ * premium gradient themes and Custom Photo require an active VOX Pro membership.
+ */
+enum class LockScreenBackgroundPreset(
+    val id: String,
+    val label: String,
+    val topHex: String,
+    val midHex: String,
+    val bottomHex: String,
+    val requiresPro: Boolean
+) {
+    MIDNIGHT_NAVY(
+        id = "MIDNIGHT_NAVY",
+        label = "Midnight Navy",
+        topHex = "#060B18",
+        midHex = "#0B162C",
+        bottomHex = "#050A14",
+        requiresPro = false
+    ),
+    AURORA_TEAL(
+        id = "AURORA_TEAL",
+        label = "Aurora Teal",
+        topHex = "#042F2E",
+        midHex = "#0B3B49",
+        bottomHex = "#041620",
+        requiresPro = true
+    ),
+    ROYAL_AMETHYST(
+        id = "ROYAL_AMETHYST",
+        label = "Royal Amethyst",
+        topHex = "#1E1038",
+        midHex = "#3B1760",
+        bottomHex = "#120824",
+        requiresPro = true
+    ),
+    CRIMSON_EMBER(
+        id = "CRIMSON_EMBER",
+        label = "Crimson Ember",
+        topHex = "#2D0A14",
+        midHex = "#5A1224",
+        bottomHex = "#17050A",
+        requiresPro = true
+    ),
+    EMERALD_RADIO(
+        id = "EMERALD_RADIO",
+        label = "Emerald Radio",
+        topHex = "#052E16",
+        midHex = "#0B4A2A",
+        bottomHex = "#031A0E",
+        requiresPro = true
+    ),
+    SUNSET_GOLD(
+        id = "SUNSET_GOLD",
+        label = "Sunset Gold",
+        topHex = "#311608",
+        midHex = "#6B2E0E",
+        bottomHex = "#180A04",
+        requiresPro = true
+    ),
+    CARBON_STEALTH(
+        id = "CARBON_STEALTH",
+        label = "Carbon Stealth",
+        topHex = "#111827",
+        midHex = "#1F2937",
+        bottomHex = "#090D16",
+        requiresPro = true
+    ),
+    CUSTOM_PHOTO(
+        id = "CUSTOM_PHOTO",
+        label = "Custom Photo",
+        topHex = "#060B18",
+        midHex = "#0B162C",
+        bottomHex = "#050A14",
+        requiresPro = true
+    );
+
+    companion object {
+        fun fromId(raw: String?): LockScreenBackgroundPreset =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+                ?: MIDNIGHT_NAVY
+    }
+}
 
 /**
  * Tracks whether the app UI is currently visible and which private chat thread (if any)
@@ -66,6 +155,9 @@ object VoxStageNotificationState {
 
     @Volatile
     var activeDmThreadId: String? = null
+
+    @Volatile
+    var isLockScreenOpen: Boolean = false
 }
 
 /**
@@ -75,7 +167,6 @@ object VoxStageNotificationState {
 object DirectMessageNotificationPrefs {
     private const val PREFS_NAME = "voxstage_dm_notifications"
     private const val KEY_ENABLED = "dm_notifications_enabled"
-    private const val KEY_QUICK_REPLY_POPUP_ENABLED = "dm_quick_reply_popup_enabled"
     private const val KEY_FRIEND_ATTENTION_ALERTS_ENABLED = "dm_friend_attention_alerts_enabled"
     private const val KEY_READ_RECEIPTS_ENABLED = "dm_read_receipts_enabled"
     private const val KEY_VOLUME_DOWN_PTT_ENABLED = "ptt_volume_down_enabled"
@@ -89,6 +180,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_RECENT_DM_TIME = "lock_recent_dm_time"
     private const val KEY_RECENT_DM_IS_GROUP = "lock_recent_dm_is_group"
     private const val KEY_RECENT_DM_VOX_OFFICIAL = "lock_recent_dm_vox_official"
+    private const val KEY_RECENT_DM_SENDER_TIER = "lock_recent_dm_sender_tier"
+    private const val KEY_RECENT_DM_PEER_USER_ID = "lock_recent_dm_peer_user_id"
     private const val KEY_PTT_LOUDSPEAKER_ENABLED = "ptt_loudspeaker_enabled"
     private const val KEY_PTT_SILENT_MODE_ENABLED = "ptt_silent_mode_enabled"
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
@@ -110,6 +203,10 @@ object DirectMessageNotificationPrefs {
     private const val KEY_NOTIFIED_OWNER_PROTECTION_PREFIX = "notified_owner_protection_"
     private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
     private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
+    private const val KEY_LOCK_SCREEN_BG_PRESET = "lock_screen_bg_preset"
+    private const val KEY_LOCK_SCREEN_BG_PHOTO_BASE64 = "lock_screen_bg_photo_base64"
+    private const val KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED = "lock_screen_custom_bg_unlocked"
+    private const val KEY_KEEP_CPU_AWAKE_ENABLED = "ptt_keep_cpu_awake_enabled"
 
     const val FRIEND_ALERT_COOLDOWN_MS = 5 * 60 * 1000L
     const val FRIEND_ONLINE_COOLDOWN_MS = 5 * 60 * 1000L
@@ -124,13 +221,6 @@ object DirectMessageNotificationPrefs {
 
     fun setDmNotificationsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
-    }
-
-    fun isQuickReplyPopupEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_QUICK_REPLY_POPUP_ENABLED, true)
-
-    fun setQuickReplyPopupEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_QUICK_REPLY_POPUP_ENABLED, enabled).apply()
     }
 
     fun isFriendAttentionAlertsEnabled(context: Context): Boolean =
@@ -231,6 +321,35 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_LOCK_SCREEN_DND_ENABLED, enabled).apply()
     }
 
+    fun getLockScreenBgPresetId(context: Context): String =
+        prefs(context).getString(KEY_LOCK_SCREEN_BG_PRESET, LockScreenBackgroundPreset.MIDNIGHT_NAVY.id)
+            ?: LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+
+    fun setLockScreenBgPresetId(context: Context, presetId: String) {
+        prefs(context).edit().putString(KEY_LOCK_SCREEN_BG_PRESET, presetId).apply()
+    }
+
+    fun getLockScreenBgPhotoBase64(context: Context): String =
+        prefs(context).getString(KEY_LOCK_SCREEN_BG_PHOTO_BASE64, "").orEmpty()
+
+    fun setLockScreenBgPhotoBase64(context: Context, base64: String) {
+        prefs(context).edit().putString(KEY_LOCK_SCREEN_BG_PHOTO_BASE64, base64).apply()
+    }
+
+    fun isLockScreenCustomBgUnlocked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED, false)
+
+    fun setLockScreenCustomBgUnlocked(context: Context, unlocked: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED, unlocked).apply()
+    }
+
+    fun isKeepCpuAwakeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_CPU_AWAKE_ENABLED, true)
+
+    fun setKeepCpuAwakeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_KEEP_CPU_AWAKE_ENABLED, enabled).apply()
+    }
+
     fun saveLastRecentDm(context: Context, dm: LockScreenRecentDm) {
         prefs(context).edit()
             .putString(KEY_RECENT_DM_THREAD_ID, dm.threadId)
@@ -241,6 +360,8 @@ object DirectMessageNotificationPrefs {
             .putLong(KEY_RECENT_DM_TIME, dm.timestampMillis)
             .putBoolean(KEY_RECENT_DM_IS_GROUP, dm.isGroup)
             .putBoolean(KEY_RECENT_DM_VOX_OFFICIAL, dm.voxOfficial)
+            .putString(KEY_RECENT_DM_SENDER_TIER, dm.senderTier)
+            .putString(KEY_RECENT_DM_PEER_USER_ID, dm.peerUserId)
             .apply()
     }
 
@@ -257,7 +378,9 @@ object DirectMessageNotificationPrefs {
             messageText = messageText,
             timestampMillis = p.getLong(KEY_RECENT_DM_TIME, 0L),
             isGroup = p.getBoolean(KEY_RECENT_DM_IS_GROUP, false),
-            voxOfficial = p.getBoolean(KEY_RECENT_DM_VOX_OFFICIAL, false)
+            voxOfficial = p.getBoolean(KEY_RECENT_DM_VOX_OFFICIAL, false),
+            senderTier = p.getString(KEY_RECENT_DM_SENDER_TIER, StaffTier.USER.name).orEmpty(),
+            peerUserId = p.getString(KEY_RECENT_DM_PEER_USER_ID, "").orEmpty()
         )
     }
 
@@ -271,6 +394,8 @@ object DirectMessageNotificationPrefs {
             .remove(KEY_RECENT_DM_TIME)
             .remove(KEY_RECENT_DM_IS_GROUP)
             .remove(KEY_RECENT_DM_VOX_OFFICIAL)
+            .remove(KEY_RECENT_DM_SENDER_TIER)
+            .remove(KEY_RECENT_DM_PEER_USER_ID)
             .apply()
     }
 
@@ -473,7 +598,6 @@ object DirectMessageNotificationHelper {
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
-    const val EXTRA_QUICK_REPLY_PTT_THREAD_ID = "extra_quick_reply_ptt_thread_id"
     const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
     private const val GROUP_KEY_DM = "com.aistudio.voxstage.PRIVATE_MESSAGES"
@@ -483,15 +607,11 @@ object DirectMessageNotificationHelper {
     private const val FRIEND_ONLINE_NOTIFICATION_ID_BASE = 49_800
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val DISMISS_REQ_BASE = 56_000
-    private const val PTT_REPLY_REQ_BASE = 58_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
 
     private val ALERT_VIBRATION_PATTERN = longArrayOf(0L, 420L, 180L, 420L, 180L, 620L)
     private val BEEP_VIBRATION_PATTERN = longArrayOf(0L, 240L, 110L, 300L)
-
-    private val _inAppPopupEvents = MutableSharedFlow<DirectThread>(extraBufferCapacity = 8)
-    val inAppPopupEvents: SharedFlow<DirectThread> = _inAppPopupEvents.asSharedFlow()
 
     private val _friendAlertEvents = MutableSharedFlow<DirectThread>(extraBufferCapacity = 8)
     val friendAlertEvents: SharedFlow<DirectThread> = _friendAlertEvents.asSharedFlow()
@@ -514,7 +634,9 @@ object DirectMessageNotificationHelper {
     fun updateRecentDmFromThread(
         context: Context,
         thread: DirectThread,
-        currentUserId: String
+        currentUserId: String,
+        resolvedDisplayName: String? = null,
+        resolvedTier: StaffTier? = null
     ) {
         if (thread.id.isBlank()) return
         if (thread.lastMessageSenderId.isBlank() || thread.lastMessageSenderId == currentUserId) return
@@ -530,9 +652,21 @@ object DirectMessageNotificationHelper {
 
         val senderName = when {
             thread.voxOfficial -> "VOX"
+            !resolvedDisplayName.isNullOrBlank() -> resolvedDisplayName.trim()
             thread.isGroup -> thread.participantNamesById[thread.lastMessageSenderId].orEmpty()
                 .ifBlank { thread.displayTitle(currentUserId) }
             else -> thread.otherName(currentUserId).ifBlank { "Private Message" }
+        }
+        val effectiveTier = when {
+            thread.voxOfficial -> StaffTier.USER
+            resolvedTier != null -> resolvedTier
+            !thread.isGroup -> thread.otherTier(currentUserId)
+            else -> StaffTier.USER
+        }
+        val peerUid = when {
+            thread.voxOfficial -> ""
+            thread.isGroup -> thread.lastMessageSenderId
+            else -> thread.otherUserId(currentUserId)
         }
         val dm = LockScreenRecentDm(
             threadId = thread.id,
@@ -542,7 +676,9 @@ object DirectMessageNotificationHelper {
             messageText = messageText.take(300),
             timestampMillis = ts,
             isGroup = thread.isGroup,
-            voxOfficial = thread.voxOfficial
+            voxOfficial = thread.voxOfficial,
+            senderTier = effectiveTier.name,
+            peerUserId = peerUid
         )
         _recentDmForLockScreen.value = dm
         DirectMessageNotificationPrefs.saveLastRecentDm(context, dm)
@@ -1248,9 +1384,10 @@ object DirectMessageNotificationHelper {
     }
 
     /**
-     * Posts a private message notification or interactive heads-up quick-reply popup for an incoming
-     * unread private message. Automatically skips if the user is reading that exact chat,
-     * if either user blocked the thread, if notifications are disabled, or if already notified.
+     * Posts a phone top-bar notification with inline Direct Reply for an incoming unread private
+     * message whenever the user does not have this DM window open and the VOX lock screen is not
+     * open. Automatically skips if either user blocked the thread, if notifications are disabled,
+     * or if already notified.
      */
     fun notifyPrivateMessageIfNew(
         context: Context,
@@ -1276,25 +1413,15 @@ object DirectMessageNotificationHelper {
         )
         if (msgKey == lastNotified || wasDismissed) return
 
-        // Always record the message key once observed; suppress alert only if reading this exact chat right now
+        // Suppress top-bar notification if the user has this DM window open OR the VOX lock screen is open
         val readingThisChatNow = VoxStageNotificationState.isAppInForeground &&
             VoxStageNotificationState.activeDmThreadId == thread.id
-        if (readingThisChatNow) {
+        if (readingThisChatNow || VoxStageNotificationState.isLockScreenOpen) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             return
         }
 
-        val popupEnabled = DirectMessageNotificationPrefs.isQuickReplyPopupEnabled(context)
-
-        // If the app is in foreground on another tab and the user enabled message popups,
-        // pop open the in-app Quick Reply popup card right away.
-        if (VoxStageNotificationState.isAppInForeground && popupEnabled) {
-            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
-            _inAppPopupEvents.tryEmit(thread)
-            return
-        }
-
-        if (!DirectMessageNotificationPrefs.isDmNotificationsEnabled(context) && !popupEnabled) return
+        if (!DirectMessageNotificationPrefs.isDmNotificationsEnabled(context)) return
         if (!hasNotificationPermission(context)) return
 
         ensureChannel(context)
@@ -1322,104 +1449,75 @@ object DirectMessageNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val channelId = if (popupEnabled) CHANNEL_ID else CHANNEL_ID_STANDARD
-        val builder = NotificationCompat.Builder(context, channelId)
+        val senderPerson = Person.Builder()
+            .setName(senderName)
+            .setKey(thread.lastMessageSenderId)
+            .build()
+        val messagingStyle = NotificationCompat.MessagingStyle(
+            Person.Builder().setName("You").setKey(currentUserId).build()
+        )
+            .setConversationTitle(if (thread.isGroup) thread.displayTitle(currentUserId) else null)
+            .addMessage(messagePreview, messageTimestamp, senderPerson)
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF0088FF.toInt())
             .setContentTitle(senderName)
             .setContentText(messagePreview)
+            .setStyle(messagingStyle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setGroup(GROUP_KEY_DM)
             .setContentIntent(pendingIntent)
 
-        if (popupEnabled) {
-            // High-priority heads-up popup with full message details (+ inline Quick Reply except for read-only VOX official DMs)
-            val senderPerson = Person.Builder()
-                .setName(senderName)
-                .setKey(thread.lastMessageSenderId)
+        if (!thread.voxOfficial) {
+            val remoteInput = RemoteInput.Builder(KEY_QUICK_REPLY_TEXT)
+                .setLabel(context.getString(R.string.hint_quick_reply))
                 .build()
-            val messagingStyle = NotificationCompat.MessagingStyle(
-                Person.Builder().setName("You").setKey(currentUserId).build()
-            )
-                .setConversationTitle(if (thread.isGroup) thread.displayTitle(currentUserId) else null)
-                .addMessage(messagePreview, messageTimestamp, senderPerson)
-
-            builder
-                .setStyle(messagingStyle)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
-
-            if (!thread.voxOfficial) {
-                val remoteInput = RemoteInput.Builder(KEY_QUICK_REPLY_TEXT)
-                    .setLabel(context.getString(R.string.hint_quick_reply))
-                    .build()
-                val replyIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
-                    putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
-                    putExtra(EXTRA_QUICK_REPLY_SENDER_NAME, senderName)
-                }
-                val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                } else {
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                }
-                val replyPendingIntent = PendingIntent.getBroadcast(
-                    context,
-                    QUICK_REPLY_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
-                    replyIntent,
-                    replyFlags
-                )
-                val quickReplyAction = NotificationCompat.Action.Builder(
-                    R.drawable.ic_stat_message,
-                    context.getString(R.string.action_quick_reply),
-                    replyPendingIntent
-                )
-                    .addRemoteInput(remoteInput)
-                    .setAllowGeneratedReplies(true)
-                    .build()
-                builder.addAction(quickReplyAction)
-
-                val pttReplyIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                    putExtra(EXTRA_QUICK_REPLY_PTT_THREAD_ID, thread.id)
-                }
-                val pttReplyPendingIntent = PendingIntent.getActivity(
-                    context,
-                    PTT_REPLY_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
-                    pttReplyIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                builder.addAction(
-                    R.drawable.ic_stat_message,
-                    context.getString(R.string.action_ptt_reply),
-                    pttReplyPendingIntent
-                )
-            }
-            val dismissIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
-                action = ACTION_DISMISS_DM
+            val replyIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
                 putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
+                putExtra(EXTRA_QUICK_REPLY_SENDER_NAME, senderName)
             }
-            val dismissPendingIntent = PendingIntent.getBroadcast(
+            val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val replyPendingIntent = PendingIntent.getBroadcast(
                 context,
-                DISMISS_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                QUICK_REPLY_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
+                replyIntent,
+                replyFlags
             )
-            builder.addAction(
-                0,
-                context.getString(R.string.action_dismiss_mark_read),
-                dismissPendingIntent
+            val quickReplyAction = NotificationCompat.Action.Builder(
+                R.drawable.ic_stat_message,
+                context.getString(R.string.action_quick_reply),
+                replyPendingIntent
             )
-        } else {
-            builder
-                .setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .setBigContentTitle(senderName)
-                        .bigText(messagePreview)
-                )
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .build()
+            builder.addAction(quickReplyAction)
         }
+
+        val dismissIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
+            action = ACTION_DISMISS_DM
+            putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
+        }
+        val dismissPendingIntent = PendingIntent.getBroadcast(
+            context,
+            DISMISS_REQ_BASE + (thread.id.hashCode() and 0x0FFF),
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(
+            0,
+            context.getString(R.string.action_dismiss_mark_read),
+            dismissPendingIntent
+        )
 
         try {
             NotificationManagerCompat.from(context).notify(

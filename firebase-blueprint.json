@@ -433,6 +433,7 @@
         "expiresAtMillis": { "type": "integer", "description": "Optional epoch ms when a disappearing message expires (0 = permanent)." },
         "messageType": { "type": "string", "enum": ["TEXT", "SCREENSHOT", "SUPPORT_HANDOFF", "PRIORITY_CHIRP"], "description": "Optional message type for normal text/media, screenshot alert notices, admin-to-support handoffs, or Priority Break-In Chirps." },
         "reactionsByUserId": { "type": "object", "description": "Map of participant UID to emoji reaction ('❤️', '👍', '😂', '😮', '😢', '🔥')." },
+        "hiddenByUserIds": { "type": "array", "description": "Optional list of participant UIDs who deleted/hid this message on their own end only." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["threadId", "participantIds", "senderId", "senderName", "senderTier", "text", "createdAt"]

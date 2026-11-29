@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +91,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +102,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -107,6 +115,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CreatorSubscription
@@ -115,6 +126,7 @@ import com.example.data.DmAccessPass
 import android.widget.Toast
 import com.example.data.AdminPreviewMode
 import com.example.data.DmPolicy
+import com.example.data.Friendship
 import com.example.data.PointTransaction
 import com.example.data.PointTransactionType
 import com.example.data.PostComment
@@ -128,15 +140,18 @@ import com.example.data.SpotlightFrameColor
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
+import com.example.data.UserFollow
 import com.example.data.UserProfile
 import com.example.data.UserSex
 import com.example.data.UsernamePolicy
 import com.example.data.formatUsdCents
 import com.example.media.LivePttSessionManager
 import com.example.media.LockScreenPttActivity
+import com.example.media.PrivateCallForegroundService
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
+import com.example.notifications.LockScreenBackgroundPreset
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.components.DailyLoginStreakCard
 import com.example.ui.components.DeleteAccountConfirmDialog
@@ -153,10 +168,15 @@ import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.SpotlightFrameShopCard
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.UserConnectionItem
+import com.example.ui.components.UserConnectionRowCard
+import com.example.ui.components.UserConnectionsListDialog
 import com.example.ui.components.VipProUsernameColorCard
 import com.example.ui.components.encodeImageUriToBase64Jpeg
 import com.example.ui.components.parseHexColor
 import com.example.ui.components.rememberBase64ImageBitmap
+import com.example.ui.components.rememberPresenceClockMillis
+import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.usernameColor
 import com.example.widget.VoxPttWidgetHelper
 import com.example.ui.theme.AvatarAccentHexPalette
@@ -175,6 +195,9 @@ fun ProfileScreen(
     friendsCount: Int,
     followersCount: Int = 0,
     followingCount: Int = 0,
+    myFollowers: List<UserFollow> = emptyList(),
+    myFollowing: List<UserFollow> = emptyList(),
+    acceptedFriendships: List<Friendship> = emptyList(),
     myPostsState: UiState<List<ProfilePost>>,
     mySubscriptions: List<CreatorSubscription>,
     myTransactions: List<PointTransaction>,
@@ -266,13 +289,65 @@ fun ProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedTab by remember(initialTabIndex) { mutableIntStateOf(initialTabIndex) } // 0 = My Posts, 1 = Settings & Points
+    var selectedTab by remember(initialTabIndex) { mutableIntStateOf(initialTabIndex) } // 0 = My Posts, 1 = Settings & Points, 2 = My Friends
+    var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
     var showJoinCompanyDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var isDeletingAccount by remember { mutableStateOf(false) }
     var showFullAvatar by remember { mutableStateOf(false) }
     var showEditBioDialog by remember { mutableStateOf(false) }
     var bioDialogDraft by remember { mutableStateOf("") }
+    val nowPresenceMs = rememberPresenceClockMillis()
+    val effectiveFollowersCount = maxOf(followersCount, myFollowers.size)
+    val effectiveFollowingCount = maxOf(followingCount, myFollowing.size)
+    val myFriendConnectionItems = remember(
+        acceptedFriendIds,
+        acceptedFriendships,
+        directoryEntries,
+        currentUserId,
+        staffCapabilities.isStaff,
+        nowPresenceMs
+    ) {
+        val dirByUid = directoryEntries.associateBy { it.userId }
+        val friendshipByOtherUid = acceptedFriendships
+            .filter { it.isAccepted() }
+            .associateBy { it.otherUserId(currentUserId) }
+        val allFriendUids = (acceptedFriendIds + friendshipByOtherUid.keys)
+            .filter { it.isNotBlank() && it != currentUserId }
+            .distinct()
+        allFriendUids.map { uid ->
+            val entry = dirByUid[uid]
+            val f = friendshipByOtherUid[uid]
+            if (entry != null) {
+                UserConnectionItem(
+                    userId = uid,
+                    displayName = entry.effectiveDisplayName().ifBlank { f?.otherName(currentUserId)?.ifBlank { "Friend" } ?: "Friend" },
+                    handle = entry.handle,
+                    bio = entry.bio,
+                    colorHex = entry.avatarColorHex.ifBlank { f?.otherColorHex(currentUserId)?.ifBlank { "#0088FF" } ?: "#0088FF" },
+                    photoBase64 = entry.photoBase64,
+                    tier = entry.tierEnum(),
+                    isPro = entry.isProActive(nowPresenceMs) && !entry.tierEnum().isStaff(),
+                    presenceStatus = entry.displayedStatusFor(
+                        viewerIsStaff = staffCapabilities.isStaff,
+                        nowMillis = nowPresenceMs
+                    )
+                )
+            } else {
+                UserConnectionItem(
+                    userId = uid,
+                    displayName = f?.otherName(currentUserId)?.ifBlank { "VOX Friend" } ?: "VOX Friend",
+                    handle = f?.otherHandle(currentUserId).orEmpty(),
+                    colorHex = f?.otherColorHex(currentUserId)?.ifBlank { "#0088FF" } ?: "#0088FF",
+                    tier = f?.otherTier(currentUserId) ?: StaffTier.USER
+                )
+            }
+        }.sortedWith(
+            compareByDescending<UserConnectionItem> { it.presenceStatus == PresenceStatus.ONLINE }
+                .thenBy { it.displayName.lowercase() }
+        )
+    }
+    val effectiveFriendsCount = maxOf(friendsCount, myFriendConnectionItems.size)
     var showNeedPointsForBoostDialog by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
@@ -283,9 +358,6 @@ fun ProfileScreen(
 
     var dmNotificationsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isDmNotificationsEnabled(context))
-    }
-    var quickReplyPopupEnabled by remember {
-        mutableStateOf(DirectMessageNotificationPrefs.isQuickReplyPopupEnabled(context))
     }
     var friendAttentionAlertsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isFriendAttentionAlertsEnabled(context))
@@ -300,6 +372,37 @@ fun ProfileScreen(
     val lockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
     var lockScreenRecentDmEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(context))
+    }
+    var lockScreenBgPresetId by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.getLockScreenBgPresetId(context))
+    }
+    var lockScreenBgPhotoBase64 by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.getLockScreenBgPhotoBase64(context))
+    }
+    var isEncodingLockScreenBg by remember { mutableStateOf(false) }
+    var keepCpuAwakeEnabled by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(context))
+    }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(
+            runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }.getOrDefault(false)
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isBatteryUnrestricted = runCatching {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var pttBeepSilenced by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isPttBeepSilenced(context))
@@ -396,6 +499,37 @@ fun ProfileScreen(
         }
     }
 
+    // Zero-permission Android Photo Picker for VOX Pro Custom Lock Screen Background
+    val lockScreenBgPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isEncodingLockScreenBg = true
+                val encoded = encodeImageUriToBase64Jpeg(
+                    context = context,
+                    uri = uri,
+                    maxDimensionPx = 720,
+                    squareCrop = false,
+                    maxBase64Chars = 220_000
+                )
+                isEncodingLockScreenBg = false
+                if (!encoded.isNullOrBlank()) {
+                    lockScreenBgPhotoBase64 = encoded
+                    lockScreenBgPresetId = LockScreenBackgroundPreset.CUSTOM_PHOTO.id
+                    DirectMessageNotificationPrefs.setLockScreenBgPhotoBase64(context, encoded)
+                    DirectMessageNotificationPrefs.setLockScreenBgPresetId(
+                        context,
+                        LockScreenBackgroundPreset.CUSTOM_PHOTO.id
+                    )
+                    Toast.makeText(context, "Custom lock screen background saved!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Could not load photo. Please try another image.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     var micGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -420,163 +554,241 @@ fun ProfileScreen(
     val myPosts = (myPostsState as? UiState.Success)?.data.orEmpty()
     val currentPhotoBase64 = userProfile?.photoBase64.orEmpty()
     val profileListState = rememberLazyListState()
+    var optimisticAppearance by remember(userProfile?.appearanceStatus) {
+        mutableStateOf<PresenceStatus?>(null)
+    }
+    val currentAppearanceStatus = optimisticAppearance
+        ?: userProfile?.appearanceStatusEnum()
+        ?: PresenceStatus.ONLINE
+    var showQuickStatusMenu by remember { mutableStateOf(false) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        LazyColumn(
-            state = profileListState,
+        // Sticky Compact Profile Header & Single-Row Chat-Style Navigation Pills
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 2.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxWidth()
+                .widthIn(max = 760.dp)
+                .testTag("profile_sticky_header")
         ) {
-            item(key = "profile_title") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = "My Profile",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onBackground
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        // Compact live status pill (tap to switch status from anywhere in Profile)
+                        Box {
+                            val statusColor = when (currentAppearanceStatus) {
+                                PresenceStatus.ONLINE -> SafetyEmerald
+                                PresenceStatus.IDLE -> ModAmber
+                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                             Surface(
-                                onClick = {
-                                    selectedTab = 1
-                                    settingsSubTab = 0
-                                    scope.launch { profileListState.animateScrollToItem(3) }
-                                },
-                                shape = CircleShape,
-                                color = if (selectedTab == 1) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("profile_top_settings_button")
+                                onClick = { showQuickStatusMenu = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = statusColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
+                                modifier = Modifier.testTag("profile_header_status_pill")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Open Profile Settings",
-                                        tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(22.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    PresenceStatusDot(status = currentAppearanceStatus, size = 7.dp)
+                                    Text(
+                                        text = currentAppearanceStatus.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = statusColor,
+                                        maxLines = 1
                                     )
                                 }
                             }
-                            TopBarSafetyShieldButton(
-                                badgeCount = safetyBadgeCount,
-                                onClick = onOpenSafety
-                            )
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showQuickStatusMenu,
+                                onDismissRequest = { showQuickStatusMenu = false }
+                            ) {
+                                PresenceStatus.entries.forEach { option ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                PresenceStatusDot(status = option, size = 9.dp)
+                                                Text(
+                                                    text = option.label,
+                                                    fontWeight = if (currentAppearanceStatus == option) {
+                                                        FontWeight.ExtraBold
+                                                    } else {
+                                                        FontWeight.Medium
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showQuickStatusMenu = false
+                                            optimisticAppearance = option
+                                            onChangeAppearanceStatus(option)
+                                        },
+                                        modifier = Modifier.testTag("profile_quick_status_${option.name}")
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    // Top Icon Tab Switcher: My Posts & Settings
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_top_icon_tabs")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
+                        Surface(
+                            onClick = {
+                                selectedTab = 1
+                                settingsSubTab = 0
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            shape = CircleShape,
+                            color = if (selectedTab == 1) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                .size(38.dp)
+                                .testTag("profile_top_settings_button")
                         ) {
-                            Surface(
-                                onClick = {
-                                    val wasSettings = selectedTab != 0
-                                    selectedTab = 0
-                                    if (wasSettings) {
-                                        scope.launch { profileListState.animateScrollToItem(3) }
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("profile_top_my_posts_tab")
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DynamicFeed,
-                                        contentDescription = "My Posts tab",
-                                        tint = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "My Posts (${myPosts.size})",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = {
-                                    selectedTab = 1
-                                    scope.launch { profileListState.animateScrollToItem(3) }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selectedTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("profile_top_settings_tab")
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Settings tab",
-                                        tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Settings",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Open Profile Settings",
+                                    tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
+                        TopBarSafetyShieldButton(
+                            badgeCount = safetyBadgeCount,
+                            onClick = onOpenSafety
+                        )
                     }
                 }
-            }
 
-            // Profile Identity Card with Profile Picture Upload
+                // Compact Chat-Style Pill Tabs for 1-Tap Navigation Across Profile
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .testTag("profile_top_icon_tabs"),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    item(key = "pill_posts") {
+                        ProfileNavPill(
+                            label = "Posts",
+                            count = myPosts.size,
+                            icon = Icons.Rounded.DynamicFeed,
+                            selected = selectedTab == 0,
+                            onClick = {
+                                selectedTab = 0
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.testTag("profile_top_my_posts_tab")
+                        )
+                    }
+                    item(key = "pill_friends") {
+                        ProfileNavPill(
+                            label = "Friends",
+                            count = effectiveFriendsCount,
+                            icon = Icons.Rounded.Groups,
+                            selected = selectedTab == 2,
+                            onClick = {
+                                selectedTab = 2
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.testTag("profile_tab_friends")
+                        )
+                    }
+                    item(key = "pill_vip_points") {
+                        ProfileNavPill(
+                            label = "Points & VIP",
+                            icon = Icons.Rounded.Stars,
+                            selected = selectedTab == 1 && settingsSubTab == 1,
+                            onClick = {
+                                selectedTab = 1
+                                settingsSubTab = 1
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.testTag("profile_top_vip_tab")
+                        )
+                    }
+                    item(key = "pill_ptt_themes") {
+                        ProfileNavPill(
+                            label = "PTT & Sounds",
+                            icon = Icons.Rounded.Palette,
+                            selected = selectedTab == 1 && settingsSubTab == 2,
+                            onClick = {
+                                selectedTab = 1
+                                settingsSubTab = 2
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.testTag("profile_top_ptt_tab")
+                        )
+                    }
+                    item(key = "pill_settings") {
+                        ProfileNavPill(
+                            label = "Settings",
+                            icon = Icons.Rounded.Settings,
+                            selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
+                            onClick = {
+                                selectedTab = 1
+                                if (settingsSubTab != 3) settingsSubTab = 0
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier.testTag("profile_top_settings_tab")
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            }
+        }
+
+        LazyColumn(
+            state = profileListState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Profile Identity Card + Who Viewed Card shown cleanly on the Profile/Posts Overview tab
+            if (selectedTab == 0) {
             item(key = "profile_hero") {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -663,8 +875,8 @@ fun ProfileScreen(
                                         )
                                     )
                                     StaffTierBadge(tier = staffCapabilities.tier)
-                                    if (isMyPro) {
-                                        ProMemberBadge()
+                                    if (!staffCapabilities.isStaff && isMyPro) {
+                                        ProMemberBadge(tier = staffCapabilities.tier)
                                     }
                                 }
                                 if (!staffCapabilities.isAdmin) {
@@ -740,24 +952,28 @@ fun ProfileScreen(
                             }
                         }
 
-                        // Followers / Following / Posts / Friends Counts Strip
+                        // Interactive Followers / Following / Posts / Friends Counts Strip
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
+                                onClick = { activeConnectionsPopup = "FOLLOWERS" },
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 54.dp)
                                     .testTag("profile_followers_count")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = "$followersCount",
+                                        text = "$effectiveFollowersCount",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -769,18 +985,22 @@ fun ProfileScreen(
                                 }
                             }
                             Surface(
+                                onClick = { activeConnectionsPopup = "FOLLOWING" },
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 54.dp)
                                     .testTag("profile_following_count")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = "$followingCount",
+                                        text = "$effectiveFollowingCount",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -792,44 +1012,100 @@ fun ProfileScreen(
                                 }
                             }
                             Surface(
+                                onClick = {
+                                    selectedTab = 0
+                                    scope.launch { profileListState.animateScrollToItem(2) }
+                                },
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                color = if (selectedTab == 0) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    width = if (selectedTab == 0) 1.5.dp else 1.dp,
+                                    color = if (selectedTab == 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .testTag("profile_posts_count")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
                                         text = "${myPosts.size}",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = if (selectedTab == 0) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
                                     Text(
                                         text = "Posts",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (selectedTab == 0) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
                             Surface(
+                                onClick = {
+                                    selectedTab = 2
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                color = if (selectedTab == 2) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    width = if (selectedTab == 2) 1.5.dp else 1.dp,
+                                    color = if (selectedTab == 2) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .testTag("profile_friends_count")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = "$friendsCount",
+                                        text = "$effectiveFriendsCount",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = if (selectedTab == 2) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
                                     Text(
                                         text = "Friends",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (selectedTab == 2) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
@@ -876,7 +1152,7 @@ fun ProfileScreen(
                         }
 
                         // Appearance Status Picker (Online / Idle / Offline)
-                        val selectedAppearance = userProfile?.appearanceStatusEnum() ?: PresenceStatus.ONLINE
+                        val selectedAppearance = currentAppearanceStatus
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -917,23 +1193,51 @@ fun ProfileScreen(
                                 ) {
                                     PresenceStatus.entries.forEach { statusOption ->
                                         val isSelected = selectedAppearance == statusOption
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = { onChangeAppearanceStatus(statusOption) },
-                                            leadingIcon = {
-                                                PresenceStatusDot(status = statusOption, size = 9.dp)
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = statusOption.label,
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                                )
+                                        val activeAccent = when (statusOption) {
+                                            PresenceStatus.ONLINE -> SafetyEmerald
+                                            PresenceStatus.IDLE -> ModAmber
+                                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                optimisticAppearance = statusOption
+                                                onChangeAppearanceStatus(statusOption)
                                             },
                                             shape = RoundedCornerShape(999.dp),
+                                            color = if (isSelected) {
+                                                activeAccent.copy(alpha = 0.18f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outlineVariant
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .height(40.dp)
                                                 .testTag("profile_status_option_${statusOption.name}")
-                                        )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                PresenceStatusDot(status = statusOption, size = 8.dp)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = statusOption.label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                    ),
+                                                    color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Text(
@@ -955,7 +1259,11 @@ fun ProfileScreen(
                                 color = SafetyEmerald.copy(alpha = 0.14f),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable { selectedTab = 1 }
+                                    .clickable {
+                                        selectedTab = 1
+                                        settingsSubTab = 1
+                                        scope.launch { profileListState.animateScrollToItem(0) }
+                                    }
                                     .testTag("profile_points_pill")
                             ) {
                                 Text(
@@ -1010,40 +1318,14 @@ fun ProfileScreen(
                     onUnlockWithPoints = {
                         onUnlockProfileViewers { showNeedPointsForBoostDialog = true }
                     },
-                    onUpgradeToPro = { selectedTab = 1 },
+                    onUpgradeToPro = {
+                        selectedTab = 1
+                        settingsSubTab = 1
+                        scope.launch { profileListState.animateScrollToItem(0) }
+                    },
                     onOpenUserProfile = onOpenUserProfile
                 )
             }
-
-            // Segmented Switcher: My Posts vs Edit & Studio
-            item(key = "profile_tabs") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        label = { Text("My Posts (${myPosts.size})") },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("profile_tab_posts")
-                    )
-                    FilterChip(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        label = { Text("Settings & Points") },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("profile_tab_studio")
-                    )
-                }
             }
 
             if (selectedTab == 0) {
@@ -1349,6 +1631,69 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                    }
+                }
+            } else if (selectedTab == 2) {
+                // TAB 2: MY FRIENDS LIST
+                item(key = "my_friends_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "My Friends ($effectiveFriendsCount)",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        TextButton(
+                            onClick = { selectedTab = 0 },
+                            modifier = Modifier.testTag("profile_friends_back_to_posts")
+                        ) {
+                            Text("View My Posts")
+                        }
+                    }
+                }
+                if (myFriendConnectionItems.isEmpty()) {
+                    item(key = "my_friends_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = "No friends yet",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Add friends from chat rooms, Discover, or the Chat tab and they will appear here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(myFriendConnectionItems, key = { "my_friend_${it.userId}" }) { friendItem ->
+                        UserConnectionRowCard(
+                            item = friendItem,
+                            currentUserId = currentUserId,
+                            testTag = "profile_friend_row_${friendItem.userId}",
+                            onClick = { onOpenUserProfile(friendItem.userId) }
+                        )
                     }
                 }
             } else {
@@ -2232,6 +2577,276 @@ fun ProfileScreen(
 
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
+                                            // Lock Screen Background Customization (VOX Pro+)
+                                            val isProForLockBg = userProfile?.isProActive(staffCapabilities.tier) == true
+                                            val activeLockBgPreset = LockScreenBackgroundPreset.fromId(lockScreenBgPresetId)
+                                            val lockBgPreviewBitmap = rememberBase64ImageBitmap(lockScreenBgPhotoBase64)
+
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("lock_screen_bg_customization_section")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Palette,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Lock Screen Background",
+                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (isProForLockBg) {
+                                                            Color(0xFF0088FF).copy(alpha = 0.14f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.secondaryContainer
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = if (isProForLockBg) "VOX Pro Unlocked" else "VOX Pro Required",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (isProForLockBg) {
+                                                                Color(0xFF0088FF)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                                            },
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                Text(
+                                                    text = if (isProForLockBg) {
+                                                        "Choose a gradient theme or pick any photo from your gallery for your lock screen."
+                                                    } else {
+                                                        "Upgrade to VOX Pro to unlock custom gradient themes and your own photo backgrounds on the lock screen."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+
+                                                val gradientPresets = remember {
+                                                    LockScreenBackgroundPreset.entries.filter {
+                                                        it != LockScreenBackgroundPreset.CUSTOM_PHOTO
+                                                    }
+                                                }
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("lock_screen_bg_preset_row")
+                                                ) {
+                                                    items(gradientPresets, key = { it.id }) { preset ->
+                                                        val isSelected = activeLockBgPreset == preset
+                                                        val locked = preset.requiresPro && !isProForLockBg
+                                                        Surface(
+                                                            onClick = {
+                                                                if (locked) {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "VOX Pro membership is required to customize your lock screen background.",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                } else {
+                                                                    lockScreenBgPresetId = preset.id
+                                                                    DirectMessageNotificationPrefs.setLockScreenBgPresetId(context, preset.id)
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "Lock screen set to ${preset.label}",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            border = BorderStroke(
+                                                                width = if (isSelected) 2.5.dp else 1.dp,
+                                                                color = if (isSelected) {
+                                                                    MaterialTheme.colorScheme.primary
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.outlineVariant
+                                                                }
+                                                            ),
+                                                            modifier = Modifier
+                                                                .width(78.dp)
+                                                                .height(64.dp)
+                                                                .testTag("lock_screen_bg_preset_${preset.id.lowercase()}")
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .background(
+                                                                        Brush.verticalGradient(
+                                                                            colors = listOf(
+                                                                                parseHexColor(preset.topHex, Color(0xFF060B18)),
+                                                                                parseHexColor(preset.midHex, Color(0xFF0B162C)),
+                                                                                parseHexColor(preset.bottomHex, Color(0xFF050A14))
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                    .padding(6.dp)
+                                                            ) {
+                                                                if (locked) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Lock,
+                                                                        contentDescription = "Requires VOX Pro",
+                                                                        tint = Color.White.copy(alpha = 0.85f),
+                                                                        modifier = Modifier
+                                                                            .size(14.dp)
+                                                                            .align(Alignment.TopEnd)
+                                                                    )
+                                                                } else if (isSelected) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                                        contentDescription = "Selected",
+                                                                        tint = Color(0xFF38BDF8),
+                                                                        modifier = Modifier
+                                                                            .size(16.dp)
+                                                                            .align(Alignment.TopEnd)
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = preset.label,
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                    color = Color.White,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.align(Alignment.BottomStart)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if (activeLockBgPreset == LockScreenBackgroundPreset.CUSTOM_PHOTO && lockBgPreviewBitmap != null && isProForLockBg) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(78.dp)
+                                                            .testTag("lock_screen_bg_custom_preview")
+                                                    ) {
+                                                        Box(modifier = Modifier.fillMaxSize()) {
+                                                            Image(
+                                                                bitmap = lockBgPreviewBitmap,
+                                                                contentDescription = "Selected custom lock screen background",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .background(Color.Black.copy(alpha = 0.35f))
+                                                            )
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomStart)
+                                                                    .padding(8.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFF34D399),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Text(
+                                                                    text = "Custom Photo Active",
+                                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                    color = Color.White
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            if (!isProForLockBg) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "VOX Pro membership is required to set a custom lock screen photo.",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            } else {
+                                                                lockScreenBgPhotoPicker.launch(
+                                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                                )
+                                                            }
+                                                        },
+                                                        enabled = !isEncodingLockScreenBg,
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .testTag("profile_choose_lock_screen_bg_photo_button")
+                                                    ) {
+                                                        if (isEncodingLockScreenBg) {
+                                                            CircularProgressIndicator(
+                                                                strokeWidth = 2.dp,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Saving…")
+                                                        } else {
+                                                            Icon(
+                                                                imageVector = if (isProForLockBg) Icons.Rounded.AddPhotoAlternate else Icons.Rounded.Lock,
+                                                                contentDescription = "Choose custom lock screen background photo",
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text(
+                                                                text = if (isProForLockBg) "Custom Photo" else "Custom Photo (Pro)",
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+
+                                                    if (activeLockBgPreset != LockScreenBackgroundPreset.MIDNIGHT_NAVY) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                lockScreenBgPresetId = LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+                                                                DirectMessageNotificationPrefs.setLockScreenBgPresetId(
+                                                                    context,
+                                                                    LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+                                                                )
+                                                                Toast.makeText(context, "Reset lock screen to default", Toast.LENGTH_SHORT).show()
+                                                            },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier
+                                                                .height(48.dp)
+                                                                .testTag("profile_reset_lock_screen_bg_button")
+                                                        ) {
+                                                            Text("Reset")
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
                                             OutlinedButton(
                                                 onClick = {
                                                     context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
@@ -2269,6 +2884,156 @@ fun ProfileScreen(
                                                 )
                                                 Spacer(Modifier.width(8.dp))
                                                 Text("Add Home Screen PTT Widget")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                item(key = "user_keep_app_awake_card") {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("user_keep_app_awake_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isBatteryUnrestricted) {
+                                                                SafetyEmerald.copy(alpha = 0.16f)
+                                                            } else {
+                                                                ModAmber.copy(alpha = 0.18f)
+                                                            }
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Schedule,
+                                                        contentDescription = "Prevent phone sleep",
+                                                        tint = if (isBatteryUnrestricted) SafetyEmerald else ModAmber,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Keep App Awake (Screen Off)",
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Stop Android from sleeping VOX during long screen-off periods",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isBatteryUnrestricted) {
+                                                        SafetyEmerald.copy(alpha = 0.16f)
+                                                    } else {
+                                                        ModAmber.copy(alpha = 0.18f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isBatteryUnrestricted) "Unrestricted ✓" else "May Sleep",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isBatteryUnrestricted) SafetyEmerald else ModAmber,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Box(modifier = Modifier.testTag("toggle_keep_cpu_awake")) {
+                                                ToggleSettingRow(
+                                                    title = "Keep Radio & Wi-Fi Awake (Screen Off)",
+                                                    subtitle = "Holds a low-power CPU & Wi-Fi wake lock during active Live PTT and calls so audio never disconnects when the screen is off",
+                                                    checked = keepCpuAwakeEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        keepCpuAwakeEnabled = enable
+                                                        DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(context, enable)
+                                                        PrivateCallForegroundService.refreshWakeLock(context)
+                                                    }
+                                                )
+                                            }
+
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                            Text(
+                                                text = if (isBatteryUnrestricted) {
+                                                    "VOX is set to Unrestricted battery usage, so Android won't put it to sleep when your screen is off."
+                                                } else {
+                                                    "Android may still pause background apps after the screen is off for a while. Tap below, open Battery, and choose Unrestricted for VOX."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+
+                                            Button(
+                                                onClick = {
+                                                    val openedAppDetails = runCatching {
+                                                        val detailsIntent = Intent(
+                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            Uri.parse("package:${context.packageName}")
+                                                        ).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                        context.startActivity(detailsIntent)
+                                                        true
+                                                    }.getOrDefault(false)
+                                                    if (!openedAppDetails) {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Open Battery → select Unrestricted to keep VOX awake.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isBatteryUnrestricted) {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
+                                                    contentColor = if (isBatteryUnrestricted) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        Color.White
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("profile_open_battery_unrestricted_button")
+                                            ) {
+                                                Text(
+                                                    text = if (isBatteryUnrestricted) {
+                                                        "Battery Settings (Unrestricted ✓)"
+                                                    } else {
+                                                        "Set Battery to Unrestricted"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                )
                                             }
                                         }
                                     }
@@ -2344,26 +3109,6 @@ fun ProfileScreen(
                                                     }
                                                 }
                                             )
-
-                                            Box(modifier = Modifier.testTag("toggle_dm_popup_quick_reply")) {
-                                                ToggleSettingRow(
-                                                    title = "Background Message Pop-ups & Quick Reply",
-                                                    subtitle = "Pop open message details with inline Quick Reply when a private message arrives",
-                                                    checked = quickReplyPopupEnabled,
-                                                    onCheckedChange = { enable ->
-                                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                                            !DirectMessageNotificationHelper.hasNotificationPermission(context)
-                                                        ) {
-                                                            dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                        }
-                                                        quickReplyPopupEnabled = enable
-                                                        DirectMessageNotificationPrefs.setQuickReplyPopupEnabled(context, enable)
-                                                        if (enable) {
-                                                            DirectMessageNotificationHelper.ensureChannel(context)
-                                                        }
-                                                    }
-                                                )
-                                            }
 
                                             Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {
                                                 ToggleSettingRow(
@@ -2485,6 +3230,7 @@ fun ProfileScreen(
                                     PttCustomizationShopCard(
                                         userProfile = userProfile,
                                         isProcessingWallet = isProcessingWallet,
+                                        staffTier = realStaffCapabilities.tier,
                                         onSelectOrBuyTheme = { theme ->
                                             onSelectOrBuyPttTheme(theme) { showNeedPointsForBoostDialog = true }
                                         },
@@ -2631,9 +3377,8 @@ fun ProfileScreen(
                     onClick = {
                         val trimmed = bioDialogDraft.trim()
                         bio = trimmed
-                        onSaveBio(trimmed) {
-                            showEditBioDialog = false
-                        }
+                        showEditBioDialog = false
+                        onSaveBio(trimmed) {}
                     },
                     modifier = Modifier.testTag("profile_save_bio_dialog_button")
                 ) {
@@ -2645,6 +3390,37 @@ fun ProfileScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    activeConnectionsPopup?.let { mode ->
+        val isFollowersMode = mode == "FOLLOWERS"
+        val connectionUserIds = remember(mode, myFollowers, myFollowing) {
+            if (isFollowersMode) {
+                myFollowers.map { it.followerId }
+            } else {
+                myFollowing.map { it.followingId }
+            }
+        }
+        val resolvedItems = remember(connectionUserIds, directoryEntries, staffCapabilities.isStaff, nowPresenceMs) {
+            resolveConnectionItemsFromUserIds(
+                userIds = connectionUserIds,
+                directoryEntries = directoryEntries,
+                viewerIsStaff = staffCapabilities.isStaff,
+                nowMillis = nowPresenceMs
+            )
+        }
+        UserConnectionsListDialog(
+            title = if (isFollowersMode) "Followers (${resolvedItems.size})" else "Following (${resolvedItems.size})",
+            emptyMessage = if (isFollowersMode) {
+                "No one is following you yet."
+            } else {
+                "You are not following anyone yet."
+            },
+            items = resolvedItems,
+            currentUserId = currentUserId,
+            onOpenUserProfile = onOpenUserProfile,
+            onDismiss = { activeConnectionsPopup = null }
         )
     }
 
@@ -2783,13 +3559,27 @@ private fun ProMembershipCard(
                         color = proBlue
                     )
                     Text(
-                        text = "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers} · Private Room up to ${activeTier.maxPrivateRoomUsers} users",
+                        text = "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers} · Public/Private Chat up to ${activeTier.maxPrivateRoomUsers} users",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("active_membership_tier_label")
                     )
                 }
-                if (userProfile?.proLifetime == true) {
+                if (staffCapabilities.isStaff) {
+                    val staffColor = usernameColor(staffCapabilities.tier)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = staffColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, staffColor.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = staffCapabilities.tier.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = staffColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (userProfile?.proLifetime == true) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = proBlue.copy(alpha = 0.2f),
@@ -2813,18 +3603,6 @@ private fun ProMembershipCard(
                             text = "${activeTier.label.uppercase()} · ${daysLeft}d",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = proBlue,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                } else if (staffCapabilities.isStaff) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SafetyEmerald.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "STAFF INCLUDED",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = SafetyEmerald,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -2889,8 +3667,9 @@ private fun ProMembershipCard(
                         )
                     }
                     Text(
-                        text = "• Group DMs up to 15 users (Free max 5)\n" +
-                            "• Private Chat Rooms up to 50 users (Free max 25)\n" +
+                        text = "• 1 Group DM up to 10 users · other Group DMs max 5 (Free max 5)\n" +
+                            "• Public/Private Chat Rooms up to 50 users (Free max 25)\n" +
+                            "• Custom Lock Screen Backgrounds (themes & your own photos)\n" +
                             "• 1-minute Push-to-Talk clips (Free gets 5s), Who Viewed My Profile & Blue badge",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2939,7 +3718,7 @@ private fun ProMembershipCard(
                 }
             }
 
-            // Tier 2: VIP Pro ($29.99/mo) — Group DMs up to 25 users
+            // Tier 2: VIP Pro ($19.99/mo) — 1 Group DM up to 20 users, other Group DMs max 10
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = vipAccent.copy(alpha = 0.08f),
@@ -2968,8 +3747,8 @@ private fun ProMembershipCard(
                     }
                     Text(
                         text = "• Custom VIP Pro username color palette (12 exclusive colors)\n" +
-                            "• Group DMs up to 25 users (required above 15 users) & Private Rooms up to 75 users\n" +
-                            "• Admin Push-to-Talk speaker selection & all VOX Pro perks",
+                            "• 1 Group DM up to 20 users · other Group DMs max 10\n" +
+                            "• Public/Private Chat Rooms up to 75 users · Admin PTT speaker selection & all VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3750,6 +4529,53 @@ private fun DmPolicyOptionRow(
 }
 
 @Composable
+private fun ProfileNavPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    count: Int? = null
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        },
+        border = if (selected) {
+            null
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+        },
+        modifier = modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = if (count != null) "$label ($count)" else label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProfileCompactSegmentedBar(
     tabs: List<Triple<Int, String, ImageVector>>,
     selectedIndex: Int,
@@ -3760,7 +4586,7 @@ private fun ProfileCompactSegmentedBar(
     itemTestTagPrefix: String
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         modifier = Modifier
@@ -3770,36 +4596,36 @@ private fun ProfileCompactSegmentedBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             tabs.forEach { (idx, label, icon) ->
                 val selected = selectedIndex == idx
                 Surface(
                     onClick = { onSelect(idx) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (selected) selectedContainerColor else Color.Transparent,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 50.dp)
+                        .height(38.dp)
                         .testTag("$itemTestTagPrefix$idx")
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = label,
                             tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                             ),
                             color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,

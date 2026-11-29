@@ -27,6 +27,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,7 +81,9 @@ data class DmUserListMember(
     val isSupport: Boolean,
     val isMuted: Boolean,
     val isOnMic: Boolean,
-    val isPttEnabled: Boolean
+    val isPttEnabled: Boolean,
+    val isBroadcastingVideo: Boolean = false,
+    val isVideoViewing: Boolean = false
 )
 
 /**
@@ -97,9 +102,12 @@ fun DmUserListDrawerContent(
     directoryByUid: Map<String, DirectoryEntry>,
     isLocalOnMic: Boolean,
     remoteSpeakingName: String?,
+    activeVideoBroadcasterIds: Set<String> = emptySet(),
+    viewingVideoUserId: String? = null,
     canManageGroup: Boolean,
     nowMillis: Long,
     onSelectUser: (String) -> Unit,
+    onToggleViewVideo: (DmUserListMember) -> Unit = {},
     onLongPressUser: (DmUserListMember) -> Unit = {},
     onOpenGroupControls: () -> Unit,
     onReportUser: ((uid: String, displayName: String) -> Unit)? = null,
@@ -116,6 +124,8 @@ fun DmUserListDrawerContent(
         directoryByUid,
         isLocalOnMic,
         remoteSpeakingName,
+        activeVideoBroadcasterIds,
+        viewingVideoUserId,
         nowMillis
     ) {
         val ids = thread.participantIds.filter { it.isNotBlank() }.distinct()
@@ -168,6 +178,8 @@ fun DmUserListDrawerContent(
                 else -> false
             }
             val isPttEnabled = thread.isPttEnabledFor(uid)
+            val isBroadcastingVideo = activeVideoBroadcasterIds.contains(uid)
+            val isVideoViewing = isBroadcastingVideo && viewingVideoUserId == uid
             DmUserListMember(
                 uid = uid,
                 displayName = name,
@@ -181,10 +193,13 @@ fun DmUserListDrawerContent(
                 isSupport = isSupport,
                 isMuted = isMuted,
                 isOnMic = isOnMic,
-                isPttEnabled = isPttEnabled
+                isPttEnabled = isPttEnabled,
+                isBroadcastingVideo = isBroadcastingVideo,
+                isVideoViewing = isVideoViewing
             )
         }.sortedWith(
-            compareByDescending<DmUserListMember> { it.isOnMic }
+            compareByDescending<DmUserListMember> { it.isBroadcastingVideo }
+                .thenByDescending { it.isOnMic }
                 .thenByDescending { it.isGroupAdmin }
                 .thenByDescending { it.isSupervisor || it.isSupport }
                 .thenByDescending { it.status == PresenceStatus.ONLINE }
@@ -239,6 +254,22 @@ fun DmUserListDrawerContent(
                         )
                         Text(
                             text = "On Mic",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = null,
+                            tint = LiveCoral,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "On Cam",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -338,6 +369,11 @@ fun DmUserListDrawerContent(
                         onClose()
                         onReportUser?.invoke(member.uid, member.displayName)
                     },
+                    onToggleVideo = {
+                        val opening = !member.isVideoViewing
+                        onToggleViewVideo(member)
+                        if (opening) onClose()
+                    },
                     onClick = {
                         if (!member.isSelf) {
                             onClose()
@@ -368,6 +404,11 @@ fun DmUserListDrawerContent(
                         onClose()
                         onReportUser?.invoke(member.uid, member.displayName)
                     },
+                    onToggleVideo = {
+                        val opening = !member.isVideoViewing
+                        onToggleViewVideo(member)
+                        if (opening) onClose()
+                    },
                     onClick = {
                         if (!member.isSelf) {
                             onClose()
@@ -392,6 +433,7 @@ private fun DmUserListRow(
     isCompanyThread: Boolean = false,
     showReportAction: Boolean = false,
     onReport: () -> Unit = {},
+    onToggleVideo: () -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
@@ -447,6 +489,17 @@ private fun DmUserListRow(
                             .weight(1f, fill = false)
                             .openReportUsernameBorder(member.uid)
                     )
+                    // Live camera icon directly next to name when user is broadcasting video
+                    if (member.isBroadcastingVideo) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = "Broadcasting live video",
+                            tint = LiveCoral,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("dm_roster_cam_icon_${member.uid}")
+                        )
+                    }
                     // Little mic icon directly next to name when user is on the microphone
                     if (member.isOnMic) {
                         Icon(
@@ -510,6 +563,8 @@ private fun DmUserListRow(
                         }
                     }
                     val statusLabel = when {
+                        member.isBroadcastingVideo && member.isVideoViewing -> "Live Video · Viewing"
+                        member.isBroadcastingVideo -> "Broadcasting Live Video"
                         member.isOnMic && member.isGroupAdmin -> "Priority Mic Live (Talk-Over)"
                         member.isOnMic -> "On microphone"
                         member.isMuted -> "Muted"
@@ -521,6 +576,7 @@ private fun DmUserListRow(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = when {
+                            member.isBroadcastingVideo -> LiveCoral
                             member.isOnMic && member.isGroupAdmin -> ModAmber
                             member.isOnMic -> VoiceCyan
                             member.isMuted -> LiveCoral
@@ -531,6 +587,56 @@ private fun DmUserListRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                }
+            }
+            if (member.isBroadcastingVideo) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (member.isVideoViewing) {
+                        VoiceCyan.copy(alpha = 0.22f)
+                    } else {
+                        LiveCoral.copy(alpha = 0.18f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (member.isVideoViewing) VoiceCyan else LiveCoral.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onToggleVideo)
+                        .testTag("dm_roster_video_toggle_${member.uid}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (member.isVideoViewing) {
+                                Icons.Rounded.VisibilityOff
+                            } else {
+                                Icons.Rounded.Visibility
+                            },
+                            contentDescription = if (member.isVideoViewing) {
+                                "Hide ${member.displayName}'s video"
+                            } else {
+                                "Watch ${member.displayName}'s video"
+                            },
+                            tint = if (member.isVideoViewing) VoiceCyan else LiveCoral,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = when {
+                                member.isSelf && member.isVideoViewing -> "Hide"
+                                member.isSelf -> "Preview"
+                                member.isVideoViewing -> "Hide"
+                                else -> "Watch"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (member.isVideoViewing) VoiceCyan else LiveCoral
+                        )
+                    }
                 }
             }
             if (showReportAction) {

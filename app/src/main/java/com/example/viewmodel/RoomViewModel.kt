@@ -159,9 +159,7 @@ class RoomViewModel(
         nowMs: Long
     ) {
         val expiredDeletable = messages.filter { msg ->
-            val canDelete = msg.senderId == currentUserId || canModerate
-            canDelete &&
-                msg.isExpired(nowMs) &&
+            msg.isExpired(nowMs) &&
                 msg.id.isNotBlank() &&
                 purgedMessageIds.add(msg.id)
         }

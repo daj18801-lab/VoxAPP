@@ -24,10 +24,12 @@ import com.example.data.DirectThread
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
 import com.example.data.StaffTier
+import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.widget.VoxPttWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import java.lang.ref.WeakReference
@@ -79,6 +81,20 @@ object LivePttSessionManager {
     /** Thread ID currently in an active Private Voice/Video Call so PTT doesn't hijack the LiveKit identity. */
     private val _suppressedForCallThreadId = MutableStateFlow<String?>(null)
     val suppressedForCallThreadId: StateFlow<String?> = _suppressedForCallThreadId.asStateFlow()
+
+    /**
+     * Thread IDs currently having their PTT disabled in Firestore (e.g. after ending PTT from a Chat Room).
+     * Prevents auto-reconnect races and immediately unchecks the DM PTT Live button while Firestore commits.
+     */
+    private val _pendingDisablePttThreadIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDisablePttThreadIds: StateFlow<Set<String>> = _pendingDisablePttThreadIds.asStateFlow()
+
+    fun clearPendingDisableForThread(threadId: String) {
+        if (threadId.isBlank()) return
+        if (threadId in _pendingDisablePttThreadIds.value) {
+            _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - threadId
+        }
+    }
 
     /** Optional hook notified when PTT transmission toggles (used by Group DM Admin priority talk-over). */
     @Volatile
@@ -185,6 +201,14 @@ object LivePttSessionManager {
     /** True = Hardware Volume Down button acts as Push-to-Talk while PTT is active. */
     private val _isVolumeDownPttEnabled = MutableStateFlow(true)
     val isVolumeDownPttEnabled: StateFlow<Boolean> = _isVolumeDownPttEnabled.asStateFlow()
+
+    /** True = User temporarily toggled Adjust Volume on the lock screen so Volume keys adjust phone volume instead of PTT. */
+    private val _isLockScreenVolumeAdjustActive = MutableStateFlow(false)
+    val isLockScreenVolumeAdjustActive: StateFlow<Boolean> = _isLockScreenVolumeAdjustActive.asStateFlow()
+
+    fun setLockScreenVolumeAdjustActive(active: Boolean) {
+        _isLockScreenVolumeAdjustActive.value = active
+    }
 
     /** True = Active DM thread requires auto voice-to-text (someone enabled VTT or DND in the thread). */
     private val _threadRequiresVoiceToText = MutableStateFlow(false)
@@ -348,6 +372,12 @@ object LivePttSessionManager {
 
     fun syncActiveThreadPttFlags(context: Context, thread: DirectThread, currentUserId: String) {
         if (thread.id.isBlank()) return
+        if (thread.id in _pendingDisablePttThreadIds.value &&
+            !thread.isPttEnabledFor(currentUserId) &&
+            !thread.isPttListenOnlyEnabledFor(currentUserId)
+        ) {
+            _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - thread.id
+        }
         val policy = ThreadPttPolicy(
             senderSelfVttOn = thread.isPttVoiceToTextEnabledFor(currentUserId),
             hasAnyLiveListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId),
@@ -1246,6 +1276,7 @@ object LivePttSessionManager {
                     else -> realTier
                 }
 
+                val boundedText = formattedText.take(DirectMessage.maxMessageLengthFor(realTier))
                 val msgRef = threadRef.collection("messages").document()
                 val msgPayload = mutableMapOf<String, Any>(
                     "threadId" to threadId,
@@ -1253,7 +1284,7 @@ object LivePttSessionManager {
                     "senderId" to uid,
                     "senderName" to senderName.take(40),
                     "senderTier" to senderTier.name,
-                    "text" to formattedText,
+                    "text" to boundedText,
                     "messageType" to DirectMessage.TYPE_TEXT,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -1265,7 +1296,7 @@ object LivePttSessionManager {
                 }
                 val unreadRecipients = thread.participantIds.filter { it != uid }
                 val threadUpdate = mutableMapOf<String, Any>(
-                    "lastMessageText" to formattedText.take(300),
+                    "lastMessageText" to boundedText.take(300),
                     "lastMessageSenderId" to uid,
                     "unreadByUserIds" to unreadRecipients,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1368,6 +1399,11 @@ object LivePttSessionManager {
         }
     }
 
+    private fun DocumentSnapshot.stringListField(field: String): List<String> {
+        val raw = get(field) as? List<*> ?: return emptyList()
+        return raw.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }
+    }
+
     /**
      * User chose to END the PTT stream completely: disconnects live audio, stops foreground service,
      * disables PTT for the current user in Firestore (so the PTT Live button is deselected in DM),
@@ -1382,103 +1418,193 @@ object LivePttSessionManager {
         senderTierOverride: StaffTier? = null
     ) {
         val appContext = context.applicationContext
-        val primaryTid = threadId?.takeIf { it.isNotBlank() } ?: _activeThreadId.value
+        val primaryTid = threadId?.takeIf { it.isNotBlank() }
+            ?: _activeThreadId.value?.takeIf { it.isNotBlank() }
+            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
+        if (!primaryTid.isNullOrBlank()) {
+            _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value + primaryTid
+        }
         _pendingFloatingClosePrompt.value = null
         _floatingButtonDockedThreadId.value = null
         disconnect(appContext)
 
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                val uid = Firebase.auth.currentUser?.uid
+            val trackedDisableIds = linkedSetOf<String>()
+            if (!primaryTid.isNullOrBlank()) {
+                trackedDisableIds += primaryTid
+            }
+            try {
+                val authUser = Firebase.auth.currentUser
+                val uid = authUser?.uid
                     ?: cachedMyUserId.takeIf { it.isNotBlank() }
-                    ?: return@runCatching
+                    ?: return@launch
                 val databaseId = appContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
 
+                data class PttDisableTarget(
+                    val id: String,
+                    val participantIds: List<String>,
+                    val blockedByUserIds: List<String>,
+                    val kickedUserIds: List<String>,
+                    val pttEnabledUserIds: List<String>,
+                    val pttListenOnlyUserIds: List<String>,
+                    val isGroup: Boolean,
+                    val groupAdminId: String,
+                    val groupAdminTalking: Boolean,
+                    val userAId: String,
+                    val voxOfficial: Boolean,
+                    val companyOwnerId: String,
+                    val mutedUserIds: List<String>,
+                    val bannedUserIds: List<String>,
+                    val bouncedUntilMillis: Long
+                )
+
+                fun DocumentSnapshot.toPttDisableTarget(): PttDisableTarget? {
+                    if (!exists()) return null
+                    val parsed = runCatching { toObject(DirectThread::class.java) }.getOrNull()
+                    val participants = parsed?.participantIds?.takeIf { it.isNotEmpty() }
+                        ?: stringListField("participantIds")
+                    val pttEnabled = parsed?.pttEnabledUserIds?.takeIf { it.isNotEmpty() }
+                        ?: stringListField("pttEnabledUserIds")
+                    val listenOnly = parsed?.pttListenOnlyUserIds?.takeIf { it.isNotEmpty() }
+                        ?: stringListField("pttListenOnlyUserIds")
+                    val blocked = parsed?.blockedByUserIds?.takeIf { it.isNotEmpty() }
+                        ?: stringListField("blockedByUserIds")
+                    val kicked = parsed?.kickedUserIds?.takeIf { it.isNotEmpty() }
+                        ?: stringListField("kickedUserIds")
+                    val isGroup = (getBoolean("isGroup") == true) ||
+                        (getBoolean("group") == true) ||
+                        (parsed?.isGroup == true)
+                    val bouncedMap = get("bouncedUntilByUserId") as? Map<*, *>
+                    val bouncedUntil = (bouncedMap?.get(uid) as? Number)?.toLong()
+                        ?: parsed?.groupBounceUntilMillis(uid)
+                        ?: 0L
+                    return PttDisableTarget(
+                        id = id,
+                        participantIds = participants,
+                        blockedByUserIds = blocked,
+                        kickedUserIds = kicked,
+                        pttEnabledUserIds = pttEnabled,
+                        pttListenOnlyUserIds = listenOnly,
+                        isGroup = isGroup,
+                        groupAdminId = parsed?.groupAdminId?.ifBlank { getString("groupAdminId").orEmpty() }
+                            ?: getString("groupAdminId").orEmpty(),
+                        groupAdminTalking = (getBoolean("groupAdminTalking") == true) ||
+                            (parsed?.groupAdminTalking == true),
+                        userAId = parsed?.userAId?.ifBlank { getString("userAId").orEmpty() }
+                            ?: getString("userAId").orEmpty(),
+                        voxOfficial = (getBoolean("voxOfficial") == true) || (parsed?.voxOfficial == true),
+                        companyOwnerId = parsed?.companyOwnerId?.ifBlank { getString("companyOwnerId").orEmpty() }
+                            ?: getString("companyOwnerId").orEmpty(),
+                        mutedUserIds = parsed?.mutedUserIds?.takeIf { it.isNotEmpty() }
+                            ?: stringListField("mutedUserIds"),
+                        bannedUserIds = parsed?.bannedUserIds?.takeIf { it.isNotEmpty() }
+                            ?: stringListField("bannedUserIds"),
+                        bouncedUntilMillis = bouncedUntil
+                    )
+                }
+
                 // Collect all DM threads where this user is a participant and has PTT Live or Listen-Only enabled
-                val threadsById = linkedMapOf<String, DirectThread>()
+                val targetsById = linkedMapOf<String, PttDisableTarget>()
                 if (!primaryTid.isNullOrBlank()) {
                     runCatching {
                         val snap = db.collection("directThreads").document(primaryTid).get().await()
-                        snap.toObject(DirectThread::class.java)?.let { t ->
-                            val resolved = if (t.id.isBlank()) t.copy(id = snap.id) else t
-                            threadsById[resolved.id] = resolved
+                        snap.toPttDisableTarget()?.let { target ->
+                            targetsById[target.id] = target
                         }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed loading primary PTT thread $primaryTid", err)
                     }
                 }
-                if (disconnectAllDmThreads) {
+                if (disconnectAllDmThreads || targetsById.isEmpty()) {
                     runCatching {
                         val myThreadsSnap = db.collection("directThreads")
                             .whereArrayContains("participantIds", uid)
                             .get()
                             .await()
                         myThreadsSnap.documents.forEach { doc ->
-                            doc.toObject(DirectThread::class.java)?.let { t ->
-                                val resolved = if (t.id.isBlank()) t.copy(id = doc.id) else t
-                                if (resolved.pttEnabledUserIds.contains(uid) ||
-                                    resolved.pttListenOnlyUserIds.contains(uid)
+                            doc.toPttDisableTarget()?.let { target ->
+                                if (target.pttEnabledUserIds.contains(uid) ||
+                                    target.pttListenOnlyUserIds.contains(uid)
                                 ) {
-                                    threadsById[resolved.id] = resolved
+                                    targetsById[target.id] = target
                                 }
                             }
                         }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed querying DM threads to disable PTT", err)
                     }
                 }
-                if (threadsById.isEmpty()) return@runCatching
+                if (targetsById.isEmpty()) return@launch
 
-                // Resolve effective display name & displayed staff tier once
-                val profileSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
-                val staffSnap = runCatching { db.collection("staffRoles").document(uid).get().await() }.getOrNull()
-                val messagingDisabled = profileSnap?.getBoolean("disableMessaging") == true ||
-                    profileSnap?.getBoolean("messagingDisabled") == true
-                val senderName = senderDisplayNameOverride?.trim()?.takeIf { it.isNotBlank() }
-                    ?: profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
-                    ?: cachedMyDisplayName.takeIf { it.isNotBlank() && it != "Member" }
-                    ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
-                    ?: "Member"
-                val realTier = StaffTier.fromRaw(staffSnap?.getString("staffTier"))
-                val senderTier = senderTierOverride ?: when (profileSnap?.getString("customMembershipTier")?.trim()?.uppercase()) {
-                    "ADMIN" -> StaffTier.ADMIN
-                    "SUPPORT" -> StaffTier.SUPPORT
-                    "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
-                    else -> realTier
+                trackedDisableIds.addAll(targetsById.keys)
+                _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value + trackedDisableIds
+
+                val isBootstrappedAdmin = authUser != null &&
+                    authUser.isEmailVerified &&
+                    authUser.email.equals(VoxStageRepository.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
+                val staffSnap = if (!isBootstrappedAdmin) {
+                    runCatching { db.collection("staffRoles").document(uid).get().await() }.getOrNull()
+                } else {
+                    null
                 }
+                val realTier = if (isBootstrappedAdmin) {
+                    StaffTier.ADMIN
+                } else {
+                    StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+                }
+                val isRealAppAdmin = isBootstrappedAdmin || realTier == StaffTier.ADMIN
 
-                val noticeText = "📡 ${senderName.take(40)} disconnected from Push-to-Talk"
-
-                threadsById.values.forEach { thread ->
-                    if (thread.id.isBlank() ||
-                        thread.hasAnyBlock() ||
-                        thread.isUserKicked(uid) ||
-                        !thread.participantIds.contains(uid)
+                // Step 1: Immediately clear PTT Live & Listen-Only flags in Firestore BEFORE any optional notice work
+                val disabledTargets = mutableListOf<PttDisableTarget>()
+                targetsById.values.forEach { target ->
+                    if (target.id.isBlank() ||
+                        target.blockedByUserIds.isNotEmpty() ||
+                        target.kickedUserIds.contains(uid) ||
+                        !target.participantIds.contains(uid)
                     ) {
                         return@forEach
                     }
-                    val hadPttEnabled = thread.pttEnabledUserIds.contains(uid)
-                    val hadListenOnly = thread.pttListenOnlyUserIds.contains(uid)
-                    if (!hadPttEnabled && !hadListenOnly && thread.id != primaryTid) {
+                    val hadPttEnabled = target.pttEnabledUserIds.contains(uid)
+                    val hadAnyPttAsAdmin = isRealAppAdmin && target.pttEnabledUserIds.isNotEmpty()
+                    val hadListenOnly = target.pttListenOnlyUserIds.contains(uid)
+                    if (!hadPttEnabled && !hadAnyPttAsAdmin && !hadListenOnly && target.id != primaryTid) {
                         return@forEach
                     }
 
-                    val threadRef = db.collection("directThreads").document(thread.id)
+                    val threadRef = db.collection("directThreads").document(target.id)
 
                     // Perform each list toggle in its own rules-compliant update (diffKeys.hasOnly)
-                    if (hadPttEnabled) {
-                        val nextPttEnabled = thread.pttEnabledUserIds.filter { it != uid }
-                        runCatching {
+                    if (hadPttEnabled || hadAnyPttAsAdmin) {
+                        val selfRemovedList = target.pttEnabledUserIds.filter { it != uid }
+                        val preferredList = if (isRealAppAdmin) emptyList() else selfRemovedList
+                        val primaryResult = runCatching {
                             threadRef.update(
                                 mapOf(
-                                    "pttEnabledUserIds" to nextPttEnabled,
+                                    "pttEnabledUserIds" to preferredList,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
-                        }.onFailure { err ->
-                            Log.w(TAG, "Failed clearing pttEnabledUserIds on ${thread.id}", err)
+                        }
+                        if (primaryResult.isFailure && isRealAppAdmin && hadPttEnabled && selfRemovedList.isNotEmpty()) {
+                            // Fallback to self-only removal if admin clear was rejected
+                            runCatching {
+                                threadRef.update(
+                                    mapOf(
+                                        "pttEnabledUserIds" to selfRemovedList,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }.onFailure { err ->
+                                Log.w(TAG, "Failed clearing pttEnabledUserIds (fallback) on ${target.id}", err)
+                            }
+                        } else if (primaryResult.isFailure) {
+                            Log.w(TAG, "Failed clearing pttEnabledUserIds on ${target.id}", primaryResult.exceptionOrNull())
                         }
                     }
+
                     if (hadListenOnly) {
-                        val nextListenOnly = thread.pttListenOnlyUserIds.filter { it != uid }
+                        val nextListenOnly = target.pttListenOnlyUserIds.filter { it != uid }
                         runCatching {
                             threadRef.update(
                                 mapOf(
@@ -1487,53 +1613,105 @@ object LivePttSessionManager {
                                 )
                             ).await()
                         }.onFailure { err ->
-                            Log.w(TAG, "Failed clearing pttListenOnlyUserIds on ${thread.id}", err)
+                            Log.w(TAG, "Failed clearing pttListenOnlyUserIds on ${target.id}", err)
                         }
                     }
 
-                    val canNotify = notifyDmUsers &&
-                        !thread.voxOfficial &&
-                        !messagingDisabled &&
-                        !thread.isMutedInGroup(uid) &&
-                        !thread.isBouncedInGroup(uid) &&
-                        !thread.isBannedInGroup(uid)
-
-                    if (canNotify) {
+                    val effectiveGroupAdmin = target.groupAdminId.ifBlank {
+                        target.userAId.ifBlank { target.participantIds.firstOrNull().orEmpty() }
+                    }
+                    if (target.isGroup && target.groupAdminTalking && (effectiveGroupAdmin == uid || isRealAppAdmin)) {
                         runCatching {
-                            val msgRef = threadRef.collection("messages").document()
-                            val msgPayload = mutableMapOf<String, Any>(
-                                "threadId" to thread.id,
-                                "participantIds" to thread.participantIds,
-                                "senderId" to uid,
-                                "senderName" to senderName.take(40),
-                                "senderTier" to senderTier.name,
-                                "text" to noticeText.take(500),
-                                "messageType" to com.example.data.DirectMessage.TYPE_SUPPORT_HANDOFF,
-                                "createdAt" to FieldValue.serverTimestamp()
-                            )
-                            if (thread.companyOwnerId.isNotBlank()) {
-                                msgPayload["companyOwnerId"] = thread.companyOwnerId
-                            }
-                            val unreadRecipients = thread.participantIds.filter { it != uid }
-                            val batch = db.batch()
-                            batch.set(msgRef, msgPayload)
-                            batch.update(
-                                threadRef,
+                            threadRef.update(
                                 mapOf(
-                                    "lastMessageText" to noticeText.take(300),
-                                    "lastMessageSenderId" to uid,
-                                    "unreadByUserIds" to unreadRecipients,
+                                    "groupAdminTalking" to false,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
-                            )
-                            batch.commit().await()
+                            ).await()
                         }.onFailure { err ->
-                            Log.w(TAG, "Failed notifying DM thread ${thread.id} of PTT disconnect", err)
+                            Log.w(TAG, "Failed clearing groupAdminTalking on ${target.id}", err)
+                        }
+                    }
+
+                    disabledTargets += target
+                }
+
+                // Step 2: Optionally notify DM users that the user disconnected from Push-to-Talk
+                if (notifyDmUsers && disabledTargets.isNotEmpty()) {
+                    val profileSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+                    val messagingDisabled = profileSnap?.getBoolean("disableMessaging") == true ||
+                        profileSnap?.getBoolean("messagingDisabled") == true
+                    val senderName = senderDisplayNameOverride?.trim()?.takeIf { it.isNotBlank() }
+                        ?: profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
+                        ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                        ?: cachedMyDisplayName.takeIf { it.isNotBlank() && it != "Member" }
+                        ?: authUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                        ?: "Member"
+                    val senderTier = senderTierOverride ?: when (profileSnap?.getString("customMembershipTier")?.trim()?.uppercase()) {
+                        "ADMIN" -> StaffTier.ADMIN
+                        "SUPPORT" -> StaffTier.SUPPORT
+                        "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
+                        else -> realTier
+                    }
+                    val noticeText = "📡 ${senderName.take(40)} disconnected from Push-to-Talk"
+                    val nowMs = System.currentTimeMillis()
+
+                    disabledTargets.forEach { target ->
+                        val effectiveGroupAdmin = target.groupAdminId.ifBlank {
+                            target.userAId.ifBlank { target.participantIds.firstOrNull().orEmpty() }
+                        }
+                        val isMuted = target.isGroup && effectiveGroupAdmin != uid && target.mutedUserIds.contains(uid)
+                        val isBounced = target.isGroup && target.bouncedUntilMillis > nowMs
+                        val isBanned = target.isGroup && target.bannedUserIds.contains(uid)
+                        val canNotify = !target.voxOfficial &&
+                            !messagingDisabled &&
+                            !isMuted &&
+                            !isBounced &&
+                            !isBanned
+
+                        if (canNotify) {
+                            runCatching {
+                                val threadRef = db.collection("directThreads").document(target.id)
+                                val msgRef = threadRef.collection("messages").document()
+                                val msgPayload = mutableMapOf<String, Any>(
+                                    "threadId" to target.id,
+                                    "participantIds" to target.participantIds,
+                                    "senderId" to uid,
+                                    "senderName" to senderName.take(40),
+                                    "senderTier" to senderTier.name,
+                                    "text" to noticeText.take(500),
+                                    "messageType" to com.example.data.DirectMessage.TYPE_SUPPORT_HANDOFF,
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                                if (target.companyOwnerId.isNotBlank()) {
+                                    msgPayload["companyOwnerId"] = target.companyOwnerId
+                                }
+                                val unreadRecipients = target.participantIds.filter { it != uid }
+                                val batch = db.batch()
+                                batch.set(msgRef, msgPayload)
+                                batch.update(
+                                    threadRef,
+                                    mapOf(
+                                        "lastMessageText" to noticeText.take(300),
+                                        "lastMessageSenderId" to uid,
+                                        "unreadByUserIds" to unreadRecipients,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                                batch.commit().await()
+                            }.onFailure { err ->
+                                Log.w(TAG, "Failed notifying DM thread ${target.id} of PTT disconnect", err)
+                            }
                         }
                     }
                 }
-            }.onFailure { err ->
+            } catch (err: Exception) {
                 Log.w(TAG, "Failed disconnecting DM PTT connections", err)
+            } finally {
+                if (trackedDisableIds.isNotEmpty()) {
+                    delay(1_500L)
+                    _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - trackedDisableIds
+                }
             }
         }
     }

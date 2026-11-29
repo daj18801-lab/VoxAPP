@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DirectChatFastCache
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.EmployeeRequestCategory
@@ -69,6 +70,9 @@ class DirectChatViewModel(
     private val _useFrontCamera = MutableStateFlow(true)
     val useFrontCamera: StateFlow<Boolean> = _useFrontCamera.asStateFlow()
 
+    private val _watchingVideoUserId = MutableStateFlow<String?>(null)
+    val watchingVideoUserId: StateFlow<String?> = _watchingVideoUserId.asStateFlow()
+
     val remoteCallSpeakerName: StateFlow<String?> = liveKitManager.remoteActiveSpeakerName
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -80,6 +84,8 @@ class DirectChatViewModel(
     private var typingAutoClearJob: Job? = null
     private var lastTypingHeartbeatMs: Long = 0L
     private var isLocallyMarkedTyping: Boolean = false
+    private var isLocallyMarkedBroadcastingVideo: Boolean = false
+    private val lastVideoViewNotifyMsByUid = mutableMapOf<String, Long>()
 
     fun initOwnerMonitorMode(initialInvisible: Boolean) {
         _isInvisibleOwnerMode.value = initialInvisible
@@ -144,6 +150,24 @@ class DirectChatViewModel(
         }
     }
 
+    private val initialCachedThread: DirectThread? = DirectChatFastCache.getThread(currentUserId, threadId)
+    private val initialCachedMessages: List<DirectMessage>? = DirectChatFastCache.getMessages(currentUserId, threadId)
+
+    private fun resolveAccessMode(thread: DirectThread?): Pair<String, Boolean> {
+        if (thread == null) return "" to false
+        val asCompanyOwner = if (!thread.isGroup &&
+            thread.companyOwnerId == currentUserId &&
+            !thread.participantIds.contains(currentUserId)
+        ) {
+            currentUserId
+        } else {
+            ""
+        }
+        val asGroupStaffMod = thread.hasStaffAccessOpen() &&
+            !thread.participantIds.contains(currentUserId)
+        return asCompanyOwner to asGroupStaffMod
+    }
+
     val threadState: StateFlow<UiState<DirectThread?>> = repository.observeDirectThread(threadId)
         .map<DirectThread?, UiState<DirectThread?>> { UiState.Success(it) }
         .catch { err ->
@@ -154,56 +178,51 @@ class DirectChatViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
+            initialValue = if (initialCachedThread != null) {
+                UiState.Success(initialCachedThread)
+            } else {
+                UiState.Loading
+            }
         )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val messagesState: StateFlow<UiState<List<DirectMessage>>> = threadState
         .map { state ->
             when (state) {
-                is UiState.Loading -> null
+                // Start observing messages immediately in parallel instead of waiting for threadState
+                // to roundtrip from Firestore first.
+                is UiState.Loading -> resolveAccessMode(initialCachedThread)
                 is UiState.Error -> "" to false
-                is UiState.Success -> {
-                    val thread = state.data
-                    val asCompanyOwner = if (thread != null &&
-                        !thread.isGroup &&
-                        thread.companyOwnerId == currentUserId &&
-                        !thread.participantIds.contains(currentUserId)
-                    ) {
-                        currentUserId
-                    } else {
-                        ""
-                    }
-                    val asGroupStaffMod = thread != null &&
-                        thread.hasStaffAccessOpen() &&
-                        !thread.participantIds.contains(currentUserId)
-                    asCompanyOwner to asGroupStaffMod
-                }
+                is UiState.Success -> resolveAccessMode(state.data)
             }
         }
         .distinctUntilChanged()
-        .flatMapLatest { accessMode ->
-            if (accessMode == null) {
-                flowOf(UiState.Loading)
-            } else {
-                val (asCompanyOwnerId, asBusinessStaffHelper) = accessMode
-                repository.observeDirectMessages(
-                    threadId = threadId,
-                    asCompanyOwnerId = asCompanyOwnerId,
-                    asBusinessStaffHelper = asBusinessStaffHelper
-                )
-                    .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
-                    .catch { err ->
-                        val root = unwrapFirestoreError(err)
-                        Log.w(TAG, "Error observing direct messages $threadId", root)
+        .flatMapLatest { (asCompanyOwnerId, asBusinessStaffHelper) ->
+            repository.observeDirectMessages(
+                threadId = threadId,
+                asCompanyOwnerId = asCompanyOwnerId,
+                asBusinessStaffHelper = asBusinessStaffHelper
+            )
+                .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
+                .catch { err ->
+                    val root = unwrapFirestoreError(err)
+                    Log.w(TAG, "Error observing direct messages $threadId", root)
+                    val fallback = DirectChatFastCache.getMessages(currentUserId, threadId)
+                    if (fallback != null) {
+                        emit(UiState.Success(fallback))
+                    } else {
                         emit(UiState.Error(root.message ?: "Failed to load messages"))
                     }
-            }
+                }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
+            initialValue = if (initialCachedMessages != null) {
+                UiState.Success(initialCachedMessages)
+            } else {
+                UiState.Loading
+            }
         )
 
     init {
@@ -296,10 +315,13 @@ class DirectChatViewModel(
         isAdmin: Boolean = false,
         nowMs: Long
     ) {
+        val thread = (threadState.value as? UiState.Success)?.data
+        val isOfficial = thread?.voxOfficial == true
         val expiredDeletable = messages.filter { msg ->
             val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
             if (isPinned) return@filter false
             val canDelete = isAdmin ||
+                (!isOfficial && currentUserId in msg.participantIds) ||
                 (msg.senderId == currentUserId && msg.senderTierEnum() != StaffTier.ADMIN) ||
                 (msg.companyOwnerId.isNotBlank() && msg.companyOwnerId == currentUserId)
             canDelete &&
@@ -390,6 +412,20 @@ class DirectChatViewModel(
                 emoji = emoji
             ).onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not update reaction")
+            }
+        }
+    }
+
+    fun deleteMessageForMe(message: DirectMessage) {
+        if (message.id.isBlank()) return
+        viewModelScope.launch {
+            repository.hideDirectMessageForSelf(
+                threadId = threadId,
+                messageId = message.id
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Message deleted on your end.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not delete message")
             }
         }
     }
@@ -578,10 +614,15 @@ class DirectChatViewModel(
         return thread?.displayTitle(currentUserId)?.ifBlank { "Private Chat" } ?: "Private Chat"
     }
 
-    private suspend fun ensureCallConnected(myName: String): Boolean {
+    private suspend fun ensureCallConnected(
+        myName: String,
+        startForegroundService: Boolean = true
+    ): Boolean {
         if (liveKitManager.isConnected.value) {
             _isInCall.value = true
-            PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
+            if (startForegroundService) {
+                PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
+            }
             return true
         }
         _isConnectingCall.value = true
@@ -594,15 +635,43 @@ class DirectChatViewModel(
         return res.fold(
             onSuccess = {
                 _isInCall.value = true
-                PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
+                if (startForegroundService) {
+                    PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
+                }
                 true
             },
             onFailure = { err ->
                 Log.w(TAG, "Private call LiveKit connection failed", err)
-                _snackbarEvents.tryEmit("Call connection failed: ${err.message}")
+                _snackbarEvents.tryEmit("Live connection failed: ${err.message}")
                 false
             }
         )
+    }
+
+    private fun clearVideoBroadcastingNow(useExternalScope: Boolean = false) {
+        val thread = (threadState.value as? UiState.Success)?.data
+        val markedInThread = thread?.isBroadcastingVideo(currentUserId) == true
+        if (!isLocallyMarkedBroadcastingVideo && !markedInThread) return
+        isLocallyMarkedBroadcastingVideo = false
+        val targetScope = if (useExternalScope) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        } else {
+            viewModelScope
+        }
+        targetScope.launch {
+            runCatching { repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = false) }
+        }
+    }
+
+    private fun disconnectLiveKitIfIdle() {
+        if (!_isMicActive.value && !_isCamActive.value && _watchingVideoUserId.value == null) {
+            liveKitManager.disconnect()
+            _isInCall.value = false
+            LivePttSessionManager.clearPrivateCallSuppression(threadId)
+            if (!PrivateCallForegroundService.isPttMode && PrivateCallForegroundService.activeThreadId == threadId) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+        }
     }
 
     fun toggleCallMic(myName: String) {
@@ -636,13 +705,16 @@ class DirectChatViewModel(
 
     fun setPttEnabled(enabled: Boolean, isAdmin: Boolean = false) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (enabled) {
+            LivePttSessionManager.clearPendingDisableForThread(threadId)
+        }
         val peerName = thread.displayTitle(currentUserId).ifBlank { "this chat" }
         val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
         viewModelScope.launch {
             repository.setDirectThreadPttEnabled(
                 thread = thread,
                 enabled = enabled,
-                autoEnableAllParticipants = isAdmin
+                isAppAdmin = isAdmin
             )
                 .onSuccess {
                     if (!enabled && isGroupAdminHere && thread.groupAdminTalking) {
@@ -653,8 +725,6 @@ class DirectChatViewModel(
                     }
                     val otherAlreadyEnabled = thread.isOtherPttEnabled(currentUserId)
                     val msg = when {
-                        enabled && isAdmin ->
-                            "Live Push-to-Talk CONNECTED! Automatically enabled for $peerName too."
                         enabled && isGroupAdminHere ->
                             "Admin Priority Push-to-Talk CONNECTED! You have full mic access to talk over anyone in $peerName."
                         enabled && otherAlreadyEnabled ->
@@ -800,27 +870,114 @@ class DirectChatViewModel(
         }
     }
 
-    fun toggleCallVideo(myName: String) {
+    fun toggleCallVideo(
+        myName: String,
+        myTier: StaffTier = StaffTier.USER,
+        displayedTier: StaffTier = myTier
+    ) {
         if (_isConnectingCall.value) return
         val wantActive = !_isCamActive.value
+        val activeThread = (threadState.value as? UiState.Success)?.data
+        val safeMyName = myName.trim().ifBlank { "Member" }
         viewModelScope.launch {
             if (wantActive) {
-                // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video call
+                // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video stream
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
             }
-            if (wantActive && !ensureCallConnected(myName)) return@launch
+            if (wantActive && !ensureCallConnected(safeMyName, startForegroundService = true)) return@launch
             _isCamActive.value = wantActive
             val ok = liveKitManager.setCameraEnabled(wantActive)
             if (wantActive) {
                 if (!ok && liveKitManager.localVideoTrack.value == null) {
                     _isCamActive.value = false
+                    disconnectLiveKitIfIdle()
                     _snackbarEvents.tryEmit("Camera failed to start — please check camera permission and retry.")
                 } else {
+                    isLocallyMarkedBroadcastingVideo = true
                     PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
-                    _snackbarEvents.tryEmit("Private video camera is LIVE")
+                    runCatching {
+                        repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = true)
+                    }
+                    if (activeThread != null && !activeThread.voxOfficial && !_isInvisibleOwnerMode.value) {
+                        runCatching {
+                            repository.sendDirectMessage(
+                                thread = activeThread,
+                                senderName = safeMyName,
+                                senderTier = myTier,
+                                text = "📹 $safeMyName is broadcasting live video — tap Live Stage or User List to watch.",
+                                messageType = DirectMessage.TYPE_SUPPORT_HANDOFF,
+                                displayedSenderTier = displayedTier
+                            )
+                        }
+                    }
+                    _snackbarEvents.tryEmit("Your video is LIVE — tap Live Stage or User List to show/hide your preview.")
+                }
+            } else {
+                clearVideoBroadcastingNow(useExternalScope = false)
+                disconnectLiveKitIfIdle()
+                _snackbarEvents.tryEmit("Live video stopped.")
+            }
+        }
+    }
+
+    /**
+     * Connects to the DM LiveKit room in watch-only mode (without activating local mic/camera)
+     * so the user can view a peer's live video stream, and notifies the broadcaster in the DM.
+     */
+    fun startWatchingVideo(
+        broadcasterUid: String,
+        broadcasterName: String,
+        viewerName: String,
+        viewerTier: StaffTier = StaffTier.USER,
+        displayedTier: StaffTier = viewerTier
+    ) {
+        if (broadcasterUid.isBlank() || broadcasterUid == currentUserId) return
+        _watchingVideoUserId.value = broadcasterUid
+        val activeThread = (threadState.value as? UiState.Success)?.data
+        val safeViewerName = viewerName.trim().ifBlank { "Member" }
+        val safeBroadcasterName = broadcasterName.trim().ifBlank { "Member" }
+        viewModelScope.launch {
+            LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
+            val connected = ensureCallConnected(
+                myName = safeViewerName,
+                startForegroundService = _isMicActive.value || _isCamActive.value
+            )
+            if (!connected) {
+                if (_watchingVideoUserId.value == broadcasterUid) {
+                    _watchingVideoUserId.value = null
+                }
+                disconnectLiveKitIfIdle()
+                return@launch
+            }
+            val nowMs = System.currentTimeMillis()
+            val lastNotified = lastVideoViewNotifyMsByUid[broadcasterUid] ?: 0L
+            if (activeThread != null &&
+                !activeThread.voxOfficial &&
+                !_isInvisibleOwnerMode.value &&
+                (nowMs - lastNotified) >= VIDEO_VIEW_NOTIFY_COOLDOWN_MS
+            ) {
+                lastVideoViewNotifyMsByUid[broadcasterUid] = nowMs
+                runCatching {
+                    repository.sendDirectMessage(
+                        thread = activeThread,
+                        senderName = safeViewerName,
+                        senderTier = viewerTier,
+                        text = "👁️ $safeViewerName is viewing $safeBroadcasterName's live video.",
+                        messageType = DirectMessage.TYPE_SUPPORT_HANDOFF,
+                        displayedSenderTier = displayedTier
+                    )
                 }
             }
         }
+    }
+
+    /**
+     * Stops watching a peer's DM live video. If local mic and camera are both off,
+     * cleanly disconnects LiveKit and restores background PTT eligibility.
+     */
+    fun stopWatchingVideo() {
+        _watchingVideoUserId.value = null
+        disconnectLiveKitIfIdle()
     }
 
     fun flipCamera() {
@@ -836,11 +993,13 @@ class DirectChatViewModel(
             if (isGroupAdminHere && thread?.groupAdminTalking == true) {
                 repository.setGroupDmAdminTalking(threadId, false)
             }
+            clearVideoBroadcastingNow(useExternalScope = false)
             liveKitManager.setMicEnabled(false)
             liveKitManager.setCameraEnabled(false)
             liveKitManager.disconnect()
             _isMicActive.value = false
             _isCamActive.value = false
+            _watchingVideoUserId.value = null
             _isInCall.value = false
             LivePttSessionManager.clearPrivateCallSuppression(threadId)
             PrivateCallForegroundService.stop(appContext)
@@ -933,6 +1092,46 @@ class DirectChatViewModel(
                     onInsufficientPoints()
                 }
             }
+            _isSending.value = false
+        }
+    }
+
+    fun editScrollingBanner(
+        bannerText: String,
+        colorHex: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (_isSending.value) return
+        viewModelScope.launch {
+            _isSending.value = true
+            repository.updateDirectThreadBanner(
+                thread = thread,
+                bannerText = bannerText,
+                colorHex = colorHex
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Scrolling banner updated.")
+                onSuccess()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update scrolling banner")
+            }
+            _isSending.value = false
+        }
+    }
+
+    fun deleteScrollingBanner(onSuccess: () -> Unit = {}) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (_isSending.value) return
+        viewModelScope.launch {
+            _isSending.value = true
+            repository.deleteDirectThreadBanner(thread)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Scrolling banner deleted.")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not delete scrolling banner")
+                }
             _isSending.value = false
         }
     }
@@ -1258,8 +1457,10 @@ class DirectChatViewModel(
         }
         if (videoDisabled && _isCamActive.value) {
             _isCamActive.value = false
+            clearVideoBroadcastingNow(useExternalScope = false)
             viewModelScope.launch {
                 liveKitManager.setCameraEnabled(false)
+                disconnectLiveKitIfIdle()
                 _snackbarEvents.tryEmit("Your video camera was disabled by your company owner.")
             }
         }
@@ -1268,6 +1469,7 @@ class DirectChatViewModel(
     override fun onCleared() {
         super.onCleared()
         clearTypingNow(useExternalScope = true)
+        clearVideoBroadcastingNow(useExternalScope = true)
         LivePttSessionManager.clearPrivateCallSuppression(threadId)
         if (!PrivateCallForegroundService.isPttMode && PrivateCallForegroundService.activeThreadId == threadId) {
             PrivateCallForegroundService.stop(appContext)
@@ -1280,5 +1482,6 @@ class DirectChatViewModel(
         const val STOP_TIMEOUT_MS = 5000L
         const val TYPING_HEARTBEAT_INTERVAL_MS = 3500L
         const val TYPING_IDLE_CLEAR_MS = 4500L
+        const val VIDEO_VIEW_NOTIFY_COOLDOWN_MS = 5000L
     }
 }

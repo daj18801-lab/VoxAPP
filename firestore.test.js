@@ -2646,6 +2646,22 @@ test("Participants can configure disappearing private messages and read receipts
     })
   );
 
+  // Alice enables 12-hour disappearing messages -> succeeds
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      disappearingDurationSec: 43200,
+      updatedAt: pastDate(2550),
+    })
+  );
+
+  // Old 24-hour disappearing duration (86400s) -> denied on update
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      disappearingDurationSec: 86400,
+      updatedAt: pastDate(2525),
+    })
+  );
+
   // Alice enables 5-minute disappearing messages -> succeeds
   await assertSucceeds(
     aliceDb.collection("directThreads").doc(threadId).update({
@@ -5689,7 +5705,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
     })
   );
 
-  // 3) Upgrade Alice to VOX Pro ($9.99/mo -> 999 cents) => max 15 users (15 allowed, 16 denied)
+  // 3) Upgrade Alice to VOX Pro ($9.99/mo -> 999 cents) => max 10 users (10 allowed, 11 denied)
   const exp30d = Date.now() + 29 * 24 * 60 * 60 * 1000;
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
@@ -5702,41 +5718,41 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
   );
   await assertSucceeds(
     aliceDb.collection("directThreads").doc(freeGroupId).update({
-      participantIds: makeParticipants(15),
+      participantIds: makeParticipants(10),
       updatedAt: pastDate(8450),
     })
   );
   await assertFails(
     aliceDb.collection("directThreads").doc(freeGroupId).update({
-      participantIds: makeParticipants(16),
+      participantIds: makeParticipants(11),
       updatedAt: pastDate(8400),
     })
   );
 
-  // 4) Upgrade Alice to VIP Pro ($29.99/mo -> +2999 cents) => max 25 users (16 & 25 allowed, 26 denied)
+  // 4) Upgrade Alice to VIP Pro ($19.99/mo -> +1999 cents) => max 20 users (16 & 20 allowed, 21 denied)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       proMember: true,
       proTier: "VIP_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 999 + 2999,
+      totalSpentCents: 999 + 1999,
       updatedAt: pastDate(8350),
     })
   );
   await assertSucceeds(
     aliceDb.collection("directThreads").doc(freeGroupId).update({
-      participantIds: makeParticipants(25),
+      participantIds: makeParticipants(20),
       updatedAt: pastDate(8300),
     })
   );
   await assertFails(
     aliceDb.collection("directThreads").doc(freeGroupId).update({
-      participantIds: makeParticipants(26),
+      participantIds: makeParticipants(21),
       updatedAt: pastDate(8250),
     })
   );
 
-  // 5) >15-member PTT speaker control (currently 25 members!)
+  // 5) >15-member PTT speaker control (currently 20 members!)
   // Charlie is NOT selected in pttAllowedUserIds -> DENIED turning on live PTT & DENIED sending voice clip
   await assertFails(
     charlieDb.collection("directThreads").doc(freeGroupId).update({
@@ -5747,7 +5763,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
   await assertFails(
     charlieDb.collection("directThreads").doc(freeGroupId).collection("messages").doc("msg_ptt_denied").set({
       threadId: freeGroupId,
-      participantIds: makeParticipants(25),
+      participantIds: makeParticipants(20),
       senderId: charlieUid,
       senderName: "Charlie",
       senderTier: "USER",
@@ -5761,7 +5777,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
   await assertSucceeds(
     charlieDb.collection("directThreads").doc(freeGroupId).collection("messages").doc("msg_text_ok").set({
       threadId: freeGroupId,
-      participantIds: makeParticipants(25),
+      participantIds: makeParticipants(20),
       senderId: charlieUid,
       senderName: "Charlie",
       senderTier: "USER",
@@ -5793,7 +5809,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
   await assertSucceeds(
     charlieDb.collection("directThreads").doc(freeGroupId).collection("messages").doc("msg_ptt_ok").set({
       threadId: freeGroupId,
-      participantIds: makeParticipants(25),
+      participantIds: makeParticipants(20),
       senderId: charlieUid,
       senderName: "Charlie",
       senderTier: "USER",
@@ -5824,7 +5840,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
       proMember: true,
       proTier: "ELITE_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 999 + 2999 + 5999,
+      totalSpentCents: 999 + 1999 + 5999,
       updatedAt: pastDate(8100),
     })
   );
@@ -5882,7 +5898,7 @@ test("46. Private room tier caps (25/50/75/100), Group DM Admin talk-over, and A
   await makePrivRoom(50);
   await assertFails(bobDb.collection("rooms").doc(privRoomId).collection("participants").doc(BOB_UID).set(validParticipantPayload(BOB_UID, privRoomId)));
 
-  // VIP Pro host: 74 -> Bob allowed; 75 -> Bob denied
+  // VIP Pro host: 74 -> Bob allowed; 75 -> Bob denied (both Private and Public rooms!)
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("users").doc(ALICE_UID).update({ proMember: true, proTier: "VIP_PRO", proExpiresAtMillis: exp30d });
   });
@@ -5890,6 +5906,21 @@ test("46. Private room tier caps (25/50/75/100), Group DM Admin talk-over, and A
   await assertSucceeds(bobDb.collection("rooms").doc(privRoomId).collection("participants").doc(BOB_UID).set(validParticipantPayload(BOB_UID, privRoomId)));
   await makePrivRoom(75);
   await assertFails(bobDb.collection("rooms").doc(privRoomId).collection("participants").doc(BOB_UID).set(validParticipantPayload(BOB_UID, privRoomId)));
+
+  // Public chat room also enforces host tier cap (VIP Pro: 74 allowed, 75 denied)
+  const pubRoomId = "pub_room_cap_test";
+  const makePubRoom = async (participantCount) => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("rooms").doc(pubRoomId).set(
+        validRoomPayload(ALICE_UID, { visibility: "PUBLIC", participantCount })
+      );
+      await ctx.firestore().collection("rooms").doc(pubRoomId).collection("participants").doc(BOB_UID).delete();
+    });
+  };
+  await makePubRoom(74);
+  await assertSucceeds(bobDb.collection("rooms").doc(pubRoomId).collection("participants").doc(BOB_UID).set(validParticipantPayload(BOB_UID, pubRoomId)));
+  await makePubRoom(75);
+  await assertFails(bobDb.collection("rooms").doc(pubRoomId).collection("participants").doc(BOB_UID).set(validParticipantPayload(BOB_UID, pubRoomId)));
 
   // Elite Pro host: 99 -> Bob allowed; 100 -> Bob denied
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -6567,7 +6598,7 @@ test("49. Business tier ($99.99/mo), sub-account 1-on-1 company DMs, owner invis
       proMember: true,
       proTier: "VIP_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 2999,
+      totalSpentCents: 1999,
     }));
     await db.collection("users").doc(EMP1_UID).set(validProfilePayload(EMP1_UID, {
       displayName: "Driver 1",
@@ -6639,7 +6670,7 @@ test("49. Business tier ($99.99/mo), sub-account 1-on-1 company DMs, owner invis
     proMember: true,
     proTier: "BUSINESS",
     proExpiresAtMillis: Date.now() + 86400000 * 30,
-    totalSpentCents: 2999 + 9999,
+    totalSpentCents: 1999 + 9999,
     updatedAt: pastDate(2000),
   });
   upgBatch.set(ownerDb.collection("pointTransactions").doc("tx_biz_49"), {
@@ -7018,18 +7049,933 @@ test("Support staff can add STAFF_NOTE, submit BAN_REQUEST, and notify admins (S
   );
 });
 
+// DM LIVE VIDEO BROADCASTER SELF-TOGGLE
+test("DM participants can self-toggle videoBroadcasterIds but cannot spoof other users", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  const ts = pastDate(3000);
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID));
+    await db.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID));
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#FF4D6D",
+      userBTier: "USER",
+      lastMessageText: "",
+      lastMessageSenderId: "",
+      unreadByUserIds: [],
+      videoBroadcasterIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 
+  // Alice can add herself to videoBroadcasterIds
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      videoBroadcasterIds: [ALICE_UID],
+      updatedAt: pastDate(2500),
+    })
+  );
 
+  // Bob can add himself alongside Alice
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).update({
+      videoBroadcasterIds: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
 
+  // Alice CANNOT remove Bob from videoBroadcasterIds
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      videoBroadcasterIds: [ALICE_UID],
+      updatedAt: pastDate(1800),
+    })
+  );
 
+  // Alice CAN remove herself while keeping Bob
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      videoBroadcasterIds: [BOB_UID],
+      updatedAt: pastDate(1500),
+    })
+  );
+});
 
+test("Support tickets support editing, requester/staff deletion, and staff deletion audit logs", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "daj18801@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate(5000);
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      displayName: "Support Staff",
+      staffTier: "SUPPORT",
+      canEnterInvisible: true,
+      addedByUid: ADMIN_UID,
+      addedByName: "Admin",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
 
+  // Alice creates a support ticket
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("ticket_edit_del_1").set({
+      requesterId: ALICE_UID,
+      requesterName: "Alice",
+      requesterTier: "USER",
+      category: "ACCOUNT",
+      subject: "Need help with bio",
+      message: "Cannot update my bio field right now.",
+      status: "OPEN",
+      assignedStaffId: "",
+      assignedStaffName: "",
+      staffResponse: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Alice can edit her own ticket subject, message, and category
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("ticket_edit_del_1").update({
+      category: "BUG",
+      subject: "Bio save issue",
+      message: "Updated description: bio save button fails on profile screen.",
+      updatedAt: pastDate(4000),
+    })
+  );
 
+  // Bob CANNOT edit or delete Alice's ticket
+  await assertFails(
+    bobDb.collection("supportTickets").doc("ticket_edit_del_1").update({
+      category: "OTHER",
+      subject: "Hijacked",
+      message: "Bob trying to edit Alice's ticket.",
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("supportTickets").doc("ticket_edit_del_1").delete()
+  );
 
+  // Support staff CAN edit ticket & reply, and CAN delete it while logging to adminNotifications
+  await assertSucceeds(
+    supportDb.collection("supportTickets").doc("ticket_edit_del_1").update({
+      category: "ACCOUNT",
+      subject: "Bio save issue (verified)",
+      message: "Updated description: bio save button fails on profile screen.",
+      status: "IN_PROGRESS",
+      staffResponse: "Looking into this now.",
+      assignedStaffId: SUPPORT_UID,
+      assignedStaffName: "Support Staff",
+      updatedAt: pastDate(3000),
+    })
+  );
 
+  const staffDeleteBatch = supportDb.batch();
+  staffDeleteBatch.delete(supportDb.collection("supportTickets").doc("ticket_edit_del_1"));
+  staffDeleteBatch.set(supportDb.collection("adminNotifications").doc("log_staff_del_1"), {
+    type: "STAFF_DELETED_SUPPORT_TICKET",
+    title: "Support Ticket Deleted by Support",
+    message: "Support Staff (Support) deleted ticket \"Bio save issue (verified)\" from Alice.",
+    createdById: SUPPORT_UID,
+    createdByName: "Support Staff",
+    targetUserId: ALICE_UID,
+    targetName: "Alice",
+    referenceId: "ticket_edit_del_1",
+    countValue: 1,
+    read: false,
+    createdAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  });
+  await assertSucceeds(staffDeleteBatch.commit());
+
+  // Support staff CANNOT erase their own deletion log (only Admin can delete adminNotifications)
+  await assertFails(
+    supportDb.collection("adminNotifications").doc("log_staff_del_1").delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("adminNotifications").doc("log_staff_del_1").get()
+  );
+
+  // Alice creates a second ticket and CAN delete her own ticket
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("ticket_self_del_2").set({
+      requesterId: ALICE_UID,
+      requesterName: "Alice",
+      requesterTier: "USER",
+      category: "OTHER",
+      subject: "Never mind",
+      message: "Solved my own question, deleting.",
+      status: "OPEN",
+      assignedStaffId: "",
+      assignedStaffName: "",
+      staffResponse: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("supportTickets").doc("ticket_self_del_2").delete()
+  );
+});
+
+test("Status (appearanceStatus) and PTT theme/chirp selection work for users, Support, and Admin", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: "support@example.com",
+      displayName: "Support Staff",
+      staffTier: "SUPPORT",
+      addedByUid: ADMIN_UID,
+      addedByName: "Admin",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(ADMIN_UID).set(validProfilePayload(ADMIN_UID));
+    await db.collection("users").doc(SUPPORT_UID).set(validProfilePayload(SUPPORT_UID));
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID));
+    // Legacy userDirectory entry with empty spotlightFrameColorHex
+    await db.collection("userDirectory").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      displayName: "Admin",
+      handle: "admin_vox",
+      avatarColorHex: "#0088FF",
+      staffTier: "ADMIN",
+      spotlightFrameColorHex: "",
+      appearanceStatus: "ONLINE",
+      online: true,
+      updatedAt: ts,
+    });
+    await db.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      avatarColorHex: "#0088FF",
+      staffTier: "USER",
+      spotlightFrameColorHex: "",
+      appearanceStatus: "ONLINE",
+      online: true,
+      updatedAt: ts,
+    });
+  });
+
+  // Admin & Alice can update appearanceStatus on both users and userDirectory (even with empty spotlightFrameColorHex)
+  await assertSucceeds(
+    adminDb.collection("users").doc(ADMIN_UID).update({
+      appearanceStatus: "IDLE",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("userDirectory").doc(ADMIN_UID).update({
+      appearanceStatus: "IDLE",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      appearanceStatus: "OFFLINE",
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).update({
+      appearanceStatus: "OFFLINE",
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Invalid status value MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      appearanceStatus: "INVISIBLE_FAKE",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Admin & Support can select any PTT theme & walkie chirp directly (Free Staff Perk)
+  await assertSucceeds(
+    adminDb.collection("users").doc(ADMIN_UID).update({
+      selectedPttTheme: "NEON_CYAN",
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ADMIN_UID).update({
+      selectedPttChirp: "NEXTEL_CLASSIC",
+      updatedAt: pastDate(1700),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("users").doc(SUPPORT_UID).update({
+      selectedPttTheme: "NEON_CYAN",
+      selectedPttChirp: "NEXTEL_CLASSIC",
+      updatedAt: pastDate(1600),
+    })
+  );
+
+  // Regular user cannot equip unowned paid theme/chirp without owning it, but can select CLASSIC / STANDARD
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      selectedPttTheme: "NEON_CYAN",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      selectedPttChirp: "NEXTEL_CLASSIC",
+      updatedAt: pastDate(1400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      selectedPttTheme: "CLASSIC",
+      selectedPttChirp: "STANDARD",
+      updatedAt: pastDate(1300),
+    })
+  );
+});
+
+test("Relative / family friend requests support familyFriendRequest & recipient familyFriendConfirmed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_uid").firestore();
+  const pairId = `${ALICE_UID}_${BOB_UID}`;
+
+  // 18+ Alice sends a relative/family friend request to under-18 Bob via exact @handle
+  await assertSucceeds(
+    aliceDb.collection("friendships").doc(pairId).set({
+      userIds: [ALICE_UID, BOB_UID],
+      requesterId: ALICE_UID,
+      requesterName: "Alice",
+      requesterHandle: "alice_vox",
+      requesterColorHex: "#0088FF",
+      requesterTier: "USER",
+      recipientId: BOB_UID,
+      recipientName: "Bob",
+      recipientHandle: "bob_vox",
+      recipientColorHex: "#0088FF",
+      recipientTier: "USER",
+      status: "PENDING",
+      familyFriendRequest: true,
+      familyFriendConfirmed: false,
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Alice (requester) CANNOT self-confirm or accept her own request
+  await assertFails(
+    aliceDb.collection("friendships").doc(pairId).update({
+      status: "ACCEPTED",
+      familyFriendConfirmed: true,
+      recipientName: "Bob",
+      recipientHandle: "bob_vox",
+      recipientColorHex: "#0088FF",
+      recipientTier: "USER",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Charlie (uninvolved third party) CANNOT accept the request
+  await assertFails(
+    charlieDb.collection("friendships").doc(pairId).update({
+      status: "ACCEPTED",
+      familyFriendConfirmed: true,
+      recipientName: "Bob",
+      recipientHandle: "bob_vox",
+      recipientColorHex: "#0088FF",
+      recipientTier: "USER",
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Bob (under-18 recipient) agrees Alice is family/friend and accepts
+  await assertSucceeds(
+    bobDb.collection("friendships").doc(pairId).update({
+      status: "ACCEPTED",
+      familyFriendConfirmed: true,
+      recipientName: "Bob",
+      recipientHandle: "bob_vox",
+      recipientColorHex: "#0088FF",
+      recipientTier: "USER",
+      updatedAt: pastDate(2000),
+    })
+  );
+});
+
+test("Any DM participant can delete expired (>12h) messages from non-official threads, but not fresh peer messages or official messages", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_uid").firestore();
+  const threadId = `${ALICE_UID}_${BOB_UID}_ttl12h`;
+  const officialThreadId = `vox_official_${BOB_UID}`;
+  const thirteenHoursMs = 13 * 60 * 60 * 1000;
+  const oneHourMs = 1 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      lastMessageText: "Old message",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      voxOfficial: false,
+      createdAt: pastDate(thirteenHoursMs),
+      updatedAt: pastDate(oneHourMs),
+    });
+    await db.collection("directThreads").doc(threadId).collection("messages").doc("msg_old_13h").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Older than 12 hours",
+      createdAt: pastDate(thirteenHoursMs),
+    });
+    await db.collection("directThreads").doc(threadId).collection("messages").doc("msg_fresh_1h").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Still fresh",
+      createdAt: pastDate(oneHourMs),
+    });
+    await db.collection("directThreads").doc(officialThreadId).set({
+      participantIds: [ADMIN_UID, BOB_UID],
+      userAId: ADMIN_UID,
+      userAName: "VOX",
+      userAColorHex: "#0088FF",
+      userATier: "ADMIN",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      lastMessageText: "Official update",
+      lastMessageSenderId: ADMIN_UID,
+      unreadByUserIds: [],
+      voxOfficial: true,
+      createdAt: pastDate(thirteenHoursMs),
+      updatedAt: pastDate(thirteenHoursMs),
+    });
+    await db.collection("directThreads").doc(officialThreadId).collection("messages").doc("msg_official_old").set({
+      threadId: officialThreadId,
+      participantIds: [ADMIN_UID, BOB_UID],
+      senderId: ADMIN_UID,
+      senderName: "VOX",
+      senderTier: "ADMIN",
+      text: "Official notice",
+      createdAt: pastDate(thirteenHoursMs),
+    });
+  });
+
+  // Bob (recipient participant) CANNOT delete Alice's fresh (<12h) message
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_fresh_1h").delete()
+  );
+
+  // Charlie (non-participant) CANNOT delete even expired messages
+  await assertFails(
+    charlieDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_old_13h").delete()
+  );
+
+  // Bob CANNOT delete official VOX thread messages even if >12h old
+  await assertFails(
+    bobDb.collection("directThreads").doc(officialThreadId).collection("messages").doc("msg_official_old").delete()
+  );
+
+  // Bob (participant) CAN delete expired (>12h) DM messages to free server storage
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_old_13h").delete()
+  );
+});
+
+test("Any signed-in user can delete chat room messages older than 4 hours, but non-mods cannot delete fresh peer messages", async () => {
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const roomId = "room_ttl_4h";
+  const fiveHoursMs = 5 * 60 * 60 * 1000;
+  const oneHourMs = 1 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("rooms").doc(roomId).set({
+      title: "4h Retention Room",
+      topic: "Chat",
+      hostId: ALICE_UID,
+      hostName: "Alice",
+      status: "LIVE",
+      bannedUserIds: [],
+      mutedUserIds: [],
+      moderatorIds: [],
+      createdAt: pastDate(fiveHoursMs),
+      updatedAt: pastDate(oneHourMs),
+    });
+    await db.collection("rooms").doc(roomId).collection("messages").doc("room_msg_5h").set({
+      roomId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "HOST",
+      senderTier: "USER",
+      text: "Message older than 4 hours",
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: pastDate(fiveHoursMs),
+      updatedAt: pastDate(fiveHoursMs),
+    });
+    await db.collection("rooms").doc(roomId).collection("messages").doc("room_msg_1h").set({
+      roomId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "HOST",
+      senderTier: "USER",
+      text: "Fresh message under 4 hours",
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: pastDate(oneHourMs),
+      updatedAt: pastDate(oneHourMs),
+    });
+  });
+
+  // Bob (non-sender, non-mod) CANNOT delete Alice's fresh (<4h) room message
+  await assertFails(
+    bobDb.collection("rooms").doc(roomId).collection("messages").doc("room_msg_1h").delete()
+  );
+
+  // Bob CAN delete Alice's expired (>4h) room message to clean up server storage
+  await assertSucceeds(
+    bobDb.collection("rooms").doc(roomId).collection("messages").doc("room_msg_5h").delete()
+  );
+});
+
+test("Max message length is 300 chars for non-staff users and 500 chars for Support Staff & Admins", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  const roomId = "room_msg_len_limit";
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  const supportThreadId = `${ALICE_UID}_${SUPPORT_UID}`;
+  const adminThreadId = `${ADMIN_UID}_${ALICE_UID}`;
+  const ts = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      staffTier: "SUPPORT",
+      displayName: "Support",
+      email: SUPPORT_EMAIL,
+      canEnterInvisible: true,
+      assignedBy: ADMIN_UID,
+      updatedAt: ts,
+    });
+    await db.collection("rooms").doc(roomId).set({
+      title: "Length Test Room",
+      topic: "Limits",
+      hostId: ALICE_UID,
+      hostName: "Alice",
+      status: "LIVE",
+      bannedUserIds: [],
+      mutedUserIds: [],
+      moderatorIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    for (const [tid, uA, uB] of [
+      [threadId, ALICE_UID, BOB_UID],
+      [supportThreadId, ALICE_UID, SUPPORT_UID],
+      [adminThreadId, ADMIN_UID, ALICE_UID],
+    ]) {
+      await db.collection("directThreads").doc(tid).set({
+        participantIds: [uA, uB],
+        isGroup: false,
+        groupName: "",
+        participantNamesById: { [uA]: uA, [uB]: uB },
+        kickedUserIds: [],
+        userAId: uA,
+        userAName: uA,
+        userAColorHex: "#0088FF",
+        userATier: "USER",
+        userBId: uB,
+        userBName: uB,
+        userBColorHex: "#0088FF",
+        userBTier: "USER",
+        lastMessageText: "",
+        lastMessageSenderId: "",
+        unreadByUserIds: [],
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+  });
+
+  const text300 = "a".repeat(300);
+  const text301 = "a".repeat(301);
+  const text450 = "b".repeat(450);
+  const text501 = "c".repeat(501);
+
+  // Regular user: 300 chars succeeds, 301 chars fails in Chat Rooms
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(roomId).collection("messages").doc("msg_300").set({
+      roomId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "HOST",
+      senderTier: "USER",
+      text: text300,
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("rooms").doc(roomId).collection("messages").doc("msg_301").set({
+      roomId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "HOST",
+      senderTier: "USER",
+      text: text301,
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Regular user: 300 chars succeeds, 301 chars fails in DMs
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc("dm_300").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: text300,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc("dm_301").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: text301,
+      createdAt: ts,
+    })
+  );
+
+  // Support Staff: 450 chars succeeds in Room & DM; 501 chars fails
+  await assertSucceeds(
+    supportDb.collection("rooms").doc(roomId).collection("messages").doc("support_450").set({
+      roomId,
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderRole: "LISTENER",
+      senderTier: "SUPPORT",
+      text: text450,
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(supportThreadId).collection("messages").doc("support_dm_450").set({
+      threadId: supportThreadId,
+      participantIds: [ALICE_UID, SUPPORT_UID],
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderTier: "SUPPORT",
+      text: text450,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    supportDb.collection("directThreads").doc(supportThreadId).collection("messages").doc("support_dm_501").set({
+      threadId: supportThreadId,
+      participantIds: [ALICE_UID, SUPPORT_UID],
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderTier: "SUPPORT",
+      text: text501,
+      createdAt: ts,
+    })
+  );
+
+  // Admin: 450 chars succeeds in Room & DM; 501 chars fails
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(adminThreadId).collection("messages").doc("admin_dm_450").set({
+      threadId: adminThreadId,
+      participantIds: [ADMIN_UID, ALICE_UID],
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderTier: "ADMIN",
+      text: text450,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    adminDb.collection("rooms").doc(roomId).collection("messages").doc("admin_room_501").set({
+      roomId,
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderRole: "HOST",
+      senderTier: "ADMIN",
+      text: text501,
+      messageType: "TEXT",
+      flaggedByAutoMod: false,
+      deletedByMod: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("59. Private DM delete-for-me (hiddenByUserIds): participant can hide only on their own end without affecting other user", async () => {
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  const msgId = "dm_hide_for_me_1";
+  const ts = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, { displayName: "Alice", handle: "alice" }));
+    await db.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, { displayName: "Bob", handle: "bob" }));
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#1E6BFF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#10B981",
+      userBTier: "USER",
+      lastMessageText: "Hello Bob",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [BOB_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("directThreads").doc(threadId).collection("messages").doc(msgId).set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Hello Bob",
+      createdAt: ts,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_999").firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Unauthenticated and non-participant cannot hide the message
+  await assertFails(
+    unauthDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID],
+    })
+  );
+  await assertFails(
+    charlieDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: ["charlie_999"],
+    })
+  );
+
+  // Bob CANNOT hide the message on Alice's behalf
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [ALICE_UID],
+    })
+  );
+
+  // Bob CANNOT hide AND tamper with text
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID],
+      text: "Tampered",
+    })
+  );
+
+  // Bob CAN hide Alice's message on his own end
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID],
+    })
+  );
+
+  // Idempotent re-hide by Bob succeeds, but Bob cannot sneak Alice's UID in
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID],
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID, ALICE_UID],
+    })
+  );
+
+  // Alice can still read her message and can also hide it on her end while preserving Bob's entry
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).get()
+  );
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [ALICE_UID],
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc(msgId).update({
+      hiddenByUserIds: [BOB_UID, ALICE_UID],
+    })
+  );
+});
+
+test("60. DM scrolling banner creator can edit (free) or delete their banner; non-creator cannot", async () => {
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  const ts = pastDate(5000);
+  const expiresAt = Date.now() + 3600_000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, { displayName: "Alice", handle: "alice", pointsBalance: 0 }));
+    await db.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, { displayName: "Bob", handle: "bob", pointsBalance: 0 }));
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#1E6BFF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#10B981",
+      userBTier: "USER",
+      lastMessageText: "Hello",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      bannerText: "Original Banner",
+      bannerAuthorId: ALICE_UID,
+      bannerAuthorName: "Alice",
+      bannerColorHex: "#00D4FF",
+      bannerExpiresAtMillis: expiresAt,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Non-creator Bob CANNOT edit Alice's banner
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).update({
+      bannerText: "Hijacked Banner",
+      bannerColorHex: "#FF5E5B",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Non-creator Bob CANNOT delete Alice's banner
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).update({
+      bannerText: "",
+      bannerAuthorId: "",
+      bannerAuthorName: "",
+      bannerColorHex: "",
+      bannerExpiresAtMillis: 0,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Creator Alice CANNOT extend bannerExpiresAtMillis for free
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      bannerText: "Extended Banner",
+      bannerColorHex: "#FF5E5B",
+      bannerExpiresAtMillis: Date.now() + 86_000_000,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Creator Alice CAN edit her active banner text & color for free
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      bannerText: "Updated Banner Text",
+      bannerColorHex: "#FF5E5B",
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Creator Alice CAN edit only the banner color for free
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      bannerColorHex: "#A855F7",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Creator Alice CAN delete her own banner
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      bannerText: "",
+      bannerAuthorId: "",
+      bannerAuthorName: "",
+      bannerColorHex: "",
+      bannerExpiresAtMillis: 0,
+      updatedAt: pastDate(1500),
+    })
+  );
+});
 
 
 

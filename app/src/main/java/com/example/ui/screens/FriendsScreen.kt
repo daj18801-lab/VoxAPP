@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +78,9 @@ fun FriendsScreen(
     friendships: List<Friendship>,
     directoryEntries: List<DirectoryEntry>,
     viewerIsStaff: Boolean = false,
+    viewerIsAdult18Plus: Boolean = false,
     onSendFriendRequest: (DirectoryEntry) -> Unit,
+    onSendFriendRequestByHandle: (String) -> Unit = {},
     onAcceptFriendRequest: (Friendship) -> Unit,
     onRemoveOrDeclineFriendship: (Friendship) -> Unit,
     onMessageUser: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit,
@@ -302,6 +306,8 @@ fun FriendsScreen(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var showAddByHandleDialog by remember { mutableStateOf(false) }
+    var exactHandleInput by remember { mutableStateOf("") }
     val directoryPhotoByUid = remember(directoryEntries) {
         directoryEntries.associate { it.userId to it.photoBase64 }
     }
@@ -417,6 +423,57 @@ fun FriendsScreen(
                             .fillMaxWidth()
                             .testTag("friends_search_input")
                     )
+
+                    Surface(
+                        onClick = {
+                            exactHandleInput = searchQuery.trim().removePrefix("@")
+                            showAddByHandleDialog = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("friends_add_by_handle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = "Add by exact handle",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (viewerIsAdult18Plus) {
+                                        "Add Relative or Family Friend by @handle"
+                                    } else {
+                                        "Add Someone by Exact @handle"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (viewerIsAdult18Plus) {
+                                        "Know an under-18 relative or family friend's @handle? Enter it here to send a request."
+                                    } else {
+                                        "Send a friend request directly by entering their @handle."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "@Add",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -480,13 +537,18 @@ fun FriendsScreen(
                                     StaffTierBadge(tier = tier)
                                 }
                                 Text(
-                                    text = if (tier == StaffTier.ADMIN) {
-                                        "Wants to be friends"
-                                    } else {
-                                        "@$handle wants to be friends"
+                                    text = when {
+                                        req.familyFriendRequest -> "18+ Relative / Family Friend request (@$handle)"
+                                        tier == StaffTier.ADMIN -> "Wants to be friends"
+                                        else -> "@$handle wants to be friends"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (req.familyFriendRequest) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (req.familyFriendRequest) FontWeight.SemiBold else FontWeight.Normal
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -860,5 +922,71 @@ fun FriendsScreen(
                 Spacer(modifier = Modifier.height(72.dp))
             }
         }
+    }
+
+    if (showAddByHandleDialog) {
+        val cleanHandle = exactHandleInput.trim().removePrefix("@").trim()
+        AlertDialog(
+            onDismissRequest = { showAddByHandleDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PersonAdd,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = if (viewerIsAdult18Plus) {
+                        "Add Relative or Family Friend"
+                    } else {
+                        "Add Friend by @handle"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (viewerIsAdult18Plus) {
+                            "Enter their exact @handle. If they are under 18, they must confirm you are a relative or family friend when accepting before you can communicate."
+                        } else {
+                            "Enter the person's exact @handle to send them a friend request."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = exactHandleInput,
+                        onValueChange = { exactHandleInput = it.replace(" ", "").take(32) },
+                        label = { Text("Exact @handle") },
+                        placeholder = { Text("@username") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("add_by_handle_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (cleanHandle.length >= 2) {
+                            onSendFriendRequestByHandle(cleanHandle)
+                            showAddByHandleDialog = false
+                            exactHandleInput = ""
+                        }
+                    },
+                    enabled = cleanHandle.length >= 2,
+                    modifier = Modifier.testTag("confirm_add_by_handle_button")
+                ) {
+                    Text("Send Request")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddByHandleDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

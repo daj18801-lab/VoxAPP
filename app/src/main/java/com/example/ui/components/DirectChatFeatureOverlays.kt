@@ -22,6 +22,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -73,7 +76,9 @@ private fun parseAccentHex(hex: String, fallback: Color = SnapBlue): Color =
 @Composable
 fun DmScrollingBannerBar(
     thread: DirectThread,
+    isBannerAuthor: Boolean = false,
     onTapEdit: () -> Unit,
+    onLongPressAuthor: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = remember(thread.bannerColorHex) {
@@ -87,7 +92,10 @@ fun DmScrollingBannerBar(
         border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onTapEdit)
+            .combinedClickable(
+                onClick = onTapEdit,
+                onLongClick = if (isBannerAuthor) onLongPressAuthor else null
+            )
             .testTag("dm_scrolling_banner_bar")
     ) {
         Row(
@@ -142,22 +150,115 @@ fun DmScrollingBannerBar(
 }
 
 /**
- * Dialog for purchasing/replacing a 24-Hour Scrolling Banner in a DM (1 point).
+ * Creator long-press action menu for an active DM Scrolling Banner: Edit, Delete, or Close.
+ */
+@Composable
+fun DmBannerAuthorOptionsDialog(
+    bannerText: String,
+    remainingLabel: String,
+    isBusy: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onCloseBanner: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("dm_banner_author_options_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Campaign,
+                contentDescription = "Manage your banner",
+                tint = SnapBlue,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = { Text("Manage Your Banner") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "\"$bannerText\" ($remainingLabel)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Button(
+                    onClick = onEdit,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_banner_option_edit")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Edit Banner")
+                }
+
+                OutlinedButton(
+                    onClick = onCloseBanner,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_banner_option_close")
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Close Banner")
+                }
+
+                Button(
+                    onClick = onDelete,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_banner_option_delete")
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Delete Banner")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * Dialog for purchasing/replacing a 24-Hour Scrolling Banner in a DM (1 point),
+ * or editing an active banner you created for free.
  */
 @Composable
 fun PurchaseDmBannerDialog(
     pointsBalance: Long,
     isSending: Boolean,
     existingBannerText: String,
+    existingBannerColorHex: String = "",
+    isEditMode: Boolean = false,
     isStaffFreePerks: Boolean = false,
     isGroup: Boolean = false,
     onBuyBanner: (text: String, colorHex: String) -> Unit,
     onGoBuyPoints: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var bannerDraft by remember { mutableStateOf(existingBannerText) }
-    var selectedColor by remember { mutableStateOf(DmBannerColor.ELECTRIC_CYAN) }
-    val hasEnoughPoints = isStaffFreePerks || pointsBalance >= 1L
+    var bannerDraft by remember(existingBannerText, isEditMode) { mutableStateOf(existingBannerText) }
+    var selectedColor by remember(existingBannerColorHex, isEditMode) {
+        mutableStateOf(
+            DmBannerColor.entries.firstOrNull { it.hex.equals(existingBannerColorHex, ignoreCase = true) }
+                ?: DmBannerColor.ELECTRIC_CYAN
+        )
+    }
+    val hasEnoughPoints = isEditMode || isStaffFreePerks || pointsBalance >= 1L
     val chatTargetLabel = if (isGroup) "this Group DM" else "this chat"
 
     AlertDialog(
@@ -170,14 +271,22 @@ fun PurchaseDmBannerDialog(
                 modifier = Modifier.size(28.dp)
             )
         },
-        title = { Text(if (isGroup) "24-Hour Group DM Scrolling Banner" else "24-Hour Scrolling DM Banner") },
+        title = {
+            Text(
+                when {
+                    isEditMode -> "Edit Scrolling Banner"
+                    isGroup -> "24-Hour Group DM Scrolling Banner"
+                    else -> "24-Hour Scrolling DM Banner"
+                }
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = if (isStaffFreePerks) {
-                        "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. FREE Staff Perk (0 pts)."
-                    } else {
-                        "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. Costs 1 point (Balance: $pointsBalance pts)."
+                    text = when {
+                        isEditMode -> "Update your active scrolling banner text or color in $chatTargetLabel (free, keeps remaining time)."
+                        isStaffFreePerks -> "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. FREE Staff Perk (0 pts)."
+                        else -> "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. Costs 1 point (Balance: $pointsBalance pts)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -266,9 +375,19 @@ fun PurchaseDmBannerDialog(
                 enabled = hasEnoughPoints && bannerDraft.trim().isNotEmpty() && !isSending,
                 modifier = Modifier.testTag("confirm_dm_banner_button")
             ) {
-                Icon(Icons.Rounded.Stars, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    if (isEditMode) Icons.Rounded.Edit else Icons.Rounded.Stars,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isStaffFreePerks) "Launch (FREE Staff)" else "Launch (1 pt)")
+                Text(
+                    when {
+                        isEditMode -> "Save Changes"
+                        isStaffFreePerks -> "Launch (FREE Staff)"
+                        else -> "Launch (1 pt)"
+                    }
+                )
             }
         },
         dismissButton = {

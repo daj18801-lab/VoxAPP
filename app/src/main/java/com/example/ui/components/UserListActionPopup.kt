@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,17 +23,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.HowToReg
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -41,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,6 +87,7 @@ import com.example.ui.theme.VoiceCyan
  * Shared popup menu displayed when long-pressing a username in either the
  * Chat Room User List or the Private / Group DM User List.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserListLongPressMenuDialog(
     targetUserId: String,
@@ -105,6 +120,21 @@ fun UserListLongPressMenuDialog(
     onBlockToggle: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val staffQuickActions = LocalStaffUserQuickActions.current
+    val showFullStaffControls = staffQuickActions != null &&
+        staffQuickActions.isStaff &&
+        targetUserId.isNotBlank() &&
+        targetUserId != currentUserId
+    val staffSnapshot = if (showFullStaffControls) {
+        staffQuickActions!!.resolveSnapshot(
+            targetUserId = targetUserId,
+            fallbackName = targetDisplayName,
+            fallbackTier = targetTier
+        )
+    } else {
+        null
+    }
+
     val hasModControls = onViewReport != null ||
         onSendWarning != null ||
         onMuteToggle != null ||
@@ -350,6 +380,17 @@ fun UserListLongPressMenuDialog(
                     }
                 }
 
+                // 4b. Full Admin Console / Support Console User Controls (matches Admin Console -> Users)
+                if (staffQuickActions != null && staffSnapshot != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    StaffUserQuickControlsSection(
+                        staffQuickActions = staffQuickActions,
+                        staffSnapshot = staffSnapshot,
+                        onDismissParent = onDismiss
+                    )
+                }
+
                 // Optional Block / Unblock for 1-on-1 DM
                 if (onBlockToggle != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -367,6 +408,340 @@ fun UserListLongPressMenuDialog(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StaffUserQuickControlsSection(
+    staffQuickActions: StaffUserQuickController,
+    staffSnapshot: StaffUserQuickSnapshot,
+    onDismissParent: () -> Unit,
+    sectionTitle: String? = null
+) {
+    val sectionAccent = if (staffQuickActions.isAdmin) {
+        usernameColor(StaffTier.ADMIN)
+    } else {
+        usernameColor(StaffTier.SUPPORT)
+    }
+    Text(
+        text = sectionTitle ?: if (staffQuickActions.isAdmin) {
+            "Admin Console · User Controls"
+        } else {
+            "Support Staff · User Controls"
+        },
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = sectionAccent,
+        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+    )
+
+    // Status badges (matches Admin Console Users card pills)
+    val hasStatusPills = staffSnapshot.isPrimaryOwner ||
+        staffSnapshot.isBusinessAccount ||
+        staffSnapshot.isGloballyBanned ||
+        staffSnapshot.isCurrentlySuspended ||
+        staffSnapshot.isMessagingDisabled
+    if (hasStatusPills) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (staffSnapshot.isPrimaryOwner) {
+                StaffStatusPill(label = "APP OWNER", color = usernameColor(StaffTier.ADMIN))
+            }
+            if (staffSnapshot.isBusinessAccount) {
+                StaffStatusPill(
+                    label = "BUSINESS",
+                    color = usernameColor(StaffTier.USER, isBusiness = true)
+                )
+            }
+            if (staffSnapshot.isGloballyBanned) {
+                StaffStatusPill(label = "BANNED", color = LiveCoral)
+            }
+            if (staffSnapshot.isCurrentlySuspended) {
+                StaffStatusPill(label = "SUSPENDED", color = ModAmber)
+            }
+            if (staffSnapshot.isMessagingDisabled) {
+                StaffStatusPill(label = "NO MSG", color = LiveCoral)
+            }
+        }
+    }
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("user_list_popup_full_staff_controls"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // 1. Notes (Admin & Support)
+        StaffQuickControlChipButton(
+            icon = Icons.Rounded.Folder,
+            label = if (staffSnapshot.fileReportCount > 0) {
+                "Notes (${staffSnapshot.fileReportCount})"
+            } else {
+                "Notes"
+            },
+            tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+            testTag = "user_list_popup_notes",
+            onClick = {
+                onDismissParent()
+                staffQuickActions.openUserFileNotes(staffSnapshot)
+            }
+        )
+
+        if (staffQuickActions.isAdmin) {
+            // 2. Rename / Edit (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.Edit,
+                label = "Rename / Edit",
+                tint = MaterialTheme.colorScheme.onSurface,
+                testTag = "user_list_popup_rename_edit",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openEditUser(staffSnapshot)
+                }
+            )
+
+            // 3. Remove Business (Admin, if Business Account)
+            if (staffSnapshot.isBusinessAccount) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Business,
+                    label = "Remove Business",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_remove_business",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openRevokeBusiness(staffSnapshot)
+                    }
+                )
+            }
+
+            // 4. Make / Remove Admin (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.AdminPanelSettings,
+                label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
+                tint = usernameColor(StaffTier.ADMIN),
+                testTag = "user_list_popup_toggle_admin",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.toggleAdminTier(staffSnapshot)
+                }
+            )
+
+            // 5. Make / Remove Support (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SupportAgent,
+                label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
+                tint = usernameColor(StaffTier.SUPPORT),
+                testTag = "user_list_popup_toggle_support",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.toggleSupportTier(staffSnapshot)
+                }
+            )
+
+            if (!staffSnapshot.isPrimaryOwner) {
+                // 6. Suspend (Admin)
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Timer,
+                    label = "Suspend",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_suspend",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSuspendUser(staffSnapshot)
+                    }
+                )
+
+                // 7. Unban / Lift Suspension (Admin, when suspended/banned)
+                if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
+                    StaffQuickControlChipButton(
+                        icon = Icons.Rounded.LockOpen,
+                        label = "Unban / Lift",
+                        tint = SafetyEmerald,
+                        testTag = "user_list_popup_lift_suspension",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.liftSuspension(staffSnapshot)
+                        }
+                    )
+                }
+
+                // 8. Features / Timers (Admin)
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Tune,
+                    label = "Features / Timers",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_features_timers",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                    }
+                )
+
+                // 9. Disable / Enable Msg (Admin)
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Block,
+                    label = if (staffSnapshot.isMessagingDisabled) "Enable Msg" else "Disable Msg",
+                    tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
+                    testTag = "user_list_popup_toggle_msg",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.toggleMessagingDisabled(staffSnapshot)
+                    }
+                )
+            }
+
+            // 10. Alert (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.NotificationsActive,
+                label = "Alert",
+                tint = ModAmber,
+                testTag = "user_list_popup_send_alert",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendAlert(staffSnapshot)
+                }
+            )
+
+            // 11. Send to Room (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SwapHoriz,
+                label = "Send to Room",
+                tint = VoiceCyan,
+                testTag = "user_list_popup_send_to_room",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendToRoom(staffSnapshot)
+                }
+            )
+
+            // 12. Send to Support (Admin)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SupportAgent,
+                label = "Send to Support",
+                tint = SafetyEmerald,
+                testTag = "user_list_popup_send_to_support",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendToSupport(staffSnapshot)
+                }
+            )
+        } else {
+            // Support Staff controls (non-Admin)
+            if (staffSnapshot.isBusinessAccount) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    label = "Request Admin Approval",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_request_biz_approval",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSupportBusinessApproval(staffSnapshot)
+                    }
+                )
+            } else if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Tune,
+                    label = "Features / Timers",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_features_timers",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Block,
+                    label = if (staffSnapshot.isMessagingDisabled) "Enable Msg" else "Disable Msg",
+                    tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
+                    testTag = "user_list_popup_toggle_msg",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.toggleMessagingDisabled(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Gavel,
+                    label = "Request Suspend",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_request_suspend",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSupportRequestSuspension(staffSnapshot)
+                    }
+                )
+            }
+
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.NotificationsActive,
+                label = "Alert",
+                tint = ModAmber,
+                testTag = "user_list_popup_send_alert",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendAlert(staffSnapshot)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StaffStatusPill(
+    label: String,
+    color: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun StaffQuickControlChipButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

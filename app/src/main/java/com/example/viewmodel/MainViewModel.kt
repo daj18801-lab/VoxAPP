@@ -911,24 +911,103 @@ class MainViewModel(
                 myTier = staffCapabilities.value.tier,
                 target = target
             ).onSuccess {
-                _snackbarEvents.tryEmit("Friend request sent to ${target.displayName}")
+                _snackbarEvents.tryEmit("Friend request sent to ${target.effectiveDisplayName()}")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not send friend request")
             }
         }
     }
 
-    fun acceptFriendRequest(friendship: Friendship) {
+    fun sendFriendRequestByHandle(rawHandle: String, onDone: (Boolean) -> Unit = {}) {
+        val cleaned = rawHandle.trim().removePrefix("@").trim()
+        if (cleaned.length < 2) {
+            _snackbarEvents.tryEmit("Enter a valid @handle (at least 2 characters).")
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val lookup = repository.findDirectoryEntryByExactHandle(cleaned)
+            val target = lookup.getOrNull()
+            if (lookup.isFailure) {
+                _snackbarEvents.tryEmit(lookup.exceptionOrNull()?.message ?: "Could not look up @$cleaned")
+                onDone(false)
+                return@launch
+            }
+            if (target == null) {
+                _snackbarEvents.tryEmit("No member found with handle @$cleaned.")
+                onDone(false)
+                return@launch
+            }
+            if (target.userId == currentUserId) {
+                _snackbarEvents.tryEmit("You cannot add yourself as a friend.")
+                onDone(false)
+                return@launch
+            }
+            val myProfile = effectiveMyProfile()
+            val myTier = staffCapabilities.value.tier
+            val isAdultToMinor = myProfile.isAdultViewer18Plus() &&
+                !myTier.isStaff() &&
+                target.isMinor13To17()
+            repository.sendFriendRequest(
+                myProfile = myProfile,
+                myTier = myTier,
+                target = target,
+                viaExactHandle = true
+            ).onSuccess {
+                if (isAdultToMinor) {
+                    _snackbarEvents.tryEmit(
+                        "Family / friend request sent to ${target.effectiveDisplayName()} (@${target.handle}). They must confirm you are a relative or family friend to accept."
+                    )
+                } else {
+                    _snackbarEvents.tryEmit("Friend request sent to ${target.effectiveDisplayName()}")
+                }
+                onDone(true)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not send friend request")
+                onDone(false)
+            }
+        }
+    }
+
+    fun acceptFriendRequest(
+        friendship: Friendship,
+        familyFriendConfirmed: Boolean = false
+    ) {
         viewModelScope.launch {
             repository.acceptFriendRequest(
                 friendshipId = friendship.id,
                 myProfile = effectiveMyProfile(),
-                myTier = staffCapabilities.value.tier
+                myTier = staffCapabilities.value.tier,
+                familyFriendConfirmed = familyFriendConfirmed
             ).onSuccess {
-                _snackbarEvents.tryEmit("You and ${friendship.otherName(currentUserId)} are now friends!")
+                val msg = if (familyFriendConfirmed) {
+                    "Confirmed relative/family friend! You and ${friendship.otherName(currentUserId)} can now communicate."
+                } else {
+                    "You and ${friendship.otherName(currentUserId)} are now friends!"
+                }
+                _snackbarEvents.tryEmit(msg)
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not accept friend request")
             }
+        }
+    }
+
+    private var lastExpiredDmPurgeMs: Long = 0L
+
+    fun purgeExpiredDirectMessagesIfNeeded(threads: List<DirectThread>) {
+        if (threads.isEmpty()) return
+        // Quietly pre-warm the top recent DMs so tapping a thread opens instantly without a spinner.
+        viewModelScope.launch {
+            repository.prewarmRecentDirectThreads(threads)
+        }
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastExpiredDmPurgeMs < 15L * 60L * 1000L) return
+        lastExpiredDmPurgeMs = nowMs
+        viewModelScope.launch {
+            repository.purgeExpiredDirectMessagesForThreads(
+                threads = threads,
+                isAdmin = staffCapabilities.value.isAdmin
+            )
         }
     }
 
@@ -1206,9 +1285,9 @@ class MainViewModel(
             repository.setDirectThreadPttEnabled(
                 thread = thread,
                 enabled = true,
-                autoEnableAllParticipants = isAdmin
+                isAppAdmin = isAdmin
             ).onSuccess {
-                val hasOtherListener = isAdmin || thread.hasAnyLiveAudioListenerOtherThan(currentUserId)
+                val hasOtherListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId)
                 if (hasOtherListener && !thread.isPttVoiceToTextEnabledFor(currentUserId)) {
                     com.example.media.LivePttSessionManager.ensureConnected(
                         context = context,
@@ -2591,6 +2670,58 @@ class MainViewModel(
         }
     }
 
+    fun editSupportTicket(
+        ticketId: String,
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        onUpdated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.editSupportTicket(
+                ticketId = ticketId,
+                category = category,
+                subject = subject,
+                details = details
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Support ticket updated")
+                onUpdated()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not edit support ticket")
+            }
+        }
+    }
+
+    fun deleteSupportTicket(
+        ticket: SupportTicket,
+        onDeleted: () -> Unit = {}
+    ) {
+        val uid = currentUserId
+        val caps = realStaffCapabilities.value
+        val isOwner = ticket.requesterId == uid
+        if (!caps.isStaff && !isOwner) {
+            _snackbarEvents.tryEmit("You don't have permission to delete this ticket.")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteSupportTicket(
+                ticket = ticket,
+                actorName = currentActorName(),
+                actorTier = if (caps.isStaff) caps.tier else StaffTier.USER
+            ).onSuccess {
+                val msg = if (caps.isStaff) {
+                    "Support ticket deleted (logged for Admins)."
+                } else {
+                    "Support ticket deleted."
+                }
+                _snackbarEvents.tryEmit(msg)
+                onDeleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not delete support ticket")
+            }
+        }
+    }
+
     fun updateBio(newBio: String, onSaved: () -> Unit = {}) {
         val currentProfile = (userProfileState.value as? UiState.Success)?.data
         if (!staffCapabilities.value.isAdmin && currentProfile != null) {
@@ -2616,7 +2747,13 @@ class MainViewModel(
 
     fun setAppearanceStatus(status: PresenceStatus) {
         viewModelScope.launch {
-            repository.updateAppearanceStatus(status)
+            val profile = effectiveMyProfile()
+            val realTier = realStaffCapabilities.value.tier
+            repository.updateAppearanceStatus(
+                status = status,
+                currentProfile = profile,
+                currentStaffTier = realTier
+            )
                 .onSuccess {
                     val note = if (status == PresenceStatus.ONLINE) {
                         "Status set to Online"
@@ -2807,9 +2944,9 @@ class MainViewModel(
                     ProTier.BUSINESS ->
                         "Welcome to Business Account! You can now manage up to 50 employee sub-accounts, monitor sub-account DMs, and unlock all VOX Pro perks for 30 days."
                     ProTier.VIP_PRO ->
-                        "Welcome to VIP Pro! Company Code + Employee PIN generator for 10 sub-accounts, Group DMs up to 25 users, and all VOX Pro perks unlocked for 30 days."
+                        "Welcome to VIP Pro! 1 Group DM up to 20 users (other Group DMs max 10), Public/Private Chat Rooms up to 75 users, and all VOX Pro perks unlocked for 30 days."
                     else ->
-                        "Welcome to VOX Pro! Group DMs up to 15 users, 1-minute PTT, 30s Reels uploads, Who Viewed My Profile, and Blue username unlocked for 30 days."
+                        "Welcome to VOX Pro! 1 Group DM up to 10 users (other Group DMs max 5), Public/Private Chat Rooms up to 50 users, 1-minute PTT, 30s Reels uploads, Who Viewed My Profile, and Blue username unlocked for 30 days."
                 }
                 _snackbarEvents.tryEmit(msg)
             }.onFailure { err ->
@@ -2988,13 +3125,24 @@ class MainViewModel(
 
     fun purchaseOrSelectPttTheme(theme: PttThemeStyle, onInsufficientPoints: () -> Unit = {}) {
         if (_isProcessingWallet.value) return
-        val caps = staffCapabilities.value
-        val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        val caps = realStaffCapabilities.value
+        val profile = (realUserProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
         if (profile.ownsPttTheme(theme, caps.tier)) {
-            if (profile.selectedPttThemeEnum() == theme) return
+            if (profile.selectedPttThemeEnum() == theme) {
+                com.example.media.LivePttSessionManager.setPttCustomization(
+                    theme = theme,
+                    chirp = profile.selectedPttChirpEnum()
+                )
+                _snackbarEvents.tryEmit("${theme.label} PTT theme is already equipped")
+                return
+            }
             viewModelScope.launch {
                 repository.selectPttTheme(theme, staffName = profile.displayName, staffTier = caps.tier)
                     .onSuccess {
+                        com.example.media.LivePttSessionManager.setPttCustomization(
+                            theme = theme,
+                            chirp = profile.selectedPttChirpEnum()
+                        )
                         _snackbarEvents.tryEmit(
                             if (caps.isStaff && theme.pricePoints > 0L) {
                                 "Equipped ${theme.label} PTT button! (Free Staff Perk)"
@@ -3019,6 +3167,10 @@ class MainViewModel(
             repository.purchasePttTheme(theme, profile.displayName, staffTier = caps.tier)
                 .onSuccess {
                     _isProcessingWallet.value = false
+                    com.example.media.LivePttSessionManager.setPttCustomization(
+                        theme = theme,
+                        chirp = profile.selectedPttChirpEnum()
+                    )
                     _snackbarEvents.tryEmit("Unlocked & equipped ${theme.label}! (-${theme.pricePoints} pts)")
                 }
                 .onFailure { err ->
@@ -3030,13 +3182,25 @@ class MainViewModel(
 
     fun purchaseOrSelectPttChirp(chirp: PttChirpStyle, onInsufficientPoints: () -> Unit = {}) {
         if (_isProcessingWallet.value) return
-        val caps = staffCapabilities.value
-        val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        val caps = realStaffCapabilities.value
+        val profile = (realUserProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
         if (profile.ownsPttChirp(chirp, caps.tier)) {
-            if (profile.selectedPttChirpEnum() == chirp) return
+            com.example.media.PttChirpSoundEngine.playPreview(chirp)
+            if (profile.selectedPttChirpEnum() == chirp) {
+                com.example.media.LivePttSessionManager.setPttCustomization(
+                    theme = profile.selectedPttThemeEnum(),
+                    chirp = chirp
+                )
+                _snackbarEvents.tryEmit("${chirp.label} walkie chirp is already active")
+                return
+            }
             viewModelScope.launch {
                 repository.selectPttChirp(chirp, staffName = profile.displayName, staffTier = caps.tier)
                     .onSuccess {
+                        com.example.media.LivePttSessionManager.setPttCustomization(
+                            theme = profile.selectedPttThemeEnum(),
+                            chirp = chirp
+                        )
                         _snackbarEvents.tryEmit(
                             if (caps.isStaff && chirp.pricePoints > 0L) {
                                 "Equipped ${chirp.label} walkie chirp! (Free Staff Perk)"
@@ -3061,6 +3225,11 @@ class MainViewModel(
             repository.purchasePttChirp(chirp, profile.displayName, staffTier = caps.tier)
                 .onSuccess {
                     _isProcessingWallet.value = false
+                    com.example.media.PttChirpSoundEngine.playPreview(chirp)
+                    com.example.media.LivePttSessionManager.setPttCustomization(
+                        theme = profile.selectedPttThemeEnum(),
+                        chirp = chirp
+                    )
                     _snackbarEvents.tryEmit("Unlocked & equipped ${chirp.label}! (-${chirp.pricePoints} pts)")
                 }
                 .onFailure { err ->

@@ -19,16 +19,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
@@ -42,8 +45,10 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -52,8 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -157,6 +161,17 @@ fun DiscoverUsersScreen(
         staffResponse: String,
         onUpdated: () -> Unit
     ) -> Unit = { _, _, _, _ -> },
+    onEditSupportTicket: (
+        ticketId: String,
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        onUpdated: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSupportTicket: (
+        ticket: SupportTicket,
+        onDeleted: () -> Unit
+    ) -> Unit = { _, _ -> },
     onCloseSupportTicket: (ticketId: String) -> Unit = {},
     myUserProfile: UserProfile? = null,
     isPublishingPost: Boolean = false,
@@ -172,8 +187,10 @@ fun DiscoverUsersScreen(
     safetyBadgeCount: Int = 0,
     onOpenSafety: () -> Unit = {}
 ) {
+    var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=People, 1=Recent Photos, 2=Posts, 3=Suggested, 4=Friends, 5=Support, 6=Top 10
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=People, 1=Photos, 2=Posts, 3=Suggested, 4=Friends, 5=Support, 6=Top 10
+    var supportSubFilter by remember { mutableIntStateOf(0) } // 0=All Tickets, 1=Open, 2=Resolved, 3=Staff Team
     var showBuyPointsDialog by remember { mutableStateOf(false) }
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
@@ -182,6 +199,10 @@ fun DiscoverUsersScreen(
     var showCreateTicketDialog by remember { mutableStateOf(false) }
     var ticketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
     var ticketBeingReplied by remember { mutableStateOf<SupportTicket?>(null) }
+    var longPressedTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var viewingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var editingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var deletingTicket by remember { mutableStateOf<SupportTicket?>(null) }
     var showPostDiscoveryPhotoDialog by remember { mutableStateOf(false) }
     var previewPhotoPostId by remember { mutableStateOf<String?>(null) }
 
@@ -430,129 +451,217 @@ fun DiscoverUsersScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 840.dp)
         ) {
-            // Header + Search + Segment Chips
-            item(key = "discover_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Sticky Chat-tab-style Top Header + Search + Horizontal Pill Navigation
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Discover",
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onBackground
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Browse ${browseUsers.size} people & community posts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = when (selectedTab) {
+                                    0 -> "${browseUsers.size} members"
+                                    1 -> "${filteredRecentPhotoPosts.size} recent photos"
+                                    2 -> "${filteredPosts.size} community posts"
+                                    3 -> "${suggestedFriends.size} mutual suggestions"
+                                    4 -> "${acceptedFriends.size} friends"
+                                    5 -> if (openTicketCount > 0) "$openTicketCount open tickets · ${staffMembers.size} staff" else "Support desk & team"
+                                    else -> "Top 10 most followed"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        TopBarSafetyShieldButton(
-                            badgeCount = safetyBadgeCount,
-                            onClick = onOpenSafety
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        searchOpen = !searchOpen
+                                        if (!searchOpen) searchQuery = ""
+                                    },
+                                    modifier = Modifier.testTag("discover_search_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                        contentDescription = if (searchOpen) "Close search" else "Search discover",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            TopBarSafetyShieldButton(
+                                badgeCount = safetyBadgeCount,
+                                onClick = onOpenSafety
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = searchOpen || searchQuery.isNotEmpty(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it.take(40) },
+                            placeholder = { Text(stringResource(R.string.hint_search_discover)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search users",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = 10.dp)
+                                .testTag("discover_search_input")
                         )
                     }
 
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it.take(40) },
-                        placeholder = { Text(stringResource(R.string.hint_search_discover)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search users",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
+                    // Clean single-row horizontal Chat-style pill tabs
+                    LazyRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("discover_search_input")
-                    )
-
-                    val tabs = listOf(
-                        "People (${browseUsers.size})",
-                        "Recent Photos (${allRecentPhotoPosts.size})",
-                        "Posts (${allRecentPosts.size})",
-                        "Suggested (${suggestedFriends.size})",
-                        if (incomingRequests.isNotEmpty()) {
-                            "Friends (${acceptedFriends.size} · +${incomingRequests.size})"
-                        } else {
-                            "Friends (${acceptedFriends.size})"
-                        },
-                        if (openTicketCount > 0) "Support ($openTicketCount)" else "Support",
-                        "Top 10"
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(bottom = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        tabs.forEachIndexed { idx, label ->
-                            FilterChip(
-                                selected = selectedTab == idx,
-                                onClick = { selectedTab = idx },
-                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = when (idx) {
-                                    1 -> {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PhotoLibrary,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    6 -> {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.EmojiEvents,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    else -> null
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = if (idx == 6) ModAmber else MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                modifier = Modifier.testTag(
-                                    if (idx == 6) "discover_tab_top10" else "discover_tab_$idx"
-                                )
+                        item(key = "tab_people") {
+                            DiscoverChatStylePill(
+                                label = "People",
+                                selected = selectedTab == 0,
+                                icon = Icons.Rounded.People,
+                                count = browseUsers.size,
+                                onClick = { selectedTab = 0 },
+                                modifier = Modifier.testTag("discover_tab_0")
+                            )
+                        }
+                        item(key = "tab_photos") {
+                            DiscoverChatStylePill(
+                                label = "Photos",
+                                selected = selectedTab == 1,
+                                icon = Icons.Rounded.PhotoLibrary,
+                                count = allRecentPhotoPosts.size,
+                                onClick = { selectedTab = 1 },
+                                modifier = Modifier.testTag("discover_tab_1")
+                            )
+                        }
+                        item(key = "tab_posts") {
+                            DiscoverChatStylePill(
+                                label = "Posts",
+                                selected = selectedTab == 2,
+                                icon = Icons.Rounded.DynamicFeed,
+                                count = allRecentPosts.size,
+                                onClick = { selectedTab = 2 },
+                                modifier = Modifier.testTag("discover_tab_2")
+                            )
+                        }
+                        item(key = "tab_suggested") {
+                            DiscoverChatStylePill(
+                                label = "Suggested",
+                                selected = selectedTab == 3,
+                                icon = Icons.Rounded.PersonSearch,
+                                count = suggestedFriends.size,
+                                onClick = { selectedTab = 3 },
+                                modifier = Modifier.testTag("discover_tab_3")
+                            )
+                        }
+                        item(key = "tab_friends") {
+                            DiscoverChatStylePill(
+                                label = "Friends",
+                                selected = selectedTab == 4,
+                                icon = Icons.Rounded.Group,
+                                badgeText = if (incomingRequests.isNotEmpty()) {
+                                    "+${incomingRequests.size}"
+                                } else if (acceptedFriends.isNotEmpty()) {
+                                    acceptedFriends.size.toString()
+                                } else null,
+                                accentAlert = incomingRequests.isNotEmpty(),
+                                onClick = { selectedTab = 4 },
+                                modifier = Modifier.testTag("discover_tab_4")
+                            )
+                        }
+                        item(key = "tab_support") {
+                            DiscoverChatStylePill(
+                                label = "Support",
+                                selected = selectedTab == 5,
+                                icon = Icons.Rounded.SupportAgent,
+                                count = openTicketCount,
+                                selectedColor = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary,
+                                accentAlert = openTicketCount > 0,
+                                onClick = { selectedTab = 5 },
+                                modifier = Modifier.testTag("discover_tab_5")
+                            )
+                        }
+                        item(key = "tab_top10") {
+                            DiscoverChatStylePill(
+                                label = "Top 10",
+                                selected = selectedTab == 6,
+                                icon = Icons.Rounded.EmojiEvents,
+                                selectedColor = ModAmber,
+                                onClick = { selectedTab = 6 },
+                                modifier = Modifier.testTag("discover_tab_top10")
                             )
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
 
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             when (selectedTab) {
                 // TAB 0: BROWSE USERS (Filter by Age, Male, Female, Online, Offline)
                 0 -> {
@@ -575,62 +684,57 @@ fun DiscoverUsersScreen(
                             toggleTestTag = "discover_people_filters_toggle",
                             clearTestTag = "discover_people_clear_filters"
                         ) {
-                            // Sex + Online/Offline Chips
+                            // Sex + Online/Offline Chat-style Pills
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Male",
                                     selected = peopleSexFilter == UserSex.MALE,
                                     onClick = {
                                         peopleSexFilter = if (peopleSexFilter == UserSex.MALE) null else UserSex.MALE
                                     },
-                                    label = { Text("Male") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_people_filter_male")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Female",
                                     selected = peopleSexFilter == UserSex.FEMALE,
                                     onClick = {
                                         peopleSexFilter = if (peopleSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
                                     },
-                                    label = { Text("Female") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_people_filter_female")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Online",
                                     selected = peoplePresenceFilter == "ONLINE",
                                     onClick = {
                                         peoplePresenceFilter = if (peoplePresenceFilter == "ONLINE") "ALL" else "ONLINE"
                                     },
-                                    label = { Text("Online") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_people_filter_online")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Offline",
                                     selected = peoplePresenceFilter == "OFFLINE",
                                     onClick = {
                                         peoplePresenceFilter = if (peoplePresenceFilter == "OFFLINE") "ALL" else "OFFLINE"
                                     },
-                                    label = { Text("Offline") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_people_filter_offline")
                                 )
                             }
 
-                            // Age Range Chips
+                            // Age Range Chat-style Pills
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 AgeFilterRange.entries.forEach { range ->
-                                    FilterChip(
+                                    DiscoverChatStylePill(
+                                        label = range.label,
                                         selected = peopleAgeFilter == range,
                                         onClick = { peopleAgeFilter = range },
-                                        label = { Text(range.label) },
-                                        shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier.testTag("discover_people_age_${range.name}")
                                     )
                                 }
@@ -727,51 +831,47 @@ fun DiscoverUsersScreen(
                             toggleTestTag = "discover_photos_filters_toggle",
                             clearTestTag = "discover_photos_clear_filters"
                         ) {
-                            // Sex Chips
+                            // Sex Pills (Chat-style)
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "All",
                                     selected = photosSexFilter == null,
                                     onClick = { photosSexFilter = null },
-                                    label = { Text("All") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_photos_filter_all")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Male",
                                     selected = photosSexFilter == UserSex.MALE,
                                     onClick = {
                                         photosSexFilter = if (photosSexFilter == UserSex.MALE) null else UserSex.MALE
                                     },
-                                    label = { Text("Male") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_photos_filter_male")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Female",
                                     selected = photosSexFilter == UserSex.FEMALE,
                                     onClick = {
                                         photosSexFilter = if (photosSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
                                     },
-                                    label = { Text("Female") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_photos_filter_female")
                                 )
                             }
 
-                            // Age Range Chips
+                            // Age Range Pills (Chat-style)
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 AgeFilterRange.entries.forEach { range ->
-                                    FilterChip(
+                                    DiscoverChatStylePill(
+                                        label = range.label,
                                         selected = photosAgeFilter == range,
                                         onClick = { photosAgeFilter = range },
-                                        label = { Text(range.label) },
-                                        shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier.testTag("discover_photos_age_${range.name}")
                                     )
                                 }
@@ -876,41 +976,37 @@ fun DiscoverUsersScreen(
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "All",
                                     selected = !postsFriendsOnly && postsSexFilter == null,
                                     onClick = {
                                         postsFriendsOnly = false
                                         postsSexFilter = null
                                     },
-                                    label = { Text("All") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_posts_filter_all")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Friends",
                                     selected = postsFriendsOnly,
                                     onClick = { postsFriendsOnly = !postsFriendsOnly },
-                                    label = { Text("Friends") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_posts_filter_friends")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Male",
                                     selected = postsSexFilter == UserSex.MALE,
                                     onClick = {
                                         postsSexFilter = if (postsSexFilter == UserSex.MALE) null else UserSex.MALE
                                     },
-                                    label = { Text("Male") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_posts_filter_male")
                                 )
-                                FilterChip(
+                                DiscoverChatStylePill(
+                                    label = "Female",
                                     selected = postsSexFilter == UserSex.FEMALE,
                                     onClick = {
                                         postsSexFilter = if (postsSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
                                     },
-                                    label = { Text("Female") },
-                                    shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.testTag("discover_posts_filter_female")
                                 )
                             }
@@ -1381,161 +1477,187 @@ fun DiscoverUsersScreen(
 
                 // TAB 5: ADMIN / SUPPORT DIRECTORY & SUPPORT TICKETS
                 5 -> {
+                    val openOnlyTickets = filteredSupportTickets.filter { it.statusEnum() != SupportTicketStatus.RESOLVED }
+                    val resolvedOnlyTickets = filteredSupportTickets.filter { it.statusEnum() == SupportTicketStatus.RESOLVED }
+                    val displayedTickets = when (supportSubFilter) {
+                        1 -> openOnlyTickets
+                        2 -> resolvedOnlyTickets
+                        else -> filteredSupportTickets
+                    }
+
                     item(key = "discover_support_banner") {
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SupportAgent,
-                                                contentDescription = "Support team",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Admin & Support Desk",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Reach verified Admin & Support team members or open a tracked support ticket.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SupportAgent,
+                                            contentDescription = "Support desk",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 }
-                                Button(
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Support Desk",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Long-press any ticket for actions & staff tools",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                DiscoverChatStylePill(
+                                    label = "New Ticket",
+                                    selected = true,
+                                    icon = Icons.Rounded.Add,
                                     onClick = {
                                         ticketTargetStaff = null
                                         showCreateTicketDialog = true
                                     },
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("discover_create_support_ticket_button")
+                                    modifier = Modifier.testTag("discover_create_support_ticket_button")
+                                )
+                            }
+                        }
+                    }
+
+                    // Chat-tab-style Support sub-navigation pills
+                    item(key = "discover_support_subfilters") {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DiscoverChatStylePill(
+                                label = "All Tickets",
+                                selected = supportSubFilter == 0,
+                                count = filteredSupportTickets.size,
+                                onClick = { supportSubFilter = 0 },
+                                modifier = Modifier.testTag("discover_support_filter_all")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Open",
+                                selected = supportSubFilter == 1,
+                                count = openOnlyTickets.size,
+                                selectedColor = LiveCoral,
+                                accentAlert = openOnlyTickets.isNotEmpty(),
+                                onClick = { supportSubFilter = 1 },
+                                modifier = Modifier.testTag("discover_support_filter_open")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Resolved",
+                                selected = supportSubFilter == 2,
+                                count = resolvedOnlyTickets.size,
+                                onClick = { supportSubFilter = 2 },
+                                modifier = Modifier.testTag("discover_support_filter_resolved")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Staff Team",
+                                selected = supportSubFilter == 3,
+                                icon = Icons.Rounded.SupportAgent,
+                                count = staffMembers.size,
+                                onClick = { supportSubFilter = 3 },
+                                modifier = Modifier.testTag("discover_support_filter_staff")
+                            )
+                        }
+                    }
+
+                    if (supportSubFilter == 3) {
+                        if (staffMembers.isEmpty()) {
+                            item(key = "discover_staff_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ConfirmationNumber,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = "No Admin or Support members matched your search. You can still open a support ticket above.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Create Support Ticket")
                                 }
                             }
-                        }
-                    }
-
-                    item(key = "discover_staff_team_header") {
-                        Text(
-                            text = "Admin & Support Team (${staffMembers.size})",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
-                    if (staffMembers.isEmpty()) {
-                        item(key = "discover_staff_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "No Admin or Support members matched your search. You can still open a support ticket above.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(staffMembers, key = { "staff_${it.userId}" }) { member ->
-                            SupportStaffMemberCard(
-                                entry = member,
-                                presenceStatus = member.displayedStatusFor(
-                                    viewerIsStaff = staffCapabilities.isStaff,
-                                    nowMillis = nowMillis
-                                ),
-                                isSelf = member.userId == currentUserId,
-                                onClickProfile = { onOpenUserProfile(member.userId) },
-                                onMessageStaff = {
-                                    onMessageUser(
-                                        member.userId,
-                                        member.displayName,
-                                        member.avatarColorHex,
-                                        member.tierEnum()
-                                    )
-                                },
-                                onOpenTicketWithStaff = {
-                                    ticketTargetStaff = member
-                                    showCreateTicketDialog = true
-                                }
-                            )
-                        }
-                    }
-
-                    item(key = "discover_tickets_header") {
-                        Text(
-                            text = if (staffCapabilities.isStaff) {
-                                "All Support Tickets (${filteredSupportTickets.size})"
-                            } else {
-                                "My Support Tickets (${filteredSupportTickets.size})"
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-
-                    if (filteredSupportTickets.isEmpty()) {
-                        item(key = "discover_tickets_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = if (staffCapabilities.isStaff) {
-                                        "No support tickets submitted yet."
-                                    } else {
-                                        "You haven't created any support tickets yet. Tap \"Create Support Ticket\" above anytime you need help."
+                        } else {
+                            items(staffMembers, key = { "staff_${it.userId}" }) { member ->
+                                SupportStaffMemberCard(
+                                    entry = member,
+                                    presenceStatus = member.displayedStatusFor(
+                                        viewerIsStaff = staffCapabilities.isStaff,
+                                        nowMillis = nowMillis
+                                    ),
+                                    isSelf = member.userId == currentUserId,
+                                    onClickProfile = { onOpenUserProfile(member.userId) },
+                                    onMessageStaff = {
+                                        onMessageUser(
+                                            member.userId,
+                                            member.displayName,
+                                            member.avatarColorHex,
+                                            member.tierEnum()
+                                        )
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp)
+                                    onOpenTicketWithStaff = {
+                                        ticketTargetStaff = member
+                                        showCreateTicketDialog = true
+                                    }
                                 )
                             }
                         }
                     } else {
-                        items(filteredSupportTickets, key = { "ticket_${it.id}" }) { ticket ->
-                            SupportTicketCard(
-                                ticket = ticket,
-                                currentUserId = currentUserId,
-                                isStaff = staffCapabilities.isStaff,
-                                onReplyTicket = { ticketBeingReplied = ticket },
-                                onCloseTicket = { onCloseSupportTicket(ticket.id) }
-                            )
+                        if (displayedTickets.isEmpty()) {
+                            item(key = "discover_tickets_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = when {
+                                            supportSubFilter == 1 -> "No open support tickets right now."
+                                            supportSubFilter == 2 -> "No resolved support tickets yet."
+                                            staffCapabilities.isStaff -> "No support tickets submitted yet."
+                                            else -> "You haven't created any support tickets yet. Tap \"New Ticket\" above anytime you need help."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(displayedTickets, key = { "ticket_${it.id}" }) { ticket ->
+                                SupportTicketCard(
+                                    ticket = ticket,
+                                    currentUserId = currentUserId,
+                                    isStaff = staffCapabilities.isStaff,
+                                    onViewTicket = { viewingTicket = ticket },
+                                    onLongPressTicket = { longPressedTicket = ticket },
+                                    onReplyTicket = { ticketBeingReplied = ticket },
+                                    onCloseTicket = { onCloseSupportTicket(ticket.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -1723,7 +1845,10 @@ fun DiscoverUsersScreen(
                                     }
 
                                     if (entry.userId != currentUserId) {
-                                        Button(
+                                        DiscoverChatStylePill(
+                                            label = "Chat",
+                                            selected = true,
+                                            icon = Icons.Rounded.ChatBubble,
                                             onClick = {
                                                 onMessageUser(
                                                     entry.userId,
@@ -1732,18 +1857,8 @@ fun DiscoverUsersScreen(
                                                     tier
                                                 )
                                             },
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                             modifier = Modifier.testTag("discover_top10_chat_${entry.userId}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChatBubble,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Chat", style = MaterialTheme.typography.labelMedium)
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -1753,7 +1868,8 @@ fun DiscoverUsersScreen(
             }
 
             item(key = "discover_bottom_spacer") {
-                Spacer(modifier = Modifier.height(72.dp))
+                Spacer(modifier = Modifier.height(24.dp))
+            }
             }
         }
     }
@@ -1869,6 +1985,75 @@ fun DiscoverUsersScreen(
                     ticketBeingReplied = null
                 }
             }
+        )
+    }
+
+    longPressedTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        SupportTicketLongPressMenuDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            requesterEntry = requesterEntry,
+            onViewTicket = { viewingTicket = ticket },
+            onReplyTicket = { ticketBeingReplied = ticket },
+            onEditTicket = { editingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onMessageUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDeleteTicket = { deletingTicket = ticket },
+            onQuickUpdateStatus = { newStatus ->
+                onRespondToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            },
+            onDismiss = { longPressedTicket = null }
+        )
+    }
+
+    viewingTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        ViewSupportTicketDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            onReply = { ticketBeingReplied = ticket },
+            onEdit = { editingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onMessageUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDismiss = { viewingTicket = null }
+        )
+    }
+
+    editingTicket?.let { ticket ->
+        EditSupportTicketDialog(
+            ticket = ticket,
+            onDismiss = { editingTicket = null },
+            onSubmit = { category, subject, details ->
+                onEditSupportTicket(ticket.id, category, subject, details) {
+                    editingTicket = null
+                }
+            }
+        )
+    }
+
+    deletingTicket?.let { ticket ->
+        ConfirmDeleteSupportTicketDialog(
+            ticket = ticket,
+            isStaff = staffCapabilities.isStaff,
+            onConfirm = {
+                onDeleteSupportTicket(ticket) {
+                    deletingTicket = null
+                }
+            },
+            onDismiss = { deletingTicket = null }
         )
     }
 

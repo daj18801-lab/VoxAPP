@@ -105,13 +105,7 @@ fun MiniStageCameraPreview(
             .testTag("mini_stage_camera_preview_${entry.userId}")
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(entry.userId) {
-                    detectTapGestures(
-                        onDoubleTap = { onDoubleTapPopOut() }
-                    )
-                }
+            modifier = Modifier.fillMaxSize()
         ) {
             if (track != null) {
                 LiveKitVideoView(
@@ -149,6 +143,19 @@ fun MiniStageCameraPreview(
                     }
                 }
             }
+
+            // Transparent touch capture above the video renderer so single-tap closes
+            // and double-tap floats reliably without TextureView intercepting gestures.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(entry.userId) {
+                        detectTapGestures(
+                            onTap = { onClose() },
+                            onDoubleTap = { onDoubleTapPopOut() }
+                        )
+                    }
+            )
 
             // Top overlay bar: live badge + name + flip (self) + close
             Row(
@@ -264,7 +271,7 @@ fun MiniStageCameraPreview(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "Double-tap to float",
+                            text = "Tap close · 2× float",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
@@ -341,17 +348,7 @@ fun FloatingResizableCameraWindow(
                 .testTag("floating_camera_window_${entry.userId}")
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(entry.userId, containerWidthPx, containerHeightPx) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            val maxX = (containerWidthPx - windowWidthPx - marginPx).coerceAtLeast(marginPx)
-                            val maxY = (containerHeightPx - windowHeightPx - marginPx).coerceAtLeast(marginPx)
-                            offsetX = (offsetX + dragAmount.x).coerceIn(marginPx, maxX)
-                            offsetY = (offsetY + dragAmount.y).coerceIn(marginPx, maxY)
-                        }
-                    }
+                modifier = Modifier.fillMaxSize()
             ) {
                 if (track != null) {
                     LiveKitVideoView(
@@ -378,6 +375,27 @@ fun FloatingResizableCameraWindow(
                         )
                     }
                 }
+
+                // Touch layer above video renderer: drag to move, single-tap to close, double-tap to dock back
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput("tap_${entry.userId}") {
+                            detectTapGestures(
+                                onTap = { onClose() },
+                                onDoubleTap = { onDockBackToStage() }
+                            )
+                        }
+                        .pointerInput(entry.userId, containerWidthPx, containerHeightPx) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val maxX = (containerWidthPx - windowWidthPx - marginPx).coerceAtLeast(marginPx)
+                                val maxY = (containerHeightPx - windowHeightPx - marginPx).coerceAtLeast(marginPx)
+                                offsetX = (offsetX + dragAmount.x).coerceIn(marginPx, maxX)
+                                offsetY = (offsetY + dragAmount.y).coerceIn(marginPx, maxY)
+                            }
+                        }
+                )
 
                 // Top header bar (drag indicator + live name + flip + dock + close)
                 Row(

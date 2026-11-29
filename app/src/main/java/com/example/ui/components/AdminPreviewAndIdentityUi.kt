@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -361,16 +362,16 @@ fun AdminSandboxControlCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.5f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_sandbox_control_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -379,22 +380,23 @@ fun AdminSandboxControlCard(
                 Icon(
                     imageVector = Icons.Rounded.AdminPanelSettings,
                     contentDescription = "Admin Sandbox",
-                    tint = ModAmber
+                    tint = ModAmber,
+                    modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Admin Account Switcher & Custom Identity",
+                        text = "Account Switcher & Custom Identity",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Test Free, VOX Pro, VIP Pro, or Support Staff tools — or customize how your username appears.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Switch account view or customize username, color, and role.",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // 1. Account View Switcher
+            // 1. Account View Switcher — compact non-scrolling 2-row grid
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -404,49 +406,49 @@ fun AdminSandboxControlCard(
                         imageVector = Icons.Rounded.SwapHoriz,
                         contentDescription = null,
                         tint = VoiceCyan,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Switch Account View",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    AdminPreviewMode.entries.forEach { mode ->
-                        val selected = previewMode == mode
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectPreviewMode(mode) },
-                            label = {
-                                Text(
-                                    text = mode.shortLabel,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = when (mode) {
-                                    AdminPreviewMode.ADMIN -> LiveCoral.copy(alpha = 0.2f)
-                                    AdminPreviewMode.SUPPORT -> SafetyEmerald.copy(alpha = 0.2f)
-                                    else -> MaterialTheme.colorScheme.primaryContainer
+                val modeRows = AdminPreviewMode.entries.chunked(3)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modeRows.forEach { rowModes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowModes.forEach { mode ->
+                                val selected = previewMode == mode
+                                val modeAccent = when (mode) {
+                                    AdminPreviewMode.ADMIN -> LiveCoral
+                                    AdminPreviewMode.SUPPORT -> SafetyEmerald
+                                    else -> MaterialTheme.colorScheme.primary
                                 }
-                            ),
-                            modifier = Modifier.testTag("admin_preview_chip_${mode.name.lowercase()}")
-                        )
+                                CompactIdentityOptionPill(
+                                    label = mode.shortLabel,
+                                    selected = selected,
+                                    accentColor = modeAccent,
+                                    onClick = { onSelectPreviewMode(mode) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_preview_chip_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
                     }
                 }
                 if (previewMode == AdminPreviewMode.SUPPORT) {
                     Text(
-                        text = "Support Staff Test Mode ON: Safety Center, Suspension Requests, Refund Reports, and 30/5d Perk Grant tools now behave exactly like Support Staff.",
+                        text = "Support Staff Test Mode ON: tools behave exactly like Support Staff.",
                         style = MaterialTheme.typography.labelSmall,
                         color = SafetyEmerald
                     )
                 } else if (previewMode.isPreviewActive()) {
                     Text(
-                        text = "Previewing ${previewMode.label} experience (caps, badges, and limits match ${previewMode.shortLabel}). Tap Admin anytime to exit.",
+                        text = "Previewing ${previewMode.label}. Tap Admin anytime to exit.",
                         style = MaterialTheme.typography.labelSmall,
                         color = VoiceCyan
                     )
@@ -471,15 +473,15 @@ fun AdminSandboxControlCard(
                             imageVector = Icons.Rounded.Palette,
                             contentDescription = null,
                             tint = ModAmber,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Column {
                             Text(
-                                text = "Custom Username, Color & Membership",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                text = "Custom Username, Color & Role",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Appear as any name, color, and membership across VOX",
+                                text = "Appear as any name, color, and role across VOX",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -500,13 +502,13 @@ fun AdminSandboxControlCard(
                 if (disguiseEnabled) {
                     // Live Preview Bar
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -514,12 +516,15 @@ fun AdminSandboxControlCard(
                                 imageVector = Icons.Rounded.Visibility,
                                 contentDescription = "Live preview",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = draftName.trim().ifBlank { realProfile?.displayName ?: "Admin" },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = previewColor
+                                color = previewColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             val badgeText = ADMIN_DISGUISE_MEMBERSHIPS.firstOrNull { it.first == draftTier }?.second
                                 ?: "Admin"
@@ -541,9 +546,9 @@ fun AdminSandboxControlCard(
                         value = draftName,
                         onValueChange = { draftName = it.take(UsernamePolicy.MAX_LENGTH) },
                         label = { Text("Custom Display Name") },
-                        placeholder = { Text("Up to ${UsernamePolicy.MAX_LENGTH} chars (leave blank to keep real name)") },
+                        placeholder = { Text("Up to ${UsernamePolicy.MAX_LENGTH} chars (blank keeps real name)") },
                         supportingText = {
-                            Text("${draftName.length}/${UsernamePolicy.MAX_LENGTH} · Admin: symbols allowed")
+                            Text("${draftName.length}/${UsernamePolicy.MAX_LENGTH} · Symbols allowed")
                         },
                         singleLine = true,
                         modifier = Modifier
@@ -556,36 +561,39 @@ fun AdminSandboxControlCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ADMIN_DISGUISE_SWATCHES.forEach { hex ->
-                            val isChosen = draftColorHex.equals(hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(parseHexColor(hex))
-                                    .border(
-                                        width = if (isChosen) 3.dp else 1.dp,
-                                        color = if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { draftColorHex = hex }
-                                    .testTag("admin_color_swatch_${hex.removePrefix("#").lowercase()}"),
-                                contentAlignment = Alignment.Center
+                    // Non-scrolling 2x5 color swatch grid
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ADMIN_DISGUISE_SWATCHES.chunked(5).forEach { rowSwatches ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isChosen) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected color",
-                                        tint = if (hex == "#FFFFFF" || hex == "#FFD60A") Color.Black else Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                rowSwatches.forEach { hex ->
+                                    val isChosen = draftColorHex.equals(hex, ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(parseHexColor(hex))
+                                            .border(
+                                                width = if (isChosen) 2.5.dp else 1.dp,
+                                                color = if (isChosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                shape = CircleShape
+                                            )
+                                            .clickable { draftColorHex = hex }
+                                            .testTag("admin_color_swatch_${hex.removePrefix("#").lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isChosen) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected color",
+                                                tint = if (hex == "#FFFFFF" || hex == "#FFD60A") Color.Black else Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -610,18 +618,36 @@ fun AdminSandboxControlCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        ADMIN_DISGUISE_MEMBERSHIPS.forEach { (code, label) ->
-                            FilterChip(
-                                selected = draftTier == code,
-                                onClick = { draftTier = code },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("admin_disguise_tier_${code.ifBlank { "default" }.lowercase()}")
-                            )
+                    // Compact non-scrolling 3x2 grid for all 6 role options
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ADMIN_DISGUISE_MEMBERSHIPS.chunked(3).forEach { rowRoles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowRoles.forEach { (code, label) ->
+                                    val shortLabel = when (code) {
+                                        "" -> "Default"
+                                        "FREE" -> "Free"
+                                        "SUPPORT" -> "Support"
+                                        else -> label
+                                    }
+                                    val accent = when (code) {
+                                        "ADMIN", "" -> LiveCoral
+                                        "SUPPORT" -> SafetyEmerald
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                    CompactIdentityOptionPill(
+                                        label = shortLabel,
+                                        selected = draftTier == code,
+                                        accentColor = accent,
+                                        onClick = { draftTier = code },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("admin_disguise_tier_${code.ifBlank { "default" }.lowercase()}")
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -637,11 +663,14 @@ fun AdminSandboxControlCard(
                                 draftTier = ""
                                 onSaveCustomIdentity("", "", "")
                             },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(38.dp)
                                 .testTag("admin_reset_custom_identity_button")
                         ) {
-                            Text("Reset to Normal")
+                            Text("Reset", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                         Button(
                             onClick = {
@@ -655,19 +684,57 @@ fun AdminSandboxControlCard(
                                     draftTier
                                 )
                             },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ModAmber,
                                 contentColor = Color.Black
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(38.dp)
                                 .testTag("admin_apply_custom_identity_button")
                         ) {
-                            Text("Apply Identity", fontWeight = FontWeight.Bold)
+                            Text("Apply Identity", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactIdentityOptionPill(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

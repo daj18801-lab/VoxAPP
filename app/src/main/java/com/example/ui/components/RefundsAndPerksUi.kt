@@ -158,7 +158,8 @@ fun AdminNotificationsCard(
                         notifType == AdminNotificationType.ADULT_TO_MINOR_DM ||
                         notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION ||
                         notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION ||
-                        notifType == AdminNotificationType.STAFF_BAN_REQUEST
+                        notifType == AdminNotificationType.STAFF_BAN_REQUEST ||
+                        notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET
                     val accent = if (isUrgentAlert) LiveCoral else ModAmber
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -810,15 +811,19 @@ fun IssueRefundDialog(
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val entryTier = entry.tierEnum()
                                     Text(
                                         text = entry.displayName,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (entry.proMember || entry.proLifetime) {
+                                    if (entryTier.isStaff()) {
+                                        StaffTierBadge(tier = entryTier)
+                                    } else if (entry.proMember || entry.proLifetime) {
                                         Text(
                                             text = "PRO",
                                             style = MaterialTheme.typography.labelSmall,

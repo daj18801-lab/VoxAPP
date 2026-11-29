@@ -401,13 +401,14 @@ enum class ProTier(
     val priceCents: Long,
     val priceLabel: String,
     val maxGroupDmMembers: Int,
+    val secondaryGroupDmMembers: Int,
     val maxPrivateRoomUsers: Int,
     val playProductId: String
 ) {
-    FREE("Free", 0L, "$0", 5, 25, ""),
-    PRO("VOX Pro", 999L, "$9.99/mo", 15, 50, "voxstage_pro_monthly"),
-    VIP_PRO("VIP Pro", 2999L, "$29.99/mo", 25, 75, "voxstage_vip_pro_monthly"),
-    BUSINESS("Business Account", 9999L, "$99.99/mo", 51, 100, "voxstage_business_monthly");
+    FREE("Free", 0L, "$0", 5, 5, 25, ""),
+    PRO("VOX Pro", 999L, "$9.99/mo", 10, 5, 50, "voxstage_pro_monthly"),
+    VIP_PRO("VIP Pro", 1999L, "$19.99/mo", 20, 10, 75, "voxstage_vip_pro_monthly"),
+    BUSINESS("Business Account", 9999L, "$99.99/mo", 51, 20, 100, "voxstage_business_monthly");
 
     fun isPaidPro(): Boolean = this != FREE
 
@@ -1060,7 +1061,11 @@ data class ChatMessage(
     }
 
     companion object {
-        const val AUTO_DELETE_MILLIS = 60L * 60L * 1000L // 1 hour
+        const val AUTO_DELETE_MILLIS = 4L * 60L * 60L * 1000L // 4 hours
+        const val MAX_USER_MESSAGE_LENGTH = 300
+        const val MAX_STAFF_MESSAGE_LENGTH = 500
+        fun maxMessageLengthFor(tier: StaffTier): Int =
+            if (tier.isStaff()) MAX_STAFF_MESSAGE_LENGTH else MAX_USER_MESSAGE_LENGTH
     }
 }
 
@@ -1380,6 +1385,8 @@ data class Friendship(
     val recipientColorHex: String = "#0088FF",
     val recipientTier: String = StaffTier.USER.name,
     val status: String = FriendshipStatus.PENDING.name,
+    val familyFriendRequest: Boolean = false,
+    val familyFriendConfirmed: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1443,6 +1450,7 @@ data class DirectThread(
     val pttVoiceToTextUserIds: List<String> = emptyList(),
     val pttDndUserIds: List<String> = emptyList(),
     val pttListenOnlyUserIds: List<String> = emptyList(),
+    val videoBroadcasterIds: List<String> = emptyList(),
     val disappearingDurationSec: Long = 0L,
     val readReceiptsDisabledByUserIds: List<String> = emptyList(),
     val readTimestampsByUserId: Map<String, Long> = emptyMap(),
@@ -1523,6 +1531,7 @@ data class DirectThread(
         }
     }
     fun isUnreadFor(myUid: String): Boolean = unreadByUserIds.contains(myUid)
+    fun isBroadcastingVideo(uid: String): Boolean = videoBroadcasterIds.contains(uid)
     fun isUserKicked(uid: String): Boolean = kickedUserIds.contains(uid)
     fun effectiveGroupAdminId(): String =
         groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } }
@@ -1653,21 +1662,23 @@ data class DirectThread(
     companion object {
         const val VOX_OFFICIAL_SENDER_ID = "vox_official_system"
         const val FREE_MAX_GROUP_MEMBERS = 5
-        const val PRO_MAX_GROUP_MEMBERS = 15
-        const val VIP_PRO_MAX_GROUP_MEMBERS = 25
+        const val PRO_MAX_GROUP_MEMBERS = 10
+        const val PRO_SECONDARY_GROUP_MEMBERS = 5
+        const val VIP_PRO_MAX_GROUP_MEMBERS = 20
+        const val VIP_PRO_SECONDARY_GROUP_MEMBERS = 10
         const val BUSINESS_MAX_GROUP_MEMBERS = 50
         const val MAX_GROUP_MEMBERS = 50
 
         fun voxOfficialThreadId(recipientUid: String): String = "vox_official_$recipientUid"
         const val PTT_ADMIN_SELECTION_THRESHOLD = 15
 
-        val DISAPPEARING_OPTIONS_SEC = listOf(0L, 30L, 300L, 3600L, 86400L)
+        val DISAPPEARING_OPTIONS_SEC = listOf(0L, 30L, 300L, 3600L, 43200L)
 
         fun formatDisappearingDuration(seconds: Long): String = when (seconds) {
             30L -> "30s"
             300L -> "5m"
             3600L -> "1h"
-            86400L -> "24h"
+            43200L, 86400L -> "12h"
             else -> "Off"
         }
     }
@@ -1710,10 +1721,12 @@ data class DirectMessage(
     val messageType: String = TYPE_TEXT,
     val reactionsByUserId: Map<String, String> = emptyMap(),
     val hideSenderName: Boolean = false,
+    val hiddenByUserIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
     fun isNameHiddenFor(viewerUid: String): Boolean = hideSenderName && senderId != viewerUid
+    fun isHiddenFor(viewerUid: String): Boolean = viewerUid.isNotBlank() && hiddenByUserIds.contains(viewerUid)
     fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
     fun isScreenshotNotice(): Boolean = messageType == TYPE_SCREENSHOT
     fun isSupportHandoffNotice(): Boolean = messageType == TYPE_SUPPORT_HANDOFF
@@ -1757,7 +1770,11 @@ data class DirectMessage(
     }
 
     companion object {
-        const val DEFAULT_SELF_DELETE_MILLIS = 24L * 60L * 60L * 1000L // 24 hours
+        const val DEFAULT_SELF_DELETE_MILLIS = 12L * 60L * 60L * 1000L // 12 hours
+        const val MAX_USER_MESSAGE_LENGTH = 300
+        const val MAX_STAFF_MESSAGE_LENGTH = 500
+        fun maxMessageLengthFor(tier: StaffTier): Int =
+            if (tier.isStaff()) MAX_STAFF_MESSAGE_LENGTH else MAX_USER_MESSAGE_LENGTH
         const val TYPE_TEXT = "TEXT"
         const val TYPE_SCREENSHOT = "SCREENSHOT"
         const val TYPE_SUPPORT_HANDOFF = "SUPPORT_HANDOFF"
@@ -2539,7 +2556,8 @@ enum class AdminNotificationType(val label: String) {
     BOUNCE_EVASION_DEVICE_SUSPENSION("Bounce Evasion: 5-Day Device Suspension"),
     OWNER_PROTECTION_ALERT("App Owner Protection Alert"),
     STAFF_ADMIN_ESCALATION("Staff Requested Admin for Report"),
-    STAFF_BAN_REQUEST("Staff Ban Request (Approval Needed)");
+    STAFF_BAN_REQUEST("Staff Ban Request (Approval Needed)"),
+    STAFF_DELETED_SUPPORT_TICKET("Staff Deleted Support Ticket");
 
     companion object {
         fun fromRaw(raw: String?): AdminNotificationType =

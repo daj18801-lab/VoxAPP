@@ -87,6 +87,7 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                     else -> realTier
                 }
 
+                val boundedReplyText = replyText.take(if (realTier.isStaff()) 500 else 300)
                 val msgRef = threadRef.collection("messages").document()
                 val msgPayload = mapOf(
                     "threadId" to threadId,
@@ -94,46 +95,37 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                     "senderId" to uid,
                     "senderName" to senderName.take(40),
                     "senderTier" to senderTier.name,
-                    "text" to replyText,
+                    "text" to boundedReplyText,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 val unreadRecipients = thread.participantIds.filter { it != uid }
+                val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                val allowReceipt = DirectMessageNotificationPrefs.isReadReceiptsEnabled(appContext) &&
+                    thread.isReadReceiptsEnabledFor(uid) &&
+                    !thread.hasAnyBlock()
+                val threadUpdates = mutableMapOf<String, Any>(
+                    "lastMessageText" to boundedReplyText.take(300),
+                    "lastMessageSenderId" to uid,
+                    "unreadByUserIds" to unreadRecipients,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (allowReceipt) {
+                    val updatedReadMap = thread.readTimestampsByUserId.toMutableMap()
+                    updatedReadMap[uid] = maxOf(System.currentTimeMillis(), threadUpdatedMs + 1L)
+                    threadUpdates["readTimestampsByUserId"] = updatedReadMap
+                }
+                if (thread.hasActivePriorityChirpFor(uid)) {
+                    threadUpdates["lastPriorityChirpAcknowledgedBy"] =
+                        (thread.lastPriorityChirpAcknowledgedBy + uid).distinct().take(20)
+                }
+
                 val batch = db.batch()
                 batch.set(msgRef, msgPayload)
-                batch.update(
-                    threadRef,
-                    mapOf(
-                        "lastMessageText" to replyText.take(300),
-                        "lastMessageSenderId" to uid,
-                        "unreadByUserIds" to unreadRecipients,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                batch.update(threadRef, threadUpdates)
                 batch.commit().await()
 
-                // Update notification to confirm reply sent, then dismiss cleanly
-                if (DirectMessageNotificationHelper.hasNotificationPermission(appContext)) {
-                    try {
-                        val confirmNotif = NotificationCompat.Builder(
-                            appContext,
-                            DirectMessageNotificationHelper.CHANNEL_ID_STANDARD
-                        )
-                            .setSmallIcon(R.drawable.ic_stat_message)
-                            .setColor(0xFF0088FF.toInt())
-                            .setContentTitle(peerName)
-                            .setContentText("You replied: $replyText")
-                            .setTimeoutAfter(2500L)
-                            .setAutoCancel(true)
-                            .setSilent(true)
-                            .build()
-                        NotificationManagerCompat.from(appContext).notify(
-                            DirectMessageNotificationHelper.notificationIdForThread(threadId),
-                            confirmNotif
-                        )
-                    } catch (_: SecurityException) {
-                        // Ignored
-                    }
-                }
+                // Clear the top-bar notification cleanly once the reply is sent and message is marked read
+                DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to send inline quick reply for thread $threadId", err)
             } finally {

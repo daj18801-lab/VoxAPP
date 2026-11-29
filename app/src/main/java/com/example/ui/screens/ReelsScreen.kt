@@ -874,7 +874,7 @@ private fun ReelVideoPage(
                         if (tier.isStaff()) {
                             StaffTierBadge(tier = tier)
                         } else if (authorIsPro) {
-                            ProMemberBadge()
+                            ProMemberBadge(tier = tier)
                         }
                     }
                     Row(
