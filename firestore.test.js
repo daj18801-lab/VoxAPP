@@ -3569,7 +3569,7 @@ test("DM participants can pin and unpin messages; spoofed pinner, non-participan
   );
 });
 
-test("38. Pro Membership ($9.99/mo), Creator Spendable Points, and Reels (Pro-only <=30s, $5 Boost, Likes/Comments/Shares)", async () => {
+test("38. Pro Membership ($7.99/mo), Creator Spendable Points, and Reels (Pro-only <=30s, $5 Boost, Likes/Comments/Shares)", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, { displayName: "Alice", handle: "alice" }));
@@ -3614,13 +3614,13 @@ test("38. Pro Membership ($9.99/mo), Creator Spendable Points, and Reels (Pro-on
     })
   );
 
-  // Alice activates Pro Membership ($9.99/mo = 999 cents) + updates userDirectory + logs PRO_MEMBERSHIP transaction
+  // Alice activates Pro Membership ($7.99/mo = 799 cents) + updates userDirectory + logs PRO_MEMBERSHIP transaction
   const proExpiry = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const proBatch = aliceDb.batch();
   proBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
     proMember: true,
     proExpiresAtMillis: proExpiry,
-    totalSpentCents: 999,
+    totalSpentCents: 799,
     updatedAt: pastDate(3800),
   });
   proBatch.set(aliceDb.collection("userDirectory").doc(ALICE_UID), {
@@ -3641,9 +3641,9 @@ test("38. Pro Membership ($9.99/mo), Creator Spendable Points, and Reels (Pro-on
     creatorName: "",
     postId: "",
     pointsDelta: 0,
-    grossCents: 999,
+    grossCents: 799,
     creatorShareCents: 0,
-    platformShareCents: 999,
+    platformShareCents: 799,
     createdAt: pastDate(3800),
   });
   await assertSucceeds(proBatch.commit());
@@ -3712,7 +3712,7 @@ test("38. Pro Membership ($9.99/mo), Creator Spendable Points, and Reels (Pro-on
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       pointsBalance: 5,
-      totalSpentCents: 1499,
+      totalSpentCents: 1299,
       updatedAt: pastDate(3300),
     })
   );
@@ -4506,7 +4506,7 @@ test("13+ age check gates Pro/Points purchases and 5-strike reports automaticall
     kidDb.collection("users").doc(kidUid).update({
       proMember: true,
       proExpiresAtMillis: Date.now() + 86400000,
-      totalSpentCents: 999,
+      totalSpentCents: 799,
       updatedAt: pastDate(8700),
     })
   );
@@ -4583,9 +4583,9 @@ test("13+ age check gates Pro/Points purchases and 5-strike reports automaticall
     creatorName: "",
     postId: "",
     pointsDelta: -10,
-    grossCents: 999,
+    grossCents: 799,
     creatorShareCents: 0,
-    platformShareCents: 999,
+    platformShareCents: 799,
     createdAt: pastDate(8200),
   });
   await assertSucceeds(teenProBatch.commit());
@@ -5252,9 +5252,9 @@ test("Admin & Support refunds revoke memberships + report to Admins; perk grants
       creatorName: "",
       postId: "",
       pointsDelta: 0,
-      grossCents: 999,
+      grossCents: 799,
       creatorShareCents: 0,
-      platformShareCents: 999,
+      platformShareCents: 799,
       createdAt: ts,
     });
   });
@@ -5267,7 +5267,7 @@ test("Admin & Support refunds revoke memberships + report to Admins; perk grants
       targetName: "Alice",
       refundType: "VOX_PRO",
       itemLabel: "VOX Pro Membership",
-      amountCents: 999,
+      amountCents: 799,
       transactionId: "tx_pro_1",
       subscriptionId: "",
       membershipRevoked: true,
@@ -5314,7 +5314,7 @@ test("Admin & Support refunds revoke memberships + report to Admins; perk grants
       targetName: "Alice",
       refundType: "VOX_PRO",
       itemLabel: "VOX Pro Membership",
-      amountCents: 999,
+      amountCents: 799,
       transactionId: "tx_pro_1",
       subscriptionId: "",
       membershipRevoked: true,
@@ -5333,7 +5333,7 @@ test("Admin & Support refunds revoke memberships + report to Admins; perk grants
     supportDb.collection("adminNotifications").doc("notif_refund_1").set({
       type: "SUPPORT_REFUND_REPORT",
       title: "Support Refund Issued",
-      message: "Support Rep refunded VOX Pro Membership ($9.99) for Alice. Membership revoked.",
+      message: "Support Rep refunded VOX Pro Membership ($7.99) for Alice. Membership revoked.",
       createdById: supportUid,
       createdByName: "Support Rep",
       targetUserId: ALICE_UID,
@@ -5705,14 +5705,14 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
     })
   );
 
-  // 3) Upgrade Alice to VOX Pro ($9.99/mo -> 999 cents) => max 10 users (10 allowed, 11 denied)
+  // 3) Upgrade Alice to VOX Pro ($7.99/mo -> 799 cents) => max 10 users (10 allowed, 11 denied)
   const exp30d = Date.now() + 29 * 24 * 60 * 60 * 1000;
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       proMember: true,
       proTier: "PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 999,
+      totalSpentCents: 799,
       updatedAt: pastDate(8500),
     })
   );
@@ -5729,13 +5729,13 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
     })
   );
 
-  // 4) Upgrade Alice to VIP Pro ($19.99/mo -> +1999 cents) => max 20 users (16 & 20 allowed, 21 denied)
+  // 4) Upgrade Alice to VIP Pro ($15.99/mo -> +1599 cents) => max 20 users (16 & 20 allowed, 21 denied)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       proMember: true,
       proTier: "VIP_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 999 + 1999,
+      totalSpentCents: 799 + 1599,
       updatedAt: pastDate(8350),
     })
   );
@@ -5840,7 +5840,7 @@ test("45. Group DM Support Staff, Tiered Caps (7/15/25/50), and >15-Member PTT S
       proMember: true,
       proTier: "ELITE_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 999 + 1999 + 5999,
+      totalSpentCents: 799 + 1599 + 5999,
       updatedAt: pastDate(8100),
     })
   );
@@ -6598,7 +6598,7 @@ test("49. Business tier ($99.99/mo), sub-account 1-on-1 company DMs, owner invis
       proMember: true,
       proTier: "VIP_PRO",
       proExpiresAtMillis: exp30d,
-      totalSpentCents: 1999,
+      totalSpentCents: 1599,
     }));
     await db.collection("users").doc(EMP1_UID).set(validProfilePayload(EMP1_UID, {
       displayName: "Driver 1",
@@ -6670,7 +6670,7 @@ test("49. Business tier ($99.99/mo), sub-account 1-on-1 company DMs, owner invis
     proMember: true,
     proTier: "BUSINESS",
     proExpiresAtMillis: Date.now() + 86400000 * 30,
-    totalSpentCents: 1999 + 9999,
+    totalSpentCents: 1599 + 9999,
     updatedAt: pastDate(2000),
   });
   upgBatch.set(ownerDb.collection("pointTransactions").doc("tx_biz_49"), {
@@ -7977,6 +7977,426 @@ test("60. DM scrolling banner creator can edit (free) or delete their banner; no
   );
 });
 
+test("DM voice call signaling: participants can ring, accept, reject, and end; outsiders & spoofed callers denied", async () => {
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  const ts = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#10B981",
+      userBTier: "USER",
+      lastMessageText: "Hey",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const CHARLIE_UID = "charlie_outsider_999";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const nowMs = Date.now() - 500;
+  const callId = `${ALICE_UID}_${nowMs}`;
+
+  // Non-participant Charlie CANNOT start a call ring
+  await assertFails(
+    charlieDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "RINGING",
+      voiceCallId: callId,
+      voiceCallCallerId: CHARLIE_UID,
+      voiceCallCallerName: "Charlie",
+      voiceCallStartedAtMillis: nowMs,
+      voiceCallAcceptedByIds: [CHARLIE_UID],
+      voiceCallDeclinedByIds: [],
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Alice CANNOT spoof Bob as voiceCallCallerId when ringing
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "RINGING",
+      voiceCallId: callId,
+      voiceCallCallerId: BOB_UID,
+      voiceCallCallerName: "Bob",
+      voiceCallStartedAtMillis: nowMs,
+      voiceCallAcceptedByIds: [BOB_UID],
+      voiceCallDeclinedByIds: [],
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Alice CAN ring Bob
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "RINGING",
+      voiceCallId: callId,
+      voiceCallCallerId: ALICE_UID,
+      voiceCallCallerName: "Alice",
+      voiceCallStartedAtMillis: nowMs,
+      voiceCallAcceptedByIds: [ALICE_UID],
+      voiceCallDeclinedByIds: [],
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Bob CAN accept the ringing call
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "ACTIVE",
+      voiceCallAcceptedByIds: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Either participant CAN end the active call
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "ENDED",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Bob CAN reject a subsequent ring
+  const callId2 = `${ALICE_UID}_${nowMs + 100}`;
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "RINGING",
+      voiceCallId: callId2,
+      voiceCallCallerId: ALICE_UID,
+      voiceCallCallerName: "Alice",
+      voiceCallStartedAtMillis: nowMs + 100,
+      voiceCallAcceptedByIds: [ALICE_UID],
+      voiceCallDeclinedByIds: [],
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).update({
+      voiceCallState: "REJECTED",
+      voiceCallDeclinedByIds: [BOB_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Tier usageQuota & 1-story/week free rule: self can persist usageQuota, outsider denied, free capped at 1 story/week", async () => {
+  const ts = pastDate(10000);
+  const nowMs = Date.now() - 2000;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set(
+      validProfilePayload(ALICE_UID, {
+        discoveryPhotoTimestamps: [nowMs],
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Alice CAN update her own usageQuota map
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      usageQuota: {
+        monthKey: 202611,
+        dayKey: 20261130,
+        pttMonthSec: 600,
+        voiceDaySec: 300,
+        voiceMonthSec: 1200,
+        videoDaySec: 180,
+        videoMonthSec: 180,
+      },
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Bob CANNOT modify Alice's usageQuota map
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      usageQuota: { monthKey: 202611, dayKey: 20261130, pttMonthSec: 0 },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Free user Alice who already posted 1 Story/Discovery photo this week CANNOT upload a 2nd photo post
+  await assertFails(
+    aliceDb.collection("profilePosts").doc("story_over_free_cap").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice",
+      authorColorHex: "#0088FF",
+      authorTier: "USER",
+      text: "Second story this week",
+      imageBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("UsageLimitHits deterministic daily logging: user logs once per limitType/day, duplicates & spoofing denied, admin reads", async () => {
+  const dateKey = "2026-11-30";
+  const docId = `${ALICE_UID}_VOICE_DAILY_${dateKey}`;
+  const validHit = {
+    userId: ALICE_UID,
+    displayName: "Alice",
+    proTier: "FREE",
+    limitType: "VOICE_DAILY",
+    dateKey,
+    limitLabel: "30 min/day",
+    usedMinutes: 30,
+    limitMinutes: 30,
+    createdAt: pastDate(2000),
+  };
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  // First hit today succeeds
+  await assertSucceeds(aliceDb.collection("usageLimitHits").doc(docId).set(validHit));
+
+  // Second write/update to same deterministic doc today is denied (1 log per user, per limit type, per day)
+  await assertFails(aliceDb.collection("usageLimitHits").doc(docId).set({ ...validHit, usedMinutes: 35 }));
+
+  // Spoofed docId or writing for another user is denied
+  await assertFails(aliceDb.collection("usageLimitHits").doc("arbitrary_id").set(validHit));
+  await assertFails(bobDb.collection("usageLimitHits").doc(`${ALICE_UID}_VIDEO_DAILY_${dateKey}`).set({
+    ...validHit,
+    limitType: "VIDEO_DAILY",
+  }));
+
+  // Regular user cannot read usageLimitHits analytics
+  await assertFails(aliceDb.collection("usageLimitHits").doc(docId).get());
+
+  // Admin CAN read and delete usageLimitHits
+  await assertSucceeds(adminDb.collection("usageLimitHits").doc(docId).get());
+  await assertSucceeds(adminDb.collection("usageLimitHits").doc(docId).delete());
+});
+
+test("UnlimitedMediaPasses & Pro Trial grants: Admin & Support can grant and log, regular users cannot self-grant", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice",
+      bio: "",
+      avatarColorHex: "#00D4FF",
+      pushToTalkPreferred: true,
+      darkThemePreferred: true,
+      blockedUserIds: [],
+      createdAt: pastDate(60000),
+      updatedAt: pastDate(60000),
+    });
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      displayName: "SupportSam",
+      staffTier: "SUPPORT",
+      canEnterInvisible: false,
+      createdAt: pastDate(60000),
+      updatedAt: pastDate(60000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  const futureMs = Date.now() + 7 * 86400000;
+  // Regular user cannot self-grant unlimitedMediaPasses
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      unlimitedMediaPasses: { ptt: futureMs, voice: futureMs, video: futureMs },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Support Staff CAN grant unlimitedMediaPasses and log UNLIMITED_MEDIA_PASS in perkGrants
+  await assertSucceeds(
+    supportDb.collection("users").doc(ALICE_UID).update({
+      unlimitedMediaPasses: { ptt: futureMs, voice: futureMs, video: futureMs },
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("perkGrants").doc("grant_unlimited_1").set({
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      perkType: "UNLIMITED_MEDIA_PASS",
+      perkLabel: "Unlimited PTT + Voice + Video",
+      perkDetail: "PTT, Voice, Video · 7 Days",
+      reason: "Early tester reward",
+      grantedById: SUPPORT_UID,
+      grantedByName: "SupportSam",
+      grantedByTier: "SUPPORT",
+      pointsAmount: 0,
+      selfUsage: false,
+      createdAtMillis: Date.now() - 1000,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Admin CAN grant Forever pass & log VOX_PRO_TRIAL
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      unlimitedMediaPasses: { ptt: 9000000000000, voice: 9000000000000, video: 9000000000000 },
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("perkGrants").doc("grant_trial_1").set({
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      perkType: "VOX_PRO_TRIAL",
+      perkLabel: "VOX Pro Trial",
+      perkDetail: "VOX Pro Trial · 3 Days",
+      reason: "Stress-testing VOX",
+      grantedById: ADMIN_UID,
+      grantedByName: "Admin",
+      grantedByTier: "ADMIN",
+      pointsAmount: 0,
+      selfUsage: false,
+      createdAtMillis: Date.now() - 500,
+      createdAt: pastDate(500),
+    })
+  );
+});
+
+test("AppConfig hiddenTabs: Admin can configure hidden app tabs, non-admin denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  const validPayload = {
+    bannerTitle: "Welcome",
+    bannerMessage: "Rooms tab is hidden for now.",
+    bannerEnabled: false,
+    trialLoginsEnabled: true,
+    hiddenTabs: ["rooms"],
+    updatedByName: "Admin",
+    updatedAt: pastDate(1000),
+  };
+
+  // Non-admin cannot write appConfig/global
+  await assertFails(aliceDb.collection("appConfig").doc("global").set(validPayload));
+
+  // Admin can save hiddenTabs
+  await assertSucceeds(adminDb.collection("appConfig").doc("global").set(validPayload));
+
+  // Admin can unhide all tabs (empty list)
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("global").set({
+      ...validPayload,
+      hiddenTabs: [],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Oversized hiddenTabs rejected
+  await assertFails(
+    adminDb.collection("appConfig").doc("global").set({
+      ...validPayload,
+      hiddenTabs: ["a", "b", "c", "d", "e", "f", "g"],
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Authenticated user can read appConfig/global
+  await assertSucceeds(aliceDb.collection("appConfig").doc("global").get());
+});
+
+test("PTT Live anti-spam 24h self-suspension: user can self-suspend PTT forward, cannot self-lift, Support/Admin can lift", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  const nowMs = Date.now();
+  const dmUntil = nowMs + 7200000;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, {
+      displayName: "Alice",
+      featureSuspensions: { DM: dmUntil },
+    }));
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      staffTier: "SUPPORT",
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  // 1) User CAN self-apply a 24h PTT suspension while preserving existing DM suspension
+  const pttUntil24h = nowMs + 24 * 60 * 60 * 1000;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil, PTT: pttUntil24h },
+      suspensionReason: "Suspended from PTT Live for 24 hours due to rapidly spamming PTT Live.",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 2) User CANNOT lift or shorten their own PTT suspension
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil },
+      suspensionReason: "",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil, PTT: nowMs + 60000 },
+      suspensionReason: "Shortened",
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // 3) User CANNOT drop another feature suspension (DM) while raising PTT
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { PTT: pttUntil24h + 60000 },
+      suspensionReason: "Trying to clear DM",
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // 4) Support Staff CAN lift the PTT suspension while preserving DM suspension
+  await assertSucceeds(
+    supportDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil },
+      suspensionReason: "PTT suspension lifted by Support",
+      updatedAt: pastDate(600),
+    })
+  );
+
+  // 5) Re-apply PTT suspension and verify Admin can also lift it completely
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil, PTT: nowMs + 24 * 60 * 60 * 1000 },
+      suspensionReason: "2nd PTT spam offense",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      featureSuspensions: { DM: dmUntil },
+      suspensionReason: "",
+      updatedAt: pastDate(400),
+    })
+  );
+});
 
 
 

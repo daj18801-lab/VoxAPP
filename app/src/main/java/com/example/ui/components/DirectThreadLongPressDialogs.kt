@@ -83,6 +83,7 @@ fun DirectThreadLongPressDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("dm_longpress_options_dialog"),
         title = {
+            EnableVolumeDownPttInDialog()
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,

@@ -77,9 +77,9 @@ class PlayBillingManager(
         private const val TAG = "PlayBillingManager"
 
         const val PRO_SUBSCRIPTION_PRODUCT_ID = "voxstage_pro_monthly"
-        const val PRO_FALLBACK_PRICE_LABEL = "$9.99/mo"
+        const val PRO_FALLBACK_PRICE_LABEL = "$7.99/mo"
         const val VIP_PRO_SUBSCRIPTION_PRODUCT_ID = "voxstage_vip_pro_monthly"
-        const val VIP_PRO_FALLBACK_PRICE_LABEL = "$19.99/mo"
+        const val VIP_PRO_FALLBACK_PRICE_LABEL = "$15.99/mo"
         const val BUSINESS_SUBSCRIPTION_PRODUCT_ID = "voxstage_business_monthly"
         const val BUSINESS_FALLBACK_PRICE_LABEL = "$99.99/mo"
 
@@ -207,7 +207,7 @@ class PlayBillingManager(
             Log.w(TAG, "queryProductDetails failed: ${result.billingResult.responseCode} ${result.billingResult.debugMessage}")
         }
 
-        // Query VOX Pro ($9.99/mo), VIP Pro ($19.99/mo), and Business Account ($99.99/mo) Subscriptions
+        // Query VOX Pro ($7.99/mo), VIP Pro ($15.99/mo), and Business Account ($99.99/mo) Subscriptions
         val subsProducts = ALL_SUBSCRIPTION_PRODUCT_IDS.map { skuId ->
             QueryProductDetailsParams.Product.newBuilder()
                 .setProductId(skuId)

@@ -207,6 +207,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_LOCK_SCREEN_BG_PHOTO_BASE64 = "lock_screen_bg_photo_base64"
     private const val KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED = "lock_screen_custom_bg_unlocked"
     private const val KEY_KEEP_CPU_AWAKE_ENABLED = "ptt_keep_cpu_awake_enabled"
+    private const val KEY_PTT_SPAM_WARNING_AT_PREFIX = "ptt_spam_warning_at_"
+    private const val KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX = "ptt_local_suspended_until_"
 
     const val FRIEND_ALERT_COOLDOWN_MS = 5 * 60 * 1000L
     const val FRIEND_ONLINE_COOLDOWN_MS = 5 * 60 * 1000L
@@ -215,6 +217,30 @@ object DirectMessageNotificationPrefs {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getPttSpamWarningAtMillis(context: Context, uid: String): Long =
+        if (uid.isBlank()) 0L else prefs(context).getLong("$KEY_PTT_SPAM_WARNING_AT_PREFIX$uid", 0L)
+
+    fun setPttSpamWarningAtMillis(context: Context, uid: String, millis: Long) {
+        if (uid.isBlank()) return
+        prefs(context).edit().putLong("$KEY_PTT_SPAM_WARNING_AT_PREFIX$uid", millis).apply()
+    }
+
+    fun getLocalPttSuspendedUntilMillis(context: Context, uid: String): Long =
+        if (uid.isBlank()) 0L else prefs(context).getLong("$KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX$uid", 0L)
+
+    fun setLocalPttSuspendedUntilMillis(context: Context, uid: String, millis: Long) {
+        if (uid.isBlank()) return
+        prefs(context).edit().putLong("$KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX$uid", millis).apply()
+    }
+
+    fun clearPttSpamState(context: Context, uid: String) {
+        if (uid.isBlank()) return
+        prefs(context).edit()
+            .remove("$KEY_PTT_SPAM_WARNING_AT_PREFIX$uid")
+            .remove("$KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX$uid")
+            .apply()
+    }
 
     fun isDmNotificationsEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, true)
@@ -624,10 +650,16 @@ object DirectMessageNotificationHelper {
 
     private val _recentDmForLockScreen = MutableStateFlow<LockScreenRecentDm?>(null)
     val recentDmForLockScreen: StateFlow<LockScreenRecentDm?> = _recentDmForLockScreen.asStateFlow()
+    private val lastSeenMessageByThreadId = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
     fun ensureRecentDmLoaded(context: Context) {
         if (_recentDmForLockScreen.value == null) {
-            _recentDmForLockScreen.value = DirectMessageNotificationPrefs.loadLastRecentDm(context)
+            val loaded = DirectMessageNotificationPrefs.loadLastRecentDm(context)
+            _recentDmForLockScreen.value = loaded
+            if (loaded != null && loaded.threadId.isNotBlank()) {
+                val sig = "${loaded.senderId}|${loaded.messageText.take(300)}"
+                lastSeenMessageByThreadId.putIfAbsent(loaded.threadId, sig to loaded.timestampMillis)
+            }
         }
     }
 
@@ -644,10 +676,34 @@ object DirectMessageNotificationHelper {
         val messageText = thread.lastMessageText.trim()
         if (messageText.isBlank()) return
 
-        val ts = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+        val rawTs = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+        val trimmedText = messageText.take(300)
+        val msgSignature = "${thread.lastMessageSenderId}|$trimmedText"
         val current = _recentDmForLockScreen.value ?: DirectMessageNotificationPrefs.loadLastRecentDm(context)
-        if (current != null && ts < current.timestampMillis && current.threadId != thread.id) {
-            return
+        val prevSeen = lastSeenMessageByThreadId[thread.id]
+        val isSameMessageContent = (prevSeen != null && prevSeen.first == msgSignature) ||
+            (current != null && current.threadId == thread.id &&
+                current.senderId == thread.lastMessageSenderId &&
+                current.messageText == trimmedText)
+
+        // If this thread's last message content has not changed, this snapshot update is only
+        // metadata (e.g., read receipt, PTT toggle, typing, call state). Do not bump timestamp
+        // or steal the recent DM slot from another newer thread.
+        val stableTs = when {
+            isSameMessageContent && prevSeen != null && prevSeen.second > 0L -> prevSeen.second
+            isSameMessageContent && current != null && current.threadId == thread.id && current.timestampMillis > 0L ->
+                current.timestampMillis
+            else -> rawTs
+        }
+        if (isSameMessageContent) {
+            if (current != null && current.threadId != thread.id) {
+                return
+            }
+        } else {
+            lastSeenMessageByThreadId[thread.id] = msgSignature to stableTs
+            if (current != null && stableTs < current.timestampMillis && current.threadId != thread.id) {
+                return
+            }
         }
 
         val senderName = when {
@@ -673,13 +729,25 @@ object DirectMessageNotificationHelper {
             senderId = thread.lastMessageSenderId,
             senderName = senderName,
             threadTitle = if (thread.voxOfficial) "VOX" else if (thread.isGroup) thread.displayTitle(currentUserId) else senderName,
-            messageText = messageText.take(300),
-            timestampMillis = ts,
+            messageText = trimmedText,
+            timestampMillis = stableTs,
             isGroup = thread.isGroup,
             voxOfficial = thread.voxOfficial,
             senderTier = effectiveTier.name,
             peerUserId = peerUid
         )
+        if (dm == current) return
+        _recentDmForLockScreen.value = dm
+        DirectMessageNotificationPrefs.saveLastRecentDm(context, dm)
+    }
+
+    fun updateRecentDmWithSentMessage(
+        context: Context,
+        dm: LockScreenRecentDm
+    ) {
+        if (dm.threadId.isBlank() || dm.messageText.isBlank()) return
+        val sig = "${dm.senderId}|${dm.messageText.take(300)}"
+        lastSeenMessageByThreadId[dm.threadId] = sig to dm.timestampMillis
         _recentDmForLockScreen.value = dm
         DirectMessageNotificationPrefs.saveLastRecentDm(context, dm)
     }
@@ -1950,6 +2018,81 @@ class DirectMessageNotificationMonitor(
                 }
         } catch (err: Exception) {
             Log.w(TAG, "Unable to attach DM notification listener", err)
+        }
+    }
+
+    /**
+     * Ensures real-time Firestore listeners are bound for the currently signed-in user.
+     * When [forceRebind] is true (e.g. after Wi-Fi/cellular recovery), cleanly re-attaches
+     * listeners so stalled sockets never silently drop notifications.
+     */
+    fun ensureBoundAndHealthy(forceRebind: Boolean = false) {
+        try {
+            val uid = Firebase.auth.currentUser?.uid
+            if (uid.isNullOrBlank()) {
+                if (activeUserId != null) {
+                    rebindForUser(null)
+                }
+                return
+            }
+            if (forceRebind || activeUserId != uid || threadsRegistration == null) {
+                rebindForUser(uid)
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "Unable to verify DM notification monitor health", err)
+        }
+    }
+
+    /**
+     * Performs a lightweight one-shot server read of the signed-in user's DM threads to
+     * surface any missed unread private messages or urgent alerts immediately.
+     */
+    fun checkMissedNotificationsNow() {
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
+        if (!DirectMessageNotificationHelper.hasNotificationPermission(appContext)) return
+        runCatching {
+            val databaseId = appContext.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId)
+            db.collection("directThreads")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
+                    if (!baselineSeeded) return@addOnSuccessListener
+                    val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(appContext)
+                    for (doc in snapshot.documents) {
+                        val thread = doc.toObject(DirectThread::class.java) ?: continue
+                        if (thread.hasAnyBlock() || thread.isUserKicked(uid)) continue
+                        if (thread.isGroup && thread.lastGroupAlertAtMillis > 0L && thread.lastGroupAlertSenderId != uid) {
+                            DirectMessageNotificationHelper.notifyGroupUrgentAlertIfNew(
+                                context = appContext,
+                                thread = thread,
+                                currentUserId = uid
+                            )
+                        }
+                        if (thread.lastAlertAtMillis > 0L && thread.lastAlertSenderId != uid) {
+                            DirectMessageNotificationHelper.notifyFriendAttentionAlertIfNew(
+                                context = appContext,
+                                thread = thread,
+                                currentUserId = uid
+                            )
+                        }
+                        if (dmNotifsEnabled &&
+                            thread.isUnreadFor(uid) &&
+                            thread.lastMessageSenderId.isNotBlank() &&
+                            thread.lastMessageSenderId != uid
+                        ) {
+                            DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
+                                context = appContext,
+                                thread = thread,
+                                currentUserId = uid
+                            )
+                        }
+                    }
+                }
+                .addOnFailureListener { err ->
+                    Log.w(TAG, "Keep-alive missed notification check failed", err)
+                }
         }
     }
 

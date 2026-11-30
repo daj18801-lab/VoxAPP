@@ -202,24 +202,39 @@ fun TrialVoxStageApp(
                 }
             },
             bottomBar = {
+                val hideDiscover = appConfig.isTabHidden(AppConfig.TAB_DISCOVER)
+                val hideRooms = appConfig.isRoomsTabHidden()
+                LaunchedEffect(hideDiscover, hideRooms, selectedTab) {
+                    if ((selectedTab == 0 && hideDiscover) || (selectedTab == 1 && hideRooms)) {
+                        selectedTab = when {
+                            !hideDiscover -> 0
+                            !hideRooms -> 1
+                            else -> 2
+                        }
+                    }
+                }
                 NavigationBar(
                     modifier = Modifier.navigationBarsPadding(),
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Rounded.Explore, contentDescription = "Discover") },
-                        label = { Text("Discover") },
-                        modifier = Modifier.testTag("trial_tab_discover")
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = "Rooms") },
-                        label = { Text("Rooms") },
-                        modifier = Modifier.testTag("trial_tab_rooms")
-                    )
+                    if (!hideDiscover) {
+                        NavigationBarItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            icon = { Icon(Icons.Rounded.Explore, contentDescription = "Discover") },
+                            label = { Text("Discover") },
+                            modifier = Modifier.testTag("trial_tab_discover")
+                        )
+                    }
+                    if (!hideRooms) {
+                        NavigationBarItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = "Rooms") },
+                            label = { Text("Rooms") },
+                            modifier = Modifier.testTag("trial_tab_rooms")
+                        )
+                    }
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },

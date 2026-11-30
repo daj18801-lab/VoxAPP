@@ -284,6 +284,7 @@ fun OpenReportUserLongPressMenuDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
+        EnableVolumeDownPttInDialog()
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,

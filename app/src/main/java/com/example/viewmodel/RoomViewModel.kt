@@ -300,6 +300,25 @@ class RoomViewModel(
                 deviceHash = deviceHash
             ).onSuccess { enteredInvisibly ->
                 _isCurrentlyInvisible.value = enteredInvisibly
+                com.example.media.AppConnectionShutdownManager.registerActiveRoom(
+                    com.example.media.AppConnectionShutdownManager.ActiveRoomHandle(
+                        roomId = roomId,
+                        liveKitManager = liveKitManager,
+                        onImmediateLocalDisconnect = {
+                            isLeavingVoluntarily = true
+                            levelSyncJob?.cancel()
+                            levelSyncJob = null
+                            voiceMeterEngine.stop()
+                            _isMicActive.value = false
+                            _isCamActive.value = false
+                        },
+                        onLeaveRoomFirestore = {
+                            releaseAdminMicPriorityIfHeld()
+                            val count = (roomState.value as? UiState.Success)?.data?.participantCount ?: 0L
+                            repository.leaveRoom(roomId, count, _isCurrentlyInvisible.value)
+                        }
+                    )
+                )
                 val displayName = profile.effectiveDisplayName().ifBlank { "Member" }
                 connectLiveKitWithRetry(displayName)
                 if (enteredInvisibly) {
@@ -1122,6 +1141,7 @@ class RoomViewModel(
 
     fun closeRoomAsHostOrAdmin(actorName: String, onClosed: () -> Unit) {
         isLeavingVoluntarily = true
+        com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         viewModelScope.launch {
             withContext(NonCancellable) {
                 stopHardwareCapture()
@@ -1138,6 +1158,7 @@ class RoomViewModel(
 
     fun leaveRoomAndExit(onLeft: () -> Unit) {
         isLeavingVoluntarily = true
+        com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         viewModelScope.launch {
             withContext(NonCancellable) {
                 stopHardwareCapture()
@@ -1172,6 +1193,7 @@ class RoomViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         stopHardwareCapture()
         liveKitManager.disconnect()
         slowModeJob?.cancel()

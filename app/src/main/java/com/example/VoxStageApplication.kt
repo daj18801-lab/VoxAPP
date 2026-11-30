@@ -10,6 +10,9 @@ import com.example.notifications.VoxStageNotificationState
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 
+import android.content.Context
+import com.example.notifications.KeepAliveNotificationService
+
 class VoxStageApplication : Application() {
 
     private var startedActivityCount = 0
@@ -18,6 +21,7 @@ class VoxStageApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
 
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
@@ -29,6 +33,7 @@ class VoxStageApplication : Application() {
 
         try {
             DirectMessageNotificationHelper.ensureChannel(this)
+            KeepAliveNotificationService.ensureKeepAliveChannel(this)
         } catch (e: Exception) {
             Log.e("VoxStageApp", "Notification channel setup failed", e)
         }
@@ -59,19 +64,40 @@ class VoxStageApplication : Application() {
         })
     }
 
-    private fun startDmMonitorIfSignedIn() {
-        if (isMonitorStarted) return
+    private fun startDmMonitorIfSignedIn(forceRebind: Boolean = false) {
         try {
             val uid = FirebaseAuth.getInstance().currentUser?.uid
             if (!uid.isNullOrBlank()) {
                 val monitor = dmNotificationMonitor ?: DirectMessageNotificationMonitor(this).also {
                     dmNotificationMonitor = it
                 }
-                monitor.start()
-                isMonitorStarted = true
+                if (!isMonitorStarted) {
+                    monitor.start()
+                    isMonitorStarted = true
+                } else {
+                    monitor.ensureBoundAndHealthy(forceRebind = forceRebind)
+                }
+                KeepAliveNotificationService.syncWithPrefs(this)
+            } else {
+                KeepAliveNotificationService.stop(this)
             }
         } catch (e: Exception) {
             Log.e("VoxStageApp", "Deferred DM monitor start failed", e)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: VoxStageApplication? = null
+
+        fun ensureNotificationMonitorAlive(context: Context, forceRebind: Boolean = false) {
+            val app = instance ?: (context.applicationContext as? VoxStageApplication) ?: return
+            app.startDmMonitorIfSignedIn(forceRebind = forceRebind)
+        }
+
+        fun checkMissedNotificationsNow(context: Context) {
+            val app = instance ?: (context.applicationContext as? VoxStageApplication) ?: return
+            app.dmNotificationMonitor?.checkMissedNotificationsNow()
         }
     }
 }

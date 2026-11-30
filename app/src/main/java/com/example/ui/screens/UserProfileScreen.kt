@@ -90,10 +90,14 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.data.UserProfile
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Shield
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.ProfilePostCard
+import com.example.ui.components.ProfileStaffCommandsCard
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
@@ -105,6 +109,7 @@ import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.ProMemberBadge
+import com.example.ui.components.VipProfileBadge
 import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -162,11 +167,17 @@ fun UserProfileScreen(
         viewModel.recordProfileViewIfNeeded(viewerProfile, staffCapabilities.tier)
     }
 
+    LaunchedEffect(staffCapabilities.isStaff) {
+        viewModel.setViewerIsStaff(staffCapabilities.isStaff)
+    }
+
     val entryState by viewModel.directoryEntryState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
     val followers by viewModel.followersState.collectAsStateWithLifecycle()
     val following by viewModel.followingState.collectAsStateWithLifecycle()
     val isUpdatingFollow by viewModel.isUpdatingFollow.collectAsStateWithLifecycle()
+    val targetUserProfileForStaff by viewModel.targetUserProfileForStaffState.collectAsStateWithLifecycle()
+    val staffQuickController = LocalStaffUserQuickActions.current
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedProfileTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Photos
     var showFullAvatar by remember { mutableStateOf(false) }
@@ -179,6 +190,7 @@ fun UserProfileScreen(
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
+    var staffCommandsExpanded by remember(viewModel.targetUserId) { mutableStateOf(true) }
     val nowMillis = rememberPresenceClockMillis()
 
     LaunchedEffect(Unit) {
@@ -244,6 +256,28 @@ fun UserProfileScreen(
                                     text = "@${entry.handle}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (staffCapabilities.isStaff && !isSelf && staffQuickController != null) {
+                            IconButton(
+                                onClick = { staffCommandsExpanded = !staffCommandsExpanded },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("user_profile_staff_commands_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (staffCapabilities.isAdmin) {
+                                        Icons.Rounded.AdminPanelSettings
+                                    } else {
+                                        Icons.Rounded.Shield
+                                    },
+                                    contentDescription = if (staffCapabilities.isAdmin) {
+                                        "Toggle Admin Commands"
+                                    } else {
+                                        "Toggle Staff Commands"
+                                    },
+                                    tint = if (staffCapabilities.isAdmin) LiveCoral else SafetyEmerald
                                 )
                             }
                         }
@@ -352,7 +386,9 @@ fun UserProfileScreen(
                                                 modifier = Modifier.openReportUsernameBorder(user.userId)
                                             )
                                             StaffTierBadge(tier = tier)
-                                            if (!tier.isStaff() && user.isProActive()) {
+                                            if (!tier.isStaff() && user.hasVipProfileBadge()) {
+                                                VipProfileBadge(tier = tier)
+                                            } else if (!tier.isStaff() && user.isProActive()) {
                                                 ProMemberBadge(tier = tier)
                                             }
                                         }
@@ -808,35 +844,29 @@ fun UserProfileScreen(
                                                     )
                                                 }
                                             }
-
-                                            // Admin Action: Send User to a Support Member's Private Message
-                                            if (staffCapabilities.isAdmin) {
-                                                OutlinedButton(
-                                                    onClick = { showSendToSupportDialog = true },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("admin_send_to_support_chat_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.SupportAgent,
-                                                        contentDescription = "Send user to Support chat",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Text(
-                                                        text = "Send User to Support Chat",
-                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                // Easy-to-navigate Admin & Staff Commands Hub (shown when Staff or Admin views another user's profile)
+                if (staffCapabilities.isStaff && !isSelf && staffQuickController != null && entry != null) {
+                    item(key = "profile_staff_commands") {
+                        val snapshot = staffQuickController.resolveSnapshot(
+                            targetUserId = entry.userId,
+                            fallbackName = entry.displayName,
+                            fallbackTier = tier,
+                            liveProfileOverride = targetUserProfileForStaff
+                        )
+                        ProfileStaffCommandsCard(
+                            snapshot = snapshot,
+                            controller = staffQuickController,
+                            expanded = staffCommandsExpanded,
+                            onToggleExpanded = { staffCommandsExpanded = !staffCommandsExpanded }
+                        )
                     }
                 }
 

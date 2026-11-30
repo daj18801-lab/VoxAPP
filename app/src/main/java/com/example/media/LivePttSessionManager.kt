@@ -23,7 +23,9 @@ import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
+import com.example.data.RestrictableFeature
 import com.example.data.StaffTier
+import com.example.data.UserProfile
 import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.widget.VoxPttWidgetProvider
@@ -82,6 +84,21 @@ object LivePttSessionManager {
     private val _suppressedForCallThreadId = MutableStateFlow<String?>(null)
     val suppressedForCallThreadId: StateFlow<String?> = _suppressedForCallThreadId.asStateFlow()
 
+    /** True while a DM voice/video call is active and ALL live PTT sessions are paused until the call ends. */
+    private val _isAllPttPausedForVoiceCall = MutableStateFlow(false)
+    val isAllPttPausedForVoiceCall: StateFlow<Boolean> = _isAllPttPausedForVoiceCall.asStateFlow()
+
+    private data class SavedPttSessionSnapshot(
+        val threadId: String,
+        val peerName: String,
+        val myUserId: String,
+        val myDisplayName: String,
+        val listenOnly: Boolean
+    )
+
+    @Volatile
+    private var pausedPttSnapshot: SavedPttSessionSnapshot? = null
+
     /**
      * Thread IDs currently having their PTT disabled in Firestore (e.g. after ending PTT from a Chat Room).
      * Prevents auto-reconnect races and immediately unchecks the DM PTT Live button while Firestore commits.
@@ -132,6 +149,264 @@ object LivePttSessionManager {
 
     private val _limitReachedEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val limitReachedEvents: SharedFlow<String> = _limitReachedEvents.asSharedFlow()
+
+    data class PttSpamAlertEvent(
+        val isSuspended: Boolean,
+        val suspendedUntilMillis: Long,
+        val title: String,
+        val message: String,
+        val timestampMillis: Long = System.currentTimeMillis()
+    )
+
+    private val _pttSpamAlertEvents = MutableSharedFlow<PttSpamAlertEvent>(extraBufferCapacity = 4)
+    val pttSpamAlertEvents: SharedFlow<PttSpamAlertEvent> = _pttSpamAlertEvents.asSharedFlow()
+
+    private val _pttSuspendedUntilMillis = MutableStateFlow(0L)
+    val pttSuspendedUntilMillis: StateFlow<Long> = _pttSuspendedUntilMillis.asStateFlow()
+
+    private const val PTT_RAPID_PRESS_THRESHOLD = 4
+    private const val PTT_RAPID_PRESS_WINDOW_MS = 5_000L
+    private const val PTT_SPAM_WARNING_TTL_MS = 30L * 60L * 1000L
+    private const val PTT_SPAM_POST_WARNING_GRACE_MS = 3_000L
+    private const val PTT_SPAM_SUSPENSION_DURATION_MS = 24L * 60L * 60L * 1000L
+
+    @Volatile
+    private var isPttSpamExemptAdmin: Boolean = false
+    @Volatile
+    private var lastObservedServerPttSuspensionUntil: Long = 0L
+    @Volatile
+    private var lastSelfAppliedPttSuspensionAtMs: Long = 0L
+    @Volatile
+    private var pttSpamGraceCooldownUntilElapsedMs: Long = 0L
+    private val recentLivePttPressElapsedMs = ArrayDeque<Long>()
+
+    /**
+     * Synchronizes authoritative Firestore PTT Live suspension state into [LivePttSessionManager].
+     * When Staff or Admin lifts a PTT suspension, this immediately unlocks PTT Live and resets
+     * any prior rapid-tap warning state.
+     */
+    fun syncPttRestrictionState(
+        context: Context,
+        userId: String,
+        serverSuspendedUntilMillis: Long,
+        isAdmin: Boolean
+    ) {
+        val appContext = context.applicationContext
+        isPttSpamExemptAdmin = isAdmin
+        if (isAdmin) {
+            _pttSuspendedUntilMillis.value = 0L
+            lastObservedServerPttSuspensionUntil = 0L
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val wasServerSuspended = lastObservedServerPttSuspensionUntil > nowMs
+        if (serverSuspendedUntilMillis > nowMs) {
+            lastObservedServerPttSuspensionUntil = serverSuspendedUntilMillis
+            _pttSuspendedUntilMillis.value = serverSuspendedUntilMillis
+            if (userId.isNotBlank()) {
+                DirectMessageNotificationPrefs.setLocalPttSuspendedUntilMillis(
+                    appContext,
+                    userId,
+                    serverSuspendedUntilMillis
+                )
+            }
+            if ((_isConnected.value || _isConnecting.value) && !_isListenOnlyMode.value) {
+                disconnect(appContext)
+            }
+        } else {
+            val justSelfApplied = (nowMs - lastSelfAppliedPttSuspensionAtMs) < 12_000L
+            if (wasServerSuspended || !justSelfApplied) {
+                if (userId.isNotBlank()) {
+                    val localUntil = DirectMessageNotificationPrefs.getLocalPttSuspendedUntilMillis(appContext, userId)
+                    if (wasServerSuspended || localUntil > 0L) {
+                        DirectMessageNotificationPrefs.clearPttSpamState(appContext, userId)
+                        synchronized(recentLivePttPressElapsedMs) {
+                            recentLivePttPressElapsedMs.clear()
+                        }
+                    }
+                }
+                _pttSuspendedUntilMillis.value = 0L
+                lastObservedServerPttSuspensionUntil = 0L
+            }
+        }
+    }
+
+    fun getActivePttSuspensionUntilMillis(context: Context, userId: String = cachedMyUserId): Long {
+        if (isPttSpamExemptAdmin) return 0L
+        val nowMs = System.currentTimeMillis()
+        val memUntil = _pttSuspendedUntilMillis.value
+        val prefUntil = if (userId.isNotBlank()) {
+            DirectMessageNotificationPrefs.getLocalPttSuspendedUntilMillis(context.applicationContext, userId)
+        } else 0L
+        val effective = maxOf(memUntil, prefUntil)
+        return if (effective > nowMs) effective else 0L
+    }
+
+    private fun formatRemainingSuspensionTime(untilMs: Long): String {
+        val remainingMs = (untilMs - System.currentTimeMillis()).coerceAtLeast(60_000L)
+        val totalMinutes = remainingMs / 60_000L
+        val hours = totalMinutes / 60L
+        val minutes = totalMinutes % 60L
+        return when {
+            hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+            hours > 0L -> "${hours}h"
+            else -> "${minutes.coerceAtLeast(1L)}m"
+        }
+    }
+
+    /**
+     * Public entry point for PTT Live connect/toggle buttons so rapidly tapping the PTT Live
+     * toggle button is also guarded by the Warning -> 24-hour suspension anti-spam policy.
+     */
+    fun checkLivePttAntiSpam(
+        context: Context,
+        userId: String,
+        threadId: String
+    ): Boolean = checkAndHandleRapidLivePttPress(
+        appContext = context.applicationContext,
+        uid = userId.ifBlank { cachedMyUserId },
+        threadId = threadId
+    )
+
+    /**
+     * Enforces anti-spam rapid-tap protection for PTT Live button presses.
+     * - If already suspended from PTT Live: blocks immediately & notifies user.
+     * - 1st rapid-tap burst (>=4 presses in 5s): blocks press & shows a clear warning.
+     * - 2nd rapid-tap burst after warning: suspends PTT Live for 24 hours, disconnects live PTT,
+     *   and saves the 24h PTT feature suspension to Firestore so Staff or Admin can lift it.
+     */
+    private fun checkAndHandleRapidLivePttPress(
+        appContext: Context,
+        uid: String,
+        threadId: String
+    ): Boolean {
+        val activeSuspendedUntil = getActivePttSuspensionUntilMillis(appContext, uid)
+        if (activeSuspendedUntil > 0L) {
+            val leftLabel = formatRemainingSuspensionTime(activeSuspendedUntil)
+            _pttSpamAlertEvents.tryEmit(
+                PttSpamAlertEvent(
+                    isSuspended = true,
+                    suspendedUntilMillis = activeSuspendedUntil,
+                    title = "PTT Live Suspended",
+                    message = "Your PTT Live access is suspended ($leftLabel remaining) due to rapidly pressing the PTT Live button. A Staff member or Admin can lift this suspension."
+                )
+            )
+            _limitReachedEvents.tryEmit("PTT Live is suspended ($leftLabel remaining). Staff or Admin can lift it.")
+            if ((_isConnected.value || _isConnecting.value) && !_isListenOnlyMode.value) {
+                disconnect(appContext)
+            }
+            return false
+        }
+        if (isPttSpamExemptAdmin) return true
+
+        val resolvedUid = uid.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        val triggerOutcome: Int = synchronized(recentLivePttPressElapsedMs) {
+            val elapsed = SystemClock.elapsedRealtime()
+            if (elapsed < pttSpamGraceCooldownUntilElapsedMs) {
+                return@synchronized -1 // Block quietly during brief 3s post-warning cooldown
+            }
+            val cutoff = elapsed - PTT_RAPID_PRESS_WINDOW_MS
+            while (recentLivePttPressElapsedMs.isNotEmpty() && recentLivePttPressElapsedMs.first() < cutoff) {
+                recentLivePttPressElapsedMs.removeFirst()
+            }
+            recentLivePttPressElapsedMs.addLast(elapsed)
+            if (recentLivePttPressElapsedMs.size < PTT_RAPID_PRESS_THRESHOLD) {
+                return@synchronized 0 // Allowed
+            }
+            recentLivePttPressElapsedMs.clear()
+            val nowMs = System.currentTimeMillis()
+            val priorWarningAt = DirectMessageNotificationPrefs.getPttSpamWarningAtMillis(appContext, resolvedUid)
+            val hasActiveWarning = priorWarningAt > 0L && (nowMs - priorWarningAt) < PTT_SPAM_WARNING_TTL_MS
+            if (!hasActiveWarning) {
+                DirectMessageNotificationPrefs.setPttSpamWarningAtMillis(appContext, resolvedUid, nowMs)
+                pttSpamGraceCooldownUntilElapsedMs = elapsed + PTT_SPAM_POST_WARNING_GRACE_MS
+                1 // First offense -> Warning
+            } else {
+                DirectMessageNotificationPrefs.setPttSpamWarningAtMillis(appContext, resolvedUid, 0L)
+                2 // Second offense -> 24h PTT Live suspension
+            }
+        }
+
+        return when (triggerOutcome) {
+            0 -> true
+            -1 -> false
+            1 -> {
+                _pttSpamAlertEvents.tryEmit(
+                    PttSpamAlertEvent(
+                        isSuspended = false,
+                        suspendedUntilMillis = 0L,
+                        title = "PTT Live Rapid-Tap Warning",
+                        message = "Please do not rapidly hit the PTT Live button. If you do this again, you will be suspended from using PTT Live for 24 hours."
+                    )
+                )
+                _limitReachedEvents.tryEmit("Warning: Do not rapidly hit PTT Live or you will be suspended for 24 hours.")
+                false
+            }
+            else -> {
+                val nowMs = System.currentTimeMillis()
+                val untilMs = nowMs + PTT_SPAM_SUSPENSION_DURATION_MS
+                lastSelfAppliedPttSuspensionAtMs = nowMs
+                _pttSuspendedUntilMillis.value = untilMs
+                if (resolvedUid.isNotBlank()) {
+                    DirectMessageNotificationPrefs.setLocalPttSuspendedUntilMillis(appContext, resolvedUid, untilMs)
+                }
+                _pttSpamAlertEvents.tryEmit(
+                    PttSpamAlertEvent(
+                        isSuspended = true,
+                        suspendedUntilMillis = untilMs,
+                        title = "PTT Live Suspended (24 Hours)",
+                        message = "You rapidly pressed the PTT Live button again after a warning. Your PTT Live access is now suspended for 24 hours. A Staff member or Admin can lift this suspension."
+                    )
+                )
+                _limitReachedEvents.tryEmit("PTT Live suspended for 24 hours due to rapid tapping. Staff or Admin can lift it.")
+                disconnect(appContext)
+                persistSelfPttSpamSuspensionInFirestore(appContext, resolvedUid, threadId, untilMs)
+                false
+            }
+        }
+    }
+
+    private fun persistSelfPttSpamSuspensionInFirestore(
+        appContext: Context,
+        uid: String,
+        threadId: String,
+        untilMs: Long
+    ) {
+        if (uid.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val userRef = db.collection("users").document(uid)
+                val snap = userRef.get().await()
+                val existing = snap.toObject(UserProfile::class.java)?.featureSuspensions.orEmpty()
+                val currentPttUntil = existing[RestrictableFeature.PTT.key] ?: 0L
+                val safeUntil = maxOf(currentPttUntil + 1_000L, untilMs)
+                val updatedSuspensions = existing.toMutableMap().apply {
+                    this[RestrictableFeature.PTT.key] = safeUntil
+                }
+                userRef.update(
+                    mapOf(
+                        "featureSuspensions" to updatedSuspensions,
+                        "suspensionReason" to "Suspended from PTT Live for 24 hours due to rapidly pressing the PTT Live button.",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                if (threadId.isNotBlank()) {
+                    runCatching {
+                        db.collection("directThreads").document(threadId).update(
+                            mapOf(
+                                "pttEnabledUserIds" to FieldValue.arrayRemove(uid),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Could not persist 24h PTT spam suspension to Firestore", err)
+            }
+        }
+    }
 
     /** Emits threadId whenever the user completes a live PTT transmission clip. */
     private val _completedPttThreadEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -228,7 +503,8 @@ object LivePttSessionManager {
         val anyNeedsVtt: Boolean,
         val allOthersInDnd: Boolean,
         val myDndActive: Boolean,
-        val myListenOnlyOn: Boolean
+        val myListenOnlyOn: Boolean,
+        val myPttEnabled: Boolean = false
     )
 
     private val threadPttPolicyById = ConcurrentHashMap<String, ThreadPttPolicy>()
@@ -384,7 +660,8 @@ object LivePttSessionManager {
             anyNeedsVtt = thread.shouldAutoTranscribePttFrom(currentUserId),
             allOthersInDnd = thread.areAllOtherParticipantsInDnd(currentUserId),
             myDndActive = thread.isPttDndEnabledFor(currentUserId),
-            myListenOnlyOn = thread.isPttListenOnlyEnabledFor(currentUserId)
+            myListenOnlyOn = thread.isPttListenOnlyEnabledFor(currentUserId),
+            myPttEnabled = thread.isPttEnabledFor(currentUserId)
         )
         threadPttPolicyById[thread.id] = policy
         val activeTid = _activeThreadId.value
@@ -393,6 +670,10 @@ object LivePttSessionManager {
             _threadDndActiveForMe.value = policy.myDndActive
             _activeThreadHasLiveListener.value = policy.hasAnyLiveListener
             _activeThreadSenderSelfVttOn.value = policy.senderSelfVttOn
+            if (_isPttVoiceToTextEnabled.value != policy.senderSelfVttOn) {
+                _isPttVoiceToTextEnabled.value = policy.senderSelfVttOn
+                DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(context.applicationContext, policy.senderSelfVttOn)
+            }
             allOtherRecipientsInDnd = policy.allOthersInDnd
             recomputeRemoteAudioMute()
         }
@@ -401,9 +682,50 @@ object LivePttSessionManager {
         }
     }
 
+    /**
+     * Explicitly updates PTT Voice-to-Text for a specific DM thread (e.g. when connecting PTT Live
+     * from a DM screen, automatically unchecking Voice-to-Text both on the DM screen and on the
+     * lockscreen for that DM user).
+     */
+    fun setPttVoiceToTextForThread(
+        context: Context,
+        threadId: String,
+        enabled: Boolean
+    ) {
+        val appContext = context.applicationContext
+        if (threadId.isNotBlank()) {
+            val prev = threadPttPolicyById[threadId]
+            if (prev != null) {
+                threadPttPolicyById[threadId] = prev.copy(
+                    senderSelfVttOn = enabled,
+                    anyNeedsVtt = enabled || !prev.hasAnyLiveListener || prev.allOthersInDnd
+                )
+            } else {
+                threadPttPolicyById[threadId] = ThreadPttPolicy(
+                    senderSelfVttOn = enabled,
+                    hasAnyLiveListener = true,
+                    anyNeedsVtt = enabled,
+                    allOthersInDnd = false,
+                    myDndActive = false,
+                    myListenOnlyOn = false
+                )
+            }
+        }
+        val activeTid = _activeThreadId.value
+        if (!enabled || activeTid.isNullOrBlank() || activeTid == threadId) {
+            _isPttVoiceToTextEnabled.value = enabled
+            _activeThreadSenderSelfVttOn.value = enabled
+            DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, enabled)
+            if (enabled) {
+                warmUpPttSpeechRecognizer(appContext)
+            }
+        }
+    }
+
     fun setPttVoiceToTextEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
         _isPttVoiceToTextEnabled.value = enabled
+        _activeThreadSenderSelfVttOn.value = enabled
         DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, enabled)
         if (enabled && _isTransmitting.value && !_isVoiceToTextOnlyTransmitting.value) {
             scope.launch { liveKitManager?.setMicEnabled(false) }
@@ -415,6 +737,13 @@ object LivePttSessionManager {
         triggerPttHaptic(appContext)
         val tid = _activeThreadId.value
         if (!tid.isNullOrBlank()) {
+            val prev = threadPttPolicyById[tid]
+            if (prev != null) {
+                threadPttPolicyById[tid] = prev.copy(
+                    senderSelfVttOn = enabled,
+                    anyNeedsVtt = enabled || !prev.hasAnyLiveListener || prev.allOthersInDnd
+                )
+            }
             syncSelfThreadListFieldInFirestore(appContext, tid, "pttVoiceToTextUserIds", enabled)
         }
     }
@@ -443,15 +772,40 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isLockScreenPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setLockScreenPttEnabled(appContext, enabled)
-        if (!enabled &&
-            !_isConnected.value &&
-            !_isConnecting.value &&
-            !_isVolumeDownPttEnabled.value &&
-            PrivateCallForegroundService.isPttMode
-        ) {
-            PrivateCallForegroundService.stop(appContext)
+        if (!enabled) {
+            if (!_isConnected.value &&
+                !_isConnecting.value &&
+                (_activeThreadId.value.isNullOrBlank() || !_isVolumeDownPttEnabled.value) &&
+                PrivateCallForegroundService.isPttMode
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+        } else {
+            ensureLockScreenStandbyIfEnabled(appContext)
         }
         triggerPttHaptic(appContext)
+    }
+
+    private fun ensureLockScreenStandbyIfEnabled(context: Context) {
+        val appContext = context.applicationContext
+        if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
+        if (Firebase.auth.currentUser == null) return
+        if (_isAllPttPausedForVoiceCall.value) return
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val tid = _activeThreadId.value.orEmpty()
+        val peer = _activePeerName.value
+        val hasLive = _isConnected.value || _isConnecting.value
+        PrivateCallForegroundService.startPtt(
+            context = appContext,
+            threadId = tid,
+            peerName = peer,
+            isTransmitting = _isTransmitting.value,
+            showFloatingOverlay = hasLive && tid.isNotBlank() && shouldShowFloatingOverlayFor(tid)
+        )
     }
 
     fun toggleLockScreenPtt(context: Context) {
@@ -1937,21 +2291,80 @@ object LivePttSessionManager {
     }
 
     /**
-     * Suppresses background Live PTT on [threadId] while a Private Voice/Video Call is active
-     * so LiveKit never kicks the user's video call participant for duplicate identity.
+     * Ends ALL live Push-to-Talk connections while a Private Voice/Video Call is active,
+     * saving whichever PTT channel was connected so it automatically reconnects when the call ends.
      */
-    fun suppressForPrivateCall(context: Context, threadId: String) {
-        if (threadId.isBlank()) return
-        _suppressedForCallThreadId.value = threadId
-        if (_activeThreadId.value == threadId) {
-            val appContext = context.applicationContext
+    fun pauseAllPttForVoiceCall(context: Context) {
+        val appContext = context.applicationContext
+        val currentTid = _activeThreadId.value
+        val wasLive = !currentTid.isNullOrBlank() && (_isConnected.value || _isConnecting.value)
+        if (wasLive && pausedPttSnapshot == null) {
+            val uid = cachedMyUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+            if (uid.isNotBlank()) {
+                pausedPttSnapshot = SavedPttSessionSnapshot(
+                    threadId = currentTid!!,
+                    peerName = _activePeerName.value.ifBlank { getSavedLastPeerName(appContext) }.ifBlank { "Private Chat" },
+                    myUserId = uid,
+                    myDisplayName = cachedMyDisplayName.ifBlank { "Member" },
+                    listenOnly = _isListenOnlyMode.value
+                )
+            }
+        }
+        _isAllPttPausedForVoiceCall.value = true
+        if (!currentTid.isNullOrBlank() || _isConnected.value || _isConnecting.value) {
             disconnectInternal(appContext, stopService = false)
         }
     }
 
-    fun clearPrivateCallSuppression(threadId: String) {
-        if (_suppressedForCallThreadId.value == threadId) {
+    /**
+     * Re-enables PTT after a Private Voice/Video Call finishes and automatically restores
+     * the live PTT connection that was connected before the call.
+     */
+    fun resumePausedPttAfterVoiceCall(context: Context) {
+        val appContext = context.applicationContext
+        _isAllPttPausedForVoiceCall.value = false
+        _suppressedForCallThreadId.value = null
+        val snapshot = pausedPttSnapshot
+        pausedPttSnapshot = null
+        if (snapshot != null && snapshot.threadId !in _pendingDisablePttThreadIds.value) {
+            if (snapshot.listenOnly) {
+                ensureConnectedListenOnly(
+                    context = appContext,
+                    threadId = snapshot.threadId,
+                    peerName = snapshot.peerName,
+                    myUserId = snapshot.myUserId,
+                    myDisplayName = snapshot.myDisplayName
+                )
+            } else {
+                ensureConnected(
+                    context = appContext,
+                    threadId = snapshot.threadId,
+                    peerName = snapshot.peerName,
+                    myUserId = snapshot.myUserId,
+                    myDisplayName = snapshot.myDisplayName
+                )
+            }
+        }
+    }
+
+    /**
+     * Suppresses ALL live PTT sessions while a Private Voice/Video Call is active
+     * so LiveKit never conflicts and all PTT connections stay off until the call finishes.
+     */
+    fun suppressForPrivateCall(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        _suppressedForCallThreadId.value = threadId
+        pauseAllPttForVoiceCall(context)
+    }
+
+    fun clearPrivateCallSuppression(threadId: String, context: Context? = null) {
+        if (_suppressedForCallThreadId.value == threadId || _isAllPttPausedForVoiceCall.value) {
             _suppressedForCallThreadId.value = null
+            if (context != null) {
+                resumePausedPttAfterVoiceCall(context)
+            } else {
+                _isAllPttPausedForVoiceCall.value = false
+            }
         }
     }
 
@@ -2191,6 +2604,8 @@ object LivePttSessionManager {
                 isTransmitting = _isTransmitting.value,
                 showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
             )
+        } else {
+            ensureLockScreenStandbyIfEnabled(context)
         }
     }
 
@@ -2207,6 +2622,8 @@ object LivePttSessionManager {
                 isTransmitting = _isTransmitting.value,
                 showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
             )
+        } else {
+            ensureLockScreenStandbyIfEnabled(context)
         }
     }
 
@@ -2227,7 +2644,7 @@ object LivePttSessionManager {
         senderSelfVttOn: Boolean
     ) {
         if (threadId.isBlank() || myUserId.isBlank()) return
-        if (_suppressedForCallThreadId.value == threadId) return
+        if (_isAllPttPausedForVoiceCall.value || _suppressedForCallThreadId.value == threadId) return
         val appContext = context.applicationContext
         cachedMyUserId = myUserId
         cachedMyDisplayName = myDisplayName.ifBlank { "Member" }
@@ -2287,8 +2704,17 @@ object LivePttSessionManager {
         myDisplayName: String
     ) {
         if (threadId.isBlank() || myUserId.isBlank()) return
-        if (_suppressedForCallThreadId.value == threadId) {
-            Log.d(TAG, "PTT connect suppressed for $threadId while private voice/video call is active")
+        if (getActivePttSuspensionUntilMillis(context.applicationContext, myUserId) > 0L) {
+            Log.d(TAG, "PTT Live connect blocked: account has an active PTT Live suspension")
+            return
+        }
+        val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive()
+        if (!pttAllowed) {
+            Log.d(TAG, "PTT Live blocked by monthly quota: $pttLimitReason")
+            return
+        }
+        if (_isAllPttPausedForVoiceCall.value || _suppressedForCallThreadId.value == threadId) {
+            Log.d(TAG, "PTT connect paused while private voice/video call is active")
             return
         }
         val appContext = context.applicationContext
@@ -2340,8 +2766,12 @@ object LivePttSessionManager {
         myDisplayName: String
     ) {
         if (threadId.isBlank() || myUserId.isBlank()) return
-        if (_suppressedForCallThreadId.value == threadId) {
-            Log.d(TAG, "Listen-only PTT connect suppressed for $threadId while private voice/video call is active")
+        val (pttAllowed, _) = UsageQuotaManager.canUsePttLive()
+        if (!pttAllowed) {
+            return
+        }
+        if (_isAllPttPausedForVoiceCall.value || _suppressedForCallThreadId.value == threadId) {
+            Log.d(TAG, "Listen-only PTT connect paused while private voice/video call is active")
             return
         }
         val appContext = context.applicationContext
@@ -2423,8 +2853,13 @@ object LivePttSessionManager {
                 if (!listenOnly && _isLockScreenDndEnabled.value) {
                     syncSelfThreadListFieldInFirestore(appContext, threadId, "pttDndUserIds", true)
                 }
-                if (!listenOnly && _isPttVoiceToTextEnabled.value) {
-                    syncSelfThreadListFieldInFirestore(appContext, threadId, "pttVoiceToTextUserIds", true)
+                // Align Lock-Screen Voice-to-Text state with this thread's own DM VTT policy
+                // instead of re-enabling VTT from a stale global flag when connecting PTT Live.
+                val threadSelfVttOn = threadPttPolicyById[threadId]?.senderSelfVttOn ?: false
+                _activeThreadSenderSelfVttOn.value = threadSelfVttOn
+                if (_isPttVoiceToTextEnabled.value != threadSelfVttOn) {
+                    _isPttVoiceToTextEnabled.value = threadSelfVttOn
+                    DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, threadSelfVttOn)
                 }
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
@@ -2538,6 +2973,11 @@ object LivePttSessionManager {
                 }
                 return
             }
+
+            // Anti-spam rapid-tap guard for PTT Live presses (Warning on 1st offense -> 24h PTT Live suspension on 2nd offense)
+            if (!checkAndHandleRapidLivePttPress(appContext, uid, targetThreadId)) {
+                return
+            }
         } else if (_isVoiceToTextOnlyTransmitting.value || forceVoiceToTextOnly) {
             val wasTx = _isTransmitting.value
             val wasVttOnly = _isVoiceToTextOnlyTransmitting.value
@@ -2562,6 +3002,14 @@ object LivePttSessionManager {
 
         scope.launch {
             if (transmitting) {
+                val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
+                if (!pttAllowed) {
+                    _limitReachedEvents.tryEmit(
+                        pttLimitReason ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                    )
+                    disconnect(appContext)
+                    return@launch
+                }
                 val isGroupAdminForTarget = groupAdminThreadId == targetThreadId
                 val policy = threadPttPolicyById[targetThreadId]
 
@@ -2628,7 +3076,7 @@ object LivePttSessionManager {
                         }
                         VoxPttWidgetProvider.requestUpdate(appContext)
                         val msg = if (limitSec <= 5) {
-                            "Free PTT 5-second limit reached. Upgrade to Pro (\$9.99/mo) for 1-minute PTT clips!"
+                            "Free PTT 5-second limit reached. Upgrade to Pro (\$7.99/mo) for 1-minute PTT clips!"
                         } else {
                             "PTT 1-minute clip limit reached. Release and press again to continue."
                         }
@@ -2681,14 +3129,195 @@ object LivePttSessionManager {
         setTransmitting(context, !_isTransmitting.value)
     }
 
-    fun disconnect(context: Context) {
+    /**
+     * Handles pressing the "Talk Live" / "Stop PTT" button on the phone notification bar.
+     * - If currently transmitting: stops transmitting ("Stop PTT").
+     * - If pressing "Talk Live": ensures PTT Live is selected/enabled for the current user on that
+     *   DM thread in Firestore (adding to `pttEnabledUserIds` and unchecking listen-only & VTT),
+     *   and connects the Live PTT channel so returning to the DM shows the PTT Live button selected.
+     *   If PTT Live was already selected and connected on that thread, toggles live transmitting.
+     */
+    fun handleNotificationTalkLive(
+        context: Context,
+        threadId: String? = null,
+        peerName: String? = null
+    ) {
         val appContext = context.applicationContext
-        scope.launch {
-            disconnectInternal(appContext, stopService = true)
+        val targetThreadId = threadId?.takeIf { it.isNotBlank() }
+            ?: _activeThreadId.value?.takeIf { it.isNotBlank() }
+            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
+            ?: return
+        val targetPeer = peerName?.takeIf { it.isNotBlank() }
+            ?: _activePeerName.value.takeIf { it.isNotBlank() }
+            ?: getSavedLastPeerName(appContext).ifBlank { "Private Chat" }
+
+        if (_isTransmitting.value) {
+            setTransmitting(
+                context = appContext,
+                transmitting = false,
+                threadId = targetThreadId,
+                peerName = targetPeer
+            )
+            return
+        }
+
+        val uid = Firebase.auth.currentUser?.uid
+            ?: cachedMyUserId.takeIf { it.isNotBlank() }
+            ?: return
+        val displayName = cachedMyDisplayName.ifBlank {
+            Firebase.auth.currentUser?.displayName.orEmpty().ifBlank { "Member" }
+        }
+
+        if (getActivePttSuspensionUntilMillis(appContext, uid) > 0L) {
+            checkLivePttAntiSpam(appContext, uid, targetThreadId)
+            return
+        }
+        val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
+        if (!pttAllowed) {
+            _limitReachedEvents.tryEmit(
+                pttLimitReason ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+            )
+            return
+        }
+
+        val currentPolicy = threadPttPolicyById[targetThreadId]
+        val wasAlreadyConnectedLivePtt = _isConnected.value &&
+            !_isListenOnlyMode.value &&
+            _activeThreadId.value == targetThreadId &&
+            (currentPolicy?.myPttEnabled == true) &&
+            (currentPolicy.senderSelfVttOn != true)
+
+        // Immediately clear any pending disable and switch local session into active Live PTT mode
+        _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - targetThreadId
+        _isListenOnlyMode.value = false
+        _activeThreadSenderSelfVttOn.value = false
+        if (_isPttVoiceToTextEnabled.value) {
+            _isPttVoiceToTextEnabled.value = false
+            DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, false)
+        }
+        threadPttPolicyById[targetThreadId] = if (currentPolicy != null) {
+            currentPolicy.copy(
+                senderSelfVttOn = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true,
+                anyNeedsVtt = !currentPolicy.hasAnyLiveListener || currentPolicy.allOthersInDnd
+            )
+        } else {
+            ThreadPttPolicy(
+                senderSelfVttOn = false,
+                hasAnyLiveListener = true,
+                anyNeedsVtt = false,
+                allOthersInDnd = false,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true
+            )
+        }
+
+        // Persist PTT Live selection in Firestore so the DM screen shows PTT Live selected
+        enablePttLiveInThreadFirestore(appContext, targetThreadId, uid)
+
+        // Connect Live PTT channel with that user
+        ensureConnected(
+            context = appContext,
+            threadId = targetThreadId,
+            peerName = targetPeer,
+            myUserId = uid,
+            myDisplayName = displayName
+        )
+
+        if (wasAlreadyConnectedLivePtt) {
+            setTransmitting(
+                context = appContext,
+                transmitting = true,
+                threadId = targetThreadId,
+                peerName = targetPeer,
+                myUserId = uid,
+                myDisplayName = displayName
+            )
         }
     }
 
-    private fun disconnectInternal(appContext: Context, stopService: Boolean) {
+    private fun enablePttLiveInThreadFirestore(
+        appContext: Context,
+        threadId: String,
+        uid: String
+    ) {
+        if (threadId.isBlank() || uid.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val ref = db.collection("directThreads").document(threadId)
+                val snap = ref.get().await()
+                val thread = snap.toObject(DirectThread::class.java) ?: return@runCatching
+                if (thread.hasAnyBlock() || thread.isUserKicked(uid) || !thread.participantIds.contains(uid)) {
+                    return@runCatching
+                }
+                if (thread.requiresAdminPttSelection() && !thread.isPttAllowedInGroup(uid, isAppAdmin = isPttSpamExemptAdmin)) {
+                    return@runCatching
+                }
+                // Update each self-list field in a separate update to obey Firestore's strict per-field rules
+                if (!thread.pttEnabledUserIds.contains(uid)) {
+                    ref.update(
+                        mapOf(
+                            "pttEnabledUserIds" to (thread.pttEnabledUserIds + uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                if (thread.pttListenOnlyUserIds.contains(uid)) {
+                    runCatching {
+                        ref.update(
+                            mapOf(
+                                "pttListenOnlyUserIds" to thread.pttListenOnlyUserIds.filter { it != uid },
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                if (thread.pttVoiceToTextUserIds.contains(uid)) {
+                    runCatching {
+                        ref.update(
+                            mapOf(
+                                "pttVoiceToTextUserIds" to thread.pttVoiceToTextUserIds.filter { it != uid },
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - threadId
+            }.onFailure { err ->
+                Log.w(TAG, "Failed enabling PTT Live in Firestore for thread $threadId", err)
+            }
+        }
+    }
+
+    fun disconnect(context: Context) {
+        val appContext = context.applicationContext
+        scope.launch {
+            disconnectInternal(appContext, stopService = true, allowLockScreenStandby = true)
+        }
+    }
+
+    /**
+     * Immediately tears down all local PTT connections (LiveKit audio, speech capture,
+     * paused-call snapshots, and foreground service) during full app shutdown without
+     * restarting the lock-screen standby foreground service.
+     */
+    fun disconnectAllForAppClose(context: Context) {
+        val appContext = context.applicationContext
+        pausedPttSnapshot = null
+        _isAllPttPausedForVoiceCall.value = false
+        _suppressedForCallThreadId.value = null
+        disconnectInternal(appContext, stopService = true, allowLockScreenStandby = false)
+    }
+
+    private fun disconnectInternal(
+        appContext: Context,
+        stopService: Boolean,
+        allowLockScreenStandby: Boolean = true
+    ) {
         transmitLimitJob?.cancel()
         transmitLimitJob = null
         speakerCollectorJob?.cancel()
@@ -2726,8 +3355,26 @@ object LivePttSessionManager {
         _activePeerName.value = ""
         _floatingButtonDockedThreadId.value = null
         _pendingFloatingClosePrompt.value = null
+        val keepLockScreenStandby = allowLockScreenStandby &&
+            DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext) &&
+            Firebase.auth.currentUser != null &&
+            !_isAllPttPausedForVoiceCall.value &&
+            (ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
         if (stopService && PrivateCallForegroundService.isPttMode) {
-            PrivateCallForegroundService.stop(appContext)
+            if (keepLockScreenStandby) {
+                PrivateCallForegroundService.startPtt(
+                    context = appContext,
+                    threadId = "",
+                    peerName = "",
+                    isTransmitting = false,
+                    showFloatingOverlay = false
+                )
+            } else {
+                PrivateCallForegroundService.stop(appContext)
+            }
         } else if (stopService && PrivateCallForegroundService.activeThreadId == prevThread) {
             PrivateCallForegroundService.stop(appContext)
         }

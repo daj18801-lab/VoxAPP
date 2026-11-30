@@ -212,10 +212,9 @@ fun DiscoverUsersScreen(
     var peoplePresenceFilter by remember { mutableStateOf("ALL") } // "ALL", "ONLINE", "OFFLINE"
     var showPeopleFilters by remember { mutableStateOf(false) }
 
-    // Posts tab filters (Friends, Male, Female)
+    // Posts tab filters (All, Friends, Male, Female)
     var postsFriendsOnly by remember { mutableStateOf(false) }
     var postsSexFilter by remember { mutableStateOf<UserSex?>(null) }
-    var showPostsFilters by remember { mutableStateOf(false) }
 
     // Recent Photos tab filters (Age, Sex)
     var photosSexFilter by remember { mutableStateOf<UserSex?>(null) }
@@ -954,61 +953,79 @@ fun DiscoverUsersScreen(
                     }
                 }
 
-                // TAB 2: COMMUNITY POSTS FEED (Filter by Friends, Male, Female)
+                // TAB 2: COMMUNITY POSTS FEED (Always-visible filter bar: All, Friends, Male, Female)
                 2 -> {
                     item(key = "discover_posts_filters") {
-                        val activePostFilterCount = listOf(
-                            postsFriendsOnly,
-                            postsSexFilter != null
-                        ).count { it }
-                        DiscoverCollapsibleFilterSection(
-                            title = "Filter Posts (${filteredPosts.size})",
-                            activeFilterCount = activePostFilterCount,
-                            expanded = showPostsFilters,
-                            onToggleExpanded = { showPostsFilters = !showPostsFilters },
-                            onClear = {
-                                postsFriendsOnly = false
-                                postsSexFilter = null
-                            },
-                            toggleTestTag = "discover_posts_filters_toggle",
-                            clearTestTag = "discover_posts_clear_filters"
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("discover_posts_filters_bar")
                         ) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                DiscoverChatStylePill(
-                                    label = "All",
-                                    selected = !postsFriendsOnly && postsSexFilter == null,
-                                    onClick = {
-                                        postsFriendsOnly = false
-                                        postsSexFilter = null
-                                    },
-                                    modifier = Modifier.testTag("discover_posts_filter_all")
-                                )
-                                DiscoverChatStylePill(
-                                    label = "Friends",
-                                    selected = postsFriendsOnly,
-                                    onClick = { postsFriendsOnly = !postsFriendsOnly },
-                                    modifier = Modifier.testTag("discover_posts_filter_friends")
-                                )
-                                DiscoverChatStylePill(
-                                    label = "Male",
-                                    selected = postsSexFilter == UserSex.MALE,
-                                    onClick = {
-                                        postsSexFilter = if (postsSexFilter == UserSex.MALE) null else UserSex.MALE
-                                    },
-                                    modifier = Modifier.testTag("discover_posts_filter_male")
-                                )
-                                DiscoverChatStylePill(
-                                    label = "Female",
-                                    selected = postsSexFilter == UserSex.FEMALE,
-                                    onClick = {
-                                        postsSexFilter = if (postsSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
-                                    },
-                                    modifier = Modifier.testTag("discover_posts_filter_female")
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Browse Posts",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${filteredPosts.size} ${if (filteredPosts.size == 1) "post" else "posts"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DiscoverChatStylePill(
+                                        label = "All",
+                                        selected = !postsFriendsOnly && postsSexFilter == null,
+                                        onClick = {
+                                            postsFriendsOnly = false
+                                            postsSexFilter = null
+                                        },
+                                        modifier = Modifier.testTag("discover_posts_filter_all")
+                                    )
+                                    DiscoverChatStylePill(
+                                        label = "Friends",
+                                        selected = postsFriendsOnly && postsSexFilter == null,
+                                        onClick = {
+                                            postsFriendsOnly = true
+                                            postsSexFilter = null
+                                        },
+                                        modifier = Modifier.testTag("discover_posts_filter_friends")
+                                    )
+                                    DiscoverChatStylePill(
+                                        label = "Male",
+                                        selected = !postsFriendsOnly && postsSexFilter == UserSex.MALE,
+                                        onClick = {
+                                            postsFriendsOnly = false
+                                            postsSexFilter = UserSex.MALE
+                                        },
+                                        modifier = Modifier.testTag("discover_posts_filter_male")
+                                    )
+                                    DiscoverChatStylePill(
+                                        label = "Female",
+                                        selected = !postsFriendsOnly && postsSexFilter == UserSex.FEMALE,
+                                        onClick = {
+                                            postsFriendsOnly = false
+                                            postsSexFilter = UserSex.FEMALE
+                                        },
+                                        modifier = Modifier.testTag("discover_posts_filter_female")
+                                    )
+                                }
                             }
                         }
                     }

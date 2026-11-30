@@ -370,7 +370,7 @@ fun ReelsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        "Upgrade to VOX Pro for \$9.99/month to unlock:\n• Upload Reels up to 30 seconds\n• 1-minute Push-to-Talk clips (vs 5s Free)\n• Blue Pro username color\n• Unlimited Discovery photo posts",
+                        "Upgrade to VOX Pro for \$7.99/month to unlock:\n• Upload Reels up to 30 seconds\n• 1-minute Push-to-Talk clips (vs 5s Free)\n• Blue Pro username color\n• Unlimited Discovery photo posts",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -384,7 +384,7 @@ fun ReelsScreen(
                     },
                     modifier = Modifier.testTag("reels_pro_upgrade_button")
                 ) {
-                    Text("Upgrade to Pro (\$9.99/mo)")
+                    Text("Upgrade to Pro (\$7.99/mo)")
                 }
             },
             dismissButton = {
@@ -580,7 +580,7 @@ private fun EmptyReelsPlaceholder(
                 ) {
                     Icon(Icons.Rounded.WorkspacePremium, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Upgrade to Pro (\$9.99/mo) to Upload")
+                    Text("Upgrade to Pro (\$7.99/mo) to Upload")
                 }
             }
         }

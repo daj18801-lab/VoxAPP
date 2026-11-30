@@ -15,12 +15,13 @@ import com.example.data.VoxStageRepository
 import com.example.data.WorkOrderPriority
 import com.example.data.WorkOrderType
 import com.example.data.unwrapFirestoreError
-import com.example.media.LiveKitRoomManager
+import com.example.media.CallRingtoneEngine
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateCallForegroundService
-import io.livekit.android.room.track.CameraPosition
+import com.example.media.PrivateVoiceCallSessionManager
+import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.RemoteVideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -35,12 +36,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class VideoAudioConsentPrompt(
+    val broadcasterUid: String,
+    val broadcasterName: String
+)
 
 class DirectChatViewModel(
     context: Context,
@@ -50,22 +57,99 @@ class DirectChatViewModel(
 ) : ViewModel() {
 
     private val appContext = context.applicationContext
-    val liveKitManager = LiveKitRoomManager(appContext)
+    val liveKitRoom: Room
+        get() = PrivateVoiceCallSessionManager.getRoom(appContext)
 
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
-    private val _isInCall = MutableStateFlow(false)
-    val isInCall: StateFlow<Boolean> = _isInCall.asStateFlow()
+    val isInCall: StateFlow<Boolean> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.isConnected,
+        PrivateVoiceCallSessionManager.isVoiceCallActive,
+        PrivateVoiceCallSessionManager.isCamActive
+    ) { activeTid, connected, voiceActive, camActive ->
+        activeTid == threadId && (connected || voiceActive || camActive)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = PrivateVoiceCallSessionManager.isActiveOnThread(threadId)
+    )
 
-    private val _isConnectingCall = MutableStateFlow(false)
-    val isConnectingCall: StateFlow<Boolean> = _isConnectingCall.asStateFlow()
+    val isConnectingCall: StateFlow<Boolean> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.isConnecting
+    ) { activeTid, connecting ->
+        activeTid == threadId && connecting
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = false
+    )
 
-    private val _isMicActive = MutableStateFlow(false)
-    val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
+    val isMicActive: StateFlow<Boolean> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.isMicActive
+    ) { activeTid, mic ->
+        activeTid == threadId && mic
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = PrivateVoiceCallSessionManager.activeThreadId.value == threadId &&
+            PrivateVoiceCallSessionManager.isMicActive.value
+    )
 
-    private val _isCamActive = MutableStateFlow(false)
-    val isCamActive: StateFlow<Boolean> = _isCamActive.asStateFlow()
+    val isListenOnlyVoiceCall: StateFlow<Boolean> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.isListenOnlyVoiceCall,
+        PrivateVoiceCallSessionManager.isMicActive
+    ) { activeTid, listenOnly, mic ->
+        activeTid == threadId && listenOnly && !mic
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = PrivateVoiceCallSessionManager.activeThreadId.value == threadId &&
+            PrivateVoiceCallSessionManager.isListenOnlyVoiceCall.value &&
+            !PrivateVoiceCallSessionManager.isMicActive.value
+    )
+
+    val isCamActive: StateFlow<Boolean> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.isCamActive
+    ) { activeTid, cam ->
+        activeTid == threadId && cam
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = PrivateVoiceCallSessionManager.activeThreadId.value == threadId &&
+            PrivateVoiceCallSessionManager.isCamActive.value
+    )
+
+    val localVideoTrack: StateFlow<LocalVideoTrack?> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.localVideoTrack
+    ) { activeTid, track ->
+        if (activeTid == threadId) track else null
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = if (PrivateVoiceCallSessionManager.activeThreadId.value == threadId) {
+            PrivateVoiceCallSessionManager.localVideoTrack.value
+        } else null
+    )
+
+    val remoteVideoTracks: StateFlow<Map<String, RemoteVideoTrack>> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.remoteVideoTracks
+    ) { activeTid, tracks ->
+        if (activeTid == threadId) tracks else emptyMap()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = if (PrivateVoiceCallSessionManager.activeThreadId.value == threadId) {
+            PrivateVoiceCallSessionManager.remoteVideoTracks.value
+        } else emptyMap()
+    )
 
     private val _useFrontCamera = MutableStateFlow(true)
     val useFrontCamera: StateFlow<Boolean> = _useFrontCamera.asStateFlow()
@@ -73,7 +157,19 @@ class DirectChatViewModel(
     private val _watchingVideoUserId = MutableStateFlow<String?>(null)
     val watchingVideoUserId: StateFlow<String?> = _watchingVideoUserId.asStateFlow()
 
-    val remoteCallSpeakerName: StateFlow<String?> = liveKitManager.remoteActiveSpeakerName
+    private val _pendingVideoAudioConsent = MutableStateFlow<VideoAudioConsentPrompt?>(null)
+    val pendingVideoAudioConsent: StateFlow<VideoAudioConsentPrompt?> = _pendingVideoAudioConsent.asStateFlow()
+
+    val remoteCallSpeakerName: StateFlow<String?> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.remoteActiveSpeakerName
+    ) { activeTid, speaker ->
+        if (activeTid == threadId) speaker else null
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = null
+    )
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -81,11 +177,21 @@ class DirectChatViewModel(
     private val _isInvisibleOwnerMode = MutableStateFlow(false)
     val isInvisibleOwnerMode: StateFlow<Boolean> = _isInvisibleOwnerMode.asStateFlow()
 
+    private val _isOutgoingRinging = MutableStateFlow(false)
+    val isOutgoingRinging: StateFlow<Boolean> = _isOutgoingRinging.asStateFlow()
+
+    private val _outgoingCallId = MutableStateFlow<String?>(null)
+    val outgoingCallId: StateFlow<String?> = _outgoingCallId.asStateFlow()
+
+    private var outgoingCallerDisplayName: String = "Member"
+    private var outgoingRingTimeoutJob: Job? = null
+
     private var typingAutoClearJob: Job? = null
     private var lastTypingHeartbeatMs: Long = 0L
     private var isLocallyMarkedTyping: Boolean = false
     private var isLocallyMarkedBroadcastingVideo: Boolean = false
     private val lastVideoViewNotifyMsByUid = mutableMapOf<String, Long>()
+    private var lastPromptedVideoBroadcasterUid: String? = null
 
     fun initOwnerMonitorMode(initialInvisible: Boolean) {
         _isInvisibleOwnerMode.value = initialInvisible
@@ -228,10 +334,222 @@ class DirectChatViewModel(
     init {
         viewModelScope.launch {
             PrivateCallForegroundService.endCallEvents.collect { endedThreadId ->
-                if (endedThreadId == threadId && _isInCall.value) {
+                if (endedThreadId == threadId && (isInCall.value || _isOutgoingRinging.value)) {
                     endCall()
                 }
             }
+        }
+        viewModelScope.launch {
+            threadState.collect { state ->
+                val thread = (state as? UiState.Success)?.data ?: return@collect
+                handleVoiceCallSignalUpdate(thread)
+            }
+        }
+    }
+
+    private fun handleVoiceCallSignalUpdate(thread: DirectThread) {
+        val pendingOutId = _outgoingCallId.value
+        if (!pendingOutId.isNullOrBlank() && thread.voiceCallId == pendingOutId) {
+            when (thread.voiceCallState) {
+                DirectThread.VOICE_CALL_ACTIVE -> {
+                    val peerAccepted = thread.voiceCallAcceptedByIds.any { it != currentUserId }
+                    if (peerAccepted) {
+                        clearLocalOutgoingRingState(stopTone = true)
+                        connectAcceptedVoiceCall(
+                            myName = outgoingCallerDisplayName,
+                            callId = pendingOutId,
+                            thread = thread
+                        )
+                    }
+                }
+                DirectThread.VOICE_CALL_REJECTED -> {
+                    clearLocalOutgoingRingState(stopTone = true)
+                    val peer = thread.displayTitle(currentUserId).ifBlank { "User" }
+                    _snackbarEvents.tryEmit("$peer declined your voice call.")
+                }
+                DirectThread.VOICE_CALL_ENDED -> {
+                    clearLocalOutgoingRingState(stopTone = true)
+                }
+            }
+        } else if (
+            PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId) &&
+            !thread.isGroup
+        ) {
+            val activeCid = PrivateVoiceCallSessionManager.activeVoiceCallId.value
+            val callMatches = activeCid.isNullOrBlank() || thread.voiceCallId == activeCid
+            if (callMatches &&
+                (thread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
+                    thread.voiceCallState == DirectThread.VOICE_CALL_REJECTED)
+            ) {
+                CallRingtoneEngine.stopAll()
+                clearVideoBroadcastingNow(useExternalScope = false)
+                _watchingVideoUserId.value = null
+                _pendingVideoAudioConsent.value = null
+                lastPromptedVideoBroadcasterUid = null
+                PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
+                _snackbarEvents.tryEmit("Voice call ended — Push-to-Talk connections restored.")
+            }
+        }
+    }
+
+    private fun clearLocalOutgoingRingState(stopTone: Boolean) {
+        outgoingRingTimeoutJob?.cancel()
+        outgoingRingTimeoutJob = null
+        _isOutgoingRinging.value = false
+        _outgoingCallId.value = null
+        if (stopTone) {
+            CallRingtoneEngine.stopAll()
+        }
+    }
+
+    private fun connectAcceptedVoiceCall(
+        myName: String,
+        callId: String,
+        thread: DirectThread
+    ) {
+        val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
+        viewModelScope.launch {
+            _pendingVideoAudioConsent.value = null
+            // End ALL live PTT connections across the app while the voice call is active;
+            // they are saved and automatically turned back on when the voice call ends.
+            LivePttSessionManager.pauseAllPttForVoiceCall(appContext)
+            PrivateVoiceCallSessionManager.setActiveVoiceCallId(callId)
+            val connected = ensureCallConnected(
+                myName = myName,
+                markAsVoiceCall = true,
+                isExplicitVoiceCall = true,
+                isListenOnly = false,
+                startForegroundService = true
+            )
+            if (!connected) {
+                PrivateVoiceCallSessionManager.setActiveVoiceCallId(null)
+                LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+                return@launch
+            }
+            PrivateVoiceCallSessionManager.setActiveVoiceCallId(callId)
+            PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = true,
+                markExplicitVoiceCall = true
+            )
+            if (isGroupAdminHere) {
+                repository.setGroupDmAdminTalking(threadId, true)
+            }
+            val peer = thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+            _snackbarEvents.tryEmit(
+                if (isGroupAdminHere) "Voice call connected with $peer (Admin Priority Mic LIVE)"
+                else "Voice call connected with $peer"
+            )
+        }
+    }
+
+    fun startOutgoingVoiceCall(myName: String) {
+        if (isConnectingCall.value || _isOutgoingRinging.value) return
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) {
+            _snackbarEvents.tryEmit("Voice calls are not available in this chat.")
+            return
+        }
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+        if (!allowed) {
+            _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+            return
+        }
+        val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+        if (!voiceQuotaOk) {
+            _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
+            return
+        }
+        if (thread.isBlockedByGroupAdminTalking(currentUserId)) {
+            _snackbarEvents.tryEmit("Group DM Admin has priority mic — please wait until they finish speaking.")
+            return
+        }
+        val safeName = myName.trim().ifBlank { "Member" }
+        outgoingCallerDisplayName = safeName
+        viewModelScope.launch {
+            repository.startDirectThreadVoiceCallRing(thread, safeName)
+                .onSuccess { callId ->
+                    _outgoingCallId.value = callId
+                    _isOutgoingRinging.value = true
+                    CallRingtoneEngine.startOutgoingRingback(appContext, callId)
+                    outgoingRingTimeoutJob?.cancel()
+                    outgoingRingTimeoutJob = viewModelScope.launch {
+                        delay(OUTGOING_RING_TIMEOUT_MS)
+                        if (_isOutgoingRinging.value && _outgoingCallId.value == callId) {
+                            cancelOutgoingVoiceCall(timedOut = true)
+                        }
+                    }
+                    val peer = thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+                    _snackbarEvents.tryEmit("Ringing $peer…")
+                }
+                .onFailure { err ->
+                    clearLocalOutgoingRingState(stopTone = true)
+                    _snackbarEvents.tryEmit(err.message ?: "Could not start voice call")
+                }
+        }
+    }
+
+    fun cancelOutgoingVoiceCall(timedOut: Boolean = false) {
+        val thread = (threadState.value as? UiState.Success)?.data
+        val callId = _outgoingCallId.value ?: thread?.voiceCallId?.takeIf {
+            thread.isOutgoingVoiceCallRingingFor(currentUserId)
+        }
+        clearLocalOutgoingRingState(stopTone = true)
+        if (thread != null && !callId.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.endDirectThreadVoiceCall(thread, expectedCallId = callId)
+            }
+        }
+        _snackbarEvents.tryEmit(
+            if (timedOut) "No answer — call timed out."
+            else "Call cancelled."
+        )
+    }
+
+    fun acceptIncomingVoiceCall(myName: String) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+        if (!allowed) {
+            _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+            return
+        }
+        val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+        if (!voiceQuotaOk) {
+            _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
+            return
+        }
+        CallRingtoneEngine.stopAll()
+        val safeName = myName.trim().ifBlank { "Member" }
+        val callId = thread.voiceCallId
+        viewModelScope.launch {
+            repository.acceptDirectThreadVoiceCall(thread)
+                .onSuccess {
+                    connectAcceptedVoiceCall(
+                        myName = safeName,
+                        callId = callId,
+                        thread = thread
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not accept voice call")
+                }
+        }
+    }
+
+    fun rejectIncomingVoiceCall() {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        CallRingtoneEngine.stopAll()
+        viewModelScope.launch {
+            repository.rejectDirectThreadVoiceCall(thread)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Voice call declined.")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not decline voice call")
+                }
         }
     }
 
@@ -616,33 +934,27 @@ class DirectChatViewModel(
 
     private suspend fun ensureCallConnected(
         myName: String,
+        markAsVoiceCall: Boolean = true,
+        isExplicitVoiceCall: Boolean = true,
+        isListenOnly: Boolean = false,
         startForegroundService: Boolean = true
     ): Boolean {
-        if (liveKitManager.isConnected.value) {
-            _isInCall.value = true
-            if (startForegroundService) {
-                PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
-            }
-            return true
-        }
-        _isConnectingCall.value = true
-        val res = liveKitManager.connectToRoom(
-            roomName = "dm_$threadId",
-            participantIdentity = currentUserId,
-            participantName = myName.ifBlank { "Member" }
+        val res = PrivateVoiceCallSessionManager.connectForThread(
+            context = appContext,
+            threadId = threadId,
+            peerName = currentPeerTitle(),
+            userId = currentUserId,
+            displayName = myName.ifBlank { "Member" },
+            markAsVoiceCall = markAsVoiceCall,
+            isExplicitVoiceCall = isExplicitVoiceCall,
+            isListenOnly = isListenOnly,
+            startForegroundService = startForegroundService
         )
-        _isConnectingCall.value = false
         return res.fold(
-            onSuccess = {
-                _isInCall.value = true
-                if (startForegroundService) {
-                    PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
-                }
-                true
-            },
+            onSuccess = { true },
             onFailure = { err ->
                 Log.w(TAG, "Private call LiveKit connection failed", err)
-                _snackbarEvents.tryEmit("Live connection failed: ${err.message}")
+                _snackbarEvents.tryEmit(err.message ?: "Live connection failed")
                 false
             }
         )
@@ -664,37 +976,76 @@ class DirectChatViewModel(
     }
 
     private fun disconnectLiveKitIfIdle() {
-        if (!_isMicActive.value && !_isCamActive.value && _watchingVideoUserId.value == null) {
-            liveKitManager.disconnect()
-            _isInCall.value = false
-            LivePttSessionManager.clearPrivateCallSuppression(threadId)
-            if (!PrivateCallForegroundService.isPttMode && PrivateCallForegroundService.activeThreadId == threadId) {
-                PrivateCallForegroundService.stop(appContext)
-            }
-        }
+        PrivateVoiceCallSessionManager.disconnectIfIdle(
+            context = appContext,
+            threadId = threadId,
+            isWatchingVideo = _watchingVideoUserId.value != null
+        )
     }
 
     fun toggleCallMic(myName: String) {
-        if (_isConnectingCall.value) return
+        if (isConnectingCall.value) return
         val thread = (threadState.value as? UiState.Success)?.data
-        val wantActive = !_isMicActive.value
+        if (_isOutgoingRinging.value || thread?.isOutgoingVoiceCallRingingFor(currentUserId) == true) {
+            cancelOutgoingVoiceCall(timedOut = false)
+            return
+        }
+        if (thread != null && thread.isIncomingVoiceCallRingingFor(currentUserId)) {
+            acceptIncomingVoiceCall(myName)
+            return
+        }
+        val alreadyInVoiceCallHere = PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId)
+        if (!alreadyInVoiceCallHere && thread != null && !thread.voxOfficial) {
+            if (thread.isGroup && thread.isVoiceCallActiveSignal()) {
+                acceptIncomingVoiceCall(myName)
+            } else {
+                startOutgoingVoiceCall(myName)
+            }
+            return
+        }
+        val wantActive = !isMicActive.value
         val isGroupAdminHere = thread?.isGroupAdmin(currentUserId) == true
+        if (wantActive) {
+            val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+            if (!allowed) {
+                _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+                return
+            }
+            val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+            if (!voiceQuotaOk) {
+                _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
+                return
+            }
+        }
         if (wantActive && thread != null && thread.isBlockedByGroupAdminTalking(currentUserId)) {
             _snackbarEvents.tryEmit("Group DM Admin has priority mic — please wait until they finish speaking.")
             return
         }
         viewModelScope.launch {
             if (wantActive) {
-                LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
+                _pendingVideoAudioConsent.value = null
+                LivePttSessionManager.pauseAllPttForVoiceCall(appContext)
             }
-            if (wantActive && !ensureCallConnected(myName)) return@launch
-            _isMicActive.value = wantActive
-            liveKitManager.setMicEnabled(wantActive)
+            if (wantActive && !ensureCallConnected(
+                    myName = myName,
+                    markAsVoiceCall = true,
+                    isExplicitVoiceCall = true,
+                    isListenOnly = false,
+                    startForegroundService = true
+                )
+            ) return@launch
+            PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = wantActive,
+                markExplicitVoiceCall = wantActive
+            )
             if (isGroupAdminHere) {
                 repository.setGroupDmAdminTalking(threadId, wantActive)
             }
             if (wantActive) {
-                PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
                 _snackbarEvents.tryEmit(
                     if (isGroupAdminHere) "Group DM Admin Priority Mic LIVE — you can talk over anyone"
                     else "Private voice mic is LIVE (continues in background)"
@@ -707,6 +1058,13 @@ class DirectChatViewModel(
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (enabled) {
             LivePttSessionManager.clearPendingDisableForThread(threadId)
+            // Uncheck PTT Voice-to-Text on both the DM screen and lockscreen for this DM user
+            // immediately when connecting PTT Live.
+            LivePttSessionManager.setPttVoiceToTextForThread(
+                context = appContext,
+                threadId = threadId,
+                enabled = false
+            )
         }
         val peerName = thread.displayTitle(currentUserId).ifBlank { "this chat" }
         val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
@@ -717,6 +1075,18 @@ class DirectChatViewModel(
                 isAppAdmin = isAdmin
             )
                 .onSuccess {
+                    if (enabled) {
+                        val updatedPtt = (thread.pttEnabledUserIds + currentUserId).distinct()
+                        val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != currentUserId }
+                        LivePttSessionManager.syncActiveThreadPttFlags(
+                            context = appContext,
+                            thread = thread.copy(
+                                pttEnabledUserIds = updatedPtt,
+                                pttVoiceToTextUserIds = updatedVtt
+                            ),
+                            currentUserId = currentUserId
+                        )
+                    }
                     if (!enabled && isGroupAdminHere && thread.groupAdminTalking) {
                         repository.setGroupDmAdminTalking(threadId, false)
                     }
@@ -744,6 +1114,11 @@ class DirectChatViewModel(
 
     fun setPttVoiceToText(enabled: Boolean) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        LivePttSessionManager.setPttVoiceToTextForThread(
+            context = appContext,
+            threadId = threadId,
+            enabled = enabled
+        )
         viewModelScope.launch {
             repository.setDirectThreadPttVoiceToText(thread = thread, enabled = enabled)
                 .onSuccess {
@@ -830,9 +1205,16 @@ class DirectChatViewModel(
     }
 
     fun setPttLiveMic(myName: String, speaking: Boolean) {
-        if (_isConnectingCall.value) return
+        if (isConnectingCall.value) return
         val thread = (threadState.value as? UiState.Success)?.data
         val isGroupAdminHere = thread?.isGroupAdmin(currentUserId) == true
+        if (speaking) {
+            val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+            if (!allowed) {
+                _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+                return
+            }
+        }
         if (speaking && thread != null && thread.isBlockedByGroupAdminTalking(currentUserId)) {
             _snackbarEvents.tryEmit("Group DM Admin has priority mic right now.")
             return
@@ -841,14 +1223,23 @@ class DirectChatViewModel(
             if (speaking) {
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
             }
-            if (speaking && !ensureCallConnected(myName)) return@launch
-            _isMicActive.value = speaking
-            liveKitManager.setMicEnabled(speaking)
+            if (speaking && !ensureCallConnected(
+                    myName = myName,
+                    markAsVoiceCall = true,
+                    isExplicitVoiceCall = true,
+                    isListenOnly = false,
+                    startForegroundService = true
+                )
+            ) return@launch
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = speaking,
+                markExplicitVoiceCall = speaking
+            )
             if (isGroupAdminHere) {
                 repository.setGroupDmAdminTalking(threadId, speaking)
-            }
-            if (speaking) {
-                PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
             }
         }
     }
@@ -862,10 +1253,15 @@ class DirectChatViewModel(
     }
 
     fun forceMuteForGroupAdminOverride() {
-        if (!_isMicActive.value) return
-        _isMicActive.value = false
+        if (!isMicActive.value) return
         viewModelScope.launch {
-            liveKitManager.setMicEnabled(false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = false,
+                markExplicitVoiceCall = false
+            )
             _snackbarEvents.tryEmit("Muted — Group DM Admin took priority microphone.")
         }
     }
@@ -873,28 +1269,88 @@ class DirectChatViewModel(
     fun toggleCallVideo(
         myName: String,
         myTier: StaffTier = StaffTier.USER,
-        displayedTier: StaffTier = myTier
+        displayedTier: StaffTier = myTier,
+        autoConnectVoiceAudio: Boolean = false
     ) {
-        if (_isConnectingCall.value) return
-        val wantActive = !_isCamActive.value
+        if (isConnectingCall.value) return
+        val wantActive = !isCamActive.value
         val activeThread = (threadState.value as? UiState.Success)?.data
         val safeMyName = myName.trim().ifBlank { "Member" }
+        val isGroupAdminHere = activeThread?.isGroupAdmin(currentUserId) == true
+        if (wantActive) {
+            val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+            if (!allowed) {
+                _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+                return
+            }
+            val (videoQuotaOk, videoQuotaMsg) = com.example.media.UsageQuotaManager.canUseVideoCall(triggerPrompt = true)
+            if (!videoQuotaOk) {
+                _snackbarEvents.tryEmit(videoQuotaMsg ?: "Video call limit reached.")
+                return
+            }
+            if (autoConnectVoiceAudio) {
+                val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+                if (!voiceQuotaOk) {
+                    _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
+                    return
+                }
+            }
+        }
         viewModelScope.launch {
             if (wantActive) {
+                val hadPttOnThisThread = LivePttSessionManager.activeThreadId.value == threadId
                 // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video stream
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
+                if (hadPttOnThisThread) {
+                    delay(180L)
+                }
             }
-            if (wantActive && !ensureCallConnected(safeMyName, startForegroundService = true)) return@launch
-            _isCamActive.value = wantActive
-            val ok = liveKitManager.setCameraEnabled(wantActive)
+            val shouldStartVoiceWithVideo = wantActive &&
+                autoConnectVoiceAudio &&
+                !isMicActive.value &&
+                !(activeThread?.isBlockedByGroupAdminTalking(currentUserId) == true)
+            if (wantActive && !ensureCallConnected(
+                    myName = safeMyName,
+                    markAsVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
+                    isExplicitVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                    isListenOnly = false,
+                    startForegroundService = true
+                )
+            ) return@launch
+            val ok = PrivateVoiceCallSessionManager.setCameraEnabled(
+                context = appContext,
+                threadId = threadId,
+                enabled = wantActive
+            )
             if (wantActive) {
-                if (!ok && liveKitManager.localVideoTrack.value == null) {
-                    _isCamActive.value = false
+                if (!ok && localVideoTrack.value == null) {
                     disconnectLiveKitIfIdle()
-                    _snackbarEvents.tryEmit("Camera failed to start — please check camera permission and retry.")
+                    val hasCamPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                        appContext,
+                        android.Manifest.permission.CAMERA
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val errorMsg = if (!hasCamPerm) {
+                        "Camera permission is required — please enable Camera access in App Settings."
+                    } else {
+                        PrivateVoiceCallSessionManager.lastCameraError()
+                            ?: "Camera could not start right now — please tap Camera again."
+                    }
+                    _snackbarEvents.tryEmit(errorMsg)
                 } else {
                     isLocallyMarkedBroadcastingVideo = true
-                    PrivateCallForegroundService.start(appContext, threadId, currentPeerTitle())
+                    if (shouldStartVoiceWithVideo) {
+                        PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+                        PrivateVoiceCallSessionManager.setMicEnabled(
+                            context = appContext,
+                            threadId = threadId,
+                            peerName = currentPeerTitle(),
+                            enabled = true,
+                            markExplicitVoiceCall = true
+                        )
+                        if (isGroupAdminHere) {
+                            repository.setGroupDmAdminTalking(threadId, true)
+                        }
+                    }
                     runCatching {
                         repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = true)
                     }
@@ -910,7 +1366,13 @@ class DirectChatViewModel(
                             )
                         }
                     }
-                    _snackbarEvents.tryEmit("Your video is LIVE — tap Live Stage or User List to show/hide your preview.")
+                    _snackbarEvents.tryEmit(
+                        if (shouldStartVoiceWithVideo) {
+                            "Video & live voice audio are ON — viewers will hear you when they watch."
+                        } else {
+                            "Your video is LIVE — tap Live Stage or User List to show/hide your preview."
+                        }
+                    )
                 }
             } else {
                 clearVideoBroadcastingNow(useExternalScope = false)
@@ -921,26 +1383,46 @@ class DirectChatViewModel(
     }
 
     /**
-     * Connects to the DM LiveKit room in watch-only mode (without activating local mic/camera)
-     * so the user can view a peer's live video stream, and notifies the broadcaster in the DM.
+     * Connects to the DM LiveKit room to view a peer's live video stream.
+     * If the viewer is NOT already in a voice call or Live PTT on this thread, automatically
+     * connects them in listen-only voice call mode (so they immediately hear the broadcaster's
+     * audio) and pops up a prompt asking whether they want to transmit their audio too.
      */
     fun startWatchingVideo(
         broadcasterUid: String,
         broadcasterName: String,
         viewerName: String,
         viewerTier: StaffTier = StaffTier.USER,
-        displayedTier: StaffTier = viewerTier
+        displayedTier: StaffTier = viewerTier,
+        isAlreadyInPttLive: Boolean = false
     ) {
         if (broadcasterUid.isBlank() || broadcasterUid == currentUserId) return
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+        if (!allowed) {
+            _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+            return
+        }
+        val (videoQuotaOk, videoQuotaMsg) = com.example.media.UsageQuotaManager.canUseVideoCall(triggerPrompt = true)
+        if (!videoQuotaOk) {
+            _snackbarEvents.tryEmit(videoQuotaMsg ?: "Video call limit reached.")
+            return
+        }
         _watchingVideoUserId.value = broadcasterUid
         val activeThread = (threadState.value as? UiState.Success)?.data
         val safeViewerName = viewerName.trim().ifBlank { "Member" }
         val safeBroadcasterName = broadcasterName.trim().ifBlank { "Member" }
+        val alreadyInTwoWayVoiceHere = PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId) &&
+            isMicActive.value
+        val shouldConnectVoiceAndPrompt = !alreadyInTwoWayVoiceHere && !isAlreadyInPttLive
+
         viewModelScope.launch {
             LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
             val connected = ensureCallConnected(
                 myName = safeViewerName,
-                startForegroundService = _isMicActive.value || _isCamActive.value
+                markAsVoiceCall = shouldConnectVoiceAndPrompt || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
+                isExplicitVoiceCall = alreadyInTwoWayVoiceHere || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                isListenOnly = shouldConnectVoiceAndPrompt,
+                startForegroundService = shouldConnectVoiceAndPrompt || isMicActive.value || isCamActive.value
             )
             if (!connected) {
                 if (_watchingVideoUserId.value == broadcasterUid) {
@@ -948,6 +1430,27 @@ class DirectChatViewModel(
                 }
                 disconnectLiveKitIfIdle()
                 return@launch
+            }
+            if (shouldConnectVoiceAndPrompt) {
+                PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+                PrivateVoiceCallSessionManager.setMicEnabled(
+                    context = appContext,
+                    threadId = threadId,
+                    peerName = currentPeerTitle(),
+                    enabled = false,
+                    markExplicitVoiceCall = false
+                )
+                PrivateVoiceCallSessionManager.markListenOnlyMode(
+                    threadId = threadId,
+                    peerName = currentPeerTitle()
+                )
+                if (lastPromptedVideoBroadcasterUid != broadcasterUid) {
+                    lastPromptedVideoBroadcasterUid = broadcasterUid
+                    _pendingVideoAudioConsent.value = VideoAudioConsentPrompt(
+                        broadcasterUid = broadcasterUid,
+                        broadcasterName = safeBroadcasterName
+                    )
+                }
             }
             val nowMs = System.currentTimeMillis()
             val lastNotified = lastVideoViewNotifyMsByUid[broadcasterUid] ?: 0L
@@ -972,38 +1475,125 @@ class DirectChatViewModel(
     }
 
     /**
-     * Stops watching a peer's DM live video. If local mic and camera are both off,
-     * cleanly disconnects LiveKit and restores background PTT eligibility.
+     * Viewer accepted transmitting their own audio while watching a DM / Group DM live video.
+     * Upgrades the listen-only voice connection into a full two-way voice call.
+     */
+    fun acceptVideoCallAudioTransmit(myName: String) {
+        val prompt = _pendingVideoAudioConsent.value
+        _pendingVideoAudioConsent.value = null
+        val thread = (threadState.value as? UiState.Success)?.data
+        val isGroupAdminHere = thread?.isGroupAdmin(currentUserId) == true
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
+        if (!allowed) {
+            _snackbarEvents.tryEmit(reason ?: "You can only be in 1 phone voice call at a time.")
+            return
+        }
+        val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+        if (!voiceQuotaOk) {
+            _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
+            return
+        }
+        if (thread != null && thread.isBlockedByGroupAdminTalking(currentUserId)) {
+            _snackbarEvents.tryEmit("Group DM Admin has priority mic — staying in listen-only mode for now.")
+            return
+        }
+        viewModelScope.launch {
+            val connected = ensureCallConnected(
+                myName = myName,
+                markAsVoiceCall = true,
+                isExplicitVoiceCall = true,
+                isListenOnly = false,
+                startForegroundService = true
+            )
+            if (!connected) return@launch
+            PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = true,
+                markExplicitVoiceCall = true
+            )
+            if (isGroupAdminHere) {
+                repository.setGroupDmAdminTalking(threadId, true)
+            }
+            val peer = prompt?.broadcasterName?.ifBlank { currentPeerTitle() } ?: currentPeerTitle()
+            _snackbarEvents.tryEmit("Full voice call connected with $peer — microphone is LIVE.")
+        }
+    }
+
+    /**
+     * Viewer declined transmitting their own audio while watching a DM / Group DM live video.
+     * Keeps listen-only audio active so they hear the broadcaster without transmitting their own mic.
+     */
+    fun declineVideoCallAudioTransmit(customNotice: String? = null) {
+        val prompt = _pendingVideoAudioConsent.value
+        _pendingVideoAudioConsent.value = null
+        viewModelScope.launch {
+            PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = appContext,
+                threadId = threadId,
+                peerName = currentPeerTitle(),
+                enabled = false,
+                markExplicitVoiceCall = false
+            )
+            PrivateVoiceCallSessionManager.markListenOnlyMode(
+                threadId = threadId,
+                peerName = currentPeerTitle()
+            )
+            val peer = prompt?.broadcasterName?.ifBlank { "the broadcaster" } ?: "the broadcaster"
+            _snackbarEvents.tryEmit(
+                customNotice ?: "Listen-only mode — you can hear $peer, they cannot hear you."
+            )
+        }
+    }
+
+    /**
+     * Stops watching a peer's DM live video. If local mic/camera are off and the user did not
+     * accept a full voice call, cleanly disconnects LiveKit and restores background PTT eligibility.
      */
     fun stopWatchingVideo() {
         _watchingVideoUserId.value = null
+        _pendingVideoAudioConsent.value = null
+        lastPromptedVideoBroadcasterUid = null
         disconnectLiveKitIfIdle()
     }
 
     fun flipCamera() {
         val nextFront = !_useFrontCamera.value
         _useFrontCamera.value = nextFront
-        liveKitManager.flipCamera(nextFront)
+        PrivateVoiceCallSessionManager.flipCamera(appContext, nextFront)
     }
 
-    fun endCall() {
+    fun endCall(endedByName: String = "") {
         val thread = (threadState.value as? UiState.Success)?.data
         val isGroupAdminHere = thread?.isGroupAdmin(currentUserId) == true
+        val activeSignalCallId = _outgoingCallId.value
+            ?: PrivateVoiceCallSessionManager.activeVoiceCallId.value
+        val actorName = endedByName.ifBlank { outgoingCallerDisplayName }
+        clearLocalOutgoingRingState(stopTone = true)
         viewModelScope.launch {
             if (isGroupAdminHere && thread?.groupAdminTalking == true) {
                 repository.setGroupDmAdminTalking(threadId, false)
             }
+            if (thread != null && !thread.voxOfficial && (
+                    thread.voiceCallState == DirectThread.VOICE_CALL_RINGING ||
+                        thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
+                    )
+            ) {
+                repository.endDirectThreadVoiceCall(
+                    thread = thread,
+                    expectedCallId = activeSignalCallId,
+                    endedByName = actorName
+                )
+            }
             clearVideoBroadcastingNow(useExternalScope = false)
-            liveKitManager.setMicEnabled(false)
-            liveKitManager.setCameraEnabled(false)
-            liveKitManager.disconnect()
-            _isMicActive.value = false
-            _isCamActive.value = false
             _watchingVideoUserId.value = null
-            _isInCall.value = false
-            LivePttSessionManager.clearPrivateCallSuppression(threadId)
-            PrivateCallForegroundService.stop(appContext)
-            _snackbarEvents.tryEmit("Private call ended")
+            _pendingVideoAudioConsent.value = null
+            lastPromptedVideoBroadcasterUid = null
+            PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
+            _snackbarEvents.tryEmit("Voice call ended")
         }
     }
 
@@ -1448,18 +2038,26 @@ class DirectChatViewModel(
     }
 
     fun forceStopDisabledSubAccountMedia(micDisabled: Boolean, videoDisabled: Boolean) {
-        if (micDisabled && _isMicActive.value) {
-            _isMicActive.value = false
+        if (micDisabled && isMicActive.value) {
             viewModelScope.launch {
-                liveKitManager.setMicEnabled(false)
+                PrivateVoiceCallSessionManager.setMicEnabled(
+                    context = appContext,
+                    threadId = threadId,
+                    peerName = currentPeerTitle(),
+                    enabled = false,
+                    markExplicitVoiceCall = false
+                )
                 _snackbarEvents.tryEmit("Your microphone was disabled by your company owner.")
             }
         }
-        if (videoDisabled && _isCamActive.value) {
-            _isCamActive.value = false
+        if (videoDisabled && isCamActive.value) {
             clearVideoBroadcastingNow(useExternalScope = false)
             viewModelScope.launch {
-                liveKitManager.setCameraEnabled(false)
+                PrivateVoiceCallSessionManager.setCameraEnabled(
+                    context = appContext,
+                    threadId = threadId,
+                    enabled = false
+                )
                 disconnectLiveKitIfIdle()
                 _snackbarEvents.tryEmit("Your video camera was disabled by your company owner.")
             }
@@ -1468,13 +2066,19 @@ class DirectChatViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        if (_isOutgoingRinging.value) {
+            val thread = (threadState.value as? UiState.Success)?.data
+            val pendingId = _outgoingCallId.value
+            clearLocalOutgoingRingState(stopTone = true)
+            if (thread != null && !pendingId.isNullOrBlank()) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    runCatching { repository.endDirectThreadVoiceCall(thread, expectedCallId = pendingId) }
+                }
+            }
+        }
         clearTypingNow(useExternalScope = true)
         clearVideoBroadcastingNow(useExternalScope = true)
-        LivePttSessionManager.clearPrivateCallSuppression(threadId)
-        if (!PrivateCallForegroundService.isPttMode && PrivateCallForegroundService.activeThreadId == threadId) {
-            PrivateCallForegroundService.stop(appContext)
-        }
-        liveKitManager.disconnect()
+        PrivateVoiceCallSessionManager.onDirectChatScreenClosed(appContext, threadId)
     }
 
     private companion object {
@@ -1483,5 +2087,6 @@ class DirectChatViewModel(
         const val TYPING_HEARTBEAT_INTERVAL_MS = 3500L
         const val TYPING_IDLE_CLEAR_MS = 4500L
         const val VIDEO_VIEW_NOTIFY_COOLDOWN_MS = 5000L
+        const val OUTGOING_RING_TIMEOUT_MS = 45_000L
     }
 }

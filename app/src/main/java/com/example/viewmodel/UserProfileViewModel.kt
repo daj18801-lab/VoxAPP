@@ -11,6 +11,7 @@ import com.example.data.UserFollow
 import com.example.data.UserProfile
 import com.example.data.VoxStageRepository
 import com.example.data.unwrapFirestoreError
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,6 +37,34 @@ class UserProfileViewModel(
 
     private val _isUpdatingFollow = MutableStateFlow(false)
     val isUpdatingFollow: StateFlow<Boolean> = _isUpdatingFollow.asStateFlow()
+
+    private val _viewerIsStaff = MutableStateFlow(false)
+
+    fun setViewerIsStaff(isStaff: Boolean) {
+        if (_viewerIsStaff.value != isStaff) {
+            _viewerIsStaff.value = isStaff
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val targetUserProfileForStaffState: StateFlow<UserProfile?> =
+        _viewerIsStaff
+            .flatMapLatest { isStaff ->
+                if (isStaff && targetUserId.isNotBlank() && targetUserId != currentUserId) {
+                    repository.observeUserProfile(targetUserId)
+                        .catch { error ->
+                            Log.w(TAG, "Error observing target UserProfile $targetUserId for staff", unwrapFirestoreError(error))
+                            emit(null)
+                        }
+                } else {
+                    flowOf(null)
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = null
+            )
 
     val directoryEntryState: StateFlow<UiState<DirectoryEntry?>> =
         repository.observeDirectoryEntry(targetUserId)

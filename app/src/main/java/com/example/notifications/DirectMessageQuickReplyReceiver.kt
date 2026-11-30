@@ -166,8 +166,7 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 if (!needsClearUnread && !needsReceiptBump && !needsAckChirp) return@launch
 
                 val updates = mutableMapOf<String, Any>(
-                    "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid },
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid }
                 )
                 if (allowReceipt && !thread.hasAnyBlock()) {
                     val updatedMap = thread.readTimestampsByUserId.toMutableMap()

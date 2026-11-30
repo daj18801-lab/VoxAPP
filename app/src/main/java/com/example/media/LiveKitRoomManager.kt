@@ -1,10 +1,13 @@
 package com.example.media
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.AudioOptions
 import io.livekit.android.ConnectOptions
@@ -14,11 +17,18 @@ import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
+import io.livekit.android.room.participant.VideoTrackPublishOptions
+import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.RemoteVideoTrack
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,21 +110,38 @@ class LiveKitRoomManager(
     @Volatile
     private var audioPausedForSpeech: Boolean = false
 
+    @Volatile
+    private var connectedRoomName: String? = null
+
+    @Volatile
+    var lastCameraError: String? = null
+        private set
+
     suspend fun connectToRoom(
         roomName: String,
         participantIdentity: String,
         participantName: String
     ): Result<Unit> = connectMutex.withLock {
         runCatching {
-            if (_isConnected.value && room.state == Room.State.CONNECTED) {
+            if (_isConnected.value && room.state == Room.State.CONNECTED && connectedRoomName == roomName) {
                 if (forceLoudspeaker) applyCurrentAudioOutputRoute()
                 applyRemoteAudioMuteState()
                 syncRemoteVideoTracksFromRoom()
                 return@runCatching
             }
+            if (room.state != Room.State.DISCONNECTED) {
+                eventJob?.cancel()
+                eventJob = null
+                runCatching { room.disconnect() }
+                connectedRoomName = null
+                _isConnected.value = false
+                delay(150L)
+            }
             val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
+            applyMediaQualityPriority()
             startObservingRoomEvents()
             room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
+            connectedRoomName = roomName
             _isConnected.value = true
             applyRemoteAudioMuteState()
             syncRemoteVideoTracksFromRoom()
@@ -417,6 +444,7 @@ class LiveKitRoomManager(
                     }
                     is RoomEvent.Disconnected -> {
                         if (forceLoudspeaker) releaseLoudspeakerRoute()
+                        connectedRoomName = null
                         _isConnected.value = false
                         _localVideoTrack.value = null
                         _remoteVideoTracks.value = emptyMap()
@@ -429,8 +457,47 @@ class LiveKitRoomManager(
         }
     }
 
+    fun isHdPriorityActive(): Boolean = UsageQuotaManager.hasHdMediaPriority()
+
+    private fun currentVideoCaptureParams(): VideoCaptureParameter {
+        return if (UsageQuotaManager.hasHdMediaPriority()) {
+            VideoCaptureParameter(width = 1280, height = 720, maxFps = 30)
+        } else {
+            VideoCaptureParameter(width = 640, height = 480, maxFps = 24)
+        }
+    }
+
+    private fun currentVideoEncoding(): VideoEncoding {
+        return if (UsageQuotaManager.hasHdMediaPriority()) {
+            VideoEncoding(maxBitrate = 1_700_000, maxFps = 30)
+        } else {
+            VideoEncoding(maxBitrate = 650_000, maxFps = 24)
+        }
+    }
+
+    private fun applyMediaQualityPriority() {
+        val hd = UsageQuotaManager.hasHdMediaPriority()
+        runCatching {
+            room.audioTrackPublishDefaults = AudioTrackPublishDefaults(
+                audioBitrate = if (hd) 64_000 else 24_000,
+                dtx = !hd,
+                red = true
+            )
+            room.videoTrackCaptureDefaults = LocalVideoTrackOptions(
+                captureParams = currentVideoCaptureParams()
+            )
+            room.videoTrackPublishDefaults = VideoTrackPublishDefaults(
+                videoEncoding = currentVideoEncoding(),
+                simulcast = hd
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to apply media quality priority (hd=$hd): ${err.message}")
+        }
+    }
+
     suspend fun setMicEnabled(enabled: Boolean) {
         runCatching {
+            if (enabled) applyMediaQualityPriority()
             room.localParticipant.setMicrophoneEnabled(enabled)
             if (forceLoudspeaker) {
                 applyCurrentAudioOutputRoute()
@@ -441,32 +508,122 @@ class LiveKitRoomManager(
     }
 
     suspend fun setCameraEnabled(enabled: Boolean): Boolean {
-        return runCatching {
-            if (enabled && room.state != Room.State.CONNECTED) {
-                Log.w(TAG, "Cannot enable camera while LiveKit room is not connected (state=${room.state})")
-                return@runCatching false
-            }
-            val result = room.localParticipant.setCameraEnabled(enabled)
-            if (!enabled) {
-                _localVideoTrack.value = null
-                return@runCatching true
-            }
-            var track = resolveLocalCameraTrack()
-            var attempts = 0
-            while (track == null && attempts < 10) {
+        if (!enabled) {
+            lastCameraError = null
+            runCatching { room.localParticipant.setCameraEnabled(false) }
+                .onFailure { Log.w(TAG, "Failed to disable camera: ${it.message}") }
+            _localVideoTrack.value = null
+            return true
+        }
+
+        lastCameraError = null
+        val hasCameraPermission = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCameraPermission) {
+            lastCameraError = "Camera permission is required — please enable Camera access in App Settings."
+            Log.w(TAG, "Cannot enable camera: CAMERA permission not granted")
+            return false
+        }
+
+        // Wait briefly if the LiveKit room is still settling into CONNECTED state.
+        var waitAttempts = 0
+        while ((room.state == Room.State.CONNECTING || room.state == Room.State.RECONNECTING) &&
+            waitAttempts < 25
+        ) {
+            delay(100L)
+            waitAttempts++
+        }
+        if (room.state != Room.State.CONNECTED) {
+            lastCameraError = "Live video connection was interrupted — please tap Camera again."
+            Log.w(TAG, "Cannot enable camera while LiveKit room is not connected (state=${room.state})")
+            return false
+        }
+
+        suspend fun pollForLocalCameraTrack(maxAttempts: Int = 10): LocalVideoTrack? {
+            var found = resolveLocalCameraTrack()
+            var tries = 0
+            while (found == null && tries < maxAttempts) {
                 delay(120L)
-                track = resolveLocalCameraTrack()
-                attempts++
+                found = resolveLocalCameraTrack()
+                tries++
             }
-            if (track != null) {
-                runCatching { track.enabled = true }
-            }
-            _localVideoTrack.value = track
-            track != null && result
-        }.onFailure {
-            Log.w(TAG, "Failed to toggle camera: ${it.message}", it)
-            if (!enabled) _localVideoTrack.value = null
+            return found
+        }
+
+        var lastException: Throwable? = null
+        applyMediaQualityPriority()
+        val captureParams = currentVideoCaptureParams()
+        val publishOptions = VideoTrackPublishOptions(videoEncoding = currentVideoEncoding())
+
+        // Attempt 1: Standard LiveKit camera enable (uses room.videoTrackCaptureDefaults & publishDefaults)
+        val firstResult = runCatching {
+            room.localParticipant.setCameraEnabled(true)
+        }.onFailure { err ->
+            lastException = err
+            Log.w(TAG, "Primary setCameraEnabled(true) failed: ${err.message}", err)
         }.getOrDefault(false)
+
+        var track = pollForLocalCameraTrack(maxAttempts = if (firstResult) 10 else 4)
+
+        // Attempt 2: Reset camera track and retry standard setCameraEnabled(true)
+        if (track == null) {
+            runCatching { room.localParticipant.setCameraEnabled(false) }
+            delay(250L)
+            if (room.state == Room.State.CONNECTED) {
+                runCatching {
+                    room.localParticipant.setCameraEnabled(true)
+                }.onFailure { err ->
+                    lastException = err
+                    Log.w(TAG, "Retry setCameraEnabled(true) failed: ${err.message}", err)
+                }
+                track = pollForLocalCameraTrack(maxAttempts = 8)
+            }
+        }
+
+        // Attempt 3: Manual createVideoTrack + startCapture + publishVideoTrack fallback (front then back)
+        if (track == null && room.state == Room.State.CONNECTED) {
+            runCatching { room.localParticipant.setCameraEnabled(false) }
+            delay(200L)
+            for (position in listOf(CameraPosition.FRONT, CameraPosition.BACK)) {
+                val published = runCatching {
+                    val manualTrack = room.localParticipant.createVideoTrack(
+                        options = LocalVideoTrackOptions(
+                            position = position,
+                            captureParams = captureParams
+                        )
+                    )
+                    manualTrack.startCapture()
+                    val ok = room.localParticipant.publishVideoTrack(manualTrack, publishOptions)
+                    if (ok) manualTrack else null
+                }.onFailure { err ->
+                    lastException = err
+                    Log.w(TAG, "Manual createVideoTrack($position) failed: ${err.message}", err)
+                }.getOrNull()
+                if (published != null) {
+                    track = published
+                    break
+                }
+            }
+        }
+
+        if (track != null) {
+            runCatching { track.enabled = true }
+            _localVideoTrack.value = track
+            lastCameraError = null
+            return true
+        }
+
+        _localVideoTrack.value = null
+        val errDetail = lastException?.message?.takeIf { it.isNotBlank() }
+        lastCameraError = if (errDetail != null && errDetail.contains("permission", ignoreCase = true)) {
+            "Camera access was blocked by Android — please check Camera permission in App Settings."
+        } else {
+            "Camera could not open (it may be busy or unavailable on this device) — please try again."
+        }
+        Log.w(TAG, "All camera start attempts failed: ${lastException?.message}")
+        return false
     }
 
     private fun resolveLocalCameraTrack(): LocalVideoTrack? {
@@ -481,17 +638,27 @@ class LiveKitRoomManager(
         runCatching {
             val videoTrack = resolveLocalCameraTrack() ?: _localVideoTrack.value ?: return
             videoTrack.switchCamera(
-                position = if (useFront) io.livekit.android.room.track.CameraPosition.FRONT
-                else io.livekit.android.room.track.CameraPosition.BACK
+                position = if (useFront) CameraPosition.FRONT else CameraPosition.BACK
             )
         }.onFailure {
             Log.w(TAG, "Failed to flip camera: ${it.message}")
         }
     }
 
+    suspend fun disconnectSuspend() = connectMutex.withLock {
+        runCatching { room.localParticipant.setMicrophoneEnabled(false) }
+        runCatching { room.localParticipant.setCameraEnabled(false) }
+        disconnectInternal()
+    }
+
     fun disconnect() {
+        disconnectInternal()
+    }
+
+    private fun disconnectInternal() {
         eventJob?.cancel()
         eventJob = null
+        connectedRoomName = null
         runCatching { room.disconnect() }
         if (forceLoudspeaker) releaseLoudspeakerRoute()
         _isConnected.value = false

@@ -107,7 +107,6 @@ class PrivateCallForegroundService : Service() {
                 LockScreenPttActivity.dismissedUntilNextScreenOff = false
             }
             if (!isPttMode) return
-            if (LivePttSessionManager.activeThreadId.value.isNullOrBlank()) return
             if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@PrivateCallForegroundService)) return
             if (action == Intent.ACTION_SCREEN_ON) {
                 if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
@@ -152,7 +151,11 @@ class PrivateCallForegroundService : Service() {
             }
 
             ACTION_TOGGLE_PTT -> {
-                LivePttSessionManager.toggleTransmitting(this)
+                LivePttSessionManager.handleNotificationTalkLive(
+                    context = this,
+                    threadId = threadId,
+                    peerName = peerName
+                )
                 return START_STICKY
             }
 
@@ -173,11 +176,21 @@ class PrivateCallForegroundService : Service() {
         val pttTransmitting = intent?.getBooleanExtra(EXTRA_PTT_TRANSMITTING, false) == true
         val showFloatingOverlay = intent?.getBooleanExtra(EXTRA_SHOW_FLOATING_OVERLAY, false) == true
 
-        if (threadId.isNotBlank() && threadId != currentThreadId) {
+        if (intent?.hasExtra(EXTRA_THREAD_ID) == true) {
+            val explicitTid = intent.getStringExtra(EXTRA_THREAD_ID).orEmpty()
+            if (explicitTid != currentThreadId) {
+                overlayDismissedByUserForBackgroundCycle = false
+                currentThreadId = explicitTid
+            }
+        } else if (threadId.isNotBlank() && threadId != currentThreadId) {
             overlayDismissedByUserForBackgroundCycle = false
             currentThreadId = threadId
         }
-        if (peerName.isNotBlank()) currentPeerName = peerName
+        if (intent?.hasExtra(EXTRA_PEER_NAME) == true) {
+            currentPeerName = intent.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { "VOX Lock Screen" }
+        } else if (peerName.isNotBlank()) {
+            currentPeerName = peerName
+        }
 
         ensureCallChannel(this)
 
@@ -241,7 +254,9 @@ class PrivateCallForegroundService : Service() {
                 lockScreenIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val isVttStandby = !LivePttSessionManager.activeThreadHasLiveListener.value ||
+            val isLockScreenStandbyOnly = currentThreadId.isBlank()
+            val isVttStandby = isLockScreenStandbyOnly ||
+                !LivePttSessionManager.activeThreadHasLiveListener.value ||
                 LivePttSessionManager.activeThreadSenderSelfVttOn.value ||
                 LivePttSessionManager.isPttVoiceToTextEnabled.value ||
                 LivePttSessionManager.isPttSilentMode.value
@@ -252,6 +267,7 @@ class PrivateCallForegroundService : Service() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentTitle(
                     when {
+                        isLockScreenStandbyOnly -> "VOX Lock Screen Active"
                         pttTransmitting && isVttStandby -> "PTT Voice-to-Text Listening · $currentPeerName"
                         pttTransmitting -> "LIVE PTT Transmitting · $currentPeerName"
                         isVttStandby -> "Lock-Screen PTT (Voice-to-Text) · $currentPeerName"
@@ -260,6 +276,7 @@ class PrivateCallForegroundService : Service() {
                 )
                 .setContentText(
                     when {
+                        isLockScreenStandbyOnly -> "Lock screen ready for quick Voice-to-Text on recent DMs"
                         pttTransmitting && isVttStandby -> "Transcribing Voice-to-Text — no live audio sent"
                         pttTransmitting -> "Streaming live audio — release button or tap Mute"
                         isVttStandby && lockScreenEnabled -> "Peer PTT off or VTT mode — tap to open Lock-Screen PTT"
@@ -267,11 +284,13 @@ class PrivateCallForegroundService : Service() {
                         else -> "Hold floating button or tap Talk Live to stream live audio"
                     }
                 )
-                .addAction(
+            if (!isLockScreenStandbyOnly) {
+                notificationBuilder.addAction(
                     0,
-                    if (pttTransmitting) "Stop PTT" else if (isVttStandby) "Voice-to-Text" else "Talk Live",
+                    if (pttTransmitting) "Stop PTT" else "Talk Live",
                     togglePendingIntent
                 )
+            }
             if (lockScreenEnabled) {
                 notificationBuilder.addAction(
                     0,
@@ -281,7 +300,7 @@ class PrivateCallForegroundService : Service() {
             }
             notificationBuilder.addAction(
                 0,
-                "End PTT",
+                if (isLockScreenStandbyOnly) "Dismiss" else "End PTT",
                 endPendingIntent
             )
         } else {
@@ -532,19 +551,26 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
-    private fun restoreAllDroppedStreamsSilently() {
-        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+    private fun restoreAllDroppedStreamsSilently(extendHoldIfDropped: Boolean = false): Boolean {
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return false
         val nowMs = SystemClock.elapsedRealtime()
+        var droppedAny = false
         baselineVolumeByStream.forEach { (stream, baseline) ->
             if (!canSafelyAdjustStream(audioManager, stream)) return@forEach
             runCatching {
                 val currentVol = audioManager.getStreamVolume(stream)
                 if (currentVol < baseline) {
+                    droppedAny = true
                     restoringUntilMsByStream[stream] = nowMs + 450L
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
             }
         }
+        if (droppedAny && extendHoldIfDropped && isBackgroundVolumeDownPttHeld) {
+            lastVolumeDownPulseMs = nowMs
+            handleBackgroundVolumeDownPulse()
+        }
+        return droppedAny
     }
 
     /**
@@ -650,8 +676,8 @@ class PrivateCallForegroundService : Service() {
         if (volumeLockGuardJob?.isActive == true) return
         volumeLockGuardJob = serviceScope.launch {
             while (isActive && isBackgroundVolumeDownPttHeld) {
-                restoreAllDroppedStreamsSilently()
-                delay(55L)
+                restoreAllDroppedStreamsSilently(extendHoldIfDropped = true)
+                delay(16L)
             }
         }
     }
@@ -691,14 +717,15 @@ class PrivateCallForegroundService : Service() {
         if (isBackgroundVolumeDownPttHeld) {
             isBackgroundVolumeDownPttHeld = false
             LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
-            // Ensure phone volume is locked back at the exact baseline immediately and after
-            // any trailing key-repeat tick settles.
-            restoreAllDroppedStreamsSilently()
+            // Ensure phone volume is locked back at the exact baseline immediately and across
+            // any trailing key-repeat ticks that settle right after releasing Volume Down.
+            restoreAllDroppedStreamsSilently(extendHoldIfDropped = false)
             postReleaseRestoreJob?.cancel()
             postReleaseRestoreJob = serviceScope.launch {
-                delay(150L)
-                if (!isBackgroundVolumeDownPttHeld) {
-                    restoreAllDroppedStreamsSilently()
+                for (stepDelay in longArrayOf(40L, 80L, 120L, 160L)) {
+                    delay(stepDelay)
+                    if (isBackgroundVolumeDownPttHeld) break
+                    restoreAllDroppedStreamsSilently(extendHoldIfDropped = false)
                 }
             }
         }
@@ -1184,6 +1211,22 @@ class PrivateCallForegroundService : Service() {
         if (root != null) {
             runCatching { windowManager?.removeView(root) }
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        AppConnectionShutdownManager.disconnectAllOnAppClose(
+            context = applicationContext,
+            reason = "fg_service_task_removed",
+            waitForCloudCleanup = true
+        )
+        removeCloseConfirmOverlay()
+        removeFloatingOverlay()
+        stopBackgroundVolumePttObserver()
+        unregisterScreenOffReceiver()
+        releaseKeepAwakeLocks()
+        stopForegroundCompat()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

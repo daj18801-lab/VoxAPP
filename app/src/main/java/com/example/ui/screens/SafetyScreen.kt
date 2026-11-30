@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -157,6 +158,14 @@ import com.example.ui.components.SupportStaffPerkAuditSection
 import com.example.ui.components.SuspensionAppealsAndActiveCard
 import com.example.ui.components.UserFileNotesDialog
 import com.example.ui.components.UserModerationFilesCard
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Speed
+import com.example.data.UsageLimitHit
+import com.example.media.UsageQuotaManager
+import com.example.ui.components.GrantUnlimitedPassDialog
+import com.example.ui.components.LimitCategoryFilter
+import com.example.ui.components.LimitHitRangeFilter
+import com.example.ui.components.usageLimitHitsAdminSection
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.isBusinessGoldForStaff
 import com.example.ui.components.rememberPresenceClockMillis
@@ -210,7 +219,7 @@ fun SafetyScreen(
     onSendDirectAlert: (targetUserId: String, targetName: String, title: String, message: String, severity: AlertSeverity) -> Unit,
     onAdminEditAlert: (alertId: String, title: String, message: String, severity: AlertSeverity, reopenForUser: Boolean) -> Unit,
     onAdminDeleteAlert: (alertId: String) -> Unit,
-    onUpdateAppConfig: (bannerTitle: String, bannerMessage: String, bannerEnabled: Boolean, trialLoginsEnabled: Boolean) -> Unit = { _, _, _, _ -> },
+    onUpdateAppConfig: (bannerTitle: String, bannerMessage: String, bannerEnabled: Boolean, trialLoginsEnabled: Boolean, hiddenTabs: List<String>) -> Unit = { _, _, _, _, _ -> },
     onSendUserToRoom: (targetUserId: String, targetName: String, targetRoom: ChatRoom, fromRoomId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
     directoryEntries: List<DirectoryEntry> = emptyList(),
     onSendUserToSupportChat: (
@@ -350,7 +359,10 @@ fun SafetyScreen(
     onStaffGrantFlaggedDeviceAccess: (deviceHash: String, returningUserName: String) -> Unit = { _, _ -> },
     onStaffMarkFlaggedDeviceRestricted: (deviceHash: String, returningUserName: String, note: String) -> Unit = { _, _, _ -> },
     onStaffBanFlaggedReturningUser: (deviceHash: String, targetUserId: String, targetName: String, reason: String) -> Unit = { _, _, _, _ -> },
-    onStaffLiftDeviceSuspension: (deviceHash: String, targetUserId: String, targetName: String) -> Unit = { _, _, _ -> }
+    onStaffLiftDeviceSuspension: (deviceHash: String, targetUserId: String, targetName: String) -> Unit = { _, _, _ -> },
+    usageLimitHits: List<UsageLimitHit> = emptyList(),
+    onDeleteUsageLimitHit: (String) -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val reports = (reportsState as? UiState.Success)?.data.orEmpty()
     val openCount = reports.count { it.statusEnum() == ReportStatus.OPEN }
@@ -370,6 +382,10 @@ fun SafetyScreen(
 
     var adminConsoleTab by remember { mutableIntStateOf(0) }
     var adminReportsSubTab by remember { mutableIntStateOf(0) } // 0=Reports, 1=Suspensions, 2=Mod Files, 3=Devices
+    var limitHitsRangeFilter by remember { mutableStateOf(LimitHitRangeFilter.TODAY) }
+    var limitHitsCategoryFilter by remember { mutableStateOf(LimitCategoryFilter.ALL) }
+    var showGrantUnlimitedPassDialog by remember { mutableStateOf(false) }
+    var selectedLimitHitForQuickAction by remember { mutableStateOf<UsageLimitHit?>(null) }
     var blockedUsersExpanded by remember { mutableStateOf(false) }
     val adminActiveSuspensionsCount = remember(allUsers, moderationFiles, supportTickets, suspensionRequests, nowMillis) {
         val activeUsers = allUsers.count { it.currentlySuspended(nowMillis) || it.globallyBanned }
@@ -393,11 +409,12 @@ fun SafetyScreen(
     var userSearch by remember { mutableStateOf("") }
     var businessSearch by remember { mutableStateOf("") }
 
-    // App Banner & Trial Login Editor State (synced with Firestore AppConfig)
+    // App Banner, Trial Login & Hidden App Tabs Editor State (synced with Firestore AppConfig)
     var bannerTitleDraft by remember(appConfig.bannerTitle) { mutableStateOf(appConfig.bannerTitle) }
     var bannerMessageDraft by remember(appConfig.bannerMessage) { mutableStateOf(appConfig.bannerMessage) }
     var bannerEnabledDraft by remember(appConfig.bannerEnabled) { mutableStateOf(appConfig.bannerEnabled) }
     var trialLoginsEnabledDraft by remember(appConfig.trialLoginsEnabled) { mutableStateOf(appConfig.trialLoginsEnabled) }
+    var hiddenTabsDraft by remember(appConfig.hiddenTabs) { mutableStateOf(appConfig.hiddenTabs.toSet()) }
 
     // Official VOX CHAT Room Admin Control Draft State
     var voxChatEnabledDraft by remember(officialVoxChatRoom?.status) {
@@ -588,9 +605,16 @@ fun SafetyScreen(
                 val reportsTabBadge = openCount + pendingSuspCount + pendingAppealsCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
                 val alertsTabBadge = unreadAdminNotifCount + unreadPersonalAlerts.size
                 val totalAdminNeedsAttention = reportsTabBadge + alertsTabBadge
+                val todayUtcKey = UsageQuotaManager.currentUtcDateString(nowMillis)
+                val todayUniqueLimitUsers = usageLimitHits
+                    .filter { it.dateKey == todayUtcKey }
+                    .map { it.userId }
+                    .distinct()
+                    .size
                 val adminTabs = listOf(
                     Triple(0, "Users", "admin_tab_users") to (Icons.Rounded.ManageAccounts to 0),
                     Triple(1, "Reports", "admin_tab_reports") to (Icons.Rounded.Flag to reportsTabBadge),
+                    Triple(8, "Limits", "admin_tab_limits") to (Icons.Rounded.Speed to todayUniqueLimitUsers),
                     Triple(7, "Identity", "admin_tab_identity") to (Icons.Rounded.SwapHoriz to 0),
                     Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to 0),
                     Triple(3, "Alerts", "admin_tab_alerts") to (Icons.Rounded.NotificationsActive to alertsTabBadge),
@@ -2199,7 +2223,8 @@ fun SafetyScreen(
                                                 bannerTitleDraft,
                                                 bannerMessageDraft,
                                                 bannerEnabledDraft,
-                                                trialLoginsEnabledDraft
+                                                trialLoginsEnabledDraft,
+                                                hiddenTabsDraft.toList()
                                             )
                                         },
                                         shape = RoundedCornerShape(14.dp),
@@ -2209,6 +2234,123 @@ fun SafetyScreen(
                                             .testTag("admin_save_banner_button")
                                     ) {
                                         Text("Save Login Banner & Trial Settings")
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "admin_hidden_tabs_card") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_app_tabs_visibility_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = "App tab visibility",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Hide / Show App Tabs",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                text = "Select which bottom navigation tabs are hidden across the app. At least 1 tab must stay visible.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    val tabOptions = listOf(
+                                        Triple(
+                                            AppConfig.TAB_ROOMS,
+                                            "Hide Rooms Tab",
+                                            "Hides the Rooms tab and removes Public/Private Chat descriptions from VOX Pro & VIP Pro"
+                                        ),
+                                        Triple(
+                                            AppConfig.TAB_DISCOVER,
+                                            "Hide Discover Tab",
+                                            "Hides the Discover feed and people directory tab"
+                                        ),
+                                        Triple(
+                                            AppConfig.TAB_CHATS,
+                                            "Hide Chats Tab",
+                                            "Hides the Private & Group DM Chats tab"
+                                        ),
+                                        Triple(
+                                            AppConfig.TAB_PROFILE,
+                                            "Hide Profile Tab",
+                                            "Hides the Profile, Membership & Settings tab"
+                                        )
+                                    )
+                                    tabOptions.forEach { (tabKey, title, subtitle) ->
+                                        val isHidden = hiddenTabsDraft.any { it.equals(tabKey, ignoreCase = true) }
+                                        val canHideMore = hiddenTabsDraft.size < AppConfig.ALL_CONFIGURABLE_TABS.size - 1
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 12.dp)
+                                            ) {
+                                                Text(
+                                                    text = title,
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                                Text(
+                                                    text = subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = isHidden,
+                                                enabled = isHidden || canHideMore,
+                                                onCheckedChange = { hideNow ->
+                                                    hiddenTabsDraft = if (hideNow) {
+                                                        if (canHideMore) hiddenTabsDraft + tabKey else hiddenTabsDraft
+                                                    } else {
+                                                        hiddenTabsDraft.filterNot { it.equals(tabKey, ignoreCase = true) }.toSet()
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("admin_hide_tab_$tabKey")
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            onUpdateAppConfig(
+                                                bannerTitleDraft,
+                                                bannerMessageDraft,
+                                                bannerEnabledDraft,
+                                                trialLoginsEnabledDraft,
+                                                hiddenTabsDraft.toList()
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("admin_save_hidden_tabs_button")
+                                    ) {
+                                        Text("Save App Tab Visibility")
                                     }
                                 }
                             }
@@ -2603,6 +2745,31 @@ fun SafetyScreen(
                             onAcknowledgeReport = onAcknowledgeRefundReport
                         )
                     }
+                    item(key = "staff_grant_unlimited_media_cta") {
+                        Button(
+                            onClick = { showGrantUnlimitedPassDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafetyEmerald,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_grant_unlimited_pass_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AllInclusive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Grant Unlimited PTT / Voice / Video Pass",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                            )
+                        }
+                    }
                     item(key = "staff_app_perks_section") {
                         AppPerkGrantsSection(
                             perkGrants = perkGrants,
@@ -2812,6 +2979,22 @@ fun SafetyScreen(
                         }
                     }
                 }
+            }
+
+            if (staffCapabilities.isAdmin && adminConsoleTab == 8) {
+                val unlimitedAndTrialGrants = perkGrants.filter { it.perkTypeEnum().isUnlimitedOrTrialPass() }
+                usageLimitHitsAdminSection(
+                    hits = usageLimitHits,
+                    unlimitedPassGrants = unlimitedAndTrialGrants,
+                    selectedRange = limitHitsRangeFilter,
+                    onSelectRange = { limitHitsRangeFilter = it },
+                    selectedCategory = limitHitsCategoryFilter,
+                    onSelectCategory = { limitHitsCategoryFilter = it },
+                    onTapUserHit = { hit -> selectedLimitHitForQuickAction = hit },
+                    onOpenGrantUnlimitedPass = { showGrantUnlimitedPassDialog = true },
+                    onOpenUserProfile = onOpenUserProfile,
+                    onDeleteHit = onDeleteUsageLimitHit
+                )
             }
 
             if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5)) {
@@ -3604,6 +3787,37 @@ fun SafetyScreen(
             onConfirmGrant = { targetUid, targetName, perkType, detailValue, pts, reason ->
                 onGrantAppPerk(targetUid, targetName, perkType, detailValue, pts, reason) {
                     showGrantPerkDialog = false
+                }
+            }
+        )
+    }
+
+    selectedLimitHitForQuickAction?.let { hit ->
+        if (staffCapabilities.isAdmin) {
+            GrantUnlimitedPassDialog(
+                directoryEntries = directoryEntries,
+                preselectedUserId = hit.userId,
+                preselectedUserName = hit.displayName.ifBlank { hit.userId.take(12) },
+                limitContextLabel = "Hit ${hit.limitTypeEnum().label} · ${hit.limitLabel}",
+                onOpenUserProfile = onOpenUserProfile,
+                onDismiss = { selectedLimitHitForQuickAction = null },
+                onConfirmGrant = { targetUid, targetName, perkType, detailValue, reason ->
+                    onGrantAppPerk(targetUid, targetName, perkType, detailValue, 0L, reason) {
+                        selectedLimitHitForQuickAction = null
+                    }
+                }
+            )
+        }
+    }
+
+    if (showGrantUnlimitedPassDialog && staffCapabilities.isStaff) {
+        GrantUnlimitedPassDialog(
+            directoryEntries = directoryEntries,
+            onOpenUserProfile = onOpenUserProfile,
+            onDismiss = { showGrantUnlimitedPassDialog = false },
+            onConfirmGrant = { targetUid, targetName, perkType, detailValue, reason ->
+                onGrantAppPerk(targetUid, targetName, perkType, detailValue, 0L, reason) {
+                    showGrantUnlimitedPassDialog = false
                 }
             }
         )

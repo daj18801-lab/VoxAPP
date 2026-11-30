@@ -40,9 +40,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AlertSeverity
+import com.example.data.AppPerkType
 import com.example.data.BusinessApprovalAction
 import com.example.data.ChatRoom
 import com.example.data.DirectoryEntry
+import com.example.data.RestrictableFeature
 import com.example.data.StaffCapabilities
 import com.example.data.StaffRole
 import com.example.data.StaffTier
@@ -73,7 +75,11 @@ data class StaffUserQuickSnapshot(
     val isCurrentlySuspended: Boolean,
     val isMessagingDisabled: Boolean,
     val fileReportCount: Int,
-    val protectOwnerFromCaller: Boolean
+    val protectOwnerFromCaller: Boolean,
+    val pttSuspendedUntilMillis: Long = 0L,
+    val isPttSuspended: Boolean = false,
+    val suspensionReason: String = "",
+    val activeUnlimitedPasses: Map<String, Long> = emptyMap()
 )
 
 /**
@@ -164,6 +170,17 @@ class StaffUserQuickController(
         reason: String,
         onSubmitted: () -> Unit
     ) -> Unit,
+    val onLiftPttSuspension: (targetUserId: String, targetName: String) -> Unit,
+    val onSuspendUserPtt24h: (targetUserId: String, targetName: String, reason: String) -> Unit,
+    val onGrantAppPerk: (
+        targetUserId: String,
+        targetName: String,
+        perkType: AppPerkType,
+        detailValue: String,
+        pointsAmount: Long,
+        reason: String,
+        onGranted: () -> Unit
+    ) -> Unit,
     val onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit
 ) {
     val isAdmin: Boolean
@@ -193,11 +210,13 @@ class StaffUserQuickController(
     internal var revokingBusinessTarget by mutableStateOf<Pair<String, String>?>(null)
     internal var requestingSuspensionTarget by mutableStateOf<Pair<String, String>?>(null)
     internal var requestingBusinessApprovalTarget by mutableStateOf<Pair<String, String>?>(null)
+    internal var grantingPassTarget by mutableStateOf<Pair<String, String>?>(null)
 
     fun resolveSnapshot(
         targetUserId: String,
         fallbackName: String,
-        fallbackTier: StaffTier
+        fallbackTier: StaffTier,
+        liveProfileOverride: UserProfile? = null
     ): StaffUserQuickSnapshot {
         val allUsers = allUsersProvider()
         val directoryEntries = directoryEntriesProvider()
@@ -205,7 +224,7 @@ class StaffUserQuickController(
         val moderationFiles = moderationFilesProvider()
         val businessIds = businessUserIdsProvider()
 
-        val profile = allUsers.firstOrNull { it.userId == targetUserId }
+        val profile = liveProfileOverride ?: allUsers.firstOrNull { it.userId == targetUserId }
         val directory = directoryEntries.firstOrNull { it.userId == targetUserId }
         val role = staffRoles.firstOrNull { it.userId == targetUserId }
         val modFile = moderationFiles.firstOrNull { it.userId == targetUserId }
@@ -222,6 +241,9 @@ class StaffUserQuickController(
         val nowMs = System.currentTimeMillis()
         val isSuspended = (profile?.suspendedUntilMillis ?: 0L) > nowMs ||
             modFile?.isCurrentlySuspended() == true
+        val pttSuspUntil = profile?.featureSuspendedUntilMillis(RestrictableFeature.PTT) ?: 0L
+        val isPttSusp = pttSuspUntil > nowMs
+        val activePasses = profile?.unlimitedMediaPasses?.filterValues { it > nowMs }.orEmpty()
 
         return StaffUserQuickSnapshot(
             userId = targetUserId,
@@ -233,7 +255,11 @@ class StaffUserQuickController(
             isCurrentlySuspended = isSuspended,
             isMessagingDisabled = profile?.disableMessaging == true || directory?.disableMessaging == true,
             fileReportCount = modFile?.reportCount ?: 0,
-            protectOwnerFromCaller = protectOwner
+            protectOwnerFromCaller = protectOwner,
+            pttSuspendedUntilMillis = pttSuspUntil,
+            isPttSuspended = isPttSusp,
+            suspensionReason = profile?.suspensionReason.orEmpty(),
+            activeUnlimitedPasses = activePasses
         )
     }
 
@@ -361,6 +387,27 @@ class StaffUserQuickController(
         requestingBusinessApprovalTarget = snapshot.userId to snapshot.displayName
     }
 
+    fun liftPttSuspension(snapshot: StaffUserQuickSnapshot) {
+        if (!isStaff) return
+        if (checkOwnerProtection(snapshot, "Attempted to modify App Owner's PTT suspension")) return
+        onLiftPttSuspension(snapshot.userId, snapshot.displayName)
+    }
+
+    fun suspendPtt24h(snapshot: StaffUserQuickSnapshot) {
+        if (!isStaff) return
+        if (checkOwnerProtection(snapshot, "Attempted to suspend App Owner's PTT Live access")) return
+        onSuspendUserPtt24h(
+            snapshot.userId,
+            snapshot.displayName,
+            "Suspended from PTT Live for 24 hours by staff."
+        )
+    }
+
+    fun openGrantUnlimitedPass(snapshot: StaffUserQuickSnapshot) {
+        if (!isStaff) return
+        grantingPassTarget = snapshot.userId to snapshot.displayName
+    }
+
     companion object {
         private const val PRIMARY_OWNER_EMAIL = "daj18801@gmail.com"
     }
@@ -450,6 +497,17 @@ fun rememberStaffUserQuickController(
         reason: String,
         onSubmitted: () -> Unit
     ) -> Unit,
+    onLiftPttSuspension: (targetUserId: String, targetName: String) -> Unit,
+    onSuspendUserPtt24h: (targetUserId: String, targetName: String, reason: String) -> Unit,
+    onGrantAppPerk: (
+        targetUserId: String,
+        targetName: String,
+        perkType: AppPerkType,
+        detailValue: String,
+        pointsAmount: Long,
+        reason: String,
+        onGranted: () -> Unit
+    ) -> Unit,
     onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit
 ): StaffUserQuickController {
     val scope = rememberCoroutineScope()
@@ -491,6 +549,9 @@ fun rememberStaffUserQuickController(
             onAdminRevokeBusinessAccount = onAdminRevokeBusinessAccount,
             onSubmitSupportSuspensionRequest = onSubmitSupportSuspensionRequest,
             onSubmitBusinessApprovalRequest = onSubmitBusinessApprovalRequest,
+            onLiftPttSuspension = onLiftPttSuspension,
+            onSuspendUserPtt24h = onSuspendUserPtt24h,
+            onGrantAppPerk = onGrantAppPerk,
             onReportOwnerTamperAttempt = onReportOwnerTamperAttempt
         )
     }
@@ -875,6 +936,21 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                 }
             },
             onDismiss = { controller.requestingBusinessApprovalTarget = null }
+        )
+    }
+
+    // 11. Grant Unlimited Pass / VOX Pro Trial (Staff & Admin)
+    controller.grantingPassTarget?.let { (targetUid, targetName) ->
+        GrantUnlimitedPassDialog(
+            directoryEntries = controller.directoryEntriesProvider(),
+            preselectedUserId = targetUid,
+            preselectedUserName = targetName,
+            onDismiss = { controller.grantingPassTarget = null },
+            onConfirmGrant = { uid, name, perkType, detailValue, reason ->
+                controller.onGrantAppPerk(uid, name, perkType, detailValue, 0L, reason) {
+                    controller.grantingPassTarget = null
+                }
+            }
         )
     }
 }

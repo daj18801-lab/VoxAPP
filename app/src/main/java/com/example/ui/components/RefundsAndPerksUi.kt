@@ -735,7 +735,7 @@ fun IssueRefundDialog(
     var selectedType by remember { mutableStateOf(RefundType.VOX_PRO) }
     var selectedSub by remember { mutableStateOf<CreatorSubscription?>(null) }
     var selectedTx by remember { mutableStateOf<PointTransaction?>(null) }
-    var amountDollarsInput by remember { mutableStateOf("9.99") }
+    var amountDollarsInput by remember { mutableStateOf("7.99") }
     var reasonInput by remember { mutableStateOf("") }
 
     val filteredUsers = remember(directoryEntries, searchQuery) {
@@ -879,7 +879,7 @@ fun IssueRefundDialog(
                                 selectedSub = null
                                 selectedTx = null
                                 amountDollarsInput = when (type) {
-                                    RefundType.VOX_PRO -> "9.99"
+                                    RefundType.VOX_PRO -> "7.99"
                                     RefundType.CREATOR_SUBSCRIPTION -> "15.00"
                                     RefundType.PAID_DM -> "5.00"
                                     RefundType.POINTS_TRANSACTION -> "5.00"
@@ -1014,7 +1014,11 @@ fun GrantAppPerkDialog(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedUser by remember { mutableStateOf<DirectoryEntry?>(null) }
-    var selectedPerk by remember { mutableStateOf(AppPerkType.VOX_PRO_30D) }
+    var selectedPerk by remember { mutableStateOf(AppPerkType.UNLIMITED_MEDIA_PASS) }
+    var grantUnlimitedPtt by remember { mutableStateOf(true) }
+    var grantUnlimitedVoice by remember { mutableStateOf(true) }
+    var grantUnlimitedVideo by remember { mutableStateOf(true) }
+    var selectedPassDuration by remember { mutableStateOf(com.example.data.UnlimitedPassDuration.ONE_WEEK) }
     var selectedSpotlightColor by remember { mutableStateOf(SpotlightFrameColor.ELECTRIC_CYAN) }
     var selectedPttTheme by remember { mutableStateOf(PttThemeStyle.NEON_MAGENTA) }
     var selectedPttChirp by remember { mutableStateOf(PttChirpStyle.ROGER_BEEP) }
@@ -1145,6 +1149,57 @@ fun GrantAppPerkDialog(
 
                 // Dynamic perk options
                 when (selectedPerk) {
+                    AppPerkType.UNLIMITED_MEDIA_PASS -> {
+                        Text("Unlimited Features", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = grantUnlimitedPtt,
+                                onClick = { grantUnlimitedPtt = !grantUnlimitedPtt },
+                                label = { Text("PTT Live") }
+                            )
+                            FilterChip(
+                                selected = grantUnlimitedVoice,
+                                onClick = { grantUnlimitedVoice = !grantUnlimitedVoice },
+                                label = { Text("Voice Calls") }
+                            )
+                            FilterChip(
+                                selected = grantUnlimitedVideo,
+                                onClick = { grantUnlimitedVideo = !grantUnlimitedVideo },
+                                label = { Text("Video Calls") }
+                            )
+                        }
+                        Text("Pass Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            com.example.data.UnlimitedPassDuration.entries.forEach { dur ->
+                                FilterChip(
+                                    selected = selectedPassDuration == dur,
+                                    onClick = { selectedPassDuration = dur },
+                                    label = { Text(dur.label) }
+                                )
+                            }
+                        }
+                    }
+                    AppPerkType.VOX_PRO_TRIAL -> {
+                        Text("VOX Pro Trial Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            com.example.data.UnlimitedPassDuration.entries.forEach { dur ->
+                                FilterChip(
+                                    selected = selectedPassDuration == dur,
+                                    onClick = { selectedPassDuration = dur },
+                                    label = { Text(dur.label) }
+                                )
+                            }
+                        }
+                    }
                     AppPerkType.SPOTLIGHT_FRAME_24H -> {
                         Text("Spotlight Frame Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         Row(
@@ -1222,12 +1277,21 @@ fun GrantAppPerkDialog(
         confirmButton = {
             val target = selectedUser
             val detailValue = when (selectedPerk) {
+                AppPerkType.UNLIMITED_MEDIA_PASS -> com.example.data.UnlimitedPassDuration.encodeUnlimitedMediaDetail(
+                    grantPtt = grantUnlimitedPtt,
+                    grantVoice = grantUnlimitedVoice,
+                    grantVideo = grantUnlimitedVideo,
+                    duration = selectedPassDuration
+                )
+                AppPerkType.VOX_PRO_TRIAL -> selectedPassDuration.toDetailToken()
                 AppPerkType.SPOTLIGHT_FRAME_24H -> selectedSpotlightColor.primaryHex
                 AppPerkType.PTT_THEME -> selectedPttTheme.id
                 AppPerkType.PTT_CHIRP -> selectedPttChirp.id
                 else -> ""
             }
             val pts = pointsInput.toLongOrNull()?.coerceIn(1L, 10_000L) ?: 5L
+            val scopeValid = selectedPerk != AppPerkType.UNLIMITED_MEDIA_PASS ||
+                (grantUnlimitedPtt || grantUnlimitedVoice || grantUnlimitedVideo)
             Button(
                 onClick = {
                     val user = target ?: return@Button
@@ -1240,7 +1304,7 @@ fun GrantAppPerkDialog(
                         reasonInput.trim()
                     )
                 },
-                enabled = target != null,
+                enabled = target != null && scopeValid,
                 modifier = Modifier.testTag("confirm_grant_perk_button")
             ) {
                 Text("Grant Perk")

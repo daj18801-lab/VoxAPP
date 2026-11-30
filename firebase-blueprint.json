@@ -569,6 +569,7 @@
         "bannerMessage": { "type": "string", "description": "Updates or news body shown on the main login screen (0-400 chars)." },
         "bannerEnabled": { "type": "boolean", "description": "Whether the news/updates banner is visible on the login screen." },
         "trialLoginsEnabled": { "type": "boolean", "description": "Whether 1-day trial logins are permitted by the administrator." },
+        "hiddenTabs": { "type": "array", "items": { "type": "string" }, "description": "Optional list of hidden bottom navigation tab keys (e.g. 'rooms', 'discover', 'chats', 'profile'). Defaults to ['rooms']." },
         "updatedByName": { "type": "string", "description": "Display name of the administrator who last updated config." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -886,7 +887,7 @@
         "targetName": { "type": "string" },
         "perkType": {
           "type": "string",
-          "enum": ["VOX_PRO_30D", "VOX_PRO_LIFETIME", "SPOTLIGHT_FRAME_24H", "PTT_THEME", "PTT_CHIRP", "BONUS_POINTS", "PROFILE_VIEWERS_24H", "PROFILE_BOOST_24H"]
+          "enum": ["VOX_PRO_30D", "VOX_PRO_LIFETIME", "VIP_PRO_30D", "VOX_PRO_TRIAL", "UNLIMITED_MEDIA_PASS", "SPOTLIGHT_FRAME_24H", "PTT_THEME", "PTT_CHIRP", "BONUS_POINTS", "PROFILE_VIEWERS_24H", "PROFILE_BOOST_24H"]
         },
         "perkLabel": { "type": "string" },
         "perkDetail": { "type": "string" },
@@ -1059,6 +1060,23 @@
         "category", "subject", "details", "urgent", "status",
         "reviewedById", "reviewedByName", "reviewerNote", "createdAt", "updatedAt"
       ]
+    },
+    "UsageLimitHit": {
+      "title": "UsageLimitHit",
+      "description": "Deduplicated daily tier-limit hit analytics record keyed by {uid}_{limitType}_{YYYY-MM-DD} for Admin Console visibility.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "proTier": { "type": "string", "enum": ["FREE", "PRO", "VIP_PRO", "BUSINESS"] },
+        "limitType": { "type": "string", "enum": ["PTT_MONTHLY", "VOICE_DAILY", "VOICE_MONTHLY", "VIDEO_DAILY", "VIDEO_MONTHLY", "STORIES_WEEKLY", "CUSTOM_THEME"] },
+        "dateKey": { "type": "string", "description": "UTC date string YYYY-MM-DD." },
+        "limitLabel": { "type": "string" },
+        "usedMinutes": { "type": "integer" },
+        "limitMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "proTier", "limitType", "dateKey", "limitLabel", "usedMinutes", "limitMinutes", "createdAt"]
     }
   },
   "firestore": {
@@ -1240,6 +1258,10 @@
     "/employeeRequests/{requestId}": {
       "schema": { "$ref": "#/entities/EmployeeRequest" },
       "description": "Employee requests submitted by sub-accounts for Owner/Supervisor approval."
+    },
+    "/usageLimitHits/{hitId}": {
+      "schema": { "$ref": "#/entities/UsageLimitHit" },
+      "description": "Deterministic once-per-user-per-limitType-per-day ({uid}_{limitType}_{YYYY-MM-DD}) limit-hit analytics records readable by Admins."
     }
   }
 }

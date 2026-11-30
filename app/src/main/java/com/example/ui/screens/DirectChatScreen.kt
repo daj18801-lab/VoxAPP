@@ -160,6 +160,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -195,6 +196,7 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.media.LiveKitVideoView
 import com.example.media.LivePttSessionManager
+import com.example.media.PrivateVoiceCallSessionManager
 import com.example.media.VoiceNotePlayer
 import com.example.media.VoiceNoteRecorder
 import com.example.media.formatVoiceDuration
@@ -275,11 +277,17 @@ fun DirectChatScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val isInCall by viewModel.isInCall.collectAsStateWithLifecycle()
     val isConnectingCall by viewModel.isConnectingCall.collectAsStateWithLifecycle()
+    val isOutgoingRinging by viewModel.isOutgoingRinging.collectAsStateWithLifecycle()
     val isMicActive by viewModel.isMicActive.collectAsStateWithLifecycle()
+    val isListenOnlyVoiceCall by viewModel.isListenOnlyVoiceCall.collectAsStateWithLifecycle()
+    val isAllPttPausedForVoiceCall by LivePttSessionManager.isAllPttPausedForVoiceCall.collectAsStateWithLifecycle()
+    val isAnyAppVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val isPttPausedForCall = isAllPttPausedForVoiceCall || isAnyAppVoiceCallActive
     val isCamActive by viewModel.isCamActive.collectAsStateWithLifecycle()
     val useFrontCamera by viewModel.useFrontCamera.collectAsStateWithLifecycle()
-    val localVideoTrack by viewModel.liveKitManager.localVideoTrack.collectAsStateWithLifecycle()
-    val remoteVideoTracks by viewModel.liveKitManager.remoteVideoTracks.collectAsStateWithLifecycle()
+    val localVideoTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
+    val remoteVideoTracks by viewModel.remoteVideoTracks.collectAsStateWithLifecycle()
+    val pendingVideoAudioConsent by viewModel.pendingVideoAudioConsent.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel.threadId, initialInvisibleOwnerMode) {
         viewModel.initOwnerMonitorMode(initialInvisibleOwnerMode)
@@ -453,7 +461,7 @@ fun DirectChatScreen(
             }
             if (isRecordingVoiceNote) {
                 if (myMaxPttSeconds <= UserProfile.FREE_PTT_MAX_SECONDS) {
-                    snackbarHostState.showTopMessage("Free members have 5s PTT clips. Upgrade to Pro ($9.99/mo) for 1-minute clips!")
+                    snackbarHostState.showTopMessage("Free members have 5s PTT clips. Upgrade to Pro ($7.99/mo) for 1-minute clips!")
                 }
                 stopAndSendVoiceNote()
             }
@@ -633,17 +641,24 @@ fun DirectChatScreen(
                         snackbarHostState.showTopMessage("Microphone ready! Tap or hold Push to Talk to start.")
                     }
                 }
+                "VIDEO_AUDIO_ACCEPT" -> viewModel.acceptVideoCallAudioTransmit(myEffectiveName)
                 else -> viewModel.toggleCallMic(myEffectiveName)
             }
         } else {
-            scope.launch {
-                snackbarHostState.showTopMessage(
-                    when (action) {
-                        "VOICE_NOTE" -> "Microphone permission is needed to send voice notes."
-                        "PTT", "PTT_VTT", "LOCK_SCREEN_PTT" -> "Microphone permission is needed for Push to Talk."
-                        else -> "Microphone permission is needed for private voice calls."
-                    }
+            if (action == "VIDEO_AUDIO_ACCEPT") {
+                viewModel.declineVideoCallAudioTransmit(
+                    customNotice = "Microphone permission denied — staying in listen-only mode."
                 )
+            } else {
+                scope.launch {
+                    snackbarHostState.showTopMessage(
+                        when (action) {
+                            "VOICE_NOTE" -> "Microphone permission is needed to send voice notes."
+                            "PTT", "PTT_VTT", "LOCK_SCREEN_PTT" -> "Microphone permission is needed for Push to Talk."
+                            else -> "Microphone permission is needed for private voice calls."
+                        }
+                    )
+                }
             }
         }
     }
@@ -687,6 +702,34 @@ fun DirectChatScreen(
         }
     }
 
+    var pendingVideoAutoConnectVoice by remember { mutableStateOf(false) }
+
+    val videoCallPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val wantAutoVoice = pendingVideoAutoConnectVoice
+        pendingVideoAutoConnectVoice = false
+        val camGranted = results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (camGranted) {
+            if (wantAutoVoice && !micGranted) {
+                scope.launch {
+                    snackbarHostState.showTopMessage("Microphone permission denied — starting video without live voice audio.")
+                }
+            }
+            viewModel.toggleCallVideo(
+                myName = myEffectiveName,
+                myTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                autoConnectVoiceAudio = wantAutoVoice && micGranted
+            )
+        } else {
+            scope.launch { snackbarHostState.showTopMessage("Camera permission is required for video calls.") }
+        }
+    }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -697,7 +740,8 @@ fun DirectChatScreen(
                 "VIDEO_CALL" -> viewModel.toggleCallVideo(
                     myName = myEffectiveName,
                     myTier = myStaffTier,
-                    displayedTier = myDisplayedStaffTier
+                    displayedTier = myDisplayedStaffTier,
+                    autoConnectVoiceAudio = false
                 )
                 "SNAP_PHOTO" -> cameraSnapLauncher.launch(null)
             }
@@ -729,6 +773,15 @@ fun DirectChatScreen(
         if (!myStaffTier.isAdmin() && userProfile.disableMic) {
             scope.launch { snackbarHostState.showTopMessage("Microphone access is disabled on your account.") }
             return
+        }
+        if (!isMicActive) {
+            val (callAllowed, blockReason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(viewModel.threadId)
+            if (!callAllowed) {
+                scope.launch {
+                    snackbarHostState.showTopMessage(blockReason ?: "You can only be in 1 phone voice call at a time.")
+                }
+                return
+            }
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -791,17 +844,50 @@ fun DirectChatScreen(
             scope.launch { snackbarHostState.showTopMessage("Video calling is disabled on your account.") }
             return
         }
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        if (isCamActive) {
             viewModel.toggleCallVideo(
                 myName = myEffectiveName,
                 myTier = myStaffTier,
-                displayedTier = myDisplayedStaffTier
+                displayedTier = myDisplayedStaffTier,
+                autoConnectVoiceAudio = false
+            )
+            return
+        }
+        val (callAllowed, blockReason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(viewModel.threadId)
+        if (!callAllowed) {
+            scope.launch {
+                snackbarHostState.showTopMessage(blockReason ?: "You can only be in 1 phone voice call at a time.")
+            }
+            return
+        }
+        val activeThread = (threadState as? UiState.Success)?.data
+        val isAlreadyInPttLiveHere = isThisThreadLivePttConnected ||
+            (activeThread != null &&
+                activeThread.isPttEnabledFor(viewModel.currentUserId) &&
+                (activeThread.hasAnyLiveAudioListenerOtherThan(viewModel.currentUserId) ||
+                    activeThread.isGroupAdmin(viewModel.currentUserId)))
+        val canUseMicForVideo = !subMicDisabled && !(!myStaffTier.isAdmin() && userProfile.disableMic)
+        val shouldAutoConnectVoice = !isMicActive && !isAlreadyInPttLiveHere && canUseMicForVideo
+
+        val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+        if (camGranted && (!shouldAutoConnectVoice || micGranted)) {
+            viewModel.toggleCallVideo(
+                myName = myEffectiveName,
+                myTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                autoConnectVoiceAudio = shouldAutoConnectVoice && micGranted
             )
         } else {
-            pendingCameraAction = "VIDEO_CALL"
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            val missing = buildList {
+                if (!camGranted) add(Manifest.permission.CAMERA)
+                if (shouldAutoConnectVoice && !micGranted) add(Manifest.permission.RECORD_AUDIO)
+            }
+            pendingVideoAutoConnectVoice = shouldAutoConnectVoice
+            videoCallPermissionsLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -962,8 +1048,10 @@ fun DirectChatScreen(
     val amIMutedInGroup = isGroup && (thread?.isMutedInGroup(viewModel.currentUserId) == true)
     val isMessagingDisabledByStaff =
         userProfile.isFeatureRestricted(com.example.data.RestrictableFeature.DM, nowMillis)
+    val localPttSuspendedUntilMs by LivePttSessionManager.pttSuspendedUntilMillis.collectAsStateWithLifecycle()
     val isPttDisabledByStaff = myStaffTier != StaffTier.ADMIN &&
-        userProfile.isFeatureRestricted(com.example.data.RestrictableFeature.PTT, nowMillis)
+        (userProfile.isFeatureRestricted(com.example.data.RestrictableFeature.PTT, nowMillis) ||
+            localPttSuspendedUntilMs > nowMillis)
     val isGroupLockedOut = amIBannedInGroup || amIBouncedInGroup
     val iBlockedOther = !isGroup && (
         thread?.isBlockedBy(viewModel.currentUserId) == true ||
@@ -1112,6 +1200,15 @@ fun DirectChatScreen(
                 }
             }
             else -> {
+                if (uid != viewModel.currentUserId) {
+                    val (callAllowed, blockReason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(viewModel.threadId)
+                    if (!callAllowed) {
+                        scope.launch {
+                            snackbarHostState.showTopMessage(blockReason ?: "You can only be in 1 phone voice call at a time.")
+                        }
+                        return
+                    }
+                }
                 dmFloatingCameraUserId = null
                 dmMiniPreviewUserId = uid
                 dmStageExpanded = true
@@ -1121,7 +1218,8 @@ fun DirectChatScreen(
                         broadcasterName = displayName,
                         viewerName = myEffectiveName,
                         viewerTier = myStaffTier,
-                        displayedTier = myDisplayedStaffTier
+                        displayedTier = myDisplayedStaffTier,
+                        isAlreadyInPttLive = isMutualPttActive || isThisThreadLivePttConnected
                     )
                 } else if (watchingVideoUserId != null) {
                     viewModel.stopWatchingVideo()
@@ -1323,12 +1421,15 @@ fun DirectChatScreen(
         hasOtherLiveListener,
         isMyPttVttOn,
         isInCall,
+        isPttPausedForCall,
         thread?.id,
         otherName,
         myEffectiveName
     ) {
+        if (isPttPausedForCall) return@LaunchedEffect
         val currentThread = thread ?: return@LaunchedEffect
-        if (isMutualPttActive && !isVttOnlyPttMode && !isInCall && !(!myStaffTier.isAdmin() && userProfile.disableMic)) {
+        val pttQuotaAllowed = com.example.media.UsageQuotaManager.canUsePttLive().first
+        if (pttQuotaAllowed && isMutualPttActive && !isVttOnlyPttMode && !isInCall && !(!myStaffTier.isAdmin() && userProfile.disableMic)) {
             val micGranted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -1342,7 +1443,7 @@ fun DirectChatScreen(
                     myDisplayName = myEffectiveName
                 )
             }
-        } else if (canUseListenOnlyLiveAudio && isMyLiveAudioListenOn && !isInCall) {
+        } else if (pttQuotaAllowed && canUseListenOnlyLiveAudio && isMyLiveAudioListenOn && !isInCall) {
             LivePttSessionManager.ensureConnectedListenOnly(
                 context = context,
                 threadId = currentThread.id,
@@ -1350,7 +1451,8 @@ fun DirectChatScreen(
                 myUserId = viewModel.currentUserId,
                 myDisplayName = myEffectiveName
             )
-        } else if ((isLockScreenPttEnabled || (isVolumeDownPttEnabled && (isMyPttEnabled || isMyPttVttOn || isGlobalPttVttEnabled || isVttOnlyPttMode))) &&
+        } else if ((isMyPttEnabled || isMyPttVttOn) &&
+            (isLockScreenPttEnabled || isVolumeDownPttEnabled) &&
             canMyAccountUsePtt &&
             !isInCall
         ) {
@@ -1396,9 +1498,12 @@ fun DirectChatScreen(
             scope.launch {
                 snackbarHostState.showTopMessage(
                     userProfile.featureRestrictionNotice(com.example.data.RestrictableFeature.PTT, nowMillis)
-                        ?: "Push-to-Talk is currently restricted on your account."
+                        ?: "PTT Live is currently suspended on your account. A Staff member or Admin can lift it."
                 )
             }
+            return
+        }
+        if (next && !LivePttSessionManager.checkLivePttAntiSpam(context, viewModel.currentUserId, viewModel.threadId)) {
             return
         }
         if (next && isGroupDisabledByStaff && !isAppStaff) {
@@ -1428,6 +1533,15 @@ fun DirectChatScreen(
             return
         }
         if (next) {
+            val (pttQuotaOk, pttQuotaMsg) = com.example.media.UsageQuotaManager.canUsePttLive(triggerPrompt = true)
+            if (!pttQuotaOk) {
+                scope.launch {
+                    snackbarHostState.showTopMessage(
+                        pttQuotaMsg ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                    )
+                }
+                return
+            }
             val micGranted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -1442,12 +1556,34 @@ fun DirectChatScreen(
 
     val density = LocalDensity.current
     val imeInsets = WindowInsets.ime
-    val isKeyboardOpen by remember(density) {
-        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    val imeBottomPx by remember(density) {
+        derivedStateOf { imeInsets.getBottom(density) }
     }
-    LaunchedEffect(isKeyboardOpen) {
-        if (isKeyboardOpen && visibleMessages.isNotEmpty()) {
-            listState.animateScrollToItem(visibleMessages.lastIndex)
+    val isKeyboardOpen by remember(density) {
+        derivedStateOf { imeBottomPx > 0 }
+    }
+    var composerFocused by remember(viewModel.threadId) { mutableStateOf(false) }
+    var prevImeBottomPx by remember(viewModel.threadId) { mutableIntStateOf(0) }
+    LaunchedEffect(imeBottomPx) {
+        val grew = imeBottomPx > prevImeBottomPx
+        prevImeBottomPx = imeBottomPx
+        if (imeBottomPx > 0 && grew && visibleMessages.isNotEmpty()) {
+            // Keep tracking the exact bottom of the last message during the IME slide-up animation
+            listState.scrollToItem(visibleMessages.lastIndex, scrollOffset = 10_000)
+        }
+    }
+    LaunchedEffect(isKeyboardOpen, composerFocused) {
+        if ((isKeyboardOpen || composerFocused) && visibleMessages.isNotEmpty()) {
+            listState.scrollToItem(visibleMessages.lastIndex, scrollOffset = 10_000)
+            // Re-scroll after IME animation and AnimatedVisibility banner/button hiding settle
+            delay(140L)
+            if (visibleMessages.isNotEmpty()) {
+                listState.scrollToItem(visibleMessages.lastIndex, scrollOffset = 10_000)
+            }
+            delay(220L)
+            if (visibleMessages.isNotEmpty()) {
+                listState.animateScrollToItem(visibleMessages.lastIndex, scrollOffset = 10_000)
+            }
         }
     }
 
@@ -1620,10 +1756,14 @@ fun DirectChatScreen(
                                                 )
                                             }
                                         }
+                                        val showOutgoingRingState = isOutgoingRinging ||
+                                            (thread?.isOutgoingVoiceCallRingingFor(viewModel.currentUserId) == true)
                                         Text(
                                             text = when {
                                                 isVoxOfficial && isAppStaff -> "Staff can chime in"
                                                 isVoxOfficial -> "Announcements"
+                                                showOutgoingRingState -> "Ringing…"
+                                                isListenOnlyVoiceCall -> "Live Call · Listen Only"
                                                 isInCall -> "Live Call"
                                                 isMutualPttActive -> "Live PTT"
                                                 isGroup -> "${thread?.participantIds?.size ?: 0} members"
@@ -1633,7 +1773,8 @@ fun DirectChatScreen(
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                             color = when {
                                                 isVoxOfficial -> SnapBlue
-                                                isInCall || isMutualPttActive -> SafetyEmerald
+                                                showOutgoingRingState -> ModAmber
+                                                isInCall || isListenOnlyVoiceCall || isMutualPttActive -> SafetyEmerald
                                                 !isGroup && otherDisplayedStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
                                                 !isGroup && otherDisplayedStatus == PresenceStatus.IDLE -> ModAmber
                                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1651,16 +1792,27 @@ fun DirectChatScreen(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 if (!isVoxOfficial && !amIKicked && !isBlockedThread && thread != null) {
+                                    val isRingingOutgoingNow = isOutgoingRinging ||
+                                        thread.isOutgoingVoiceCallRingingFor(viewModel.currentUserId)
                                     // 1. Compact Voice Call icon button
                                     DmHeaderCompactIconButton(
-                                        icon = if (isMicActive) Icons.Rounded.Mic else Icons.Rounded.Call,
-                                        contentDescription = if (isMicActive) "Mute Voice Call" else "Voice Call",
+                                        icon = when {
+                                            isRingingOutgoingNow -> Icons.Rounded.CallEnd
+                                            isMicActive -> Icons.Rounded.Mic
+                                            else -> Icons.Rounded.Call
+                                        },
+                                        contentDescription = when {
+                                            isRingingOutgoingNow -> "Cancel Ringing Call"
+                                            isMicActive -> "Mute Voice Call"
+                                            else -> "Voice Call"
+                                        },
                                         containerColor = when {
+                                            isRingingOutgoingNow -> LiveCoral
                                             isMicActive && isGroupAdmin -> ModAmber
                                             isMicActive -> SafetyEmerald
                                             else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
-                                        contentColor = if (isMicActive) Color.White else MaterialTheme.colorScheme.primary,
+                                        contentColor = if (isRingingOutgoingNow || isMicActive) Color.White else MaterialTheme.colorScheme.primary,
                                         enabled = !isConnectingCall,
                                         testTag = "dm_mic_call_button",
                                         onClick = ::requestMicCallToggle
@@ -2004,6 +2156,104 @@ fun DirectChatScreen(
                                     }
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            }
+                        }
+                        val showOutgoingCallBanner = !isVoxOfficial && (
+                            isOutgoingRinging ||
+                                (thread?.isOutgoingVoiceCallRingingFor(viewModel.currentUserId) == true)
+                            )
+                        AnimatedVisibility(
+                            visible = showOutgoingCallBanner,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            val ringPulse = rememberInfiniteTransition(label = "outgoing_ring_pulse")
+                            val pulseAlpha by ringPulse.animateFloat(
+                                initialValue = 0.45f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(650),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "outgoing_ring_alpha"
+                            )
+                            Surface(
+                                color = Color(0xFF0E1B2A),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.2.dp, SafetyEmerald.copy(alpha = pulseAlpha)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("dm_outgoing_call_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = SafetyEmerald.copy(alpha = 0.22f + 0.18f * pulseAlpha),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Call,
+                                                    contentDescription = "Ringing outgoing call",
+                                                    tint = SafetyEmerald,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Calling $otherName…",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Ringing on their device · Waiting for answer",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SafetyEmerald,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { viewModel.cancelOutgoingVoiceCall(timedOut = false) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LiveCoral,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(24.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dm_cancel_outgoing_call_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CallEnd,
+                                            contentDescription = "Cancel call",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Cancel",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
                             }
                         }
                         AnimatedVisibility(
@@ -2743,6 +2993,7 @@ fun DirectChatScreen(
                                             shape = RoundedCornerShape(22.dp),
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .onFocusChanged { composerFocused = it.isFocused }
                                                 .testTag("dm_vox_official_reply_input")
                                         )
                                         val canSendStaffReply = composerText.trim().isNotEmpty() && !isSending
@@ -3830,6 +4081,7 @@ fun DirectChatScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .onFocusChanged { composerFocused = it.isFocused }
                                     .testTag("dm_message_input")
                             )
 
@@ -3912,7 +4164,7 @@ fun DirectChatScreen(
                 // CHATROOM-STYLE DM LIVE STAGE (Expand/Collapse Arrow + Toggleable Self/Peer Mini Video)
                 if (dmVideoStreamEntries.isNotEmpty() && !isVoxOfficial && !isGroupLockedOut && !amIKicked && !isBlockedThread) {
                     DmLiveStageSection(
-                        liveKitRoom = viewModel.liveKitManager.room,
+                        liveKitRoom = viewModel.liveKitRoom,
                         videoStreamEntries = dmVideoStreamEntries,
                         miniPreviewUserId = dmMiniPreviewUserId,
                         floatingCameraUserId = dmFloatingCameraUserId,
@@ -3933,12 +4185,15 @@ fun DirectChatScreen(
                     )
                 }
 
-                // COMPACT LIVE VOICE CALL BAR (shown only when mic call is live or connecting voice call)
-                if (isMicActive || (isConnectingCall && !isCamActive && watchingVideoUserId == null)) {
+                // COMPACT LIVE VOICE CALL BAR (shown when voice call is live, listen-only, or connecting)
+                if (isInCall || isMicActive || isListenOnlyVoiceCall || (isConnectingCall && !isCamActive && watchingVideoUserId == null)) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color(0xFF0C182E),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        border = BorderStroke(
+                            width = 1.5.dp,
+                            color = if (isMicActive || isListenOnlyVoiceCall) SafetyEmerald else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 760.dp)
@@ -3966,17 +4221,42 @@ fun DirectChatScreen(
                                     photoBase64 = otherPhotoBase64
                                 )
                                 Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isConnectingCall) "Connecting private call…" else "Voice Call · $otherName",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (com.example.media.UsageQuotaManager.hasHdMediaPriority()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = ModAmber.copy(alpha = 0.24f),
+                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.8f)),
+                                                modifier = Modifier.testTag("dm_call_hd_priority_badge")
+                                            ) {
+                                                Text(
+                                                    text = "HD",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = ModAmber,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
-                                        text = if (isConnectingCall) "Connecting private call…" else "Voice Call · $otherName",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (isMicActive) "Microphone LIVE" else "Mic muted",
+                                        text = when {
+                                            isMicActive -> "Full Voice Call · Microphone LIVE"
+                                            isListenOnlyVoiceCall -> "Listen-only · Tap mic to transmit your audio"
+                                            else -> "Mic muted"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMicActive) SafetyEmerald else Color.White.copy(alpha = 0.75f)
+                                        color = if (isMicActive || isListenOnlyVoiceCall) SafetyEmerald else Color.White.copy(alpha = 0.75f)
                                     )
                                 }
                             }
@@ -4466,7 +4746,7 @@ fun DirectChatScreen(
         if (dmFloatingEntry != null) {
             FloatingResizableCameraWindow(
                 entry = dmFloatingEntry,
-                liveKitRoom = viewModel.liveKitManager.room,
+                liveKitRoom = viewModel.liveKitRoom,
                 liveAmplitude = 0.45f,
                 onFlipCamera = { viewModel.flipCamera() },
                 onDockBackToStage = {
@@ -4669,6 +4949,84 @@ fun DirectChatScreen(
             photoBase64 = photo,
             contentDescription = "Snapped photo",
             onDismiss = { fullScreenPhotoBase64 = null }
+        )
+    }
+
+    pendingVideoAudioConsent?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { viewModel.declineVideoCallAudioTransmit() },
+            modifier = Modifier.testTag("dm_video_audio_consent_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Transmit voice audio",
+                    tint = SafetyEmerald,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Transmit Your Audio?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Text(
+                    text = "You are connected to ${prompt.broadcasterName}'s live audio and can hear them now. Would you like to transmit your audio for a full voice call, or stay listen-only?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (subMicDisabled) {
+                            viewModel.declineVideoCallAudioTransmit(
+                                customNotice = "Your microphone has been disabled by your company owner — staying in listen-only mode."
+                            )
+                            return@Button
+                        }
+                        if (!myStaffTier.isAdmin() && userProfile.disableMic) {
+                            viewModel.declineVideoCallAudioTransmit(
+                                customNotice = "Microphone access is disabled on your account — staying in listen-only mode."
+                            )
+                            return@Button
+                        }
+                        val micGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (micGranted) {
+                            viewModel.acceptVideoCallAudioTransmit(myEffectiveName)
+                        } else {
+                            pendingMicAction = "VIDEO_AUDIO_ACCEPT"
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_video_audio_accept_button")
+                ) {
+                    Text(
+                        text = "Transmit Audio",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.declineVideoCallAudioTransmit() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_video_audio_reject_button")
+                ) {
+                    Text("Listen Only")
+                }
+            }
         )
     }
 
@@ -4880,13 +5238,13 @@ fun DirectChatScreen(
             thread.participantIds.size >= DirectThread.MAX_GROUP_MEMBERS ->
                 "This Group DM has reached the maximum limit of ${DirectThread.MAX_GROUP_MEMBERS} users."
             hasOtherLargeGroupDm && ownerTier == ProTier.PRO ->
-                "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$19.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS})."
+                "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS})."
             hasOtherLargeGroupDm && ownerTier == ProTier.VIP_PRO ->
                 "VIP Pro allows only 1 Group DM with up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users."
             ownerTier == ProTier.FREE ->
-                "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$9.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
+                "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$7.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
             ownerTier == ProTier.PRO ->
-                "VOX Pro Group DMs max out at ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (1 large group; others max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS}). Upgrade to VIP Pro (\$19.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (others max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS})."
+                "VOX Pro Group DMs max out at ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (1 large group; others max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS}). Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (others max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS})."
             ownerTier == ProTier.VIP_PRO ->
                 "VIP Pro Group DMs max out at ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (1 large group; other Group DMs max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS})."
             else ->
@@ -6273,7 +6631,7 @@ private fun SnapChatMessageBlock(
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .width(3.5.dp)
-                    .height(if (snapBitmap != null) 56.dp else if (hasVoice) 44.dp else if (isStandaloneThumbsUp) 38.dp else 26.dp)
+                    .height(if (snapBitmap != null) 42.dp else if (hasVoice) 44.dp else if (isStandaloneThumbsUp) 38.dp else 26.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(accentBarColor)
             )
@@ -6298,17 +6656,17 @@ private fun SnapChatMessageBlock(
             ) {
                 Column(
                     modifier = Modifier.padding(
-                        horizontal = if (snapBitmap != null) 8.dp else if (isStandaloneThumbsUp) 4.dp else 12.dp,
-                        vertical = if (isStandaloneThumbsUp) 2.dp else 8.dp
+                        horizontal = if (snapBitmap != null) 6.dp else if (isStandaloneThumbsUp) 4.dp else 12.dp,
+                        vertical = if (snapBitmap != null) 6.dp else if (isStandaloneThumbsUp) 2.dp else 8.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (snapBitmap != null) {
                         Box(
                             modifier = Modifier
-                                .widthIn(max = 260.dp)
-                                .heightIn(min = 120.dp, max = 280.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .widthIn(max = 176.dp)
+                                .heightIn(min = 90.dp, max = 165.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .combinedClickable(
                                     onClick = { onOpenPhoto(message.imageBase64) },

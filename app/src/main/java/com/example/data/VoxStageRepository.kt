@@ -1692,20 +1692,25 @@ class VoxStageRepository(
     }
 
     /**
-     * Enforces the Discovery weekly photo limit for free members: max 2 pictures per 7-day rolling window.
-     * Paid members (who have purchased Points / subscriptions) and Staff have unlimited Discovery photos.
+     * Enforces the Discovery weekly Story/photo limit for free members: max 1 Story per 7-day rolling window.
+     * VOX Pro ($7.99/mo), VIP Pro ($15.99/mo), paid members, and Staff/Admins have unlimited Stories.
      */
     private suspend fun reserveWeeklyDiscoveryPhotoSlot(uid: String, myTier: StaffTier): List<Long>? {
         if (myTier.isStaff()) return null
         val userSnap = db.collection("users").document(uid).get().await()
+        val nowMs = System.currentTimeMillis()
+        val proLifetime = userSnap.getBoolean("proLifetime") == true
+        val proMember = userSnap.getBoolean("proMember") == true
+        val proExpiresAtMillis = (userSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L
         val pointsBalance = (userSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
         val totalSpentCents = (userSnap.get("totalSpentCents") as? Number)?.toLong() ?: 0L
-        if (pointsBalance > 0L || totalSpentCents > 0L) return null
+        if (proLifetime || (proMember && proExpiresAtMillis > nowMs) || pointsBalance > 0L || totalSpentCents > 0L) {
+            return null
+        }
 
         val rawList = (userSnap.get("discoveryPhotoTimestamps") as? List<*>)
             ?.mapNotNull { (it as? Number)?.toLong() }
             .orEmpty()
-        val nowMs = System.currentTimeMillis()
         val weekMs = UserProfile.DISCOVERY_PHOTO_WEEK_MS
         val activeTimestamps = rawList
             .filter { nowMs - it < weekMs && it <= nowMs + 60_000L }
@@ -1722,7 +1727,7 @@ class VoxStageRepository(
                 else -> "under 1 hour"
             }
             throw IllegalStateException(
-                "Weekly Discovery limit reached: Free members can post 2 pictures per week. Try again in $waitLabel or buy Points for unlimited Discovery photos."
+                "Weekly Story limit reached: Free members can post 1 Story per week. Try again in $waitLabel or upgrade to VOX Pro (\$7.99/mo) for unlimited Stories."
             )
         }
         return (activeTimestamps + nowMs).takeLast(UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK)
@@ -2764,6 +2769,148 @@ class VoxStageRepository(
                 db.collection("users").document(targetUserId).update(updates).await()
             }
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Self-applies a 24-hour PTT Live feature suspension when a user repeatedly spams
+     * the PTT Live button after receiving a warning. Preserves any other active feature suspensions.
+     */
+    suspend fun applySelfPttSpamSuspension(
+        durationMillis: Long = 24L * 60L * 60L * 1000L
+    ): Result<Long> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val nowMs = System.currentTimeMillis()
+            val boundedDuration = durationMillis.coerceIn(60_000L, 24L * 60L * 60L * 1000L)
+            val snap = db.collection("users").document(uid).get().await()
+            val existing = snap.toObject(UserProfile::class.java)?.featureSuspensions.orEmpty()
+            val currentPttUntil = existing[RestrictableFeature.PTT.key] ?: 0L
+            val targetUntil = maxOf(currentPttUntil + 1_000L, nowMs + boundedDuration)
+            val updatedSuspensions = existing.toMutableMap().apply {
+                this[RestrictableFeature.PTT.key] = targetUntil
+            }
+            val reason = "Suspended from PTT Live for 24 hours due to rapidly pressing the PTT Live button."
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "featureSuspensions" to updatedSuspensions,
+                    "suspensionReason" to reason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(targetUntil)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Staff (Support) or App Admin one-tap action to lift an active PTT Live suspension
+     * while keeping any other active feature restrictions intact.
+     */
+    suspend fun liftPttSuspension(
+        targetUserId: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (targetUserId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid target user."))
+        }
+        if (actorTier != StaffTier.ADMIN && actorTier != StaffTier.SUPPORT) {
+            return Result.failure(IllegalStateException("Only Support Staff or App Admins can lift PTT suspensions."))
+        }
+        if (targetUserId == uid && actorTier != StaffTier.ADMIN) {
+            return Result.failure(IllegalStateException("Only another staff member or App Admin can lift your PTT suspension."))
+        }
+        val path = "users/$targetUserId"
+        return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "modify the App Owner's PTT restrictions",
+                actorTier = actorTier
+            )?.let { return it }
+            val snap = db.collection("users").document(targetUserId).get().await()
+            val profile = snap.toObject(UserProfile::class.java)
+                ?: return Result.failure(IllegalStateException("User profile not found."))
+            val nowMs = System.currentTimeMillis()
+            val remainingSuspensions = profile.featureSuspensions
+                .filterKeys { it != RestrictableFeature.PTT.key }
+                .filterValues { it > nowMs }
+            val nextReason = if (remainingSuspensions.isEmpty() && profile.suspendedUntilMillis <= nowMs) {
+                ""
+            } else {
+                profile.suspensionReason
+            }
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "featureSuspensions" to remainingSuspensions,
+                    "suspensionReason" to nextReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Staff (Support) or App Admin quick action to suspend a user's PTT Live access for a given duration.
+     */
+    suspend fun suspendUserPttFeature(
+        targetUserId: String,
+        actorTier: StaffTier,
+        durationMillis: Long = 24L * 60L * 60L * 1000L,
+        reason: String = "Suspended from PTT Live by staff."
+    ): Result<Long> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (targetUserId.isBlank() || targetUserId == uid) {
+            return Result.failure(IllegalArgumentException("Select another user."))
+        }
+        if (actorTier != StaffTier.ADMIN && actorTier != StaffTier.SUPPORT) {
+            return Result.failure(IllegalStateException("Only Support Staff or App Admins can suspend PTT Live."))
+        }
+        val path = "users/$targetUserId"
+        return try {
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "suspend the App Owner's PTT Live access",
+                actorTier = actorTier
+            )?.let { return Result.failure(it.exceptionOrNull() ?: IllegalStateException("Protected account.")) }
+            val snap = db.collection("users").document(targetUserId).get().await()
+            val profile = snap.toObject(UserProfile::class.java)
+                ?: return Result.failure(IllegalStateException("User profile not found."))
+            val nowMs = System.currentTimeMillis()
+            val untilMs = nowMs + durationMillis.coerceAtLeast(60_000L)
+            val nextSuspensions = profile.featureSuspensions
+                .filterValues { it > nowMs }
+                .toMutableMap()
+                .apply {
+                    this[RestrictableFeature.PTT.key] = untilMs
+                }
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "featureSuspensions" to nextSuspensions,
+                    "suspensionReason" to reason.trim().take(240),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(untilMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -5555,6 +5702,9 @@ class VoxStageRepository(
                     "participantNamesById" to mapOf(uid to myName, otherUserId to cleanOtherName),
                     "kickedUserIds" to emptyList<String>(),
                     "blockedByUserIds" to emptyList<String>(),
+                    "pttEnabledUserIds" to emptyList<String>(),
+                    "pttListenOnlyUserIds" to emptyList<String>(),
+                    "pttVoiceToTextUserIds" to emptyList<String>(),
                     "userAId" to if (meFirst) uid else otherUserId,
                     "userAName" to if (meFirst) myName else cleanOtherName,
                     "userAColorHex" to if (meFirst) myColor else cleanOtherColor,
@@ -5670,6 +5820,9 @@ class VoxStageRepository(
                         "groupAdminId" to uid,
                         "groupSupportIds" to emptyList<String>(),
                         "pttAllowedUserIds" to emptyList<String>(),
+                        "pttEnabledUserIds" to emptyList<String>(),
+                        "pttListenOnlyUserIds" to emptyList<String>(),
+                        "pttVoiceToTextUserIds" to emptyList<String>(),
                         "participantNamesById" to namesMap,
                         "kickedUserIds" to emptyList<String>(),
                         "mutedUserIds" to emptyList<String>(),
@@ -5769,13 +5922,13 @@ class VoxStageRepository(
                 if (currentCount >= effectiveMaxAllowed) {
                     val upgradeMsg = when {
                         hitSecondaryGroupLimit && adminTier == ProTier.PRO ->
-                            "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$19.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users and ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users in other Group DMs."
+                            "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users and ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users in other Group DMs."
                         hitSecondaryGroupLimit && adminTier == ProTier.VIP_PRO ->
                             "VIP Pro allows only 1 Group DM with up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users."
                         adminTier == ProTier.FREE ->
-                            "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$9.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
+                            "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$7.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
                         adminTier == ProTier.PRO ->
-                            "VOX Pro Group DMs support up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} in others). Upgrade to VIP Pro (\$19.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in others)."
+                            "VOX Pro Group DMs support up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} in others). Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in others)."
                         adminTier == ProTier.VIP_PRO ->
                             "VIP Pro Group DMs support up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in other Group DMs)."
                         else -> "Group DMs cannot exceed ${DirectThread.MAX_GROUP_MEMBERS} users."
@@ -6550,8 +6703,7 @@ class VoxStageRepository(
         val path = "directThreads/${thread.id}"
         return try {
             val updates = mutableMapOf<String, Any>(
-                "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid },
-                "updatedAt" to FieldValue.serverTimestamp()
+                "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid }
             )
             if (allowReceipt && !thread.hasAnyBlock()) {
                 val updatedMap = thread.readTimestampsByUserId.toMutableMap()
@@ -7579,17 +7731,29 @@ class VoxStageRepository(
         bannerMessage: String,
         bannerEnabled: Boolean,
         trialLoginsEnabled: Boolean,
+        hiddenTabs: List<String> = listOf(AppConfig.TAB_ROOMS),
         adminName: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "appConfig/global"
         return try {
+            val validTabs = hiddenTabs
+                .map { it.trim().lowercase() }
+                .filter { it in AppConfig.ALL_CONFIGURABLE_TABS }
+                .distinct()
+            // Safeguard: never hide every single tab at once
+            val safeHiddenTabs = if (validTabs.size >= AppConfig.ALL_CONFIGURABLE_TABS.size) {
+                validTabs.filterNot { it == AppConfig.TAB_CHATS }
+            } else {
+                validTabs
+            }
             val payload = mapOf(
                 "bannerTitle" to bannerTitle.trim().take(80),
                 "bannerMessage" to bannerMessage.trim().take(400),
                 "bannerEnabled" to bannerEnabled,
                 "trialLoginsEnabled" to trialLoginsEnabled,
+                "hiddenTabs" to safeHiddenTabs,
                 "updatedByName" to adminName.trim().ifBlank { "Administrator" }.take(40),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -7922,22 +8086,36 @@ class VoxStageRepository(
                 }
             }
             val currentList = thread.pttEnabledUserIds
-            val updatedList = when {
-                enabled -> {
-                    if (currentList.contains(uid)) return Result.success(Unit)
+            val needsPttUpdate = when {
+                enabled -> !currentList.contains(uid)
+                else -> currentList.contains(uid)
+            }
+            if (needsPttUpdate) {
+                val updatedList = if (enabled) {
                     currentList + uid
-                }
-                else -> {
-                    if (!currentList.contains(uid)) return Result.success(Unit)
+                } else {
                     currentList.filter { it != uid }
                 }
+                db.collection("directThreads").document(thread.id).update(
+                    mapOf(
+                        "pttEnabledUserIds" to updatedList,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
-            db.collection("directThreads").document(thread.id).update(
-                mapOf(
-                    "pttEnabledUserIds" to updatedList,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            // When connecting PTT Live, also uncheck PTT Voice-to-Text for this user on this DM
+            // (separate update to satisfy Firestore's strict per-field self-list toggle rules).
+            if (enabled && thread.pttVoiceToTextUserIds.contains(uid)) {
+                val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != uid }
+                runCatching {
+                    db.collection("directThreads").document(thread.id).update(
+                        mapOf(
+                            "pttVoiceToTextUserIds" to updatedVtt,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -8048,6 +8226,203 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Initiates a ringing voice call on `directThreads/{threadId}` so the other participant(s)
+     * receive a live ring and can accept or reject before audio connects.
+     */
+    suspend fun startDirectThreadVoiceCallRing(
+        thread: DirectThread,
+        callerName: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            require(!thread.voxOfficial) { "Voice calls are unavailable in official VOX threads." }
+            require(!thread.hasAnyBlock()) { "Voice calls are unavailable in a blocked chat." }
+            require(!thread.isUserKicked(uid)) { "You can no longer call this chat." }
+            val nowMs = System.currentTimeMillis()
+            val callId = "${uid}_${nowMs}".take(80)
+            val safeCallerName = callerName.trim().ifBlank { "Member" }.take(40)
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "voiceCallState" to DirectThread.VOICE_CALL_RINGING,
+                    "voiceCallId" to callId,
+                    "voiceCallCallerId" to uid,
+                    "voiceCallCallerName" to safeCallerName,
+                    "voiceCallStartedAtMillis" to nowMs,
+                    "voiceCallAcceptedByIds" to listOf(uid),
+                    "voiceCallDeclinedByIds" to emptyList<String>(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(callId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Accepts a ringing or active DM voice call on `directThreads/{threadId}`.
+     */
+    suspend fun acceptDirectThreadVoiceCall(thread: DirectThread): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            val accepted = (thread.voiceCallAcceptedByIds + thread.voiceCallCallerId + uid)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(51)
+            val declined = thread.voiceCallDeclinedByIds.filter { it != uid }
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "voiceCallState" to DirectThread.VOICE_CALL_ACTIVE,
+                    "voiceCallAcceptedByIds" to accepted,
+                    "voiceCallDeclinedByIds" to declined,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Rejects/declines a ringing DM voice call on `directThreads/{threadId}`.
+     * In a 1-on-1 DM (or when all callees in a group have declined), transitions state to REJECTED.
+     */
+    suspend fun rejectDirectThreadVoiceCall(thread: DirectThread): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            val updatedDeclined = (thread.voiceCallDeclinedByIds + uid).distinct().take(51)
+            val otherCallees = thread.participantIds.filter {
+                it.isNotBlank() && it != thread.voiceCallCallerId && !thread.isUserKicked(it)
+            }
+            val everyoneDeclined = !thread.isGroup || otherCallees.all { it in updatedDeclined }
+            val updates = mutableMapOf<String, Any>(
+                "voiceCallDeclinedByIds" to updatedDeclined,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (everyoneDeclined && thread.voiceCallState == DirectThread.VOICE_CALL_RINGING) {
+                updates["voiceCallState"] = DirectThread.VOICE_CALL_REJECTED
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ends or cancels a ringing/active DM voice call on `directThreads/{threadId}`.
+     * In a 1-on-1 DM (or when the caller cancels a ring, or fewer than 2 group call members remain),
+     * sets voiceCallState = ENDED so peers automatically hang up and restore their PTT connections.
+     */
+    suspend fun endDirectThreadVoiceCall(
+        thread: DirectThread,
+        expectedCallId: String? = null,
+        endedByName: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (thread.id.isBlank()) return Result.success(Unit)
+        if (!expectedCallId.isNullOrBlank() &&
+            thread.voiceCallId.isNotBlank() &&
+            thread.voiceCallId != expectedCallId
+        ) {
+            return Result.success(Unit)
+        }
+        val path = "directThreads/${thread.id}"
+        return try {
+            val wasActiveOneOnOne = !thread.isGroup &&
+                !thread.voxOfficial &&
+                thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
+            val remainingAccepted = thread.voiceCallAcceptedByIds.filter { it != uid }
+            val shouldEndWholeCall = !thread.isGroup ||
+                (thread.voiceCallState == DirectThread.VOICE_CALL_RINGING && thread.voiceCallCallerId == uid) ||
+                remainingAccepted.size <= 1
+            val updates = mutableMapOf<String, Any>(
+                "voiceCallAcceptedByIds" to if (shouldEndWholeCall) emptyList<String>() else remainingAccepted,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (shouldEndWholeCall) {
+                updates["voiceCallState"] = DirectThread.VOICE_CALL_ENDED
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
+
+            // For a 1-on-1 DM phone voice call, post a call-ended chat notice so BOTH parties
+            // see right in the DM chat that the call has ended. Deterministic ID prevents duplicates
+            // if both participants tap Hang Up at the same moment.
+            if (wasActiveOneOnOne && !thread.hasAnyBlock() && !thread.isUserKicked(uid)) {
+                runCatching {
+                    val callToken = (expectedCallId ?: thread.voiceCallId)
+                        .ifBlank { "${uid}_${System.currentTimeMillis()}" }
+                        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                        .take(90)
+                    val msgId = "call_ended_$callToken".take(120)
+                    val safeSenderName = endedByName.trim()
+                        .ifBlank {
+                            when (uid) {
+                                thread.userAId -> thread.userAName
+                                thread.userBId -> thread.userBName
+                                else -> thread.participantNamesById[uid].orEmpty()
+                            }
+                        }
+                        .ifBlank { "Member" }
+                        .take(40)
+                    val callEndedText = "📞 Voice call ended"
+                    val msgPayload = mutableMapOf<String, Any>(
+                        "threadId" to thread.id,
+                        "participantIds" to thread.participantIds,
+                        "senderId" to uid,
+                        "senderName" to safeSenderName,
+                        "senderTier" to StaffTier.USER.name,
+                        "text" to callEndedText,
+                        "messageType" to DirectMessage.TYPE_TEXT,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    if (thread.companyOwnerId.isNotBlank()) {
+                        msgPayload["companyOwnerId"] = thread.companyOwnerId
+                    }
+                    val unreadRecipients = thread.participantIds.filter { it != uid }
+                    val msgRef = db.collection("directThreads").document(thread.id)
+                        .collection("messages").document(msgId)
+                    val batch = db.batch()
+                    batch.set(msgRef, msgPayload)
+                    batch.update(
+                        db.collection("directThreads").document(thread.id),
+                        mapOf(
+                            "lastMessageText" to callEndedText,
+                            "lastMessageSenderId" to uid,
+                            "unreadByUserIds" to unreadRecipients,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.commit().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -9404,7 +9779,7 @@ class VoxStageRepository(
         }
     }
 
-    // --- MEMBERSHIP TIERS (VOX PRO $9.99/mo or 10 pts, VIP PRO $19.99/mo) ---
+    // --- MEMBERSHIP TIERS (VOX PRO $7.99/mo or 10 pts, VIP PRO $15.99/mo) ---
 
     suspend fun activateProMembership(
         buyerName: String,
@@ -9434,7 +9809,7 @@ class VoxStageRepository(
             if (paidWithPoints && currentPoints < UserProfile.PRO_REDEEM_POINTS) {
                 return Result.failure(
                     IllegalStateException(
-                        "You need ${UserProfile.PRO_REDEEM_POINTS} points to activate VOX Pro with points (or subscribe via Google Play for \$9.99/mo)."
+                        "You need ${UserProfile.PRO_REDEEM_POINTS} points to activate VOX Pro with points (or subscribe via Google Play for \$7.99/mo)."
                     )
                 )
             }
@@ -9576,7 +9951,7 @@ class VoxStageRepository(
                 )
             if (!isPro) {
                 return Result.failure(
-                    IllegalStateException("Pro Membership (\$9.99/mo) is required to upload Reels.")
+                    IllegalStateException("Pro Membership (\$7.99/mo) is required to upload Reels.")
                 )
             }
             val freeStaffBoost = boostToTop && authorTier.isStaff()
@@ -13542,6 +13917,40 @@ class VoxStageRepository(
         )
     }
 
+    // =========================================================================
+    // DAILY USAGE LIMIT HITS (DETERMINISTIC {uid}_{limitType}_{YYYY-MM-DD} ADMIN LOG)
+    // =========================================================================
+
+    fun observeUsageLimitHits(): Flow<List<UsageLimitHit>> = flow {
+        val path = "usageLimitHits"
+        emitAll(
+            db.collection("usageLimitHits")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(500)
+                .snapshots()
+                .map { snap -> snap.toObjects(UsageLimitHit::class.java) }
+                .catch { error ->
+                    handleFirestoreError(error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun deleteUsageLimitHit(hitId: String): Result<Unit> {
+        val safeId = hitId.trim()
+        if (safeId.isBlank()) return Result.failure(IllegalArgumentException("Missing hit ID"))
+        val path = "usageLimitHits/$safeId"
+        return try {
+            db.collection("usageLimitHits").document(safeId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     data class PerkGrantOutcome(
         val supportTotal5d: Int = 0,
         val staffProPackages5d: Int = 0,
@@ -13617,9 +14026,91 @@ class VoxStageRepository(
             val userUpdates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             val dirUpdates = mutableMapOf<String, Any>()
             val resolvedDetail: String
+            var resolvedPerkLabel = perkType.label
             var grantedPoints = 0L
 
             when (perkType) {
+                AppPerkType.UNLIMITED_MEDIA_PASS -> {
+                    // Format: "PTT,VOICE,VIDEO|DAYS:7" or "VOICE,VIDEO|FOREVER"
+                    val parts = detailValue.split("|")
+                    val scopeTokens = parts.getOrNull(0)
+                        ?.split(",")
+                        ?.map { it.trim().uppercase() }
+                        ?.filter { it.isNotBlank() }
+                        ?.toSet()
+                        .orEmpty()
+                        .ifEmpty { setOf("PTT", "VOICE", "VIDEO") }
+                    val durToken = parts.getOrNull(1)?.trim()?.uppercase().orEmpty().ifBlank { "DAYS:7" }
+                    val isForever = durToken == "FOREVER"
+                    val customDays = durToken.removePrefix("DAYS:").toIntOrNull()?.coerceIn(1, 3650) ?: 7
+                    val durationMs = customDays.toLong() * 24L * 60L * 60L * 1000L
+
+                    val nextPasses = userProfile.unlimitedMediaPasses.toMutableMap()
+                    val grantedLabels = mutableListOf<String>()
+
+                    fun applyPass(key: String, label: String) {
+                        val existingUntil = nextPasses[key] ?: 0L
+                        val nextUntil = if (isForever) {
+                            UserProfile.UNLIMITED_MEDIA_FOREVER_MILLIS
+                        } else if (UserProfile.isUnlimitedPassForever(existingUntil)) {
+                            existingUntil
+                        } else {
+                            maxOf(nowMs, existingUntil) + durationMs
+                        }
+                        nextPasses[key] = nextUntil
+                        grantedLabels.add(label)
+                    }
+
+                    if ("PTT" in scopeTokens) applyPass(UserProfile.MEDIA_KEY_PTT, "PTT")
+                    if ("VOICE" in scopeTokens) applyPass(UserProfile.MEDIA_KEY_VOICE, "Voice")
+                    if ("VIDEO" in scopeTokens) applyPass(UserProfile.MEDIA_KEY_VIDEO, "Video")
+                    if (grantedLabels.isEmpty()) {
+                        applyPass(UserProfile.MEDIA_KEY_PTT, "PTT")
+                        applyPass(UserProfile.MEDIA_KEY_VOICE, "Voice")
+                        applyPass(UserProfile.MEDIA_KEY_VIDEO, "Video")
+                    }
+
+                    userUpdates["unlimitedMediaPasses"] = nextPasses
+                    val durLabel = when {
+                        isForever -> "Forever"
+                        customDays == 1 -> "1 Day"
+                        customDays == 7 -> "1 Week (7 Days)"
+                        customDays == 30 -> "1 Month (30 Days)"
+                        else -> "$customDays Days"
+                    }
+                    resolvedPerkLabel = "Unlimited ${grantedLabels.joinToString(" + ")}"
+                    resolvedDetail = "${grantedLabels.joinToString(", ")} · $durLabel"
+                }
+                AppPerkType.VOX_PRO_TRIAL -> {
+                    val durToken = detailValue.trim().uppercase().ifBlank { "DAYS:3" }
+                    val isForever = durToken == "FOREVER"
+                    val customDays = durToken.removePrefix("DAYS:").toIntOrNull()?.coerceIn(1, 3650) ?: 3
+                    val currentTier = userProfile.effectiveProTier()
+                    val nextTier = if (currentTier.ordinal > ProTier.PRO.ordinal) currentTier else ProTier.PRO
+                    userUpdates["proMember"] = true
+                    userUpdates["proTier"] = nextTier.name
+                    dirUpdates["proMember"] = true
+                    dirUpdates["proTier"] = nextTier.name
+                    if (isForever) {
+                        userUpdates["proLifetime"] = true
+                        dirUpdates["proLifetime"] = true
+                        resolvedPerkLabel = "VOX Pro (Forever Pass)"
+                        resolvedDetail = "${nextTier.label} · Forever"
+                    } else {
+                        val baseMs = maxOf(nowMs, userProfile.proExpiresAtMillis)
+                        val nextExpiry = baseMs + customDays.toLong() * 24L * 60L * 60L * 1000L
+                        userUpdates["proExpiresAtMillis"] = nextExpiry
+                        dirUpdates["proExpiresAtMillis"] = nextExpiry
+                        val durLabel = when (customDays) {
+                            1 -> "1 Day"
+                            7 -> "1 Week (7 Days)"
+                            30 -> "1 Month (30 Days)"
+                            else -> "$customDays Days"
+                        }
+                        resolvedPerkLabel = "VOX Pro Trial ($durLabel)"
+                        resolvedDetail = "${nextTier.label} · $durLabel"
+                    }
+                }
                 AppPerkType.VOX_PRO_30D -> {
                     val baseMs = maxOf(nowMs, userProfile.proExpiresAtMillis)
                     val nextExpiry = baseMs + 30L * 24L * 60L * 60L * 1000L
@@ -13721,7 +14212,7 @@ class VoxStageRepository(
                     "targetUserId" to targetUserId,
                     "targetName" to safeTargetName,
                     "perkType" to perkType.name,
-                    "perkLabel" to perkType.label.take(80),
+                    "perkLabel" to resolvedPerkLabel.take(80),
                     "perkDetail" to resolvedDetail.take(120),
                     "reason" to safeReason,
                     "grantedById" to uid,
@@ -14471,6 +14962,9 @@ class VoxStageRepository(
                     "participantIds" to listOf(firstId, secondId),
                     "isGroup" to false,
                     "companyOwnerId" to companyOwnerId,
+                    "pttEnabledUserIds" to emptyList<String>(),
+                    "pttListenOnlyUserIds" to emptyList<String>(),
+                    "pttVoiceToTextUserIds" to emptyList<String>(),
                     "participantNamesById" to mapOf(uid to myName, otherUserId to safeOtherName),
                     "userAId" to firstId,
                     "userAName" to if (aIsMe) myName else safeOtherName,

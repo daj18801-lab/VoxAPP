@@ -73,15 +73,97 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.view.KeyEvent
+import android.view.Window
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.Friendship
 import com.example.data.SafetyReport
 import com.example.data.StaffTier
+import com.example.media.LivePttSessionManager
+import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+
+/**
+ * Allows hardware Volume Down Push-to-Talk to keep working while a Compose [Dialog] or
+ * [AlertDialog] window holds focus (for example, when long-pressing a user in the Chat Room
+ * or DM user list). Without this, Android routes Volume Down key events to the Dialog's own
+ * window instead of [com.example.MainActivity.dispatchKeyEvent].
+ */
+@Composable
+fun EnableVolumeDownPttInDialog() {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow, context) {
+        if (dialogWindow == null) {
+            return@DisposableEffect onDispose {}
+        }
+        val originalCallback = dialogWindow.callback
+        if (originalCallback == null) {
+            return@DisposableEffect onDispose {}
+        }
+        var isVolumeDownPttHeld = false
+        val releaseIfHeld = {
+            if (isVolumeDownPttHeld) {
+                isVolumeDownPttHeld = false
+                LivePttSessionManager.handleHardwarePttKey(context, pressed = false)
+            }
+        }
+        val wrappedCallback = object : Window.Callback by originalCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
+                    DirectMessageNotificationPrefs.isVolumeDownPttEnabled(context)
+                ) {
+                    when (event.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            if (event.repeatCount == 0) {
+                                if (LivePttSessionManager.handleHardwarePttKey(context, pressed = true)) {
+                                    isVolumeDownPttHeld = true
+                                    LivePttSessionManager.triggerPttHaptic(context)
+                                    return true
+                                }
+                            } else if (isVolumeDownPttHeld) {
+                                return true
+                            }
+                        }
+                        KeyEvent.ACTION_UP -> {
+                            if (isVolumeDownPttHeld) {
+                                isVolumeDownPttHeld = false
+                                LivePttSessionManager.handleHardwarePttKey(context, pressed = false)
+                                return true
+                            }
+                        }
+                    }
+                } else if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && isVolumeDownPttHeld) {
+                    releaseIfHeld()
+                }
+                return originalCallback.dispatchKeyEvent(event)
+            }
+
+            override fun onWindowFocusChanged(hasFocus: Boolean) {
+                if (!hasFocus) {
+                    releaseIfHeld()
+                }
+                originalCallback.onWindowFocusChanged(hasFocus)
+            }
+        }
+        dialogWindow.callback = wrappedCallback
+        onDispose {
+            releaseIfHeld()
+            if (dialogWindow.callback === wrappedCallback) {
+                dialogWindow.callback = originalCallback
+            }
+        }
+    }
+}
 
 /**
  * Shared popup menu displayed when long-pressing a username in either the
@@ -143,6 +225,7 @@ fun UserListLongPressMenuDialog(
         onToggleRoomAdmin != null
 
     Dialog(onDismissRequest = onDismiss) {
+        EnableVolumeDownPttInDialog()
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -757,6 +840,7 @@ fun StaffUserReportsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
+            EnableVolumeDownPttInDialog()
             Icon(
                 imageVector = Icons.Rounded.Flag,
                 contentDescription = "Open safety reports",
@@ -875,6 +959,7 @@ fun StaffSendWarningDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
+            EnableVolumeDownPttInDialog()
             Icon(
                 imageVector = Icons.Rounded.Warning,
                 contentDescription = "Send official warning",

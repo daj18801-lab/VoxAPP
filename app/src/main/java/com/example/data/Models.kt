@@ -403,12 +403,89 @@ enum class ProTier(
     val maxGroupDmMembers: Int,
     val secondaryGroupDmMembers: Int,
     val maxPrivateRoomUsers: Int,
-    val playProductId: String
+    val playProductId: String,
+    val pttMonthlyLimitMinutes: Int?,
+    val voiceDailyLimitMinutes: Int?,
+    val voiceMonthlyLimitMinutes: Int?,
+    val videoDailyLimitMinutes: Int?,
+    val videoMonthlyLimitMinutes: Int?,
+    val hasUnlimitedStories: Boolean,
+    val hasCustomAppThemes: Boolean,
+    val hasHdMediaPriority: Boolean,
+    val hasVipProfileBadge: Boolean
 ) {
-    FREE("Free", 0L, "$0", 5, 5, 25, ""),
-    PRO("VOX Pro", 999L, "$9.99/mo", 10, 5, 50, "voxstage_pro_monthly"),
-    VIP_PRO("VIP Pro", 1999L, "$19.99/mo", 20, 10, 75, "voxstage_vip_pro_monthly"),
-    BUSINESS("Business Account", 9999L, "$99.99/mo", 51, 20, 100, "voxstage_business_monthly");
+    FREE(
+        label = "Free",
+        priceCents = 0L,
+        priceLabel = "$0",
+        maxGroupDmMembers = 5,
+        secondaryGroupDmMembers = 5,
+        maxPrivateRoomUsers = 25,
+        playProductId = "",
+        pttMonthlyLimitMinutes = 500,
+        voiceDailyLimitMinutes = 30,
+        voiceMonthlyLimitMinutes = 150,
+        videoDailyLimitMinutes = 15,
+        videoMonthlyLimitMinutes = null,
+        hasUnlimitedStories = false,
+        hasCustomAppThemes = false,
+        hasHdMediaPriority = false,
+        hasVipProfileBadge = false
+    ),
+    PRO(
+        label = "VOX Pro",
+        priceCents = 799L,
+        priceLabel = "$7.99/mo",
+        maxGroupDmMembers = 10,
+        secondaryGroupDmMembers = 5,
+        maxPrivateRoomUsers = 50,
+        playProductId = "voxstage_pro_monthly",
+        pttMonthlyLimitMinutes = null,
+        voiceDailyLimitMinutes = 60,
+        voiceMonthlyLimitMinutes = 600,
+        videoDailyLimitMinutes = null,
+        videoMonthlyLimitMinutes = 120,
+        hasUnlimitedStories = true,
+        hasCustomAppThemes = true,
+        hasHdMediaPriority = false,
+        hasVipProfileBadge = false
+    ),
+    VIP_PRO(
+        label = "VIP Pro",
+        priceCents = 1599L,
+        priceLabel = "$15.99/mo",
+        maxGroupDmMembers = 20,
+        secondaryGroupDmMembers = 10,
+        maxPrivateRoomUsers = 75,
+        playProductId = "voxstage_vip_pro_monthly",
+        pttMonthlyLimitMinutes = null,
+        voiceDailyLimitMinutes = null,
+        voiceMonthlyLimitMinutes = null,
+        videoDailyLimitMinutes = null,
+        videoMonthlyLimitMinutes = 500,
+        hasUnlimitedStories = true,
+        hasCustomAppThemes = true,
+        hasHdMediaPriority = true,
+        hasVipProfileBadge = true
+    ),
+    BUSINESS(
+        label = "Business Account",
+        priceCents = 9999L,
+        priceLabel = "$99.99/mo",
+        maxGroupDmMembers = 51,
+        secondaryGroupDmMembers = 20,
+        maxPrivateRoomUsers = 100,
+        playProductId = "voxstage_business_monthly",
+        pttMonthlyLimitMinutes = null,
+        voiceDailyLimitMinutes = null,
+        voiceMonthlyLimitMinutes = null,
+        videoDailyLimitMinutes = null,
+        videoMonthlyLimitMinutes = 500,
+        hasUnlimitedStories = true,
+        hasCustomAppThemes = true,
+        hasHdMediaPriority = true,
+        hasVipProfileBadge = true
+    );
 
     fun isPaidPro(): Boolean = this != FREE
 
@@ -553,6 +630,8 @@ data class UserProfile(
     val companyThreadId: String = "",
     val subAccountId: String = "",
     val doNotDisturb: Boolean = false,
+    val usageQuota: Map<String, Long> = emptyMap(),
+    val unlimitedMediaPasses: Map<String, Long> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -715,6 +794,26 @@ data class UserProfile(
         return tier.isStaff() || eff == ProTier.VIP_PRO
     }
 
+    fun hasCustomAppThemes(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = tier.isStaff() || effectiveProTier(tier, nowMs).hasCustomAppThemes
+
+    fun hasUnlimitedStories(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = tier.isStaff() || effectiveProTier(tier, nowMs).hasUnlimitedStories
+
+    fun hasHdMediaPriority(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = tier.isStaff() || effectiveProTier(tier, nowMs).hasHdMediaPriority
+
+    fun hasVipProfileBadge(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = !tier.isStaff() && effectiveProTier(tier, nowMs).hasVipProfileBadge
+
     fun maxCompanySubAccounts(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
@@ -815,13 +914,36 @@ data class UserProfile(
         const val PICTURE_UPLOAD_WINDOW_MS = 10L * 60L * 1000L
         const val FREE_PTT_MAX_SECONDS = 5
         const val PRO_PTT_MAX_SECONDS = 60
-        const val PRO_PRICE_CENTS = 999L
+        const val PRO_PRICE_CENTS = 799L
         const val PRO_DURATION_MILLIS = 30L * 24L * 60L * 60L * 1000L
         const val PRO_REDEEM_POINTS = 10L
         const val PRO_GIFT_POINTS = 15L
-        const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 2
+        const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 1
         const val DISCOVERY_PHOTO_WEEK_MS = 7L * 24L * 60L * 60L * 1000L
+        const val UNLIMITED_MEDIA_FOREVER_MILLIS = 9_000_000_000_000L
+        const val MEDIA_KEY_PTT = "ptt"
+        const val MEDIA_KEY_VOICE = "voice"
+        const val MEDIA_KEY_VIDEO = "video"
+
+        fun isUnlimitedPassForever(untilMs: Long): Boolean = untilMs >= UNLIMITED_MEDIA_FOREVER_MILLIS
+
+        fun formatUnlimitedPassRemaining(untilMs: Long, nowMs: Long = System.currentTimeMillis()): String? {
+            if (untilMs <= nowMs) return null
+            if (isUnlimitedPassForever(untilMs)) return "Forever"
+            val remainingMs = (untilMs - nowMs).coerceAtLeast(0L)
+            val days = ((remainingMs + 86_399_999L) / 86_400_000L).toInt()
+            if (days >= 2) return "${days}d left"
+            val hours = ((remainingMs + 3_599_999L) / 3_600_000L).toInt().coerceAtLeast(1)
+            return "${hours}h left"
+        }
     }
+
+    fun unlimitedPttUntilMillis(): Long = unlimitedMediaPasses[MEDIA_KEY_PTT] ?: 0L
+    fun unlimitedVoiceUntilMillis(): Long = unlimitedMediaPasses[MEDIA_KEY_VOICE] ?: 0L
+    fun unlimitedVideoUntilMillis(): Long = unlimitedMediaPasses[MEDIA_KEY_VIDEO] ?: 0L
+    fun hasUnlimitedPttPass(nowMs: Long = System.currentTimeMillis()): Boolean = unlimitedPttUntilMillis() > nowMs
+    fun hasUnlimitedVoicePass(nowMs: Long = System.currentTimeMillis()): Boolean = unlimitedVoiceUntilMillis() > nowMs
+    fun hasUnlimitedVideoPass(nowMs: Long = System.currentTimeMillis()): Boolean = unlimitedVideoUntilMillis() > nowMs
 }
 
 @Keep
@@ -1289,6 +1411,8 @@ data class DirectoryEntry(
         val eff = effectiveProTier(nowMs)
         return tierEnum().isStaff() || eff == ProTier.VIP_PRO
     }
+    fun hasVipProfileBadge(nowMs: Long = System.currentTimeMillis()): Boolean =
+        !tierEnum().isStaff() && effectiveProTier(nowMs).hasVipProfileBadge
     fun maxGroupDmMembers(nowMs: Long = System.currentTimeMillis()): Int =
         if (tierEnum().isStaff()) 50 else effectiveProTier(nowMs).maxGroupDmMembers
     fun maxPrivateRoomUsers(nowMs: Long = System.currentTimeMillis()): Int {
@@ -1489,6 +1613,13 @@ data class DirectThread(
     val lastGroupAlertSenderName: String = "",
     val lastGroupAlertAtMillis: Long = 0L,
     val typingByUserId: Map<String, Long> = emptyMap(),
+    val voiceCallState: String = "",
+    val voiceCallId: String = "",
+    val voiceCallCallerId: String = "",
+    val voiceCallCallerName: String = "",
+    val voiceCallStartedAtMillis: Long = 0L,
+    val voiceCallAcceptedByIds: List<String> = emptyList(),
+    val voiceCallDeclinedByIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1533,6 +1664,26 @@ data class DirectThread(
     fun isUnreadFor(myUid: String): Boolean = unreadByUserIds.contains(myUid)
     fun isBroadcastingVideo(uid: String): Boolean = videoBroadcasterIds.contains(uid)
     fun isUserKicked(uid: String): Boolean = kickedUserIds.contains(uid)
+    fun isIncomingVoiceCallRingingFor(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (uid.isBlank() || voxOfficial || hasAnyBlock() || isUserKicked(uid)) return false
+        if (voiceCallState != VOICE_CALL_RINGING || voiceCallId.isBlank()) return false
+        if (voiceCallCallerId.isBlank() || voiceCallCallerId == uid) return false
+        if (voiceCallAcceptedByIds.contains(uid) || voiceCallDeclinedByIds.contains(uid)) return false
+        return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
+    }
+    fun isOutgoingVoiceCallRingingFor(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (uid.isBlank() || voiceCallState != VOICE_CALL_RINGING || voiceCallId.isBlank()) return false
+        if (voiceCallCallerId != uid) return false
+        return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
+    }
+    fun isVoiceCallActiveSignal(): Boolean =
+        voiceCallState == VOICE_CALL_ACTIVE && voiceCallId.isNotBlank()
     fun effectiveGroupAdminId(): String =
         groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } }
     fun isGroupAdmin(uid: String): Boolean = isGroup && uid.isNotBlank() && effectiveGroupAdminId() == uid
@@ -1681,6 +1832,12 @@ data class DirectThread(
             43200L, 86400L -> "12h"
             else -> "Off"
         }
+
+        const val VOICE_CALL_RINGING = "RINGING"
+        const val VOICE_CALL_ACTIVE = "ACTIVE"
+        const val VOICE_CALL_REJECTED = "REJECTED"
+        const val VOICE_CALL_ENDED = "ENDED"
+        const val VOICE_CALL_RING_TIMEOUT_MS = 50_000L
     }
 }
 
@@ -1873,8 +2030,8 @@ enum class PointTransactionType(val label: String) {
     DAILY_STREAK_BONUS("7-Day Login Streak (+0.5 pt)"),
     REFERRAL_BONUS("Invite-a-Friend Bonus (+2 pts)"),
     UNLOCK_DM("Paid Private Message (\$5)"),
-    PRO_MEMBERSHIP("VOX Pro (\$9.99/mo)"),
-    VIP_PRO_MEMBERSHIP("VIP Pro (\$29.99/mo)"),
+    PRO_MEMBERSHIP("VOX Pro (\$7.99/mo)"),
+    VIP_PRO_MEMBERSHIP("VIP Pro (\$15.99/mo)"),
     BUSINESS_MEMBERSHIP("Business Account (\$99.99/mo)"),
     UNLOCK_PROFILE_VIEWERS("Who Viewed My Profile Unlock (2 pts)"),
     PRIORITY_CHIRP("Priority Break-In Chirp"),
@@ -1948,11 +2105,31 @@ data class AppConfig(
     val bannerMessage: String = "",
     val bannerEnabled: Boolean = false,
     val trialLoginsEnabled: Boolean = true,
+    val hiddenTabs: List<String> = listOf(TAB_ROOMS),
     val updatedByName: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun hasVisibleBanner(): Boolean =
         bannerEnabled && (bannerTitle.isNotBlank() || bannerMessage.isNotBlank())
+
+    fun isTabHidden(tabKey: String): Boolean =
+        hiddenTabs.any { it.equals(tabKey, ignoreCase = true) }
+
+    fun isRoomsTabHidden(): Boolean = isTabHidden(TAB_ROOMS)
+
+    companion object {
+        const val TAB_CHATS = "chats"
+        const val TAB_DISCOVER = "discover"
+        const val TAB_ROOMS = "rooms"
+        const val TAB_PROFILE = "profile"
+
+        val ALL_CONFIGURABLE_TABS: List<String> = listOf(
+            TAB_CHATS,
+            TAB_DISCOVER,
+            TAB_ROOMS,
+            TAB_PROFILE
+        )
+    }
 }
 
 @Keep
@@ -2477,10 +2654,54 @@ data class RefundReport(
     fun issuedByTierEnum(): StaffTier = StaffTier.fromRaw(issuedByTier)
 }
 
+enum class UnlimitedPassDuration(
+    val label: String,
+    val shortLabel: String,
+    val durationDays: Int?
+) {
+    ONE_DAY("1 Day", "1d", 1),
+    THREE_DAYS("3 Days", "3d", 3),
+    ONE_WEEK("1 Week (7d)", "7d", 7),
+    ONE_MONTH("1 Month (30d)", "30d", 30),
+    FOREVER("Forever", "Forever", null);
+
+    fun toDetailToken(): String = if (durationDays == null) "FOREVER" else "DAYS:$durationDays"
+
+    companion object {
+        fun encodeUnlimitedMediaDetail(
+            grantPtt: Boolean,
+            grantVoice: Boolean,
+            grantVideo: Boolean,
+            duration: UnlimitedPassDuration
+        ): String {
+            val scopes = buildList {
+                if (grantPtt) add("PTT")
+                if (grantVoice) add("VOICE")
+                if (grantVideo) add("VIDEO")
+            }.ifEmpty { listOf("PTT", "VOICE", "VIDEO") }
+            return "${scopes.joinToString(",")}|${duration.toDetailToken()}"
+        }
+
+        fun fromRawToken(raw: String?): UnlimitedPassDuration {
+            val clean = raw?.trim()?.uppercase().orEmpty()
+            if (clean == "FOREVER") return FOREVER
+            val days = clean.removePrefix("DAYS:").toIntOrNull() ?: return ONE_WEEK
+            return when {
+                days <= 1 -> ONE_DAY
+                days <= 5 -> THREE_DAYS
+                days <= 14 -> ONE_WEEK
+                else -> ONE_MONTH
+            }
+        }
+    }
+}
+
 enum class AppPerkType(val label: String, val shortDesc: String) {
-    VOX_PRO_30D("VOX Pro (30 Days)", "1m PTT, Who Viewed My Profile & Group DMs up to 15 users"),
+    UNLIMITED_MEDIA_PASS("Unlimited PTT / Voice / Video", "Grant unlimited PTT Live, Voice Call, and/or Video Call time (1d, 3d, 1w, 1m, or Forever)"),
+    VOX_PRO_TRIAL("VOX Pro Trial Pass", "Grant a VOX Pro trial for 1 day, 3 days, 1 week, 1 month, or Forever"),
+    VOX_PRO_30D("VOX Pro (30 Days)", "1m PTT, Who Viewed My Profile & Group DMs up to 10 users"),
     VOX_PRO_LIFETIME("VOX Pro (Lifetime)", "Permanent VOX Pro membership that never expires"),
-    VIP_PRO_30D("VIP Pro (30 Days)", "All VOX Pro perks + Group DMs up to 25 users & 10 sub-accounts (\$29.99/mo tier)"),
+    VIP_PRO_30D("VIP Pro (30 Days)", "All VOX Pro perks + 1 Group DM up to 20 users & Public/Private Chat up to 75 (\$15.99/mo tier)"),
     SPOTLIGHT_FRAME_24H("24h Spotlight Frame", "Glowing neon border around avatar in Discover & Chats"),
     PTT_THEME("Custom PTT Theme", "Unlock & equip any glowing floating PTT theme"),
     PTT_CHIRP("Custom Walkie Chirp", "Unlock & equip any custom radio squawk/beep chirp"),
@@ -2493,7 +2714,10 @@ enum class AppPerkType(val label: String, val shortDesc: String) {
     PRIORITY_CHIRP("Priority Break-In Chirp", "Send a high-priority break-in chirp in a DM");
 
     fun isProPackage(): Boolean =
-        this == VOX_PRO_30D || this == VOX_PRO_LIFETIME || this == VIP_PRO_30D
+        this == VOX_PRO_30D || this == VOX_PRO_LIFETIME || this == VIP_PRO_30D || this == VOX_PRO_TRIAL
+
+    fun isUnlimitedOrTrialPass(): Boolean =
+        this == UNLIMITED_MEDIA_PASS || this == VOX_PRO_TRIAL
 
     fun isGrantableToUsers(): Boolean =
         this != POST_BOOST_24H && this != REEL_BOOST_24H && this != DM_BANNER_24H && this != PRIORITY_CHIRP
@@ -2764,6 +2988,43 @@ data class EmployeeRequest(
 ) {
     fun categoryEnum(): EmployeeRequestCategory = EmployeeRequestCategory.fromRaw(category)
     fun statusEnum(): EmployeeRequestStatus = EmployeeRequestStatus.fromRaw(status)
+}
+
+enum class UsageLimitType(
+    val label: String,
+    val shortLabel: String,
+    val isDaily: Boolean
+) {
+    PTT_MONTHLY("PTT Live (Monthly)", "PTT Live", false),
+    VOICE_DAILY("Phone Voice Calls (Daily)", "Voice Daily", true),
+    VOICE_MONTHLY("Phone Voice Calls (Monthly)", "Voice Monthly", false),
+    VIDEO_DAILY("Video Calls (Daily)", "Video Daily", true),
+    VIDEO_MONTHLY("Video Calls (Monthly)", "Video Monthly", false),
+    STORIES_WEEKLY("Stories (Weekly)", "Stories", false),
+    CUSTOM_THEME("Custom App Themes", "Themes", false);
+
+    companion object {
+        fun fromRaw(raw: String?): UsageLimitType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: VOICE_DAILY
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UsageLimitHit(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val proTier: String = ProTier.FREE.name,
+    val limitType: String = UsageLimitType.VOICE_DAILY.name,
+    val dateKey: String = "",
+    val limitLabel: String = "",
+    val usedMinutes: Long = 0L,
+    val limitMinutes: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun limitTypeEnum(): UsageLimitType = UsageLimitType.fromRaw(limitType)
+    fun proTierEnum(): ProTier = ProTier.fromRaw(proTier)
 }
 
 

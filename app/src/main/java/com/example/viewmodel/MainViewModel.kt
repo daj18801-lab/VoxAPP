@@ -57,6 +57,8 @@ import com.example.data.SupportTicketStatus
 import com.example.data.SuspensionRequest
 import com.example.data.SuspensionRequestStatus
 import com.example.data.UiState
+import com.example.data.UsageLimitHit
+import com.example.data.UsageLimitType
 import com.example.data.UserAlert
 import com.example.data.UserFileNote
 import com.example.data.UserFollow
@@ -315,7 +317,7 @@ class MainViewModel(
 
     val followerCountsByUserId: StateFlow<Map<String, Int>> = repository.observeAllUserFollows()
         .map { follows ->
-            follows.groupingBy { it.followingId }.eachCount()
+            follows.filter { it.followingId.isNotBlank() }.groupingBy { it.followingId }.eachCount()
         }
         .catch { error ->
             Log.w(TAG, "Error observing all user follows for Top 10", unwrapFirestoreError(error))
@@ -762,6 +764,32 @@ class MainViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyList()
         )
+
+    val usageLimitHitsState: StateFlow<List<UsageLimitHit>> =
+        isAdminFlow.flatMapLatest { isAdminNow ->
+            if (isAdminNow) {
+                repository.observeUsageLimitHits().catch { emit(emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    fun deleteUsageLimitHit(hitId: String) {
+        if (!realStaffCapabilities.value.isAdmin) return
+        viewModelScope.launch {
+            repository.deleteUsageLimitHit(hitId)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Limit hit entry removed.")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not delete limit hit entry.")
+                }
+        }
+    }
 
     val incomingReferralState: StateFlow<ReferralRecord?> =
         repository.observeMyIncomingReferral(currentUserId)
@@ -1651,7 +1679,16 @@ class MainViewModel(
                 onPosted()
             }.onFailure { err ->
                 _isPublishingPost.value = false
-                _snackbarEvents.tryEmit(err.message ?: "Could not publish post")
+                val msg = err.message ?: "Could not publish post"
+                if (msg.contains("Weekly Story limit reached", ignoreCase = true)) {
+                    com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
+                        limitType = UsageLimitType.STORIES_WEEKLY,
+                        showPopup = true,
+                        customUsed = 1L,
+                        customLimit = 1L
+                    )
+                }
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }
@@ -2232,6 +2269,55 @@ class MainViewModel(
         }
     }
 
+    fun liftPttSuspension(
+        targetUserId: String,
+        targetName: String,
+        onCompleted: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or App Admins can lift PTT Live suspensions.")
+            return
+        }
+        viewModelScope.launch {
+            repository.liftPttSuspension(
+                targetUserId = targetUserId,
+                actorTier = caps.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Lifted PTT Live suspension for $targetName.")
+                onCompleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not lift PTT Live suspension.")
+            }
+        }
+    }
+
+    fun suspendUserPtt24h(
+        targetUserId: String,
+        targetName: String,
+        reason: String = "Suspended from PTT Live for 24 hours by staff.",
+        onCompleted: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or App Admins can suspend PTT Live.")
+            return
+        }
+        viewModelScope.launch {
+            repository.suspendUserPttFeature(
+                targetUserId = targetUserId,
+                actorTier = caps.tier,
+                durationMillis = 24L * 60L * 60L * 1000L,
+                reason = reason
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Suspended $targetName from PTT Live for 24 hours.")
+                onCompleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not suspend PTT Live.")
+            }
+        }
+    }
+
     fun setUserMessagingDisabled(targetUserId: String, targetName: String, disabled: Boolean) {
         val caps = staffCapabilities.value
         if (!caps.isStaff) {
@@ -2468,7 +2554,8 @@ class MainViewModel(
         bannerTitle: String,
         bannerMessage: String,
         bannerEnabled: Boolean,
-        trialLoginsEnabled: Boolean
+        trialLoginsEnabled: Boolean,
+        hiddenTabs: List<String> = appConfigState.value.hiddenTabs
     ) {
         if (!staffCapabilities.value.isAdmin) {
             _snackbarEvents.tryEmit("Only Administrators can update app configuration.")
@@ -2480,9 +2567,10 @@ class MainViewModel(
                 bannerMessage = bannerMessage,
                 bannerEnabled = bannerEnabled,
                 trialLoginsEnabled = trialLoginsEnabled,
+                hiddenTabs = hiddenTabs,
                 adminName = currentActorName()
             ).onSuccess {
-                _snackbarEvents.tryEmit("Saved login banner & trial login settings")
+                _snackbarEvents.tryEmit("Saved app configuration settings")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not update app settings")
             }
@@ -2919,7 +3007,7 @@ class MainViewModel(
         }
     }
 
-    // --- PRO MEMBERSHIP ($9.99/MONTH OR 10 POINTS) ---
+    // --- PRO MEMBERSHIP ($7.99/MONTH OR 10 POINTS) ---
 
     fun activateProMembership(
         paidWithPoints: Boolean = false,
@@ -2940,13 +3028,22 @@ class MainViewModel(
                 targetTier = resolvedTier
             ).onSuccess {
                 _isProcessingWallet.value = false
+                val roomsHidden = appConfigState.value.isRoomsTabHidden()
                 val msg = when (resolvedTier) {
                     ProTier.BUSINESS ->
                         "Welcome to Business Account! You can now manage up to 50 employee sub-accounts, monitor sub-account DMs, and unlock all VOX Pro perks for 30 days."
                     ProTier.VIP_PRO ->
-                        "Welcome to VIP Pro! 1 Group DM up to 20 users (other Group DMs max 10), Public/Private Chat Rooms up to 75 users, and all VOX Pro perks unlocked for 30 days."
+                        if (roomsHidden) {
+                            "Welcome to VIP Pro! 1 Group DM up to 20 users (other Group DMs max 10) and all VOX Pro perks unlocked for 30 days."
+                        } else {
+                            "Welcome to VIP Pro! 1 Group DM up to 20 users (other Group DMs max 10), Public/Private Chat Rooms up to 75 users, and all VOX Pro perks unlocked for 30 days."
+                        }
                     else ->
-                        "Welcome to VOX Pro! 1 Group DM up to 10 users (other Group DMs max 5), Public/Private Chat Rooms up to 50 users, 1-minute PTT, 30s Reels uploads, Who Viewed My Profile, and Blue username unlocked for 30 days."
+                        if (roomsHidden) {
+                            "Welcome to VOX Pro! 1 Group DM up to 10 users (other Group DMs max 5), 1-minute PTT, 30s Reels uploads, Who Viewed My Profile, and Blue username unlocked for 30 days."
+                        } else {
+                            "Welcome to VOX Pro! 1 Group DM up to 10 users (other Group DMs max 5), Public/Private Chat Rooms up to 50 users, 1-minute PTT, 30s Reels uploads, Who Viewed My Profile, and Blue username unlocked for 30 days."
+                        }
                 }
                 _snackbarEvents.tryEmit(msg)
             }.onFailure { err ->
@@ -2974,7 +3071,7 @@ class MainViewModel(
             }
         }
         if (!profile.isProActive(tier)) {
-            _snackbarEvents.tryEmit("Pro Membership (\$9.99/mo) is required to upload Reels.")
+            _snackbarEvents.tryEmit("Pro Membership (\$7.99/mo) is required to upload Reels.")
             return
         }
         viewModelScope.launch {
@@ -4583,6 +4680,29 @@ class MainViewModel(
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not lift device suspension")
             }
+        }
+    }
+
+    suspend fun acceptIncomingVoiceCallSignal(thread: DirectThread): Result<Unit> {
+        return repository.acceptDirectThreadVoiceCall(thread)
+    }
+
+    fun rejectIncomingVoiceCallSignal(thread: DirectThread) {
+        viewModelScope.launch {
+            repository.rejectDirectThreadVoiceCall(thread)
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not decline call")
+                }
+        }
+    }
+
+    fun endVoiceCallSignal(thread: DirectThread, expectedCallId: String? = null) {
+        viewModelScope.launch {
+            repository.endDirectThreadVoiceCall(
+                thread = thread,
+                expectedCallId = expectedCallId,
+                endedByName = currentActorName()
+            )
         }
     }
 

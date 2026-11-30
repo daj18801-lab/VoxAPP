@@ -1,0 +1,479 @@
+package com.example.media
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.RemoteVideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * App-wide singleton managing the single active private DM / Group DM phone voice & video call.
+ *
+ * Enforces two core guarantees:
+ * 1. A user can only be in ONE phone voice call on the app at a time across all DMs and Group DMs.
+ * 2. Active voice calls stay alive when navigating back to ChatsHomeScreen so the active DM/Group
+ *    can be highlighted with a green border and resumed seamlessly.
+ */
+object PrivateVoiceCallSessionManager {
+
+    private const val TAG = "PrivateVoiceCallSession"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    private var manager: LiveKitRoomManager? = null
+    private var collectorsStarted: Boolean = false
+    private var endCallCollectorJob: Job? = null
+    private var pendingDisconnectJob: Job? = null
+    private val sessionMutex = Mutex()
+
+    private val _activeThreadId = MutableStateFlow<String?>(null)
+    val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
+
+    private val _activePeerName = MutableStateFlow("")
+    val activePeerName: StateFlow<String> = _activePeerName.asStateFlow()
+
+    /** Firestore signaled voiceCallId currently linked to this active voice call (for remote hangup detection). */
+    private val _activeVoiceCallId = MutableStateFlow<String?>(null)
+    val activeVoiceCallId: StateFlow<String?> = _activeVoiceCallId.asStateFlow()
+
+    fun setActiveVoiceCallId(callId: String?) {
+        _activeVoiceCallId.value = callId?.takeIf { it.isNotBlank() }
+    }
+
+    /** True whenever a phone voice call (two-way OR listen-only video audio) is active on [activeThreadId]. */
+    private val _isVoiceCallActive = MutableStateFlow(false)
+    val isVoiceCallActive: StateFlow<Boolean> = _isVoiceCallActive.asStateFlow()
+
+    /**
+     * True when the user explicitly joined a phone voice call (tapped Voice Call, started a video
+     * call with auto-voice, or accepted transmitting their audio while watching video).
+     * Explicit voice calls remain connected when the user navigates away from the DM screen.
+     */
+    private val _isExplicitVoiceCall = MutableStateFlow(false)
+    val isExplicitVoiceCall: StateFlow<Boolean> = _isExplicitVoiceCall.asStateFlow()
+
+    /** True when connected to a video broadcaster's voice audio in listen-only mode (mic off). */
+    private val _isListenOnlyVoiceCall = MutableStateFlow(false)
+    val isListenOnlyVoiceCall: StateFlow<Boolean> = _isListenOnlyVoiceCall.asStateFlow()
+
+    private val _isMicActive = MutableStateFlow(false)
+    val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
+
+    private val _isCamActive = MutableStateFlow(false)
+    val isCamActive: StateFlow<Boolean> = _isCamActive.asStateFlow()
+
+    private val _isConnecting = MutableStateFlow(false)
+    val isConnecting: StateFlow<Boolean> = _isConnecting.asStateFlow()
+
+    private val _isConnected = MutableStateFlow(false)
+    val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+    private val _localVideoTrack = MutableStateFlow<LocalVideoTrack?>(null)
+    val localVideoTrack: StateFlow<LocalVideoTrack?> = _localVideoTrack.asStateFlow()
+
+    private val _remoteVideoTracks = MutableStateFlow<Map<String, RemoteVideoTrack>>(emptyMap())
+    val remoteVideoTracks: StateFlow<Map<String, RemoteVideoTrack>> = _remoteVideoTracks.asStateFlow()
+
+    private val _remoteActiveSpeakerName = MutableStateFlow<String?>(null)
+    val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
+
+    /** Optional hook notified when a call ends externally (e.g., notification End Call button). */
+    @Volatile
+    var onCallEndedExternally: ((threadId: String) -> Unit)? = null
+
+    private fun ensureManager(context: Context): LiveKitRoomManager {
+        val appContext = context.applicationContext
+        val existing = manager
+        if (existing != null) return existing
+        return synchronized(this) {
+            manager ?: LiveKitRoomManager(appContext).also { created ->
+                manager = created
+                startCollectorsIfNeeded(appContext, created)
+            }
+        }
+    }
+
+    private fun startCollectorsIfNeeded(appContext: Context, roomManager: LiveKitRoomManager) {
+        if (collectorsStarted) return
+        collectorsStarted = true
+
+        scope.launch {
+            roomManager.isConnected.collect { connected ->
+                _isConnected.value = connected
+                if (!connected && !_isConnecting.value && _activeThreadId.value != null) {
+                    val prevThread = _activeThreadId.value
+                    clearLocalCallFlags()
+                    if (!prevThread.isNullOrBlank()) {
+                        UsageQuotaManager.flushNow()
+                        if (!PrivateCallForegroundService.isPttMode &&
+                            PrivateCallForegroundService.activeThreadId == prevThread
+                        ) {
+                            PrivateCallForegroundService.stop(appContext)
+                        }
+                        LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            roomManager.localVideoTrack.collect { track ->
+                _localVideoTrack.value = track
+            }
+        }
+        scope.launch {
+            roomManager.remoteVideoTracks.collect { tracks ->
+                _remoteVideoTracks.value = tracks
+            }
+        }
+        scope.launch {
+            roomManager.remoteActiveSpeakerName.collect { speaker ->
+                _remoteActiveSpeakerName.value = speaker
+            }
+        }
+        endCallCollectorJob?.cancel()
+        endCallCollectorJob = scope.launch {
+            PrivateCallForegroundService.endCallEvents.collect { endedThreadId ->
+                if (_activeThreadId.value == endedThreadId) {
+                    val hook = onCallEndedExternally
+                    endAnyActiveCall(appContext)
+                    hook?.invoke(endedThreadId)
+                }
+            }
+        }
+    }
+
+    fun getRoom(context: Context): Room = ensureManager(context).room
+
+    fun isActiveOnThread(threadId: String): Boolean {
+        return threadId.isNotBlank() && _activeThreadId.value == threadId &&
+            (_isConnected.value || _isConnecting.value || _isVoiceCallActive.value || _isCamActive.value)
+    }
+
+    fun isVoiceCallActiveFor(threadId: String): Boolean {
+        return threadId.isNotBlank() && _activeThreadId.value == threadId && _isVoiceCallActive.value
+    }
+
+    /**
+     * Returns true if the user is already in a phone voice call on a DIFFERENT thread.
+     */
+    fun hasAnotherActiveVoiceCall(threadId: String): Boolean {
+        val current = _activeThreadId.value
+        return _isVoiceCallActive.value && !current.isNullOrBlank() && current != threadId
+    }
+
+    /**
+     * Enforces the "1 phone voice call at a time" rule across the entire app.
+     * Returns `true to null` if [threadId] is allowed to start/join a phone voice call,
+     * or `false to userFacingMessage` if another call is currently active.
+     */
+    fun canStartOrJoinVoiceCall(threadId: String): Pair<Boolean, String?> {
+        if (hasAnotherActiveVoiceCall(threadId)) {
+            val activePeer = _activePeerName.value.ifBlank { "another chat" }
+            return false to "You're already in a voice call with $activePeer. End that call first — you can only be in 1 phone voice call at a time."
+        }
+        return true to null
+    }
+
+    suspend fun connectForThread(
+        context: Context,
+        threadId: String,
+        peerName: String,
+        userId: String,
+        displayName: String,
+        markAsVoiceCall: Boolean,
+        isExplicitVoiceCall: Boolean,
+        isListenOnly: Boolean,
+        startForegroundService: Boolean
+    ): Result<Unit> = sessionMutex.withLock {
+        val appContext = context.applicationContext
+        val roomManager = ensureManager(appContext)
+
+        // Wait for any previous async disconnect to finish so it never tears down this new connection.
+        pendingDisconnectJob?.let { job ->
+            runCatching { job.join() }
+            pendingDisconnectJob = null
+        }
+
+        if (markAsVoiceCall) {
+            val (allowed, reason) = canStartOrJoinVoiceCall(threadId)
+            if (!allowed) {
+                return@withLock Result.failure(IllegalStateException(reason ?: "Already in another voice call."))
+            }
+            val (quotaOk, quotaMsg) = UsageQuotaManager.canUseVoiceCall()
+            if (!quotaOk) {
+                return@withLock Result.failure(IllegalStateException(quotaMsg ?: "Voice call limit reached."))
+            }
+        } else if (hasAnotherActiveVoiceCall(threadId)) {
+            val activePeer = _activePeerName.value.ifBlank { "another chat" }
+            return@withLock Result.failure(
+                IllegalStateException(
+                    "You're already in a voice call with $activePeer. End that call first."
+                )
+            )
+        }
+
+        // Capture previous thread BEFORE mutating _activeThreadId so we never mistake an old
+        // connection on another thread (or a dying room) for an active connection on this thread.
+        val prevThread = _activeThreadId.value
+        val alreadyConnectedToSameThread = prevThread == threadId &&
+            roomManager.isConnected.value &&
+            roomManager.room.state == Room.State.CONNECTED
+
+        val safePeer = peerName.ifBlank { "Private Chat" }
+        if (alreadyConnectedToSameThread) {
+            _activePeerName.value = safePeer
+            if (markAsVoiceCall) {
+                _isVoiceCallActive.value = true
+                if (isExplicitVoiceCall) {
+                    _isExplicitVoiceCall.value = true
+                }
+                _isListenOnlyVoiceCall.value = isListenOnly && !_isMicActive.value
+            }
+            if (startForegroundService) {
+                startForegroundIfPermitted(appContext, threadId, safePeer)
+            }
+            return@withLock Result.success(Unit)
+        }
+
+        if (markAsVoiceCall) {
+            // End ALL live PTT connections across the entire app while this voice call is active;
+            // they are saved and will automatically turn back on when the voice call ends.
+            LivePttSessionManager.pauseAllPttForVoiceCall(appContext)
+        }
+
+        // If switching away from an older non-voice/video-only connection on a different thread,
+        // wait for full teardown before connecting to the new LiveKit room.
+        if (!prevThread.isNullOrBlank() && prevThread != threadId) {
+            clearLocalCallFlags()
+            runCatching { roomManager.disconnectSuspend() }
+            if (!markAsVoiceCall) {
+                LivePttSessionManager.clearPrivateCallSuppression(prevThread, appContext)
+            }
+            if (!PrivateCallForegroundService.isPttMode &&
+                PrivateCallForegroundService.activeThreadId == prevThread
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+        }
+
+        _activeThreadId.value = threadId
+        _activePeerName.value = safePeer
+        _isConnecting.value = true
+        val res = roomManager.connectToRoom(
+            roomName = "dm_$threadId",
+            participantIdentity = userId,
+            participantName = displayName.ifBlank { "Member" }
+        )
+        _isConnecting.value = false
+
+        res.fold(
+            onSuccess = {
+                _activeThreadId.value = threadId
+                _activePeerName.value = safePeer
+                if (markAsVoiceCall) {
+                    _isVoiceCallActive.value = true
+                    if (isExplicitVoiceCall) {
+                        _isExplicitVoiceCall.value = true
+                    }
+                    _isListenOnlyVoiceCall.value = isListenOnly && !_isMicActive.value
+                }
+                if (startForegroundService) {
+                    startForegroundIfPermitted(appContext, threadId, safePeer)
+                }
+                Result.success(Unit)
+            },
+            onFailure = { err ->
+                Log.w(TAG, "Private call LiveKit connection failed for $threadId", err)
+                if (_activeThreadId.value == threadId && !roomManager.isConnected.value) {
+                    clearLocalCallFlags()
+                    if (markAsVoiceCall) {
+                        LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+                    }
+                }
+                Result.failure(err)
+            }
+        )
+    }
+
+    suspend fun setMicEnabled(
+        context: Context,
+        threadId: String,
+        peerName: String,
+        enabled: Boolean,
+        markExplicitVoiceCall: Boolean = enabled
+    ) {
+        val appContext = context.applicationContext
+        val roomManager = ensureManager(appContext)
+        if (_activeThreadId.value != threadId && !enabled) return
+        roomManager.setMicEnabled(enabled)
+        if (_activeThreadId.value == threadId) {
+            _isMicActive.value = enabled
+            if (enabled) {
+                _isVoiceCallActive.value = true
+                if (markExplicitVoiceCall) {
+                    _isExplicitVoiceCall.value = true
+                }
+                _isListenOnlyVoiceCall.value = false
+                if (peerName.isNotBlank()) {
+                    _activePeerName.value = peerName
+                }
+                startForegroundIfPermitted(appContext, threadId, _activePeerName.value.ifBlank { "Private Chat" })
+            }
+        }
+    }
+
+    fun setRemoteAudioMuted(context: Context, muted: Boolean) {
+        ensureManager(context).setRemoteAudioMuted(muted)
+    }
+
+    suspend fun setCameraEnabled(
+        context: Context,
+        threadId: String,
+        enabled: Boolean
+    ): Boolean {
+        val roomManager = ensureManager(context)
+        if (_activeThreadId.value != threadId && !enabled) return true
+        val ok = roomManager.setCameraEnabled(enabled)
+        if (_activeThreadId.value == threadId) {
+            _isCamActive.value = enabled && (ok || roomManager.localVideoTrack.value != null)
+        }
+        return ok
+    }
+
+    fun lastCameraError(): String? = manager?.lastCameraError
+
+    fun flipCamera(context: Context, useFront: Boolean) {
+        ensureManager(context).flipCamera(useFront)
+    }
+
+    fun markListenOnlyMode(threadId: String, peerName: String) {
+        if (_activeThreadId.value != threadId) return
+        if (peerName.isNotBlank()) _activePeerName.value = peerName
+        _isVoiceCallActive.value = true
+        _isMicActive.value = false
+        _isListenOnlyVoiceCall.value = true
+    }
+
+    fun disconnectIfIdle(
+        context: Context,
+        threadId: String,
+        isWatchingVideo: Boolean
+    ) {
+        if (_activeThreadId.value != threadId) return
+        val keepAlive = _isMicActive.value ||
+            _isCamActive.value ||
+            isWatchingVideo ||
+            _isExplicitVoiceCall.value
+        if (!keepAlive) {
+            endCallForThread(context, threadId)
+        }
+    }
+
+    /**
+     * Called when a DirectChatScreen / DirectChatViewModel is cleared (user navigated back).
+     * Stops local camera if broadcasting, and disconnects if the session was NOT an explicit
+     * phone voice call (e.g., listen-only video watching). Active phone voice calls stay alive
+     * in the background until the user ends them.
+     */
+    fun onDirectChatScreenClosed(context: Context, threadId: String) {
+        if (_activeThreadId.value != threadId) return
+        val appContext = context.applicationContext
+        if (_isCamActive.value) {
+            _isCamActive.value = false
+            scope.launch {
+                runCatching { manager?.setCameraEnabled(false) }
+            }
+        }
+        if (!_isExplicitVoiceCall.value && !_isMicActive.value) {
+            endCallForThread(appContext, threadId)
+        }
+    }
+
+    fun endCallForThread(context: Context, threadId: String) {
+        if (_activeThreadId.value != threadId) return
+        endAnyActiveCall(context)
+    }
+
+    fun endAnyActiveCall(context: Context) {
+        val appContext = context.applicationContext
+        val prevThread = _activeThreadId.value
+        clearLocalCallFlags()
+        val roomManager = manager
+        if (roomManager != null) {
+            val prevJob = pendingDisconnectJob
+            pendingDisconnectJob = scope.launch {
+                runCatching { prevJob?.join() }
+                runCatching { roomManager.disconnectSuspend() }
+            }
+        }
+        if (!prevThread.isNullOrBlank()) {
+            UsageQuotaManager.flushNow()
+            if (!PrivateCallForegroundService.isPttMode &&
+                PrivateCallForegroundService.activeThreadId == prevThread
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+            LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+        }
+    }
+
+    /**
+     * Immediately disconnects any active private DM voice/video call during full app shutdown
+     * WITHOUT resuming paused PTT sessions (since all connections are being closed).
+     */
+    fun endAnyActiveCallForAppClose(context: Context) {
+        val appContext = context.applicationContext
+        val prevThread = _activeThreadId.value
+        clearLocalCallFlags()
+        val roomManager = manager
+        if (roomManager != null) {
+            runCatching { roomManager.disconnect() }
+        }
+        if (!prevThread.isNullOrBlank()) {
+            UsageQuotaManager.flushNow()
+            if (!PrivateCallForegroundService.isPttMode &&
+                PrivateCallForegroundService.activeThreadId == prevThread
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+        }
+    }
+
+    private fun startForegroundIfPermitted(context: Context, threadId: String, peerName: String) {
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            PrivateCallForegroundService.start(context, threadId, peerName)
+        }
+    }
+
+    private fun clearLocalCallFlags() {
+        _activeThreadId.value = null
+        _activePeerName.value = ""
+        _activeVoiceCallId.value = null
+        _isVoiceCallActive.value = false
+        _isExplicitVoiceCall.value = false
+        _isListenOnlyVoiceCall.value = false
+        _isMicActive.value = false
+        _isCamActive.value = false
+        _isConnecting.value = false
+        _localVideoTrack.value = null
+        _remoteVideoTracks.value = emptyMap()
+        _remoteActiveSpeakerName.value = null
+    }
+}

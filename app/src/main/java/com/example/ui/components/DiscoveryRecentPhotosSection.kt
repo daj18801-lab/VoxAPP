@@ -127,9 +127,9 @@ fun DiscoveryRecentPhotosQuotaCard(
                     )
                     Text(
                         text = when {
-                            isPaid -> "Paid / Staff Member · Unlimited Discovery photos"
-                            limitReached -> "Free limit reached (0 of 2 left this week) · Upgrade for unlimited"
-                            else -> "Free Member · $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Discovery photos left this week"
+                            isPaid -> "VOX Pro / VIP / Staff · Unlimited Stories & Discovery photos"
+                            limitReached -> "Free limit reached (0 of 1 Story left this week) · Upgrade to VOX Pro"
+                            else -> "Free Member · $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Story left this week"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (limitReached) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,9 +141,22 @@ fun DiscoveryRecentPhotosQuotaCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
                 Button(
-                    onClick = onPostPhotoClick,
-                    enabled = !isPublishingPost && !limitReached,
+                    onClick = {
+                        if (limitReached) {
+                            com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
+                                limitType = com.example.data.UsageLimitType.STORIES_WEEKLY,
+                                context = ctx,
+                                showPopup = true,
+                                customUsed = 1L,
+                                customLimit = 1L
+                            )
+                        } else {
+                            onPostPhotoClick()
+                        }
+                    },
+                    enabled = !isPublishingPost,
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -151,13 +164,13 @@ fun DiscoveryRecentPhotosQuotaCard(
                         .testTag("discover_post_photo_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                        imageVector = if (limitReached) Icons.Rounded.Stars else Icons.Rounded.AddPhotoAlternate,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (limitReached) "Weekly Limit Reached" else "Post Photo to Discovery",
+                        text = if (limitReached) "Weekly Limit · Upgrade" else "Post Photo to Discovery",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -412,9 +425,9 @@ fun DiscoveryPhotoPostDialog(
                 ) {
                     Text(
                         text = when {
-                            isPaid -> "Paid / Staff Member: Unlimited Discovery photo uploads."
-                            limitReached -> "You have used both of your 2 free Discovery photo uploads this week. Buy Points for unlimited photos."
-                            else -> "Free Member quota: $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Discovery photos remaining this week."
+                            isPaid -> "VOX Pro / VIP / Staff: Unlimited Stories & Discovery photo uploads."
+                            limitReached -> "You have used your 1 free Story upload this week. Upgrade to VOX Pro (\$7.99/mo) for unlimited Stories."
+                            else -> "Free Member quota: $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Story remaining this week."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (limitReached) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -494,11 +507,17 @@ fun DiscoveryPhotoPostDialog(
                 Button(
                     onClick = {
                         onDismiss()
-                        onOpenBuyPoints()
+                        com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
+                            limitType = com.example.data.UsageLimitType.STORIES_WEEKLY,
+                            context = context,
+                            showPopup = true,
+                            customUsed = 1L,
+                            customLimit = 1L
+                        )
                     },
                     modifier = Modifier.testTag("discover_limit_buy_points_button")
                 ) {
-                    Text("Buy Points")
+                    Text("Upgrade to VOX Pro")
                 }
             } else {
                 Button(

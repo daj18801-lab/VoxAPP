@@ -1,0 +1,644 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MeetingRoom
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.TimerOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.StaffTier
+import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.ModAmber
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoiceCyan
+
+private enum class ProfileCommandTab(val label: String, val icon: ImageVector) {
+    MODERATION("Moderation", Icons.Rounded.Gavel),
+    PTT_PASSES("PTT & Passes", Icons.Rounded.Radio),
+    ACCOUNT("Account", Icons.Rounded.AdminPanelSettings)
+}
+
+/**
+ * Easy-to-navigate Admin & Staff Command Hub displayed on another user's profile
+ * when viewed by Support Staff or App Admins.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProfileStaffCommandsCard(
+    snapshot: StaffUserQuickSnapshot,
+    controller: StaffUserQuickController,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAdmin = controller.isAdmin
+    val accentColor = if (isAdmin) LiveCoral else SafetyEmerald
+    val availableTabs = remember(isAdmin) {
+        if (isAdmin) {
+            listOf(ProfileCommandTab.MODERATION, ProfileCommandTab.PTT_PASSES, ProfileCommandTab.ACCOUNT)
+        } else {
+            listOf(ProfileCommandTab.MODERATION, ProfileCommandTab.PTT_PASSES)
+        }
+    }
+    var selectedTab by rememberSaveable(snapshot.userId, isAdmin) {
+        mutableStateOf(ProfileCommandTab.MODERATION)
+    }
+    if (selectedTab !in availableTabs) {
+        selectedTab = ProfileCommandTab.MODERATION
+    }
+
+    val pttRemainingLabel = remember(snapshot.pttSuspendedUntilMillis) {
+        if (!snapshot.isPttSuspended) "" else formatPttRemaining(snapshot.pttSuspendedUntilMillis)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.25.dp, accentColor.copy(alpha = 0.45f)),
+        tonalElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("profile_staff_commands_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header row (expand / collapse)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onToggleExpanded)
+                    .testTag("profile_staff_commands_header"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.16f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isAdmin) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Shield,
+                            contentDescription = if (isAdmin) "Admin Commands" else "Staff Commands",
+                            tint = accentColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isAdmin) "Admin Commands" else "Staff Commands",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (snapshot.protectOwnerFromCaller) {
+                            "App Owner account (protected)"
+                        } else if (expanded) {
+                            "Quick moderation, PTT controls & passes for ${snapshot.displayName}"
+                        } else {
+                            "Tap to open moderation, PTT & pass tools"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse commands" else "Expand commands",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Live moderation status strip
+            val hasStatusPills = snapshot.isPttSuspended ||
+                snapshot.isCurrentlySuspended ||
+                snapshot.isGloballyBanned ||
+                snapshot.isMessagingDisabled ||
+                snapshot.fileReportCount > 0 ||
+                snapshot.activeUnlimitedPasses.isNotEmpty() ||
+                snapshot.isBusinessAccount
+
+            if (hasStatusPills) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (snapshot.isPttSuspended) {
+                        StaffStatusChip(
+                            label = "PTT Suspended ($pttRemainingLabel)",
+                            tint = LiveCoral
+                        )
+                    }
+                    if (snapshot.isCurrentlySuspended) {
+                        StaffStatusChip(label = "Account Suspended", tint = LiveCoral)
+                    }
+                    if (snapshot.isGloballyBanned) {
+                        StaffStatusChip(label = "Banned", tint = LiveCoral)
+                    }
+                    if (snapshot.isMessagingDisabled) {
+                        StaffStatusChip(label = "DMs Disabled", tint = ModAmber)
+                    }
+                    if (snapshot.fileReportCount > 0) {
+                        StaffStatusChip(
+                            label = "${snapshot.fileReportCount} Report${if (snapshot.fileReportCount == 1) "" else "s"}",
+                            tint = ModAmber
+                        )
+                    }
+                    if (snapshot.activeUnlimitedPasses.isNotEmpty()) {
+                        StaffStatusChip(
+                            label = "Unlimited Pass (${snapshot.activeUnlimitedPasses.keys.joinToString("/") { it.uppercase() }})",
+                            tint = VoiceCyan
+                        )
+                    }
+                    if (snapshot.isBusinessAccount) {
+                        StaffStatusChip(label = "Business", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            // Always-visible urgent 1-tap Lift PTT Suspension banner whenever target is PTT-suspended
+            if (snapshot.isPttSuspended && !snapshot.protectOwnerFromCaller) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LiveCoral.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MicOff,
+                                contentDescription = "PTT Live suspended",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "PTT Live Suspended · $pttRemainingLabel left",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = LiveCoral
+                            )
+                        }
+                        if (snapshot.suspensionReason.isNotBlank()) {
+                            Text(
+                                text = snapshot.suspensionReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { controller.liftPttSuspension(snapshot) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafetyEmerald,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_lift_ptt_suspension_banner_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LockOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Lift PTT Live Suspension",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Always-visible urgent 1-tap Lift Account Suspension banner for Admins
+            if (isAdmin && snapshot.isCurrentlySuspended && !snapshot.protectOwnerFromCaller) {
+                Button(
+                    onClick = { controller.liftSuspension(snapshot) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_lift_account_suspension_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Lift Account Suspension", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // Clean Segmented Category Tabs
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableTabs.forEach { tab ->
+                            val selected = selectedTab == tab
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) {
+                                    accentColor.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (selected) {
+                                    BorderStroke(1.25.dp, accentColor)
+                                } else {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable { selectedTab = tab }
+                                    .testTag("profile_staff_tab_${tab.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Category Command Lists (clean, scannable action rows)
+                    when (selectedTab) {
+                        ProfileCommandTab.MODERATION -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.TimerOff,
+                                    tint = ModAmber,
+                                    title = "Features & Timers",
+                                    subtitle = "Restrict or lift PTT, DM, Rooms, Video & Posting",
+                                    testTag = "profile_cmd_features_timers",
+                                    onClick = { controller.openFeatureRestrictions(snapshot) }
+                                )
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    tint = VoiceCyan,
+                                    title = "Send Warning / Alert",
+                                    subtitle = "Deliver an official pop-up notice to ${snapshot.displayName}",
+                                    testTag = "profile_cmd_send_alert",
+                                    onClick = { controller.openSendAlert(snapshot) }
+                                )
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.Description,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    title = if (snapshot.fileReportCount > 0) {
+                                        "User File & Notes (${snapshot.fileReportCount} reports)"
+                                    } else {
+                                        "User File & Notes"
+                                    },
+                                    subtitle = "Review moderation history, notes & resolve reports",
+                                    testTag = "profile_cmd_user_file",
+                                    onClick = { controller.openUserFileNotes(snapshot) }
+                                )
+                                if (isAdmin) {
+                                    if (!snapshot.isCurrentlySuspended) {
+                                        StaffCommandActionRow(
+                                            icon = Icons.Rounded.Gavel,
+                                            tint = LiveCoral,
+                                            title = "Suspend Account",
+                                            subtitle = "Apply timed suspension from the app",
+                                            testTag = "profile_cmd_suspend_account",
+                                            onClick = { controller.openSuspendUser(snapshot) }
+                                        )
+                                    }
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.ChatBubbleOutline,
+                                        tint = if (snapshot.isMessagingDisabled) SafetyEmerald else ModAmber,
+                                        title = if (snapshot.isMessagingDisabled) "Re-Enable Messaging" else "Disable Messaging",
+                                        subtitle = if (snapshot.isMessagingDisabled) {
+                                            "Restore private messaging for this user"
+                                        } else {
+                                            "Block private DMs for this user"
+                                        },
+                                        testTag = "profile_cmd_toggle_messaging",
+                                        onClick = { controller.toggleMessagingDisabled(snapshot) }
+                                    )
+                                } else {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.Gavel,
+                                        tint = LiveCoral,
+                                        title = "Request Account Suspension",
+                                        subtitle = "Submit suspension request for Admin approval",
+                                        testTag = "profile_cmd_request_suspension",
+                                        onClick = { controller.openSupportRequestSuspension(snapshot) }
+                                    )
+                                    if (snapshot.isBusinessAccount) {
+                                        StaffCommandActionRow(
+                                            icon = Icons.Rounded.Business,
+                                            tint = ModAmber,
+                                            title = "Request Business Approval",
+                                            subtitle = "Request Admin review for this Business account",
+                                            testTag = "profile_cmd_business_approval",
+                                            onClick = { controller.openSupportBusinessApproval(snapshot) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        ProfileCommandTab.PTT_PASSES -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (snapshot.isPttSuspended) {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.LockOpen,
+                                        tint = SafetyEmerald,
+                                        title = "Lift PTT Live Suspension",
+                                        subtitle = "Immediately restore PTT Live ($pttRemainingLabel remaining)",
+                                        testTag = "profile_cmd_lift_ptt",
+                                        onClick = { controller.liftPttSuspension(snapshot) }
+                                    )
+                                } else {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.MicOff,
+                                        tint = LiveCoral,
+                                        title = "Suspend PTT Live (24 Hours)",
+                                        subtitle = "Immediately block PTT Live walkie-talkie for 24h",
+                                        testTag = "profile_cmd_suspend_ptt_24h",
+                                        onClick = { controller.suspendPtt24h(snapshot) }
+                                    )
+                                }
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.AllInclusive,
+                                    tint = VoiceCyan,
+                                    title = "Grant Unlimited Pass / Pro Trial",
+                                    subtitle = "Give Unlimited PTT, Voice, Video or VOX Pro Trial",
+                                    testTag = "profile_cmd_grant_unlimited_pass",
+                                    onClick = { controller.openGrantUnlimitedPass(snapshot) }
+                                )
+                                if (isAdmin) {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.SupportAgent,
+                                        tint = SafetyEmerald,
+                                        title = "Send to Support Chat",
+                                        subtitle = "Connect ${snapshot.displayName} with a Support Staff member",
+                                        testTag = "profile_cmd_send_support",
+                                        onClick = { controller.openSendToSupport(snapshot) }
+                                    )
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.MeetingRoom,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        title = "Move User to Room",
+                                        subtitle = "Transfer user directly into an active room",
+                                        testTag = "profile_cmd_send_room",
+                                        onClick = { controller.openSendToRoom(snapshot) }
+                                    )
+                                }
+                            }
+                        }
+
+                        ProfileCommandTab.ACCOUNT -> {
+                            if (isAdmin) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.Edit,
+                                        tint = VoiceCyan,
+                                        title = "Edit Profile, Points & Perks",
+                                        subtitle = "Rename, adjust points, Lifetime Pro, Ban & flags",
+                                        testTag = "profile_cmd_edit_user",
+                                        onClick = { controller.openEditUser(snapshot) }
+                                    )
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.Security,
+                                        tint = SafetyEmerald,
+                                        title = if (snapshot.tier == StaffTier.SUPPORT) {
+                                            "Remove Support Staff Role"
+                                        } else {
+                                            "Promote to Support Staff"
+                                        },
+                                        subtitle = "Current role: ${snapshot.tier.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                                        testTag = "profile_cmd_toggle_support_role",
+                                        onClick = { controller.toggleSupportTier(snapshot) }
+                                    )
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.AdminPanelSettings,
+                                        tint = ModAmber,
+                                        title = if (snapshot.tier == StaffTier.ADMIN) {
+                                            "Remove Admin Role"
+                                        } else {
+                                            "Promote to App Admin"
+                                        },
+                                        subtitle = "Grant or revoke full App Admin privileges",
+                                        testTag = "profile_cmd_toggle_admin_role",
+                                        onClick = { controller.toggleAdminTier(snapshot) }
+                                    )
+                                    if (snapshot.isBusinessAccount) {
+                                        StaffCommandActionRow(
+                                            icon = Icons.Rounded.Block,
+                                            tint = LiveCoral,
+                                            title = "Revoke Business Account",
+                                            subtitle = "Remove Business tier & company team status",
+                                            testTag = "profile_cmd_revoke_business",
+                                            onClick = { controller.openRevokeBusiness(snapshot) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaffStatusChip(
+    label: String,
+    tint: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.4f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun StaffCommandActionRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = tint.copy(alpha = 0.15f),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun formatPttRemaining(untilMillis: Long): String {
+    val remainingMs = (untilMillis - System.currentTimeMillis()).coerceAtLeast(60_000L)
+    val totalMinutes = remainingMs / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+        hours > 0L -> "${hours}h"
+        else -> "${minutes.coerceAtLeast(1L)}m"
+    }
+}

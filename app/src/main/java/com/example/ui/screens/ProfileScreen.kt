@@ -81,6 +81,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -148,6 +149,7 @@ import com.example.data.formatUsdCents
 import com.example.media.LivePttSessionManager
 import com.example.media.LockScreenPttActivity
 import com.example.media.PrivateCallForegroundService
+import com.example.media.UsageQuotaManager
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
@@ -172,6 +174,7 @@ import com.example.ui.components.UserConnectionItem
 import com.example.ui.components.UserConnectionRowCard
 import com.example.ui.components.UserConnectionsListDialog
 import com.example.ui.components.VipProUsernameColorCard
+import com.example.ui.components.VipProfileBadge
 import com.example.ui.components.encodeImageUriToBase64Jpeg
 import com.example.ui.components.parseHexColor
 import com.example.ui.components.rememberBase64ImageBitmap
@@ -180,6 +183,8 @@ import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.usernameColor
 import com.example.widget.VoxPttWidgetHelper
 import com.example.ui.theme.AvatarAccentHexPalette
+import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -284,7 +289,8 @@ fun ProfileScreen(
         onCompleted: (hadReports: Boolean) -> Unit,
         onError: (String) -> Unit
     ) -> Unit = { _, _ -> },
-    onTogglePostReaction: (ProfilePost, String) -> Unit = { _, _ -> }
+    onTogglePostReaction: (ProfilePost, String) -> Unit = { _, _ -> },
+    isRoomsTabHidden: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -435,6 +441,14 @@ fun ProfileScreen(
     var avatarColorHex by remember { mutableStateOf(userProfile?.avatarColorHex ?: "#0088FF") }
     var pushToTalkPreferred by remember { mutableStateOf(userProfile?.pushToTalkPreferred ?: true) }
     var nightModeEnabled by remember { mutableStateOf(userProfile?.nightModeEnabled ?: false) }
+    LaunchedEffect(Unit) {
+        AppThemePreferences.ensureLoaded(context)
+    }
+    val selectedAppTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
+    val canUseCustomThemes = userProfile?.hasCustomAppThemes(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    val activeAppTheme = remember(selectedAppTheme, nightModeEnabled, canUseCustomThemes) {
+        AppThemePreferences.resolveTheme(selectedAppTheme, nightModeEnabled, canUseCustomThemes)
+    }
     var invisibleModePreferred by remember { mutableStateOf(userProfile?.invisibleModePreferred ?: false) }
     var selectedSex by remember { mutableStateOf(userProfile?.sexEnum() ?: UserSex.UNSPECIFIED) }
     var ageInput by remember {
@@ -699,80 +713,81 @@ fun ProfileScreen(
                     }
                 }
 
-                // Compact Chat-Style Pill Tabs for 1-Tap Navigation Across Profile
-                LazyRow(
+                // All 5 Profile Quick Navigation Buttons Fit Cleanly Side-by-Side (No Horizontal Scrolling)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
                         .padding(bottom = 10.dp)
                         .testTag("profile_top_icon_tabs"),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    item(key = "pill_posts") {
-                        ProfileNavPill(
-                            label = "Posts",
-                            count = myPosts.size,
-                            icon = Icons.Rounded.DynamicFeed,
-                            selected = selectedTab == 0,
-                            onClick = {
-                                selectedTab = 0
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier.testTag("profile_top_my_posts_tab")
-                        )
-                    }
-                    item(key = "pill_friends") {
-                        ProfileNavPill(
-                            label = "Friends",
-                            count = effectiveFriendsCount,
-                            icon = Icons.Rounded.Groups,
-                            selected = selectedTab == 2,
-                            onClick = {
-                                selectedTab = 2
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier.testTag("profile_tab_friends")
-                        )
-                    }
-                    item(key = "pill_vip_points") {
-                        ProfileNavPill(
-                            label = "Points & VIP",
-                            icon = Icons.Rounded.Stars,
-                            selected = selectedTab == 1 && settingsSubTab == 1,
-                            onClick = {
-                                selectedTab = 1
-                                settingsSubTab = 1
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier.testTag("profile_top_vip_tab")
-                        )
-                    }
-                    item(key = "pill_ptt_themes") {
-                        ProfileNavPill(
-                            label = "PTT & Sounds",
-                            icon = Icons.Rounded.Palette,
-                            selected = selectedTab == 1 && settingsSubTab == 2,
-                            onClick = {
-                                selectedTab = 1
-                                settingsSubTab = 2
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier.testTag("profile_top_ptt_tab")
-                        )
-                    }
-                    item(key = "pill_settings") {
-                        ProfileNavPill(
-                            label = "Settings",
-                            icon = Icons.Rounded.Settings,
-                            selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
-                            onClick = {
-                                selectedTab = 1
-                                if (settingsSubTab != 3) settingsSubTab = 0
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier.testTag("profile_top_settings_tab")
-                        )
-                    }
+                    ProfileNavPill(
+                        label = "Posts",
+                        count = myPosts.size,
+                        icon = Icons.Rounded.DynamicFeed,
+                        selected = selectedTab == 0,
+                        onClick = {
+                            selectedTab = 0
+                            scope.launch { profileListState.animateScrollToItem(0) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_top_my_posts_tab")
+                    )
+                    ProfileNavPill(
+                        label = "Friends",
+                        count = effectiveFriendsCount,
+                        icon = Icons.Rounded.Groups,
+                        selected = selectedTab == 2,
+                        onClick = {
+                            selectedTab = 2
+                            scope.launch { profileListState.animateScrollToItem(0) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_tab_friends")
+                    )
+                    ProfileNavPill(
+                        label = "VIP",
+                        icon = Icons.Rounded.Stars,
+                        selected = selectedTab == 1 && settingsSubTab == 1,
+                        onClick = {
+                            selectedTab = 1
+                            settingsSubTab = 1
+                            scope.launch { profileListState.animateScrollToItem(0) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_top_vip_tab")
+                    )
+                    ProfileNavPill(
+                        label = "PTT",
+                        icon = Icons.Rounded.Palette,
+                        selected = selectedTab == 1 && settingsSubTab == 2,
+                        onClick = {
+                            selectedTab = 1
+                            settingsSubTab = 2
+                            scope.launch { profileListState.animateScrollToItem(0) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_top_ptt_tab")
+                    )
+                    ProfileNavPill(
+                        label = "Settings",
+                        icon = Icons.Rounded.Settings,
+                        selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
+                        onClick = {
+                            selectedTab = 1
+                            if (settingsSubTab != 3) settingsSubTab = 0
+                            scope.launch { profileListState.animateScrollToItem(0) }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_top_settings_tab")
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
@@ -875,7 +890,9 @@ fun ProfileScreen(
                                         )
                                     )
                                     StaffTierBadge(tier = staffCapabilities.tier)
-                                    if (!staffCapabilities.isStaff && isMyPro) {
+                                    if (userProfile?.hasVipProfileBadge(staffCapabilities.tier) == true) {
+                                        VipProfileBadge(tier = staffCapabilities.tier)
+                                    } else if (!staffCapabilities.isStaff && isMyPro) {
                                         ProMemberBadge(tier = staffCapabilities.tier)
                                     }
                                 }
@@ -1678,7 +1695,11 @@ fun ProfileScreen(
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = "Add friends from chat rooms, Discover, or the Chat tab and they will appear here.",
+                                    text = if (isRoomsTabHidden) {
+                                        "Add friends from Discover or the Chat tab and they will appear here."
+                                    } else {
+                                        "Add friends from chat rooms, Discover, or the Chat tab and they will appear here."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -1992,11 +2013,205 @@ fun ProfileScreen(
                                         }
                                     }
 
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Palette,
+                                                    contentDescription = "App Theme",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "App Theme",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = activeAppTheme.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (canUseCustomThemes) {
+                                                "Pick a light or dark look for VOX — all custom themes unlocked"
+                                            } else {
+                                                "VOX Classic & Midnight Blue are free · Upgrade to VOX Pro (\$7.99/mo) for custom app themes"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            contentPadding = PaddingValues(vertical = 2.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("app_theme_picker_row")
+                                        ) {
+                                            items(AppThemeOption.entries, key = { it.id }) { option ->
+                                                val isSelected = activeAppTheme == option
+                                                val isLocked = option.isProOnly && !canUseCustomThemes
+                                                Surface(
+                                                    onClick = {
+                                                        if (isLocked) {
+                                                            com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
+                                                                limitType = com.example.data.UsageLimitType.CUSTOM_THEME,
+                                                                context = context,
+                                                                showPopup = true,
+                                                                customUsed = 0L,
+                                                                customLimit = 0L
+                                                            )
+                                                        } else {
+                                                            AppThemePreferences.setTheme(context, option)
+                                                            nightModeEnabled = option.isDark
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                                        alpha = if (isSelected) 0.92f else if (isLocked) 0.32f else 0.45f
+                                                    ),
+                                                    border = BorderStroke(
+                                                        width = if (isSelected) 2.dp else 1.dp,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        }
+                                                    ),
+                                                    modifier = Modifier
+                                                        .width(126.dp)
+                                                        .testTag("app_theme_option_${option.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(44.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(option.previewBg)
+                                                                .border(
+                                                                    width = 1.dp,
+                                                                    color = option.previewAccent.copy(alpha = 0.45f),
+                                                                    shape = RoundedCornerShape(10.dp)
+                                                                )
+                                                                .padding(6.dp)
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(22.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(option.previewAccent)
+                                                                )
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(7.dp)
+                                                                            .clip(RoundedCornerShape(999.dp))
+                                                                            .background(option.previewSurface)
+                                                                    )
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth(0.68f)
+                                                                            .height(5.dp)
+                                                                            .clip(RoundedCornerShape(999.dp))
+                                                                            .background(option.previewAccent.copy(alpha = 0.55f))
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (isSelected) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                                    contentDescription = "${option.label} selected",
+                                                                    tint = option.previewAccent,
+                                                                    modifier = Modifier
+                                                                        .align(Alignment.TopEnd)
+                                                                        .size(16.dp)
+                                                                )
+                                                            } else if (isLocked) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(6.dp),
+                                                                    color = Color.Black.copy(alpha = 0.72f),
+                                                                    modifier = Modifier.align(Alignment.TopEnd)
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Lock,
+                                                                            contentDescription = "VOX Pro theme",
+                                                                            tint = ModAmber,
+                                                                            modifier = Modifier.size(10.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "PRO",
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                            color = ModAmber
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = option.label,
+                                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            ),
+                                                            maxLines = 1
+                                                        )
+                                                        Text(
+                                                            text = if (isLocked) "VOX Pro Theme" else if (option.isDark) "Dark · ${option.subtitle}" else "Light · ${option.subtitle}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isLocked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     ToggleSettingRow(
                                         title = "Night Blue Dark Mode",
-                                        subtitle = "Off = Crisp Blue & White (default) · On = Deep Navy Night theme",
-                                        checked = nightModeEnabled,
-                                        onCheckedChange = { nightModeEnabled = it }
+                                        subtitle = "Quick switch between VOX Classic Light and Midnight Blue Dark",
+                                        checked = activeAppTheme.isDark,
+                                        onCheckedChange = { wantDark ->
+                                            nightModeEnabled = wantDark
+                                            AppThemePreferences.setTheme(
+                                                context,
+                                                if (wantDark) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+                                            )
+                                        }
                                     )
 
                                     ToggleSettingRow(
@@ -2323,6 +2538,7 @@ fun ProfileScreen(
                                         staffCapabilities = staffCapabilities,
                                         isProcessingWallet = isProcessingWallet,
                                         playBillingManager = playBillingManager,
+                                        isRoomsTabHidden = isRoomsTabHidden,
                                         onUpgradeToProPlay = onUpgradeToProPlay,
                                         onUpgradeToVipProPlay = onUpgradeToVipProPlay,
                                         onActivateProWithPoints = onActivateProWithPoints
@@ -2554,8 +2770,8 @@ fun ProfileScreen(
 
                                             Box(modifier = Modifier.testTag("toggle_lock_screen_ptt")) {
                                                 ToggleSettingRow(
-                                                    title = "Lock-Screen Push-to-Talk Button",
-                                                    subtitle = "Show a hold-to-talk PTT button over your lock screen during live PTT",
+                                                    title = "Lock-Screen Push-to-Talk",
+                                                    subtitle = "Automatically show VOX over your lock screen (uncheck to turn off)",
                                                     checked = lockScreenPttEnabled,
                                                     onCheckedChange = { enable ->
                                                         LivePttSessionManager.setLockScreenPttEnabled(context, enable)
@@ -2958,13 +3174,14 @@ fun ProfileScreen(
 
                                             Box(modifier = Modifier.testTag("toggle_keep_cpu_awake")) {
                                                 ToggleSettingRow(
-                                                    title = "Keep Radio & Wi-Fi Awake (Screen Off)",
-                                                    subtitle = "Holds a low-power CPU & Wi-Fi wake lock during active Live PTT and calls so audio never disconnects when the screen is off",
+                                                    title = "Keep App Awake (Never Sleep)",
+                                                    subtitle = "Keeps a silent connection shield with CPU & Wi-Fi wake lock active so notifications, messages, and Live PTT never stop arriving when the screen is off",
                                                     checked = keepCpuAwakeEnabled,
                                                     onCheckedChange = { enable ->
                                                         keepCpuAwakeEnabled = enable
                                                         DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(context, enable)
                                                         PrivateCallForegroundService.refreshWakeLock(context)
+                                                        com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
                                                     }
                                                 )
                                             }
@@ -3510,6 +3727,7 @@ private fun ProMembershipCard(
     staffCapabilities: StaffCapabilities,
     isProcessingWallet: Boolean,
     playBillingManager: com.example.billing.PlayBillingManager? = null,
+    isRoomsTabHidden: Boolean = true,
     onUpgradeToProPlay: () -> Unit,
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit
@@ -3559,7 +3777,11 @@ private fun ProMembershipCard(
                         color = proBlue
                     )
                     Text(
-                        text = "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers} · Public/Private Chat up to ${activeTier.maxPrivateRoomUsers} users",
+                        text = if (isRoomsTabHidden) {
+                            "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers}"
+                        } else {
+                            "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers} · Public/Private Chat up to ${activeTier.maxPrivateRoomUsers} users"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("active_membership_tier_label")
@@ -3639,7 +3861,176 @@ private fun ProMembershipCard(
                 }
             }
 
-            // Tier 1: VOX Pro ($9.99/mo or 10 pts) — Group DMs up to 15 users
+            val usageSnapshot by UsageQuotaManager.snapshot.collectAsStateWithLifecycle()
+            val storiesUsedWeek = userProfile?.recentDiscoveryPhotosCount() ?: 0
+            val hasUnlimitedStories = userProfile?.hasUnlimitedStories(staffCapabilities.tier) ?: staffCapabilities.isStaff
+
+            // Live Plan Usage Meter Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("plan_usage_summary_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Your Current Usage",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (usageSnapshot.isUnlimitedStaff) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SafetyEmerald.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "UNLIMITED · STAFF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = SafetyEmerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (usageSnapshot.hasHdMediaPriority) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ModAmber.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "HD PRIORITY ACTIVE",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = ModAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (usageSnapshot.isUnlimitedStaff) {
+                        Text(
+                            text = "Admins and Support Staff get unlimited PTT Live, Phone Voice Calls, Video Calls, Stories, Custom App Themes, and HD Video/Audio Priority.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        UsageQuotaProgressRow(
+                            label = "PTT Live",
+                            valueLabel = usageSnapshot.pttPassLabel()?.let { rem ->
+                                "Unlimited · Pass ($rem)"
+                            } ?: usageSnapshot.pttMonthlyLimitMin?.let { limit ->
+                                "${usageSnapshot.pttMonthUsedMin} / $limit min this month"
+                            } ?: "Unlimited",
+                            progress = usageSnapshot.pttMonthlyLimitMin?.let { limit ->
+                                (usageSnapshot.pttMonthUsedMin.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+                            },
+                            accentColor = proBlue
+                        )
+                        UsageQuotaProgressRow(
+                            label = "Phone Voice Calls",
+                            valueLabel = when {
+                                usageSnapshot.voicePassLabel() != null ->
+                                    "Unlimited · Pass (${usageSnapshot.voicePassLabel()})"
+                                usageSnapshot.voiceDailyLimitMin == null && usageSnapshot.voiceMonthlyLimitMin == null -> "Unlimited"
+                                else -> buildString {
+                                    usageSnapshot.voiceDailyLimitMin?.let { d ->
+                                        append("${usageSnapshot.voiceDayUsedMin}/${d}m today")
+                                    }
+                                    usageSnapshot.voiceMonthlyLimitMin?.let { m ->
+                                        if (isNotEmpty()) append(" · ")
+                                        append("${usageSnapshot.voiceMonthUsedMin}/${m}m month")
+                                    }
+                                }
+                            },
+                            progress = run {
+                                val dayRatio = usageSnapshot.voiceDailyLimitMin?.let {
+                                    (usageSnapshot.voiceDayUsedMin.toFloat() / it.toFloat()).coerceIn(0f, 1f)
+                                }
+                                val monthRatio = usageSnapshot.voiceMonthlyLimitMin?.let {
+                                    (usageSnapshot.voiceMonthUsedMin.toFloat() / it.toFloat()).coerceIn(0f, 1f)
+                                }
+                                listOfNotNull(dayRatio, monthRatio).maxOrNull()
+                            },
+                            accentColor = SafetyEmerald
+                        )
+                        UsageQuotaProgressRow(
+                            label = "Video Calls",
+                            valueLabel = when {
+                                usageSnapshot.videoPassLabel() != null ->
+                                    "Unlimited · Pass (${usageSnapshot.videoPassLabel()})"
+                                usageSnapshot.videoDailyLimitMin != null ->
+                                    "${usageSnapshot.videoDayUsedMin} / ${usageSnapshot.videoDailyLimitMin} min today"
+                                usageSnapshot.videoMonthlyLimitMin != null ->
+                                    "${usageSnapshot.videoMonthUsedMin} / ${usageSnapshot.videoMonthlyLimitMin} min this month"
+                                else -> "Unlimited"
+                            },
+                            progress = when {
+                                usageSnapshot.videoDailyLimitMin != null ->
+                                    (usageSnapshot.videoDayUsedMin.toFloat() / usageSnapshot.videoDailyLimitMin!!.toFloat()).coerceIn(0f, 1f)
+                                usageSnapshot.videoMonthlyLimitMin != null ->
+                                    (usageSnapshot.videoMonthUsedMin.toFloat() / usageSnapshot.videoMonthlyLimitMin!!.toFloat()).coerceIn(0f, 1f)
+                                else -> null
+                            },
+                            accentColor = vipAccent
+                        )
+                        UsageQuotaProgressRow(
+                            label = "Stories (Discovery)",
+                            valueLabel = if (hasUnlimitedStories) {
+                                "Unlimited"
+                            } else {
+                                "$storiesUsedWeek / ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} this week"
+                            },
+                            progress = if (hasUnlimitedStories) {
+                                null
+                            } else {
+                                (storiesUsedWeek.toFloat() / UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toFloat()).coerceIn(0f, 1f)
+                            },
+                            accentColor = ModAmber
+                        )
+                    }
+                }
+            }
+
+            // Free Tier Summary
+            if (!hasProAccess && !staffCapabilities.isStaff) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Free Tier (Current Plan)",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "• PTT Live: 500 min/month\n" +
+                                "• Phone Voice Calls: 30 min/day (150 min/month)\n" +
+                                "• Video Calls: 15 min/day\n" +
+                                "• Stories: 1 Story per week · Standard Light & Dark themes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Tier 1: VOX Pro ($7.99/mo or 10 pts)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = proBlue.copy(alpha = 0.08f),
@@ -3666,11 +4057,13 @@ private fun ProMembershipCard(
                             color = proBlue
                         )
                     }
+                    val proRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 50 users"
                     Text(
-                        text = "• 1 Group DM up to 10 users · other Group DMs max 5 (Free max 5)\n" +
-                            "• Public/Private Chat Rooms up to 50 users (Free max 25)\n" +
-                            "• Custom Lock Screen Backgrounds (themes & your own photos)\n" +
-                            "• 1-minute Push-to-Talk clips (Free gets 5s), Who Viewed My Profile & Blue badge",
+                        text = "• Unlimited PTT Live (Free gets 500 min/month)\n" +
+                            "• Phone Voice Calls: 600 min/month (60 min/day)\n" +
+                            "• Video Calls: 120 min/month\n" +
+                            "• Unlimited Stories + all Custom App Themes & Lock Screen Backgrounds\n" +
+                            "• 1 Group DM up to 10 users (others max 5)$proRoomSuffix · Blue PRO badge",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3718,7 +4111,7 @@ private fun ProMembershipCard(
                 }
             }
 
-            // Tier 2: VIP Pro ($19.99/mo) — 1 Group DM up to 20 users, other Group DMs max 10
+            // Tier 2: VIP Pro ($15.99/mo)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = vipAccent.copy(alpha = 0.08f),
@@ -3745,10 +4138,12 @@ private fun ProMembershipCard(
                             color = vipAccent
                         )
                     }
+                    val vipRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 75 users"
                     Text(
-                        text = "• Custom VIP Pro username color palette (12 exclusive colors)\n" +
-                            "• 1 Group DM up to 20 users · other Group DMs max 10\n" +
-                            "• Public/Private Chat Rooms up to 75 users · Admin PTT speaker selection & all VOX Pro perks",
+                        text = "• Unlimited PTT Live & Phone Voice Calls\n" +
+                            "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
+                            "• Exclusive VIP Profile Badge + 12 VIP username colors\n" +
+                            "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3774,6 +4169,48 @@ private fun ProMembershipCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UsageQuotaProgressRow(
+    label: String,
+    valueLabel: String,
+    progress: Float?,
+    accentColor: Color
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = when {
+                    progress == null -> SafetyEmerald
+                    progress >= 0.95f -> LiveCoral
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (progress >= 0.95f) LiveCoral else accentColor,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
         }
     }
 }
@@ -4539,7 +4976,7 @@ private fun ProfileNavPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.primary
         } else {
@@ -4550,26 +4987,44 @@ private fun ProfileNavPill(
         } else {
             BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
         },
-        modifier = modifier.height(36.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                if (count != null) {
+                    Text(
+                        text = if (count > 99) "99+" else "$count",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = if (selected) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
             Text(
-                text = if (count != null) "$label ($count)" else label,
-                style = MaterialTheme.typography.labelMedium.copy(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                 ),
                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

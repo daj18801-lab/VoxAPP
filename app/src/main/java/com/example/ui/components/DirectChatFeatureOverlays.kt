@@ -64,6 +64,7 @@ import com.example.data.DmBannerColor
 import com.example.media.PttChirpSoundEngine
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
+import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 
 private fun parseAccentHex(hex: String, fallback: Color = SnapBlue): Color =
@@ -619,6 +620,8 @@ fun PriorityChirpPinnedInboxCard(
     thread: DirectThread,
     onOpenThread: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    isActiveVoiceOrPtt: Boolean = false,
+    activeVoiceOrPttLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val isUrgent = thread.lastPriorityChirpPoints >= 2
@@ -626,8 +629,8 @@ fun PriorityChirpPinnedInboxCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = accent.copy(alpha = 0.16f),
-        border = BorderStroke(1.5.dp, accent),
+        color = if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.12f) else accent.copy(alpha = 0.16f),
+        border = if (isActiveVoiceOrPtt) BorderStroke(2.5.dp, SafetyEmerald) else BorderStroke(1.5.dp, accent),
         shadowElevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
@@ -643,7 +646,10 @@ fun PriorityChirpPinnedInboxCard(
                 .fillMaxWidth()
                 .background(
                     Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.22f), Color.Transparent)
+                        listOf(
+                            if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.18f) else accent.copy(alpha = 0.22f),
+                            Color.Transparent
+                        )
                     )
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -684,6 +690,19 @@ fun PriorityChirpPinnedInboxCard(
                             color = accent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+                    if (isActiveVoiceOrPtt && !activeVoiceOrPttLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SafetyEmerald
+                        ) {
+                            Text(
+                                text = activeVoiceOrPttLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 Text(

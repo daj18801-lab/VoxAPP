@@ -1,0 +1,745 @@
+package com.example.media
+
+import android.content.Context
+import android.util.Log
+import com.example.R
+import com.example.data.ProTier
+import com.example.data.StaffTier
+import com.example.data.UsageLimitType
+import com.example.data.UserProfile
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+
+data class UsageLimitHitPrompt(
+    val limitType: UsageLimitType,
+    val currentTier: ProTier,
+    val recommendedTier: ProTier?,
+    val title: String,
+    val explanation: String,
+    val upgradeBenefits: List<String>,
+    val usageBadgeText: String,
+    val limitLabel: String
+)
+
+data class UsageQuotaSnapshot(
+    val userId: String = "",
+    val proTier: ProTier = ProTier.FREE,
+    val staffTier: StaffTier = StaffTier.USER,
+    val monthKey: Long = 0L,
+    val dayKey: Long = 0L,
+    val pttMonthSec: Long = 0L,
+    val voiceDaySec: Long = 0L,
+    val voiceMonthSec: Long = 0L,
+    val videoDaySec: Long = 0L,
+    val videoMonthSec: Long = 0L,
+    val unlimitedPttUntilMs: Long = 0L,
+    val unlimitedVoiceUntilMs: Long = 0L,
+    val unlimitedVideoUntilMs: Long = 0L
+) {
+    val isUnlimitedStaff: Boolean
+        get() = staffTier.isStaff()
+
+    val hasUnlimitedPttPass: Boolean
+        get() = unlimitedPttUntilMs > System.currentTimeMillis()
+
+    val hasUnlimitedVoicePass: Boolean
+        get() = unlimitedVoiceUntilMs > System.currentTimeMillis()
+
+    val hasUnlimitedVideoPass: Boolean
+        get() = unlimitedVideoUntilMs > System.currentTimeMillis()
+
+    fun pttPassLabel(nowMs: Long = System.currentTimeMillis()): String? =
+        UserProfile.formatUnlimitedPassRemaining(unlimitedPttUntilMs, nowMs)
+
+    fun voicePassLabel(nowMs: Long = System.currentTimeMillis()): String? =
+        UserProfile.formatUnlimitedPassRemaining(unlimitedVoiceUntilMs, nowMs)
+
+    fun videoPassLabel(nowMs: Long = System.currentTimeMillis()): String? =
+        UserProfile.formatUnlimitedPassRemaining(unlimitedVideoUntilMs, nowMs)
+
+    val hasHdMediaPriority: Boolean
+        get() = isUnlimitedStaff || proTier.hasHdMediaPriority
+
+    val pttMonthlyLimitMin: Int?
+        get() = if (isUnlimitedStaff || hasUnlimitedPttPass) null else proTier.pttMonthlyLimitMinutes
+
+    val voiceDailyLimitMin: Int?
+        get() = if (isUnlimitedStaff || hasUnlimitedVoicePass) null else proTier.voiceDailyLimitMinutes
+
+    val voiceMonthlyLimitMin: Int?
+        get() = if (isUnlimitedStaff || hasUnlimitedVoicePass) null else proTier.voiceMonthlyLimitMinutes
+
+    val videoDailyLimitMin: Int?
+        get() = if (isUnlimitedStaff || hasUnlimitedVideoPass) null else proTier.videoDailyLimitMinutes
+
+    val videoMonthlyLimitMin: Int?
+        get() = if (isUnlimitedStaff || hasUnlimitedVideoPass) null else proTier.videoMonthlyLimitMinutes
+
+    val pttMonthUsedMin: Int get() = (pttMonthSec / 60L).toInt()
+    val voiceDayUsedMin: Int get() = (voiceDaySec / 60L).toInt()
+    val voiceMonthUsedMin: Int get() = (voiceMonthSec / 60L).toInt()
+    val videoDayUsedMin: Int get() = (videoDaySec / 60L).toInt()
+    val videoMonthUsedMin: Int get() = (videoMonthSec / 60L).toInt()
+
+    fun pttRemainingMin(): Int? = pttMonthlyLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) }
+    fun voiceDayRemainingMin(): Int? = voiceDailyLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) }
+    fun voiceMonthRemainingMin(): Int? = voiceMonthlyLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) }
+    fun videoDayRemainingMin(): Int? = videoDailyLimitMin?.let { (it - videoDayUsedMin).coerceAtLeast(0) }
+    fun videoMonthRemainingMin(): Int? = videoMonthlyLimitMin?.let { (it - videoMonthUsedMin).coerceAtLeast(0) }
+}
+
+/**
+ * Tracks and enforces per-tier monthly & daily usage limits across PTT Live, Phone Voice Calls,
+ * and Video Calls, synced to Firestore `users/{uid}.usageQuota` so quotas survive reinstalls & devices.
+ *
+ * Also logs deterministic daily limit hits (`usageLimitHits/{uid}_{limitType}_{YYYY-MM-DD}`) for
+ * Admin analytics and drives instant-conversion upgrade popups whenever a Free or VOX Pro cap is hit.
+ */
+object UsageQuotaManager {
+
+    private const val TAG = "UsageQuotaManager"
+    private const val TICK_SECONDS = 5L
+    private const val FLUSH_INTERVAL_TICKS = 6 // flush every ~30s of active media
+
+    private const val KEY_MONTH = "monthKey"
+    private const val KEY_DAY = "dayKey"
+    private const val KEY_PTT_MONTH = "pttMonthSec"
+    private const val KEY_VOICE_DAY = "voiceDaySec"
+    private const val KEY_VOICE_MONTH = "voiceMonthSec"
+    private const val KEY_VIDEO_DAY = "videoDaySec"
+    private const val KEY_VIDEO_MONTH = "videoMonthSec"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _snapshot = MutableStateFlow(
+        UsageQuotaSnapshot(
+            monthKey = currentUtcMonthKey(),
+            dayKey = currentUtcDayKey()
+        )
+    )
+    val snapshot: StateFlow<UsageQuotaSnapshot> = _snapshot.asStateFlow()
+
+    private val _quotaExceededEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val quotaExceededEvents: SharedFlow<String> = _quotaExceededEvents.asSharedFlow()
+
+    private val _activeLimitPopup = MutableStateFlow<UsageLimitHitPrompt?>(null)
+    val activeLimitPopup: StateFlow<UsageLimitHitPrompt?> = _activeLimitPopup.asStateFlow()
+
+    private val loggedTodayDocIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private var tickerJob: Job? = null
+    private var ticksSinceFlush: Int = 0
+    private var hasDirtyUsage: Boolean = false
+    private var cachedAppContext: Context? = null
+    private var cachedDisplayName: String = "VOX User"
+
+    fun currentUtcMonthKey(nowMs: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR).toLong()
+        val month = (cal.get(Calendar.MONTH) + 1).toLong()
+        return year * 100L + month
+    }
+
+    fun currentUtcDayKey(nowMs: Long = System.currentTimeMillis()): Long {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR).toLong()
+        val month = (cal.get(Calendar.MONTH) + 1).toLong()
+        val day = cal.get(Calendar.DAY_OF_MONTH).toLong()
+        return year * 10_000L + month * 100L + day
+    }
+
+    fun currentUtcDateString(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+    }
+
+    fun dismissLimitPopup() {
+        _activeLimitPopup.value = null
+    }
+
+    fun syncFromProfile(
+        userId: String,
+        profile: UserProfile?,
+        staffTier: StaffTier
+    ) {
+        val nowMonth = currentUtcMonthKey()
+        val nowDay = currentUtcDayKey()
+        val effTier = profile?.effectiveProTier(staffTier) ?: if (staffTier.isStaff()) ProTier.VIP_PRO else ProTier.FREE
+        val profileName = profile?.displayName?.trim().orEmpty()
+        if (profileName.isNotBlank()) {
+            cachedDisplayName = profileName.take(40)
+        }
+        val remote = profile?.usageQuota.orEmpty()
+        val remoteMonth = remote[KEY_MONTH] ?: 0L
+        val remoteDay = remote[KEY_DAY] ?: 0L
+
+        val remotePttMonth = if (remoteMonth == nowMonth) (remote[KEY_PTT_MONTH] ?: 0L).coerceAtLeast(0L) else 0L
+        val remoteVoiceMonth = if (remoteMonth == nowMonth) (remote[KEY_VOICE_MONTH] ?: 0L).coerceAtLeast(0L) else 0L
+        val remoteVideoMonth = if (remoteMonth == nowMonth) (remote[KEY_VIDEO_MONTH] ?: 0L).coerceAtLeast(0L) else 0L
+        val remoteVoiceDay = if (remoteDay == nowDay) (remote[KEY_VOICE_DAY] ?: 0L).coerceAtLeast(0L) else 0L
+        val remoteVideoDay = if (remoteDay == nowDay) (remote[KEY_VIDEO_DAY] ?: 0L).coerceAtLeast(0L) else 0L
+
+        val prev = _snapshot.value
+        val sameUser = prev.userId == userId && userId.isNotBlank()
+        if (!sameUser) {
+            loggedTodayDocIds.clear()
+        }
+        val localPttMonth = if (sameUser && prev.monthKey == nowMonth) prev.pttMonthSec else 0L
+        val localVoiceMonth = if (sameUser && prev.monthKey == nowMonth) prev.voiceMonthSec else 0L
+        val localVideoMonth = if (sameUser && prev.monthKey == nowMonth) prev.videoMonthSec else 0L
+        val localVoiceDay = if (sameUser && prev.dayKey == nowDay) prev.voiceDaySec else 0L
+        val localVideoDay = if (sameUser && prev.dayKey == nowDay) prev.videoDaySec else 0L
+
+        _snapshot.value = UsageQuotaSnapshot(
+            userId = userId,
+            proTier = effTier,
+            staffTier = staffTier,
+            monthKey = nowMonth,
+            dayKey = nowDay,
+            pttMonthSec = maxOf(remotePttMonth, localPttMonth),
+            voiceDaySec = maxOf(remoteVoiceDay, localVoiceDay),
+            voiceMonthSec = maxOf(remoteVoiceMonth, localVoiceMonth),
+            videoDaySec = maxOf(remoteVideoDay, localVideoDay),
+            videoMonthSec = maxOf(remoteVideoMonth, localVideoMonth),
+            unlimitedPttUntilMs = profile?.unlimitedPttUntilMillis() ?: 0L,
+            unlimitedVoiceUntilMs = profile?.unlimitedVoiceUntilMillis() ?: 0L,
+            unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L
+        )
+    }
+
+    fun hasHdMediaPriority(): Boolean = _snapshot.value.hasHdMediaPriority
+
+    fun canUsePttLive(triggerPrompt: Boolean = false): Pair<Boolean, String?> {
+        val snap = rolledOverSnapshot()
+        if (snap.isUnlimitedStaff) return true to null
+        val limitMin = snap.pttMonthlyLimitMin ?: return true to null
+        if (snap.pttMonthSec >= limitMin * 60L) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.PTT_MONTHLY,
+                    showPopup = true,
+                    customUsed = snap.pttMonthUsedMin.toLong(),
+                    customLimit = limitMin.toLong()
+                )
+            }
+            return false to "Free PTT Live limit reached ($limitMin min/month). Upgrade to VOX Pro (\$7.99/mo) for unlimited PTT Live!"
+        }
+        return true to null
+    }
+
+    fun canUseVoiceCall(triggerPrompt: Boolean = false): Pair<Boolean, String?> {
+        val snap = rolledOverSnapshot()
+        if (snap.isUnlimitedStaff) return true to null
+        val dayLimit = snap.voiceDailyLimitMin
+        if (dayLimit != null && snap.voiceDaySec >= dayLimit * 60L) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.VOICE_DAILY,
+                    showPopup = true,
+                    customUsed = snap.voiceDayUsedMin.toLong(),
+                    customLimit = dayLimit.toLong()
+                )
+            }
+            val upgradeHint = if (snap.proTier == ProTier.FREE) {
+                "Upgrade to VOX Pro (\$7.99/mo) for 60 min/day (600 min/month) or VIP Pro (\$15.99/mo) for unlimited voice calls!"
+            } else {
+                "Upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
+            }
+            return false to "${snap.proTier.label} daily voice call limit reached ($dayLimit min/day). $upgradeHint"
+        }
+        val monthLimit = snap.voiceMonthlyLimitMin
+        if (monthLimit != null && snap.voiceMonthSec >= monthLimit * 60L) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.VOICE_MONTHLY,
+                    showPopup = true,
+                    customUsed = snap.voiceMonthUsedMin.toLong(),
+                    customLimit = monthLimit.toLong()
+                )
+            }
+            val upgradeHint = if (snap.proTier == ProTier.FREE) {
+                "Upgrade to VOX Pro (\$7.99/mo) for 600 min/month or VIP Pro (\$15.99/mo) for unlimited voice calls!"
+            } else {
+                "Upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
+            }
+            return false to "${snap.proTier.label} monthly voice call limit reached ($monthLimit min/month). $upgradeHint"
+        }
+        return true to null
+    }
+
+    fun canUseVideoCall(triggerPrompt: Boolean = false): Pair<Boolean, String?> {
+        val snap = rolledOverSnapshot()
+        if (snap.isUnlimitedStaff) return true to null
+        val dayLimit = snap.videoDailyLimitMin
+        if (dayLimit != null && snap.videoDaySec >= dayLimit * 60L) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.VIDEO_DAILY,
+                    showPopup = true,
+                    customUsed = snap.videoDayUsedMin.toLong(),
+                    customLimit = dayLimit.toLong()
+                )
+            }
+            return false to "Free daily video call limit reached ($dayLimit min/day). Upgrade to VOX Pro (\$7.99/mo) for 120 min/month or VIP Pro (\$15.99/mo) for 500 min/month!"
+        }
+        val monthLimit = snap.videoMonthlyLimitMin
+        if (monthLimit != null && snap.videoMonthSec >= monthLimit * 60L) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.VIDEO_MONTHLY,
+                    showPopup = true,
+                    customUsed = snap.videoMonthUsedMin.toLong(),
+                    customLimit = monthLimit.toLong()
+                )
+            }
+            val upgradeHint = if (snap.proTier == ProTier.VIP_PRO) {
+                "Your monthly 500-minute video allowance resets on the 1st of next month."
+            } else {
+                "Upgrade to VIP Pro (\$15.99/mo) for 500 min/month + HD video priority!"
+            }
+            return false to "${snap.proTier.label} monthly video call limit reached ($monthLimit min/month). $upgradeHint"
+        }
+        return true to null
+    }
+
+    /**
+     * Logs a deterministic daily limit hit (`usageLimitHits/{uid}_{limitType}_{YYYY-MM-DD}`) once per
+     * user, per limit type, per UTC day for Admin analytics, and optionally displays an instant-conversion
+     * upgrade popup explaining the exact cap hit with a direct Upgrade CTA.
+     */
+    fun recordAndPromptLimitHit(
+        limitType: UsageLimitType,
+        context: Context? = cachedAppContext,
+        showPopup: Boolean = true,
+        customUsed: Long? = null,
+        customLimit: Long? = null
+    ) {
+        val snap = rolledOverSnapshot()
+        if (snap.isUnlimitedStaff) return
+
+        val prompt = buildLimitHitPrompt(
+            limitType = limitType,
+            snap = snap,
+            customUsed = customUsed,
+            customLimit = customLimit
+        )
+        if (showPopup) {
+            _activeLimitPopup.value = prompt
+        }
+
+        val ctx = context?.applicationContext ?: cachedAppContext ?: return
+        val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: snap.userId
+        if (uid.isBlank()) return
+
+        val dateKey = currentUtcDateString()
+        val docId = "${uid}_${limitType.name}_${dateKey}"
+        if (!loggedTodayDocIds.add(docId)) {
+            return // Already logged this exact user + limitType + day in this session
+        }
+
+        val usedValue = (customUsed ?: defaultUsedValue(limitType, snap)).coerceAtLeast(0L)
+        val limitValue = (customLimit ?: defaultLimitValue(limitType, snap)).coerceAtLeast(0L)
+        val safeName = cachedDisplayName.trim().ifBlank {
+            Firebase.auth.currentUser?.displayName?.trim().orEmpty().ifBlank { "VOX User" }
+        }.take(40)
+        val safeTier = when (snap.proTier) {
+            ProTier.FREE, ProTier.PRO, ProTier.VIP_PRO, ProTier.BUSINESS -> snap.proTier.name
+        }
+
+        val payload = hashMapOf<String, Any>(
+            "userId" to uid,
+            "displayName" to safeName,
+            "proTier" to safeTier,
+            "limitType" to limitType.name,
+            "dateKey" to dateKey,
+            "limitLabel" to prompt.limitLabel.take(60).ifBlank { limitType.shortLabel },
+            "usedMinutes" to usedValue,
+            "limitMinutes" to limitValue,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val dbId = ctx.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                // Create-only Firestore rule guarantees strictly 1 document per user + limitType + day
+                db.collection("usageLimitHits").document(docId).set(payload).await()
+            }.onFailure { err ->
+                // PERMISSION_DENIED is expected when this user already hit the same limit earlier today
+                // (e.g. after an app restart), because updates are blocked by create-only rules.
+                Log.d(TAG, "usageLimitHits write skipped/already logged for $docId: ${err.message}")
+            }
+        }
+    }
+
+    private fun defaultUsedValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
+        UsageLimitType.PTT_MONTHLY -> snap.pttMonthUsedMin.toLong()
+        UsageLimitType.VOICE_DAILY -> snap.voiceDayUsedMin.toLong()
+        UsageLimitType.VOICE_MONTHLY -> snap.voiceMonthUsedMin.toLong()
+        UsageLimitType.VIDEO_DAILY -> snap.videoDayUsedMin.toLong()
+        UsageLimitType.VIDEO_MONTHLY -> snap.videoMonthUsedMin.toLong()
+        UsageLimitType.STORIES_WEEKLY -> 1L
+        UsageLimitType.CUSTOM_THEME -> 0L
+    }
+
+    private fun defaultLimitValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
+        UsageLimitType.PTT_MONTHLY -> (snap.pttMonthlyLimitMin ?: 500).toLong()
+        UsageLimitType.VOICE_DAILY -> (snap.voiceDailyLimitMin ?: 30).toLong()
+        UsageLimitType.VOICE_MONTHLY -> (snap.voiceMonthlyLimitMin ?: 150).toLong()
+        UsageLimitType.VIDEO_DAILY -> (snap.videoDailyLimitMin ?: 15).toLong()
+        UsageLimitType.VIDEO_MONTHLY -> (snap.videoMonthlyLimitMin ?: 120).toLong()
+        UsageLimitType.STORIES_WEEKLY -> 1L
+        UsageLimitType.CUSTOM_THEME -> 0L
+    }
+
+    private fun buildLimitHitPrompt(
+        limitType: UsageLimitType,
+        snap: UsageQuotaSnapshot,
+        customUsed: Long?,
+        customLimit: Long?
+    ): UsageLimitHitPrompt {
+        val tier = snap.proTier
+        val used = (customUsed ?: defaultUsedValue(limitType, snap)).coerceAtLeast(0L)
+        val limit = (customLimit ?: defaultLimitValue(limitType, snap)).coerceAtLeast(0L)
+
+        return when (limitType) {
+            UsageLimitType.PTT_MONTHLY -> UsageLimitHitPrompt(
+                limitType = limitType,
+                currentTier = tier,
+                recommendedTier = ProTier.PRO,
+                title = "PTT Live Monthly Limit Reached",
+                explanation = "You've used all $limit minutes of Free PTT Live walkie-talkie audio this month. Upgrade to VOX Pro for unlimited PTT Live anytime, even on your lock screen.",
+                upgradeBenefits = listOf(
+                    "Unlimited PTT Live walkie-talkie minutes",
+                    "60 min/day (600 min/month) phone voice calls",
+                    "120 min/month video calls + Unlimited Stories",
+                    "Custom app themes & lock-screen backgrounds"
+                ),
+                usageBadgeText = "$used / $limit min this month",
+                limitLabel = "$limit min/month"
+            )
+            UsageLimitType.VOICE_DAILY -> {
+                val upgradeTo = if (tier == ProTier.FREE) ProTier.PRO else ProTier.VIP_PRO
+                val title = if (tier == ProTier.FREE) "Daily Voice Call Limit Reached" else "VOX Pro Daily Voice Cap Reached"
+                val explanation = if (tier == ProTier.FREE) {
+                    "You've reached your Free limit of $limit voice call minutes today. Upgrade to VOX Pro for 60 min/day (600 min/mo) or VIP Pro for unlimited calling."
+                } else {
+                    "You've reached your VOX Pro daily voice cap of $limit minutes today. Upgrade to VIP Pro for truly unlimited phone voice calls and HD audio priority."
+                }
+                val benefits = if (upgradeTo == ProTier.PRO) {
+                    listOf(
+                        "2x daily calling: 60 min/day (600 min/month)",
+                        "Unlimited PTT Live walkie-talkie minutes",
+                        "120 min/month video calls + Unlimited Stories",
+                        "Custom app themes & lock-screen backgrounds"
+                    )
+                } else {
+                    listOf(
+                        "Unlimited Phone Voice Calls (no daily or monthly cap)",
+                        "Unlimited PTT Live walkie-talkie minutes",
+                        "500 min/month video calls + HD video/audio priority",
+                        "Exclusive VIP Pro profile badge"
+                    )
+                }
+                UsageLimitHitPrompt(
+                    limitType = limitType,
+                    currentTier = tier,
+                    recommendedTier = upgradeTo,
+                    title = title,
+                    explanation = explanation,
+                    upgradeBenefits = benefits,
+                    usageBadgeText = "$used / $limit min today",
+                    limitLabel = "$limit min/day"
+                )
+            }
+            UsageLimitType.VOICE_MONTHLY -> {
+                val upgradeTo = if (tier == ProTier.FREE) ProTier.PRO else ProTier.VIP_PRO
+                val explanation = if (tier == ProTier.FREE) {
+                    "You've used all $limit Free voice call minutes this month. Upgrade to VOX Pro for 600 min/month or VIP Pro for unlimited calling."
+                } else {
+                    "You've used all $limit VOX Pro voice call minutes this month. Upgrade to VIP Pro for unlimited voice calls every day."
+                }
+                val benefits = if (upgradeTo == ProTier.PRO) {
+                    listOf(
+                        "4x monthly calling: 600 min/month (60 min/day)",
+                        "Unlimited PTT Live walkie-talkie minutes",
+                        "120 min/month video calls + Unlimited Stories",
+                        "Custom app themes & lock-screen backgrounds"
+                    )
+                } else {
+                    listOf(
+                        "Unlimited Phone Voice Calls every month",
+                        "Unlimited PTT Live walkie-talkie minutes",
+                        "500 min/month video calls + HD video/audio priority",
+                        "Exclusive VIP Pro profile badge"
+                    )
+                }
+                UsageLimitHitPrompt(
+                    limitType = limitType,
+                    currentTier = tier,
+                    recommendedTier = upgradeTo,
+                    title = "Monthly Voice Call Limit Reached",
+                    explanation = explanation,
+                    upgradeBenefits = benefits,
+                    usageBadgeText = "$used / $limit min this month",
+                    limitLabel = "$limit min/month"
+                )
+            }
+            UsageLimitType.VIDEO_DAILY -> UsageLimitHitPrompt(
+                limitType = limitType,
+                currentTier = tier,
+                recommendedTier = ProTier.PRO,
+                title = "Daily Video Call Limit Reached",
+                explanation = "You've used all $limit minutes of Free video calls today. Upgrade to VOX Pro for 120 min/month (no daily cutoff) or VIP Pro for 500 min/month in HD.",
+                upgradeBenefits = listOf(
+                    "120 min/month video calls with no daily cutoff",
+                    "Unlimited PTT Live + 600 min/month voice calls",
+                    "Unlimited Stories & custom app themes",
+                    "Or go VIP Pro for 500 min/month + HD video priority"
+                ),
+                usageBadgeText = "$used / $limit min today",
+                limitLabel = "$limit min/day"
+            )
+            UsageLimitType.VIDEO_MONTHLY -> {
+                val isAlreadyVip = tier == ProTier.VIP_PRO
+                val upgradeTo = if (isAlreadyVip) null else ProTier.VIP_PRO
+                val explanation = if (isAlreadyVip) {
+                    "You've used all $limit minutes of VIP Pro HD video calls this month. Your 500-minute monthly allowance automatically resets on the 1st of next month."
+                } else {
+                    "You've used all $limit minutes of VOX Pro video calls this month. Upgrade to VIP Pro for 500 min/month with HD video & audio priority."
+                }
+                val benefits = if (isAlreadyVip) {
+                    listOf(
+                        "Your PTT Live & Phone Voice Calls remain unlimited",
+                        "500 min/month HD video resets on the 1st of next month"
+                    )
+                } else {
+                    listOf(
+                        "Over 4x more video: 500 min/month video calls",
+                        "HD 720p video & high-bitrate audio priority",
+                        "Unlimited PTT Live & Phone Voice Calls",
+                        "Exclusive VIP Pro profile badge"
+                    )
+                }
+                UsageLimitHitPrompt(
+                    limitType = limitType,
+                    currentTier = tier,
+                    recommendedTier = upgradeTo,
+                    title = "Monthly Video Call Limit Reached",
+                    explanation = explanation,
+                    upgradeBenefits = benefits,
+                    usageBadgeText = "$used / $limit min this month",
+                    limitLabel = "$limit min/month"
+                )
+            }
+            UsageLimitType.STORIES_WEEKLY -> UsageLimitHitPrompt(
+                limitType = limitType,
+                currentTier = tier,
+                recommendedTier = ProTier.PRO,
+                title = "Weekly Story Limit Reached",
+                explanation = "Free accounts include 1 Story post per week. Upgrade to VOX Pro to post Unlimited Stories and share moments anytime.",
+                upgradeBenefits = listOf(
+                    "Unlimited Story posts every week",
+                    "Unlimited PTT Live walkie-talkie minutes",
+                    "600 min/month voice calls + 120 min/month video",
+                    "Custom app themes & lock-screen backgrounds"
+                ),
+                usageBadgeText = "1 / 1 Story this week",
+                limitLabel = "1 Story/week"
+            )
+            UsageLimitType.CUSTOM_THEME -> UsageLimitHitPrompt(
+                limitType = limitType,
+                currentTier = tier,
+                recommendedTier = ProTier.PRO,
+                title = "Custom App Themes Are VOX Pro",
+                explanation = "Personalize VOX with vibrant custom app color themes and custom lock-screen backgrounds by upgrading to VOX Pro.",
+                upgradeBenefits = listOf(
+                    "Unlock all custom app color themes",
+                    "Custom lock-screen background photos",
+                    "Unlimited PTT Live + Unlimited Stories",
+                    "600 min/month voice calls + 120 min/month video"
+                ),
+                usageBadgeText = "VOX Pro Feature",
+                limitLabel = "VOX Pro Feature"
+            )
+        }
+    }
+
+    fun startMetering(context: Context) {
+        val appContext = context.applicationContext
+        cachedAppContext = appContext
+        if (tickerJob?.isActive == true) return
+        tickerJob = scope.launch {
+            while (isActive) {
+                delay(TICK_SECONDS * 1_000L)
+                tickOnce(appContext)
+            }
+        }
+    }
+
+    fun stopMetering() {
+        tickerJob?.cancel()
+        tickerJob = null
+        flushNow()
+    }
+
+    private fun rolledOverSnapshot(): UsageQuotaSnapshot {
+        val nowMonth = currentUtcMonthKey()
+        val nowDay = currentUtcDayKey()
+        val cur = _snapshot.value
+        if (cur.monthKey == nowMonth && cur.dayKey == nowDay) return cur
+        if (cur.dayKey != nowDay) {
+            loggedTodayDocIds.clear()
+        }
+        val updated = cur.copy(
+            monthKey = nowMonth,
+            dayKey = nowDay,
+            pttMonthSec = if (cur.monthKey == nowMonth) cur.pttMonthSec else 0L,
+            voiceMonthSec = if (cur.monthKey == nowMonth) cur.voiceMonthSec else 0L,
+            videoMonthSec = if (cur.monthKey == nowMonth) cur.videoMonthSec else 0L,
+            voiceDaySec = if (cur.dayKey == nowDay) cur.voiceDaySec else 0L,
+            videoDaySec = if (cur.dayKey == nowDay) cur.videoDaySec else 0L
+        )
+        _snapshot.value = updated
+        return updated
+    }
+
+    private fun tickOnce(appContext: Context) {
+        val snap = rolledOverSnapshot()
+        if (snap.userId.isBlank() || snap.isUnlimitedStaff) return
+
+        val pttActive = LivePttSessionManager.isConnected.value &&
+            !LivePttSessionManager.isAllPttPausedForVoiceCall.value &&
+            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+
+        val voiceActive = PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
+            PrivateVoiceCallSessionManager.isConnected.value
+
+        val videoActive = PrivateVoiceCallSessionManager.isConnected.value &&
+            (PrivateVoiceCallSessionManager.isCamActive.value ||
+                PrivateVoiceCallSessionManager.remoteVideoTracks.value.isNotEmpty())
+
+        if (!pttActive && !voiceActive && !videoActive) {
+            if (hasDirtyUsage) {
+                flushNow()
+            }
+            return
+        }
+
+        val nextPttMonth = if (pttActive) snap.pttMonthSec + TICK_SECONDS else snap.pttMonthSec
+        val nextVoiceDay = if (voiceActive) snap.voiceDaySec + TICK_SECONDS else snap.voiceDaySec
+        val nextVoiceMonth = if (voiceActive) snap.voiceMonthSec + TICK_SECONDS else snap.voiceMonthSec
+        val nextVideoDay = if (videoActive) snap.videoDaySec + TICK_SECONDS else snap.videoDaySec
+        val nextVideoMonth = if (videoActive) snap.videoMonthSec + TICK_SECONDS else snap.videoMonthSec
+
+        val updated = snap.copy(
+            pttMonthSec = nextPttMonth,
+            voiceDaySec = nextVoiceDay,
+            voiceMonthSec = nextVoiceMonth,
+            videoDaySec = nextVideoDay,
+            videoMonthSec = nextVideoMonth
+        )
+        _snapshot.value = updated
+        hasDirtyUsage = true
+        ticksSinceFlush++
+
+        var hitLimit = false
+
+        if (pttActive) {
+            val (ok, reason) = canUsePttLive(triggerPrompt = true)
+            if (!ok) {
+                hitLimit = true
+                LivePttSessionManager.disconnect(appContext)
+                _quotaExceededEvents.tryEmit(reason ?: "PTT Live monthly limit reached.")
+            }
+        }
+
+        if (voiceActive) {
+            val (ok, reason) = canUseVoiceCall(triggerPrompt = true)
+            if (!ok) {
+                hitLimit = true
+                PrivateVoiceCallSessionManager.endAnyActiveCall(appContext)
+                _quotaExceededEvents.tryEmit(reason ?: "Voice call limit reached.")
+            }
+        }
+
+        if (videoActive && PrivateVoiceCallSessionManager.isConnected.value) {
+            val (ok, reason) = canUseVideoCall(triggerPrompt = true)
+            if (!ok) {
+                hitLimit = true
+                val activeTid = PrivateVoiceCallSessionManager.activeThreadId.value
+                if (!activeTid.isNullOrBlank() && PrivateVoiceCallSessionManager.isCamActive.value) {
+                    scope.launch {
+                        PrivateVoiceCallSessionManager.setCameraEnabled(appContext, activeTid, false)
+                    }
+                }
+                if (!PrivateVoiceCallSessionManager.isExplicitVoiceCall.value) {
+                    PrivateVoiceCallSessionManager.endAnyActiveCall(appContext)
+                }
+                _quotaExceededEvents.tryEmit(reason ?: "Video call limit reached.")
+            }
+        }
+
+        if (hitLimit || ticksSinceFlush >= FLUSH_INTERVAL_TICKS) {
+            flushNow()
+        }
+    }
+
+    fun flushNow() {
+        val ctx = cachedAppContext ?: return
+        val snap = _snapshot.value
+        val uid = Firebase.auth.currentUser?.uid
+        if (uid.isNullOrBlank() || snap.userId != uid || !hasDirtyUsage) return
+        hasDirtyUsage = false
+        ticksSinceFlush = 0
+        val payload = mapOf(
+            KEY_MONTH to snap.monthKey,
+            KEY_DAY to snap.dayKey,
+            KEY_PTT_MONTH to snap.pttMonthSec,
+            KEY_VOICE_DAY to snap.voiceDaySec,
+            KEY_VOICE_MONTH to snap.voiceMonthSec,
+            KEY_VIDEO_DAY to snap.videoDaySec,
+            KEY_VIDEO_MONTH to snap.videoMonthSec
+        )
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val dbId = ctx.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                db.collection("users").document(uid)
+                    .update(
+                        mapOf(
+                            "usageQuota" to payload,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    .await()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to persist usageQuota: ${err.message}")
+            }
+        }
+    }
+}
+

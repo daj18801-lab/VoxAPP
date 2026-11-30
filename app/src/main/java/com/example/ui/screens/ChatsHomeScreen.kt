@@ -42,11 +42,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -99,6 +102,7 @@ import com.example.data.UiState
 import com.example.data.UserFileNote
 import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
+import com.example.media.PrivateVoiceCallSessionManager
 import com.example.ui.components.AddStaffNoteDialog
 import com.example.ui.components.AddUserToDirectThreadDialog
 import com.example.ui.components.AskForAdminDialog
@@ -172,6 +176,7 @@ fun ChatsHomeScreen(
     onRemoveDirectThread: (DirectThread) -> Unit = {},
     onConnectPttForThread: (DirectThread) -> Unit = {},
     onDisconnectPttForThread: (DirectThread) -> Unit = {},
+    onEndVoiceCall: (DirectThread) -> Unit = {},
     openSafetyReports: List<SafetyReport> = emptyList(),
     pendingBanRequestUserIds: Set<String> = emptySet(),
     suspendedUserIds: Set<String> = emptySet(),
@@ -191,6 +196,12 @@ fun ChatsHomeScreen(
     val isSubAccount = userProfile?.companySubAccount == true
     val isDndOn = userProfile?.doNotDisturb == true
     val activePttThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
+    val isPttLiveConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
+    val isPttLiveConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val effectiveLivePttThreadId = if (isPttLiveConnected || isPttLiveConnecting) activePttThreadId else null
+    val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
+    val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
+    val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableIntStateOf(0) }
@@ -1056,6 +1067,17 @@ fun ChatsHomeScreen(
                                     priorityThreads,
                                     key = { idx, thread -> "priority_chirp_${idx}_${thread.id}" }
                                 ) { _, thread ->
+                                    val isVoiceCallHere = isVoiceCallActive && activeVoiceCallThreadId == thread.id
+                                    val isPttHere = thread.id !in pendingDisablePttThreadIds && (
+                                        effectiveLivePttThreadId == thread.id ||
+                                            thread.isPttEnabledFor(currentUserId) ||
+                                            thread.isPttListenOnlyEnabledFor(currentUserId)
+                                        )
+                                    val activeStatusLabel = when {
+                                        isVoiceCallHere -> "IN CALL"
+                                        isPttHere -> "PTT"
+                                        else -> null
+                                    }
                                     com.example.ui.components.PriorityChirpPinnedInboxCard(
                                         thread = thread,
                                         onOpenThread = { onOpenThread(thread.id) },
@@ -1063,7 +1085,9 @@ fun ChatsHomeScreen(
                                             { longPressedThread = thread }
                                         } else {
                                             null
-                                        }
+                                        },
+                                        isActiveVoiceOrPtt = isVoiceCallHere || isPttHere,
+                                        activeVoiceOrPttLabel = activeStatusLabel
                                     )
                                 }
                             }
@@ -1079,6 +1103,13 @@ fun ChatsHomeScreen(
                                     nowMs = typingClockMs,
                                     nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
                                 )
+                                val isVoiceCallHere = isVoiceCallActive && activeVoiceCallThreadId == thread.id
+                                val isPttHere = !thread.voxOfficial &&
+                                    thread.id !in pendingDisablePttThreadIds && (
+                                        effectiveLivePttThreadId == thread.id ||
+                                            thread.isPttEnabledFor(currentUserId) ||
+                                            thread.isPttListenOnlyEnabledFor(currentUserId)
+                                        )
                                 SnapChatFeedRow(
                                     thread = thread,
                                     currentUserId = currentUserId,
@@ -1093,6 +1124,14 @@ fun ChatsHomeScreen(
                                         ) ?: PresenceStatus.OFFLINE
                                     },
                                     typingLabel = rowTypingLabel,
+                                    isActivePtt = isPttHere,
+                                    isActiveVoiceCall = isVoiceCallHere,
+                                    onEndVoiceCall = if (isVoiceCallHere) {
+                                        {
+                                            onEndVoiceCall(thread)
+                                            PrivateVoiceCallSessionManager.endCallForThread(context, thread.id)
+                                        }
+                                    } else null,
                                     onClick = { onOpenThread(thread.id) },
                                     onLongClick = {
                                         if (!isSubAccount) {
@@ -1104,10 +1143,12 @@ fun ChatsHomeScreen(
                                         else onOpenUserProfile(otherUid)
                                     }
                                 )
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    modifier = Modifier.padding(start = 76.dp)
-                                )
+                                if (!isPttHere && !isVoiceCallHere) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        modifier = Modifier.padding(start = 76.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1197,7 +1238,7 @@ fun ChatsHomeScreen(
             thread = freshThread,
             currentUserId = currentUserId,
             isAppAdmin = staffCapabilities.isAdmin,
-            activePttThreadId = activePttThreadId,
+            activePttThreadId = effectiveLivePttThreadId,
             onDismiss = { longPressedThread = null },
             onAddUserToGroup = {
                 longPressedThread = null
@@ -1549,6 +1590,9 @@ private fun SnapChatFeedRow(
     otherPhotoBase64: String,
     otherStatus: PresenceStatus,
     typingLabel: String? = null,
+    isActivePtt: Boolean = false,
+    isActiveVoiceCall: Boolean = false,
+    onEndVoiceCall: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onAvatarClick: () -> Unit,
@@ -1556,6 +1600,7 @@ private fun SnapChatFeedRow(
 ) {
     val isGroup = thread.isGroup
     val isVoxOfficial = thread.voxOfficial
+    val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall)
     val title = if (!isGroup && !isVoxOfficial && otherDirectoryEntry != null && otherDirectoryEntry.effectiveDisplayName().isNotBlank()) {
         otherDirectoryEntry.effectiveDisplayName()
     } else {
@@ -1571,19 +1616,37 @@ private fun SnapChatFeedRow(
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
 
     Surface(
-        shape = if (isVoxOfficial) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp),
-        color = if (isVoxOfficial) LiveCoral.copy(alpha = 0.07f) else MaterialTheme.colorScheme.surface,
-        border = if (isVoxOfficial) BorderStroke(2.dp, LiveCoral) else null,
+        shape = when {
+            isVoxOfficial -> RoundedCornerShape(16.dp)
+            isActiveVoiceOrPtt -> RoundedCornerShape(16.dp)
+            else -> RoundedCornerShape(0.dp)
+        },
+        color = when {
+            isVoxOfficial -> LiveCoral.copy(alpha = 0.07f)
+            isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.09f)
+            else -> MaterialTheme.colorScheme.surface
+        },
+        border = when {
+            isVoxOfficial -> BorderStroke(2.dp, LiveCoral)
+            isActiveVoiceOrPtt -> BorderStroke(2.5.dp, SafetyEmerald)
+            else -> null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isVoxOfficial) {
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                } else {
-                    Modifier
+                when {
+                    isVoxOfficial -> Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    isActiveVoiceOrPtt -> Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    else -> Modifier
                 }
             )
-            .testTag(if (isVoxOfficial) "vox_official_pinned_row_${thread.id}" else "chat_thread_row_${thread.id}")
+            .testTag(
+                when {
+                    isVoxOfficial -> "vox_official_pinned_row_${thread.id}"
+                    isActiveVoiceOrPtt -> "chat_thread_active_green_row_${thread.id}"
+                    else -> "chat_thread_row_${thread.id}"
+                }
+            )
     ) {
         Row(
             modifier = Modifier
@@ -1620,10 +1683,17 @@ private fun SnapChatFeedRow(
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .background(
+                            if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.primaryContainer
+                        )
                         .border(
-                            width = if (isUnread) 2.dp else 1.dp,
-                            color = if (isUnread) SnapBlue else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                            width = if (isActiveVoiceOrPtt || isUnread) 2.dp else 1.dp,
+                            color = when {
+                                isActiveVoiceOrPtt -> SafetyEmerald
+                                isUnread -> SnapBlue
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            },
                             shape = CircleShape
                         )
                         .clickable(onClick = onAvatarClick),
@@ -1632,22 +1702,34 @@ private fun SnapChatFeedRow(
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Group chat",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isActiveVoiceOrPtt) SafetyEmerald else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(26.dp)
                     )
                 }
             } else {
                 val otherUidAvatar = thread.otherUserId(currentUserId)
-                SpeakingAvatarCircle(
-                    displayName = title,
-                    colorHex = otherColorHex,
-                    speakingLevel = if (isUnread) 0.5f else 0f,
-                    micActive = isUnread,
-                    size = 50.dp,
-                    photoBase64 = otherPhotoBase64,
-                    userId = otherUidAvatar,
-                    modifier = Modifier.clickable(onClick = onAvatarClick)
-                )
+                Box(
+                    modifier = Modifier.then(
+                        if (isActiveVoiceOrPtt) {
+                            Modifier
+                                .border(2.dp, SafetyEmerald, CircleShape)
+                                .padding(2.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                ) {
+                    SpeakingAvatarCircle(
+                        displayName = title,
+                        colorHex = otherColorHex,
+                        speakingLevel = if (isActiveVoiceOrPtt || isUnread) 0.5f else 0f,
+                        micActive = isActiveVoiceOrPtt || isUnread,
+                        size = 50.dp,
+                        photoBase64 = otherPhotoBase64,
+                        userId = otherUidAvatar,
+                        modifier = Modifier.clickable(onClick = onAvatarClick)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1763,6 +1845,31 @@ private fun SnapChatFeedRow(
                             )
                         }
                     }
+                    if (isActiveVoiceOrPtt) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SafetyEmerald,
+                            modifier = Modifier.testTag("chat_active_voice_ptt_badge_${thread.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isActiveVoiceCall) Icons.Rounded.Call else Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = if (isActiveVoiceCall) "Active Voice Call" else "Active Push to Talk",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = if (isActiveVoiceCall) "IN CALL" else "PTT",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(3.dp))
@@ -1855,6 +1962,28 @@ private fun SnapChatFeedRow(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+            } else if (isActiveVoiceCall && onEndVoiceCall != null) {
+                IconButton(
+                    onClick = onEndVoiceCall,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_row_end_call_${thread.id}")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LiveCoral,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CallEnd,
+                                contentDescription = "End voice call with $title",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             } else {
                 IconButton(
                     onClick = onClick,
@@ -1863,7 +1992,11 @@ private fun SnapChatFeedRow(
                     Icon(
                         imageVector = if (isUnread) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubble,
                         contentDescription = "Open chat with $title",
-                        tint = if (isUnread) SnapBlue else MaterialTheme.colorScheme.outline,
+                        tint = when {
+                            isActiveVoiceOrPtt -> SafetyEmerald
+                            isUnread -> SnapBlue
+                            else -> MaterialTheme.colorScheme.outline
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                 }

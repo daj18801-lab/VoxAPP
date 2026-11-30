@@ -1,7 +1,9 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import android.content.Context
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -12,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private val VoxDarkColorScheme = darkColorScheme(
     primary = ElectricIndigoBright,
@@ -77,6 +82,321 @@ private val VoxLightColorScheme = lightColorScheme(
     outlineVariant = BlueOutlineSubtle
 )
 
+private val OceanBreezeColorScheme = lightColorScheme(
+    primary = Color(0xFF0D9488),
+    onPrimary = PureWhite,
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF115E59),
+    secondary = Color(0xFF0284C7),
+    onSecondary = PureWhite,
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF075985),
+    tertiary = Color(0xFFD97706),
+    onTertiary = PureWhite,
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
+    error = LiveCoralLight,
+    onError = PureWhite,
+    errorContainer = LiveCoralContainerLight,
+    onErrorContainer = Color(0xFF5A0016),
+    background = Color(0xFFF2FBF9),
+    onBackground = Color(0xFF0F2928),
+    surface = PureWhite,
+    onSurface = Color(0xFF0F2928),
+    surfaceVariant = Color(0xFFE2F5F2),
+    onSurfaceVariant = Color(0xFF3E6360),
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = Color(0xFFF6FCFB),
+    surfaceContainer = Color(0xFFECF8F6),
+    surfaceContainerHigh = Color(0xFFE0F3F0),
+    surfaceContainerHighest = Color(0xFFCCFBF1),
+    outline = Color(0xFF99CFC9),
+    outlineVariant = Color(0xFFCDE9E5)
+)
+
+private val SunsetCoralColorScheme = lightColorScheme(
+    primary = Color(0xFFE11D48),
+    onPrimary = PureWhite,
+    primaryContainer = Color(0xFFFFE4E6),
+    onPrimaryContainer = Color(0xFF881337),
+    secondary = Color(0xFFEA580C),
+    onSecondary = PureWhite,
+    secondaryContainer = Color(0xFFFFEDD5),
+    onSecondaryContainer = Color(0xFF7C2D12),
+    tertiary = Color(0xFF9333EA),
+    onTertiary = PureWhite,
+    tertiaryContainer = Color(0xFFF3E8FF),
+    onTertiaryContainer = Color(0xFF581C87),
+    error = Color(0xFFB91C1C),
+    onError = PureWhite,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    background = Color(0xFFFFF8F6),
+    onBackground = Color(0xFF2B1217),
+    surface = PureWhite,
+    onSurface = Color(0xFF2B1217),
+    surfaceVariant = Color(0xFFFCECEF),
+    onSurfaceVariant = Color(0xFF744751),
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = Color(0xFFFFFAFA),
+    surfaceContainer = Color(0xFFFFF1F2),
+    surfaceContainerHigh = Color(0xFFFCE7EA),
+    surfaceContainerHighest = Color(0xFFFFE4E6),
+    outline = Color(0xFFE5B4BE),
+    outlineVariant = Color(0xFFF6D5DC)
+)
+
+private val EmeraldDarkColorScheme = darkColorScheme(
+    primary = Color(0xFF34D399),
+    onPrimary = Color(0xFF022C22),
+    primaryContainer = Color(0xFF065F46),
+    onPrimaryContainer = Color(0xFFD1FAE5),
+    secondary = Color(0xFF2DD4BF),
+    onSecondary = Color(0xFF042F2E),
+    secondaryContainer = Color(0xFF115E59),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = ModAmber,
+    onTertiary = Color(0xFF2B1B00),
+    tertiaryContainer = ModAmberContainer,
+    onTertiaryContainer = Color(0xFFFFE2A8),
+    error = LiveCoral,
+    onError = Color.White,
+    errorContainer = LiveCoralContainer,
+    onErrorContainer = Color(0xFFFFD9DF),
+    background = Color(0xFF061410),
+    onBackground = Color(0xFFECFDF5),
+    surface = Color(0xFF0B1F19),
+    onSurface = Color(0xFFECFDF5),
+    surfaceVariant = Color(0xFF133027),
+    onSurfaceVariant = Color(0xFF9AC5B6),
+    surfaceContainerLowest = Color(0xFF061410),
+    surfaceContainerLow = Color(0xFF0B1F19),
+    surfaceContainer = Color(0xFF133027),
+    surfaceContainerHigh = Color(0xFF1B4034),
+    surfaceContainerHighest = Color(0xFF245243),
+    outline = Color(0xFF2E6352),
+    outlineVariant = Color(0xFF1A3D32)
+)
+
+private val RoyalVioletColorScheme = darkColorScheme(
+    primary = Color(0xFFA78BFA),
+    onPrimary = Color(0xFF1E103C),
+    primaryContainer = Color(0xFF4C1D95),
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = Color(0xFFF472B6),
+    onSecondary = Color(0xFF3B0726),
+    secondaryContainer = Color(0xFF701A52),
+    onSecondaryContainer = Color(0xFFFCE7F3),
+    tertiary = Color(0xFF38BDF8),
+    onTertiary = Color(0xFF082F49),
+    tertiaryContainer = Color(0xFF0C4A6E),
+    onTertiaryContainer = Color(0xFFE0F2FE),
+    error = LiveCoral,
+    onError = Color.White,
+    errorContainer = LiveCoralContainer,
+    onErrorContainer = Color(0xFFFFD9DF),
+    background = Color(0xFF0E091B),
+    onBackground = Color(0xFFF5F3FF),
+    surface = Color(0xFF17102B),
+    onSurface = Color(0xFFF5F3FF),
+    surfaceVariant = Color(0xFF241942),
+    onSurfaceVariant = Color(0xFFBBAAD9),
+    surfaceContainerLowest = Color(0xFF0E091B),
+    surfaceContainerLow = Color(0xFF17102B),
+    surfaceContainer = Color(0xFF241942),
+    surfaceContainerHigh = Color(0xFF312257),
+    surfaceContainerHighest = Color(0xFF402D6E),
+    outline = Color(0xFF563F8A),
+    outlineVariant = Color(0xFF2E204F)
+)
+
+private val ObsidianAmoledColorScheme = darkColorScheme(
+    primary = Color(0xFF38BDF8),
+    onPrimary = Color(0xFF001E2E),
+    primaryContainer = Color(0xFF0B3B54),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = Color(0xFF22D3EE),
+    onSecondary = Color(0xFF002026),
+    secondaryContainer = Color(0xFF0E3F4A),
+    onSecondaryContainer = Color(0xFFCFFAFE),
+    tertiary = ModAmber,
+    onTertiary = Color(0xFF2B1B00),
+    tertiaryContainer = ModAmberContainer,
+    onTertiaryContainer = Color(0xFFFFE2A8),
+    error = LiveCoral,
+    onError = Color.White,
+    errorContainer = LiveCoralContainer,
+    onErrorContainer = Color(0xFFFFD9DF),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF0B0E14),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF151A24),
+    onSurfaceVariant = Color(0xFF94A3B8),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0B0E14),
+    surfaceContainer = Color(0xFF151A24),
+    surfaceContainerHigh = Color(0xFF1F2633),
+    surfaceContainerHighest = Color(0xFF2A3344),
+    outline = Color(0xFF334155),
+    outlineVariant = Color(0xFF1E293B)
+)
+
+/**
+ * Curated Material 3 app themes selectable by users in Profile -> Settings.
+ */
+enum class AppThemeOption(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val isDark: Boolean,
+    val isProOnly: Boolean,
+    val previewBg: Color,
+    val previewSurface: Color,
+    val previewAccent: Color,
+    val colorScheme: ColorScheme
+) {
+    CLASSIC_LIGHT(
+        id = "classic_light",
+        label = "VOX Classic",
+        subtitle = "Crisp Blue & White",
+        isDark = false,
+        isProOnly = false,
+        previewBg = Color(0xFFF4F8FF),
+        previewSurface = Color(0xFFFFFFFF),
+        previewAccent = Color(0xFF0088FF),
+        colorScheme = VoxLightColorScheme
+    ),
+    MIDNIGHT_DARK(
+        id = "midnight_dark",
+        label = "Midnight Blue",
+        subtitle = "Deep Navy Night",
+        isDark = true,
+        isProOnly = false,
+        previewBg = Color(0xFF061124),
+        previewSurface = Color(0xFF0D1D38),
+        previewAccent = Color(0xFF38A6FF),
+        colorScheme = VoxDarkColorScheme
+    ),
+    OCEAN_BREEZE(
+        id = "ocean_breeze",
+        label = "Ocean Breeze",
+        subtitle = "Fresh Teal Light",
+        isDark = false,
+        isProOnly = true,
+        previewBg = Color(0xFFF2FBF9),
+        previewSurface = Color(0xFFFFFFFF),
+        previewAccent = Color(0xFF0D9488),
+        colorScheme = OceanBreezeColorScheme
+    ),
+    SUNSET_CORAL(
+        id = "sunset_coral",
+        label = "Sunset Coral",
+        subtitle = "Warm Rose Light",
+        isDark = false,
+        isProOnly = true,
+        previewBg = Color(0xFFFFF8F6),
+        previewSurface = Color(0xFFFFFFFF),
+        previewAccent = Color(0xFFE11D48),
+        colorScheme = SunsetCoralColorScheme
+    ),
+    EMERALD_DARK(
+        id = "emerald_dark",
+        label = "Emerald Studio",
+        subtitle = "Forest Dark",
+        isDark = true,
+        isProOnly = true,
+        previewBg = Color(0xFF061410),
+        previewSurface = Color(0xFF0B1F19),
+        previewAccent = Color(0xFF34D399),
+        colorScheme = EmeraldDarkColorScheme
+    ),
+    ROYAL_VIOLET(
+        id = "royal_violet",
+        label = "Royal Violet",
+        subtitle = "Plum & Lavender",
+        isDark = true,
+        isProOnly = true,
+        previewBg = Color(0xFF0E091B),
+        previewSurface = Color(0xFF17102B),
+        previewAccent = Color(0xFFA78BFA),
+        colorScheme = RoyalVioletColorScheme
+    ),
+    OBSIDIAN_AMOLED(
+        id = "obsidian_amoled",
+        label = "Obsidian Black",
+        subtitle = "Pure AMOLED Dark",
+        isDark = true,
+        isProOnly = true,
+        previewBg = Color(0xFF000000),
+        previewSurface = Color(0xFF0B0E14),
+        previewAccent = Color(0xFF38BDF8),
+        colorScheme = ObsidianAmoledColorScheme
+    );
+
+    companion object {
+        fun fromId(raw: String?): AppThemeOption? {
+            if (raw.isNullOrBlank()) return null
+            return entries.firstOrNull { it.id.equals(raw.trim(), ignoreCase = true) }
+        }
+    }
+}
+
+/**
+ * Local reactive storage for the user's chosen app theme so changes apply immediately
+ * across every screen and persist across app restarts.
+ */
+object AppThemePreferences {
+    private const val PREFS_NAME = "vox_app_theme_prefs"
+    private const val KEY_THEME_ID = "selected_app_theme_id"
+
+    private val _selectedTheme = MutableStateFlow<AppThemeOption?>(null)
+    val selectedTheme: StateFlow<AppThemeOption?> = _selectedTheme.asStateFlow()
+
+    @Volatile
+    private var loaded = false
+
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            val savedId = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_THEME_ID, null)
+            _selectedTheme.value = AppThemeOption.fromId(savedId)
+        }
+    }
+
+    fun setTheme(context: Context, option: AppThemeOption) {
+        loaded = true
+        _selectedTheme.value = option
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_THEME_ID, option.id)
+                .apply()
+        }
+    }
+
+    fun resolveTheme(
+        selected: AppThemeOption?,
+        nightModeEnabled: Boolean,
+        allowCustomThemes: Boolean = true
+    ): AppThemeOption {
+        val candidate = selected ?: if (nightModeEnabled) {
+            AppThemeOption.MIDNIGHT_DARK
+        } else {
+            AppThemeOption.CLASSIC_LIGHT
+        }
+        return if (!allowCustomThemes && candidate.isProOnly) {
+            if (nightModeEnabled || candidate.isDark) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+        } else {
+            candidate
+        }
+    }
+}
+
 val VoxStageShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -88,18 +408,20 @@ val VoxStageShapes = Shapes(
 @Composable
 fun VoxStageTheme(
     darkTheme: Boolean = false,
+    themeOption: AppThemeOption? = null,
     forceDarkStatusBarBackground: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) VoxDarkColorScheme else VoxLightColorScheme
+    val effectiveDark = themeOption?.isDark ?: darkTheme
+    val colorScheme = themeOption?.colorScheme ?: if (darkTheme) VoxDarkColorScheme else VoxLightColorScheme
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !darkTheme && !forceDarkStatusBarBackground
-                controller.isAppearanceLightNavigationBars = !darkTheme
+                controller.isAppearanceLightStatusBars = !effectiveDark && !forceDarkStatusBarBackground
+                controller.isAppearanceLightNavigationBars = !effectiveDark
             }
         }
     }
