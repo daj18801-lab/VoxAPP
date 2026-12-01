@@ -123,7 +123,7 @@ fun PostCommentsDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Post by ${post.authorName}",
+                            text = "${if (post.isStory()) "Story" else "Post"} by ${post.authorName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

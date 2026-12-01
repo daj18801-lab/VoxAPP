@@ -2275,9 +2275,20 @@ class DirectMessageNotificationMonitor(
                             continue
                         }
 
-                        val hasPicture = post.imageBase64.isNotBlank()
-                        val itemNoun = if (hasPicture) "picture" else "post"
-                        val postPreview = post.text.trim().take(70)
+                        val isStoryPost = post.isStory()
+                        val isVideoStory = isStoryPost && post.isVideoStory()
+                        val hasPicture = !isStoryPost && post.imageBase64.isNotBlank()
+                        val itemNoun = when {
+                            isStoryPost -> "story"
+                            hasPicture -> "picture"
+                            else -> "post"
+                        }
+                        val rawPreview = if (isStoryPost) post.storyDisplayText() else post.text
+                        val postPreview = rawPreview
+                            .replace(Regex("\\[\\[VOX_STORY:[^\\]]*\\]\\]"), "")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                            .take(70)
                         val nowMs = System.currentTimeMillis()
 
                         // 1. New Likes
@@ -2296,7 +2307,11 @@ class DirectMessageNotificationMonitor(
                                     actorId = likerUid,
                                     actorName = actorName,
                                     title = "$actorName liked your $itemNoun",
-                                    body = if (postPreview.isNotBlank()) "❤️ \"$postPreview\"" else "❤️ Tap to view your $itemNoun",
+                                    body = when {
+                                        postPreview.isNotBlank() -> "❤️ \"$postPreview\""
+                                        isVideoStory -> "❤️ Liked your video story"
+                                        else -> "❤️ Tap to view your $itemNoun"
+                                    },
                                     badgeEmoji = "❤️",
                                     isPicture = hasPicture,
                                     timestampMillis = nowMs
@@ -2322,7 +2337,11 @@ class DirectMessageNotificationMonitor(
                                         actorId = reactorUid,
                                         actorName = actorName,
                                         title = "$actorName reacted $emoji to your $itemNoun",
-                                        body = if (postPreview.isNotBlank()) "\"$postPreview\"" else "Tap to view your $itemNoun",
+                                        body = when {
+                                            postPreview.isNotBlank() -> "\"$postPreview\""
+                                            isVideoStory -> "Reacted to your video story"
+                                            else -> "Tap to view your $itemNoun"
+                                        },
                                         badgeEmoji = emoji,
                                         isPicture = hasPicture,
                                         timestampMillis = nowMs

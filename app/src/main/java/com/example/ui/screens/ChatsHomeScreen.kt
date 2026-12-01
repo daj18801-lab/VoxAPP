@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -98,6 +100,7 @@ import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.DmPolicy
 import com.example.data.Friendship
+import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
@@ -149,6 +152,7 @@ import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
+import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 
@@ -244,6 +248,10 @@ fun ChatsHomeScreen(
         onPosted: () -> Unit
     ) -> Unit = { _, _, _, _, _ -> },
     onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
+    onLikeStory: (ProfilePost) -> Unit = {},
+    onObserveStoryComments: (String) -> Flow<List<PostComment>> = { flowOf(emptyList()) },
+    onAddStoryComment: (ProfilePost, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onDeleteStoryComment: (String, String) -> Unit = { _, _ -> },
     onEditStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onDeleteStory: (ProfilePost) -> Unit = {},
     onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) }
@@ -265,6 +273,7 @@ fun ChatsHomeScreen(
     var showQuickCreateSheet by remember { mutableStateOf(false) }
     var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
+    var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var showPostActivityNotifSheet by remember { mutableStateOf(false) }
     val postActivityNotifEnabled by com.example.notifications.DirectMessageNotificationHelper.postActivityEnabled
@@ -368,6 +377,19 @@ fun ChatsHomeScreen(
             forPublicDiscovery = false,
             blockedUserIds = blockedUserIds
         )
+    }
+    val friendStoryGroups = remember(groupedStories, acceptedFriendIds, currentUserId) {
+        groupedStories.filter { group ->
+            group.authorId != currentUserId &&
+                acceptedFriendIds.contains(group.authorId) &&
+                group.stories.isNotEmpty()
+        }
+    }
+    val unviewedFriendStoriesCount = remember(friendStoryGroups) {
+        friendStoryGroups.count { it.hasUnviewed }
+    }
+    val myOwnStoryGroupIndex = remember(groupedStories, currentUserId) {
+        groupedStories.indexOfFirst { it.authorId == currentUserId && it.stories.isNotEmpty() }
     }
     val incomingRequestCount = remember(friendships, currentUserId) {
         friendships.count { it.isIncomingFor(currentUserId) }
@@ -901,6 +923,7 @@ fun ChatsHomeScreen(
                                             hasUnviewedStory = hasUnviewedStory,
                                             onAvatarClick = {
                                                 if (hasStory) {
+                                                    viewingFriendsOnlyStories = false
                                                     viewingStoryGroupIndex = friendStoryIndex
                                                 } else {
                                                     onStartChatWithUser(otherId, otherName, otherColor, otherTier)
@@ -915,79 +938,164 @@ fun ChatsHomeScreen(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     val showReportsPill = staffCapabilities.isStaff && !isSubAccount
-                                    val compactFontSize = if (showReportsPill) 10.5.sp else 11.5.sp
-                                    val compactHPadding = if (showReportsPill) 3.dp else 6.dp
                                     val tabs = listOf(
-                                        Triple("All", allThreads.size, 0.85f),
-                                        Triple("Unread", unreadCount, 1.05f),
-                                        Triple("Friends", unreadFriendsCount, 1.05f)
+                                        Triple("All", allThreads.size, 0),
+                                        Triple("Unread", unreadCount, 1),
+                                        Triple("Friends", unreadFriendsCount, 2)
                                     )
-                                    tabs.forEachIndexed { idx, (label, count, weightVal) ->
-                                        val isSelected = selectedFilter == idx
+                                    // Row 1: All, Unread, Friends — zero horizontal scrolling
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        tabs.forEach { (label, count, idx) ->
+                                            val isSelected = selectedFilter == idx
+                                            Surface(
+                                                onClick = { selectedFilter = idx },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface
+                                                },
+                                                border = if (isSelected) null else BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 38.dp)
+                                                    .testTag("chats_filter_$idx")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                        ),
+                                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (count > 0) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = if (isSelected) {
+                                                                Color.White.copy(alpha = 0.24f)
+                                                            } else {
+                                                                MaterialTheme.colorScheme.surfaceVariant
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = if (count > 99) "99+" else count.toString(),
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = if (isSelected) {
+                                                                    Color.White
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Row 2: Stories (with friend stories count badge), Support, and Staff Reports
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val isStoriesSelected = selectedFilter == 5
+                                        val friendStoriesCount = friendStoryGroups.size
+                                        val hasFriendStories = friendStoriesCount > 0
+                                        val storiesAccent = if (unviewedFriendStoriesCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
                                         Surface(
-                                            onClick = { selectedFilter = idx },
+                                            onClick = { selectedFilter = 5 },
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.surface
+                                            color = when {
+                                                isStoriesSelected -> storiesAccent
+                                                hasFriendStories -> storiesAccent.copy(alpha = 0.14f)
+                                                else -> MaterialTheme.colorScheme.surface
                                             },
-                                            border = if (isSelected) null else BorderStroke(
+                                            border = if (isStoriesSelected) null else BorderStroke(
                                                 1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant
+                                                if (hasFriendStories) storiesAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
                                             ),
                                             modifier = Modifier
-                                                .weight(weightVal)
-                                                .heightIn(min = 36.dp)
-                                                .testTag("chats_filter_$idx")
+                                                .weight(1f)
+                                                .heightIn(min = 38.dp)
+                                                .testTag("chats_filter_stories")
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = compactHPadding, vertical = 6.dp),
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                                             ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = "Friends' Stories",
+                                                    tint = when {
+                                                        isStoriesSelected -> Color.White
+                                                        hasFriendStories -> storiesAccent
+                                                        else -> MaterialTheme.colorScheme.primary
+                                                    },
+                                                    modifier = Modifier.size(14.dp)
+                                                )
                                                 Text(
-                                                    text = label,
+                                                    text = "Stories",
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = compactFontSize,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (isStoriesSelected || hasFriendStories) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
-                                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    color = when {
+                                                        isStoriesSelected -> Color.White
+                                                        hasFriendStories -> storiesAccent
+                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                    },
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (count > 0) {
+                                                if (friendStoriesCount > 0) {
                                                     Surface(
                                                         shape = RoundedCornerShape(999.dp),
-                                                        color = if (isSelected) {
-                                                            Color.White.copy(alpha = 0.24f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.surfaceVariant
-                                                        }
+                                                        color = if (isStoriesSelected) Color.White.copy(alpha = 0.24f) else storiesAccent
                                                     ) {
                                                         Text(
-                                                            text = if (count > 99) "99+" else count.toString(),
+                                                            text = if (friendStoriesCount > 99) "99+" else friendStoriesCount.toString(),
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 9.5.sp,
+                                                                fontSize = 10.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             ),
-                                                            color = if (isSelected) {
-                                                                Color.White
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                                            },
-                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            color = Color.White,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -995,149 +1103,148 @@ fun ChatsHomeScreen(
                                                 }
                                             }
                                         }
-                                    }
 
-                                    // Support button moved from Discovery to main Chat tab — fits cleanly without scrolling
-                                    val isSupportSelected = selectedFilter == 4
-                                    val supportAccent = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
-                                    Surface(
-                                        onClick = { selectedFilter = 4 },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = when {
-                                            isSupportSelected -> supportAccent
-                                            openTicketCount > 0 -> LiveCoral.copy(alpha = 0.14f)
-                                            else -> MaterialTheme.colorScheme.surface
-                                        },
-                                        border = if (isSupportSelected) null else BorderStroke(
-                                            1.dp,
-                                            if (openTicketCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1.15f)
-                                            .heightIn(min = 36.dp)
-                                            .testTag("chats_filter_support")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = compactHPadding, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SupportAgent,
-                                                contentDescription = "Support",
-                                                tint = when {
-                                                    isSupportSelected -> Color.White
-                                                    openTicketCount > 0 -> LiveCoral
-                                                    else -> MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Support",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = compactFontSize,
-                                                    fontWeight = if (isSupportSelected || openTicketCount > 0) FontWeight.Bold else FontWeight.SemiBold
-                                                ),
-                                                color = when {
-                                                    isSupportSelected -> Color.White
-                                                    openTicketCount > 0 -> LiveCoral
-                                                    else -> MaterialTheme.colorScheme.onSurface
-                                                },
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (openTicketCount > 0) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isSupportSelected) Color.White.copy(alpha = 0.24f) else LiveCoral
-                                                ) {
-                                                    Text(
-                                                        text = if (openTicketCount > 99) "99+" else openTicketCount.toString(),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 9.5.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (showReportsPill) {
-                                        val openReportsCount = openSafetyReports.size
-                                        val isReportsSelected = selectedFilter == 3
+                                        val isSupportSelected = selectedFilter == 4
+                                        val supportAccent = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
                                         Surface(
-                                            onClick = { selectedFilter = 3 },
+                                            onClick = { selectedFilter = 4 },
                                             shape = RoundedCornerShape(999.dp),
                                             color = when {
-                                                isReportsSelected -> LiveCoral
-                                                openReportsCount > 0 -> LiveCoral.copy(alpha = 0.14f)
+                                                isSupportSelected -> supportAccent
+                                                openTicketCount > 0 -> LiveCoral.copy(alpha = 0.14f)
                                                 else -> MaterialTheme.colorScheme.surface
                                             },
-                                            border = if (isReportsSelected) null else BorderStroke(
+                                            border = if (isSupportSelected) null else BorderStroke(
                                                 1.dp,
-                                                if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else LiveCoral.copy(alpha = 0.35f)
+                                                if (openTicketCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
                                             ),
                                             modifier = Modifier
-                                                .weight(1.1f)
-                                                .heightIn(min = 36.dp)
-                                                .testTag("chats_filter_open_reports")
+                                                .weight(1f)
+                                                .heightIn(min = 38.dp)
+                                                .testTag("chats_filter_support")
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = compactHPadding, vertical = 6.dp),
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Flag,
-                                                    contentDescription = "Open Reports",
-                                                    tint = if (isReportsSelected) Color.White else LiveCoral,
-                                                    modifier = Modifier.size(12.dp)
+                                                    imageVector = Icons.Rounded.SupportAgent,
+                                                    contentDescription = "Support",
+                                                    tint = when {
+                                                        isSupportSelected -> Color.White
+                                                        openTicketCount > 0 -> LiveCoral
+                                                        else -> MaterialTheme.colorScheme.primary
+                                                    },
+                                                    modifier = Modifier.size(14.dp)
                                                 )
                                                 Text(
-                                                    text = "Reports",
+                                                    text = "Support",
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = compactFontSize,
-                                                        fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (isSupportSelected || openTicketCount > 0) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
                                                     color = when {
-                                                        isReportsSelected -> Color.White
-                                                        openReportsCount > 0 -> LiveCoral
+                                                        isSupportSelected -> Color.White
+                                                        openTicketCount > 0 -> LiveCoral
                                                         else -> MaterialTheme.colorScheme.onSurface
                                                     },
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (openReportsCount > 0) {
+                                                if (openTicketCount > 0) {
                                                     Surface(
                                                         shape = RoundedCornerShape(999.dp),
-                                                        color = if (isReportsSelected) {
-                                                            Color.White.copy(alpha = 0.24f)
-                                                        } else {
-                                                            LiveCoral
-                                                        }
+                                                        color = if (isSupportSelected) Color.White.copy(alpha = 0.24f) else LiveCoral
                                                     ) {
                                                         Text(
-                                                            text = if (openReportsCount > 99) "99+" else openReportsCount.toString(),
+                                                            text = if (openTicketCount > 99) "99+" else openTicketCount.toString(),
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 9.5.sp,
+                                                                fontSize = 10.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             ),
                                                             color = Color.White,
-                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (showReportsPill) {
+                                            val openReportsCount = openSafetyReports.size
+                                            val isReportsSelected = selectedFilter == 3
+                                            Surface(
+                                                onClick = { selectedFilter = 3 },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = when {
+                                                    isReportsSelected -> LiveCoral
+                                                    openReportsCount > 0 -> LiveCoral.copy(alpha = 0.14f)
+                                                    else -> MaterialTheme.colorScheme.surface
+                                                },
+                                                border = if (isReportsSelected) null else BorderStroke(
+                                                    1.dp,
+                                                    if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else LiveCoral.copy(alpha = 0.35f)
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 38.dp)
+                                                    .testTag("chats_filter_open_reports")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Flag,
+                                                        contentDescription = "Open Reports",
+                                                        tint = if (isReportsSelected) Color.White else LiveCoral,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Reports",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 12.sp,
+                                                            fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                        ),
+                                                        color = when {
+                                                            isReportsSelected -> Color.White
+                                                            openReportsCount > 0 -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (openReportsCount > 0) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = if (isReportsSelected) {
+                                                                Color.White.copy(alpha = 0.24f)
+                                                            } else {
+                                                                LiveCoral
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = if (openReportsCount > 99) "99+" else openReportsCount.toString(),
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = Color.White,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1150,7 +1257,301 @@ fun ChatsHomeScreen(
                     }
                 }
 
-                if (!isSubAccount && selectedFilter == 4) {
+                if (!isSubAccount && selectedFilter == 5) {
+                    item(key = "chats_friends_stories_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LiveCoral.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Friends' Stories",
+                                            tint = LiveCoral,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Friends' Stories",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (friendStoryGroups.isEmpty()) {
+                                            "Only friends with active stories appear here"
+                                        } else {
+                                            "${friendStoryGroups.size} friend${if (friendStoryGroups.size == 1) "" else "s"} shared a story"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (myOwnStoryGroupIndex >= 0) {
+                                    DiscoverChatStylePill(
+                                        label = "My Story",
+                                        selected = false,
+                                        onClick = {
+                                            viewingFriendsOnlyStories = false
+                                            viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                        },
+                                        modifier = Modifier.testTag("chats_stories_my_story_button")
+                                    )
+                                }
+                                DiscoverChatStylePill(
+                                    label = "Add",
+                                    selected = true,
+                                    icon = Icons.Rounded.Add,
+                                    onClick = {
+                                        quickCreateInitialMode = QuickCreateMode.STORY
+                                        showQuickCreateSheet = true
+                                    },
+                                    modifier = Modifier.testTag("chats_stories_add_button")
+                                )
+                            }
+                        }
+                    }
+
+                    if (friendStoryGroups.isEmpty()) {
+                        item(key = "chats_friends_stories_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(56.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "No friend stories right now",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "When your friends post a 24-hour story, they'll show up right here.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = {
+                                            quickCreateInitialMode = QuickCreateMode.STORY
+                                            showQuickCreateSheet = true
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.testTag("chats_empty_post_story_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Post a Story")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = friendStoryGroups,
+                            key = { _, group -> "chat_friend_story_${group.authorId}" }
+                        ) { idx, group ->
+                            val latestStory = group.stories.last()
+                            val storyCount = group.stories.size
+                            val captionSnippet = latestStory.storyDisplayText()
+                                .replace(Regex("\\s+"), " ")
+                                .trim()
+                            val totalReactions = group.stories.sumOf { s ->
+                                s.likedByUserIds.size + s.reactionsByEmoji.values.sumOf { it.size }
+                            }
+                            val totalComments = group.stories.sumOf { it.commentCount.toInt().coerceAtLeast(0) }
+                            val unviewedRingBrush = rememberStoryRingBrush()
+                            val viewedRingColor = MaterialTheme.colorScheme.outlineVariant
+
+                            Surface(
+                                onClick = {
+                                    viewingFriendsOnlyStories = true
+                                    viewingStoryGroupIndex = idx
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (group.hasUnviewed) 1.5.dp else 1.dp,
+                                    color = if (group.hasUnviewed) LiveCoral.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 5.dp)
+                                    .testTag("chat_friend_story_card_${group.authorId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(56.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (group.hasUnviewed) {
+                                                        Modifier.border(2.5.dp, unviewedRingBrush, CircleShape)
+                                                    } else {
+                                                        Modifier.border(2.dp, viewedRingColor, CircleShape)
+                                                    }
+                                                )
+                                                .padding(3.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            SpeakingAvatarCircle(
+                                                displayName = group.authorName,
+                                                colorHex = group.authorColorHex,
+                                                speakingLevel = 0f,
+                                                micActive = false,
+                                                size = 48.dp,
+                                                photoBase64 = group.authorPhotoBase64
+                                            )
+                                        }
+                                        if (group.isOnline) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(PresenceOnlineGreen)
+                                                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                            )
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = group.authorName,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = usernameColor(group.authorTier),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (group.hasUnviewed) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = LiveCoral
+                                                ) {
+                                                    Text(
+                                                        text = "NEW",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        ),
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = buildString {
+                                                append("$storyCount ${if (storyCount == 1) "story" else "stories"}")
+                                                append(" · ")
+                                                append(latestStory.storyTimeAgoLabel(nowMillis))
+                                                if (totalReactions > 0) append(" · ❤️ $totalReactions")
+                                                if (totalComments > 0) append(" · 💬 $totalComments")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (captionSnippet.isNotBlank()) {
+                                            Text(
+                                                text = captionSnippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (group.hasUnviewed) LiveCoral else MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "View story",
+                                                tint = if (group.hasUnviewed) Color.White else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "View",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (group.hasUnviewed) Color.White else MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (!isSubAccount && selectedFilter == 4) {
                     val openOnlyTickets = filteredSupportTickets.filter { it.statusEnum() != SupportTicketStatus.RESOLVED }
                     val resolvedOnlyTickets = filteredSupportTickets.filter { it.statusEnum() == SupportTicketStatus.RESOLVED }
                     val displayedTickets = when (supportSubFilter) {
@@ -1807,10 +2208,11 @@ fun ChatsHomeScreen(
     }
 
     viewingStoryGroupIndex?.let { initialIdx ->
-        if (groupedStories.isNotEmpty()) {
+        val viewerGroups = if (viewingFriendsOnlyStories) friendStoryGroups else groupedStories
+        if (viewerGroups.isNotEmpty()) {
             FullScreenStoryViewerDialog(
-                storyGroups = groupedStories,
-                initialGroupIndex = initialIdx,
+                storyGroups = viewerGroups,
+                initialGroupIndex = initialIdx.coerceIn(0, viewerGroups.lastIndex),
                 currentUserId = currentUserId,
                 isAdmin = staffCapabilities.isAdmin,
                 onReactToStory = onReactToStory,
@@ -1819,12 +2221,20 @@ fun ChatsHomeScreen(
                     onStartChatWithUser(authorId, authorName, authorColor, authorTier)
                 },
                 onOpenAuthorProfile = onOpenUserProfile,
-                onDismiss = { viewingStoryGroupIndex = null },
+                onDismiss = {
+                    viewingStoryGroupIndex = null
+                    viewingFriendsOnlyStories = false
+                },
                 onLoadStoryVideoChunks = onLoadStoryVideoChunks,
-                onEditStory = onEditStory
+                onEditStory = onEditStory,
+                onLikeStory = onLikeStory,
+                onObserveStoryComments = onObserveStoryComments,
+                onAddStoryComment = onAddStoryComment,
+                onDeleteStoryComment = onDeleteStoryComment
             )
         } else {
             viewingStoryGroupIndex = null
+            viewingFriendsOnlyStories = false
         }
     }
 

@@ -43,11 +43,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,6 +90,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.DirectoryEntry
+import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
@@ -100,6 +104,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SnapBlue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 data class UserStoryGroup(
@@ -834,7 +839,11 @@ fun FullScreenStoryViewerDialog(
     onOpenAuthorProfile: (String) -> Unit,
     onDismiss: () -> Unit,
     onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
-    onEditStory: ((ProfilePost, String) -> Unit)? = null
+    onEditStory: ((ProfilePost, String) -> Unit)? = null,
+    onLikeStory: ((ProfilePost) -> Unit)? = null,
+    onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
+    onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onDeleteStoryComment: ((String, String) -> Unit)? = null
 ) {
     if (storyGroups.isEmpty()) {
         onDismiss()
@@ -848,6 +857,8 @@ fun FullScreenStoryViewerDialog(
     var storyIndex by remember(groupIndex) { mutableIntStateOf(0) }
     var isVideoMuted by remember { mutableStateOf(false) }
     var editingStory by remember { mutableStateOf<ProfilePost?>(null) }
+    var commentingStory by remember { mutableStateOf<ProfilePost?>(null) }
+    var confirmingDeleteStory by remember { mutableStateOf<ProfilePost?>(null) }
 
     val safeGroupIndex = groupIndex.coerceIn(0, storyGroups.lastIndex)
     val activeGroup = storyGroups[safeGroupIndex]
@@ -925,9 +936,9 @@ fun FullScreenStoryViewerDialog(
         animationSpec = tween(durationMillis = slideDurationMs.toInt(), easing = LinearEasing),
         label = "story_slide_progress"
     )
-    val isPausedForEdit = editingStory != null
-    LaunchedEffect(currentStory.id, isLoadingVideo, isPausedForEdit) {
-        if (isLoadingVideo || isPausedForEdit) {
+    val isPausedForOverlay = editingStory != null || commentingStory != null || confirmingDeleteStory != null
+    LaunchedEffect(currentStory.id, isLoadingVideo, isPausedForOverlay) {
+        if (isLoadingVideo || isPausedForOverlay) {
             progressTarget = 0f
             return@LaunchedEffect
         }
@@ -1204,14 +1215,7 @@ fun FullScreenStoryViewerDialog(
 
                     if (canDelete) {
                         IconButton(
-                            onClick = {
-                                onDeleteStory(currentStory)
-                                if (activeGroup.stories.size <= 1) {
-                                    onDismiss()
-                                } else {
-                                    goNext()
-                                }
-                            },
+                            onClick = { confirmingDeleteStory = currentStory },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("story_viewer_delete_button")
@@ -1268,10 +1272,84 @@ fun FullScreenStoryViewerDialog(
                     }
                 }
 
-                val quickEmojis = remember { listOf("❤️", "🔥", "😂", "😮", "👍") }
+                val isStoryLiked = currentStory.isLikedBy(currentUserId)
+                val storyLikeCount = currentStory.likedByUserIds.size
+                val storyCommentCount = currentStory.commentCount.toInt().coerceAtLeast(0)
+
+                // Like + Comment + Owner Edit/Delete Action Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onLikeStory != null) {
+                        Surface(
+                            onClick = { onLikeStory(currentStory) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isStoryLiked) LiveCoral else Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isStoryLiked) Color.White else Color.White.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("story_viewer_like_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isStoryLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = if (isStoryLiked) "Unlike story" else "Like story",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (storyLikeCount > 0) "Like · $storyLikeCount" else "Like",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    if (onObserveStoryComments != null && onAddStoryComment != null) {
+                        Surface(
+                            onClick = { commentingStory = currentStory },
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("story_viewer_comment_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Chat,
+                                    contentDescription = "Comments",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (storyCommentCount > 0) "Comments · $storyCommentCount" else "Comment",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val quickEmojis = remember { ProfilePost.ALLOWED_REACTIONS }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
                     quickEmojis.forEach { emoji ->
                         val count = currentStory.reactionsByEmoji[emoji]?.size ?: 0
@@ -1287,9 +1365,9 @@ fun FullScreenStoryViewerDialog(
                             modifier = Modifier.testTag("story_react_$emoji")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(text = emoji, fontSize = 15.sp)
                                 if (count > 0) {
@@ -1345,8 +1423,135 @@ fun FullScreenStoryViewerDialog(
                             )
                         }
                     }
+                } else if (canEdit || canDelete) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (canEdit) {
+                            Surface(
+                                onClick = { editingStory = currentStory },
+                                shape = RoundedCornerShape(999.dp),
+                                color = SnapBlue.copy(alpha = 0.9f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("story_viewer_edit_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit Story",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Edit Story",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                        if (canDelete) {
+                            Surface(
+                                onClick = { confirmingDeleteStory = currentStory },
+                                shape = RoundedCornerShape(999.dp),
+                                color = LiveCoral.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("story_viewer_delete_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete Story",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Delete Story",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    confirmingDeleteStory?.let { targetStory ->
+        AlertDialog(
+            onDismissRequest = { confirmingDeleteStory = null },
+            title = { Text("Delete Story?") },
+            text = { Text("This story will be permanently removed for everyone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmingDeleteStory = null
+                        onDeleteStory(targetStory)
+                        if (activeGroup.stories.size <= 1) {
+                            onDismiss()
+                        } else {
+                            goNext()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("story_viewer_confirm_delete_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDeleteStory = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    commentingStory?.let { targetStory ->
+        if (onObserveStoryComments != null && onAddStoryComment != null) {
+            val latestStory = if (currentStory.id == targetStory.id) currentStory else targetStory
+            val commentsFlow = remember(latestStory.id) { onObserveStoryComments(latestStory.id) }
+            PostCommentsDialog(
+                post = latestStory,
+                commentsFlow = commentsFlow,
+                currentUserId = currentUserId,
+                isStaff = isAdmin,
+                onAuthorClick = { uid ->
+                    commentingStory = null
+                    onDismiss()
+                    onOpenAuthorProfile(uid)
+                },
+                onAddComment = { text, onSent ->
+                    onAddStoryComment(latestStory, text, onSent)
+                },
+                onDeleteComment = { commentId ->
+                    onDeleteStoryComment?.invoke(latestStory.id, commentId)
+                },
+                onDismiss = { commentingStory = null }
+            )
+        } else {
+            commentingStory = null
         }
     }
 

@@ -2489,7 +2489,11 @@ fun DiscoverUsersScreen(
                 onLoadStoryVideoChunks = onLoadStoryVideoChunks,
                 onEditStory = { story, encodedText ->
                     onEditPost(story, encodedText, null) {}
-                }
+                },
+                onLikeStory = onToggleLikePost,
+                onObserveStoryComments = onObservePostComments,
+                onAddStoryComment = onAddPostComment,
+                onDeleteStoryComment = onDeletePostComment
             )
         } else {
             viewingStoryGroupIndex = null

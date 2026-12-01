@@ -2432,6 +2432,10 @@ private fun AuthenticatedVoxStageApp(
                                           activeStories = activeStories,
                                           onCreateStory = mainViewModel::createStory,
                                           onReactToStory = mainViewModel::togglePostReaction,
+                                          onLikeStory = mainViewModel::toggleLikePost,
+                                          onObserveStoryComments = mainViewModel::observePostComments,
+                                          onAddStoryComment = mainViewModel::addPostComment,
+                                          onDeleteStoryComment = mainViewModel::deletePostComment,
                                           onEditStory = { story, encodedText ->
                                               mainViewModel.updateProfilePost(story, encodedText)
                                           },
