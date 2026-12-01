@@ -389,7 +389,7 @@ class DirectChatViewModel(
             !thread.isGroup
         ) {
             val activeCid = PrivateVoiceCallSessionManager.activeVoiceCallId.value
-            val callMatches = activeCid.isNullOrBlank() || thread.voiceCallId == activeCid
+            val callMatches = !activeCid.isNullOrBlank() && thread.voiceCallId == activeCid
             if (callMatches &&
                 (thread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
                     thread.voiceCallState == DirectThread.VOICE_CALL_REJECTED)

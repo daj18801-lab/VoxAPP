@@ -1778,7 +1778,9 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    // Remote hangup sync across the whole app (even when user navigated away from the DM screen)
+    // Remote hangup sync across the whole app (even when user navigated away from the DM screen).
+    // Only end calls that belong to an actively signaled Firestore voiceCallId — never kill
+    // DM video broadcasts or listen-only sessions due to a stale ENDED/REJECTED call on the thread.
     LaunchedEffect(
         allDirectThreads,
         isAnyPrivateVoiceCallActive,
@@ -1787,9 +1789,9 @@ private fun AuthenticatedVoxStageApp(
     ) {
         val activeTid = activePrivateCallThreadId ?: return@LaunchedEffect
         val activeCid = activeSignaledVoiceCallId
-        if (!isAnyPrivateVoiceCallActive) return@LaunchedEffect
+        if (!isAnyPrivateVoiceCallActive || activeCid.isNullOrBlank()) return@LaunchedEffect
         val activeThread = allDirectThreads.firstOrNull { it.id == activeTid } ?: return@LaunchedEffect
-        val callMatches = activeCid.isNullOrBlank() || activeThread.voiceCallId == activeCid
+        val callMatches = activeThread.voiceCallId == activeCid
         if (!activeThread.isGroup &&
             callMatches &&
             (activeThread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||

@@ -4385,7 +4385,12 @@ fun DirectChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = if (isConnectingCall) "Connecting private call…" else "Voice Call · $otherName",
+                                            text = when {
+                                                isConnectingCall -> "Connecting private call…"
+                                                isCamActive && isMicActive -> "Video & Voice Call · $otherName"
+                                                isCamActive -> "Live Video · $otherName"
+                                                else -> "Voice Call · $otherName"
+                                            },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = Color.White,
                                             maxLines = 1,
@@ -4410,12 +4415,14 @@ fun DirectChatScreen(
                                     }
                                     Text(
                                         text = when {
+                                            isCamActive && isMicActive -> "Camera & Mic LIVE · Tap your name on Live Stage to preview"
+                                            isCamActive -> "Camera LIVE · Tap your name on Live Stage to preview"
                                             isMicActive -> "Full Voice Call · Microphone LIVE"
                                             isListenOnlyVoiceCall -> "Listen-only · Tap mic to transmit your audio"
                                             else -> "Mic muted"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMicActive || isListenOnlyVoiceCall) SafetyEmerald else Color.White.copy(alpha = 0.75f)
+                                        color = if (isCamActive || isMicActive || isListenOnlyVoiceCall) SafetyEmerald else Color.White.copy(alpha = 0.75f)
                                     )
                                 }
                             }
