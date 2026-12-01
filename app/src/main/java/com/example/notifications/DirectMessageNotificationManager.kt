@@ -1,6 +1,7 @@
 package com.example.notifications
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -619,6 +621,15 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putString("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId", key).apply()
     }
 
+    fun clearLastNotifiedForThread(context: Context, uid: String, threadId: String) {
+        if (uid.isBlank() || threadId.isBlank()) return
+        prefs(context).edit()
+            .remove("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId")
+            .remove("${KEY_DISMISSED_POPUP_PREFIX}${uid}_$threadId")
+            .remove("${KEY_DISMISSED_POPUP_PREFIX}set_${uid}_$threadId")
+            .apply()
+    }
+
     fun isPopupMessageDismissed(context: Context, uid: String, threadId: String, key: String): Boolean {
         if (uid.isBlank() || threadId.isBlank() || key.isBlank()) return false
         val prefKey = "${KEY_DISMISSED_POPUP_PREFIX}${uid}_$threadId"
@@ -963,6 +974,12 @@ object DirectMessageNotificationHelper {
     fun cancelThreadNotification(context: Context, threadId: String) {
         if (threadId.isBlank()) return
         recentNotifiedMessagesByThread.remove(threadId)
+        runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
+            if (uid.isNotBlank()) {
+                DirectMessageNotificationPrefs.clearLastNotifiedForThread(context, uid, threadId)
+            }
+        }
         try {
             NotificationManagerCompat.from(context).cancel(notificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(alertNotificationIdForThread(threadId))
@@ -1585,10 +1602,14 @@ object DirectMessageNotificationHelper {
 
         val smartwatchDmEnabled = DirectMessageNotificationPrefs.isSmartwatchDmEnabled(context)
 
-        // Suppress top-bar notification if the user has this exact DM window open in the foreground.
-        // When the VOX lock screen is open, still post the bridged notification if Smartwatch DM
-        // forwarding is enabled so a connected smartwatch receives incoming DMs on the wrist.
-        val readingThisChatNow = VoxStageNotificationState.isAppInForeground &&
+        // Suppress top-bar notification ONLY when the user is actively looking at this exact DM
+        // on an unlocked, interactive screen (never suppress while screen is off or locked).
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
+        val readingThisChatNow = !isDeviceLockedOrScreenOff &&
+            !VoxStageNotificationState.isLockScreenOpen &&
+            VoxStageNotificationState.isAppInForeground &&
             VoxStageNotificationState.activeDmThreadId == thread.id
         if (readingThisChatNow || (VoxStageNotificationState.isLockScreenOpen && !smartwatchDmEnabled)) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
@@ -1655,12 +1676,19 @@ object DirectMessageNotificationHelper {
             messagingStyle.addMessage(entry.text, entry.timestampMillis, person)
         }
 
+        // Keep each DM notification un-grouped without bridgeTag/dismissalId so Wear OS,
+        // Samsung Galaxy Watch, Pixel Watch, Garmin, and Fitbit companion bridges always
+        // mirror and buzz on every new message.
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF0088FF.toInt())
             .setContentTitle(senderName)
             .setContentText(messagePreview)
+            .setTicker("$senderName: $messagePreview")
             .setStyle(messagingStyle)
+            .setWhen(messageTimestamp)
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -1670,16 +1698,7 @@ object DirectMessageNotificationHelper {
             )
             .setLocalOnly(!smartwatchDmEnabled)
             .setAutoCancel(true)
-            .setGroup(GROUP_KEY_DM)
             .setContentIntent(pendingIntent)
-
-        if (smartwatchDmEnabled) {
-            builder.extend(
-                NotificationCompat.WearableExtender()
-                    .setBridgeTag("vox_dm")
-                    .setDismissalId("vox_dm_${thread.id}")
-            )
-        }
 
         if (!thread.voxOfficial) {
             val remoteInput = RemoteInput.Builder(KEY_QUICK_REPLY_TEXT)
@@ -1710,6 +1729,11 @@ object DirectMessageNotificationHelper {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(false)
                 .setAllowGeneratedReplies(true)
+                .extend(
+                    NotificationCompat.Action.WearableExtender()
+                        .setHintLaunchesActivity(false)
+                        .setHintDisplayActionInline(true)
+                )
                 .build()
             builder.addAction(quickReplyAction)
         }
@@ -1731,6 +1755,11 @@ object DirectMessageNotificationHelper {
         )
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .setShowsUserInterface(false)
+            .extend(
+                NotificationCompat.Action.WearableExtender()
+                    .setHintLaunchesActivity(false)
+                    .setHintDisplayActionInline(false)
+            )
             .build()
         builder.addAction(markReadAction)
 
@@ -1742,6 +1771,56 @@ object DirectMessageNotificationHelper {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
         } catch (sec: SecurityException) {
             Log.w(TAG, "Missing POST_NOTIFICATIONS permission when posting DM notification", sec)
+        }
+    }
+
+    /**
+     * Posts a live bridged test DM notification so users can immediately verify their connected
+     * smartwatch receives VOX DM alerts (and diagnose watch companion app settings).
+     */
+    fun sendTestSmartwatchNotification(context: Context): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureChannel(context)
+        val nowMs = System.currentTimeMillis()
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            50_999,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val sender = Person.Builder().setName("VOX Watch Test").setKey("vox_watch_test").build()
+        val style = NotificationCompat.MessagingStyle(
+            Person.Builder().setName("You").setKey("self").build()
+        ).addMessage("Test DM — if your watch buzzed, smartwatch DM delivery is working!", nowMs, sender)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("VOX Watch Test")
+            .setContentText("Test DM — if your watch buzzed, smartwatch DM delivery is working!")
+            .setTicker("VOX Watch Test: Test DM")
+            .setStyle(style)
+            .setWhen(nowMs)
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setLocalOnly(false)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(50_999, notification)
+            true
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for smartwatch test", sec)
+            false
         }
     }
 

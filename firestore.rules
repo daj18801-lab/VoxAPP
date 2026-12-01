@@ -110,30 +110,34 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/staffRoles/$(uid)).data;
     }
 
+    function staffTierOf(uid) {
+      let p = /databases/$(database)/documents/staffRoles/$(uid);
+      return exists(p) ? get(p).data.staffTier : '';
+    }
+
     function isAdmin() {
-      return isSignedIn() && (isBootstrappedEmail() || (hasStaffRoleDoc(request.auth.uid) && staffRoleData(request.auth.uid).staffTier == 'ADMIN'));
+      return isSignedIn() && (isBootstrappedEmail() || staffTierOf(request.auth.uid) == 'ADMIN');
     }
 
     function isSupport() {
-      return isSignedIn() &&
-             hasStaffRoleDoc(request.auth.uid) &&
-             staffRoleData(request.auth.uid).staffTier == 'SUPPORT';
+      return isSignedIn() && staffTierOf(request.auth.uid) == 'SUPPORT';
     }
 
     function isAdminOrSupport() {
-      return isSignedIn() && (isBootstrappedEmail() || (hasStaffRoleDoc(request.auth.uid) && staffRoleData(request.auth.uid).staffTier in ['ADMIN', 'SUPPORT']));
+      return isSignedIn() && (isBootstrappedEmail() || staffTierOf(request.auth.uid) in ['ADMIN', 'SUPPORT']);
     }
 
     function isTargetAdmin(uid) {
-      return hasStaffRoleDoc(uid) && staffRoleData(uid).staffTier == 'ADMIN';
+      return staffTierOf(uid) == 'ADMIN';
     }
 
     function isTargetStaff(uid) {
-      return hasStaffRoleDoc(uid) && staffRoleData(uid).staffTier in ['ADMIN', 'SUPPORT'];
+      return staffTierOf(uid) in ['ADMIN', 'SUPPORT'];
     }
 
     function isTargetAppOwner(uid) {
-      return hasStaffRoleDoc(uid) && staffRoleData(uid).email == 'daj18801@gmail.com';
+      let p = /databases/$(database)/documents/staffRoles/$(uid);
+      return exists(p) && get(p).data.email == 'daj18801@gmail.com';
     }
 
     function canAdminModify(uid) {
@@ -2585,20 +2589,20 @@ service cloud.firestore {
                                isValidAppConfig(incoming());
     }
 
-    // --- 11. ADMIN ROOM TRANSFERS (Send User to a Different Room) ---
+    // --- 11. ADMIN & STAFF ROOM TRANSFERS (Send User to a Different Room) ---
     match /roomTransfers/{userId} {
-      allow read: if isSignedIn() && (isAdmin() || (isValidId(userId) && request.auth.uid == userId));
+      allow read: if isSignedIn() && (isAdminOrSupport() || (isValidId(userId) && request.auth.uid == userId));
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
-                       isAdmin() &&
+                       isAdminOrSupport() &&
                        incoming().movedByAdminId == request.auth.uid &&
                        incoming().consumed == false &&
                        isValidRoomTransfer(incoming(), userId);
 
       allow update: if isSignedIn() &&
                        isValidId(userId) && (
-                         (isAdmin() &&
+                         (isAdminOrSupport() &&
                           incoming().movedByAdminId == request.auth.uid &&
                           isValidRoomTransfer(incoming(), userId)) ||
                          (request.auth.uid == userId &&
@@ -2609,7 +2613,7 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
                        isValidId(userId) &&
-                       (request.auth.uid == userId || isAdmin());
+                       (request.auth.uid == userId || isAdminOrSupport());
     }
 
     function canUpdateSupportTicket(inc, old) {

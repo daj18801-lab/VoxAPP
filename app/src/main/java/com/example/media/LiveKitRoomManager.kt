@@ -117,8 +117,28 @@ class LiveKitRoomManager(
     private var connectedRoomName: String? = null
 
     @Volatile
+    private var lastRoomName: String? = null
+
+    @Volatile
+    private var lastParticipantIdentity: String? = null
+
+    @Volatile
+    private var lastParticipantName: String? = null
+
+    @Volatile
     var lastCameraError: String? = null
         private set
+
+    private suspend fun awaitRoomConnectedOrSettled(maxAttempts: Int = 25): Boolean {
+        var attempts = 0
+        while ((room.state == Room.State.CONNECTING || room.state == Room.State.RECONNECTING) &&
+            attempts < maxAttempts
+        ) {
+            delay(100L)
+            attempts++
+        }
+        return room.state == Room.State.CONNECTED
+    }
 
     suspend fun connectToRoom(
         roomName: String,
@@ -126,24 +146,49 @@ class LiveKitRoomManager(
         participantName: String
     ): Result<Unit> = connectMutex.withLock {
         runCatching {
+            lastRoomName = roomName
+            lastParticipantIdentity = participantIdentity
+            lastParticipantName = participantName
+
             if (_isConnected.value && room.state == Room.State.CONNECTED && connectedRoomName == roomName) {
                 if (forceLoudspeaker) applyCurrentAudioOutputRoute()
                 applyRemoteAudioMuteState()
                 syncRemoteVideoTracksFromRoom()
                 return@runCatching
             }
-            if (room.state != Room.State.DISCONNECTED) {
+
+            suspend fun performConnectAttempt() {
+                if (room.state != Room.State.DISCONNECTED) {
+                    eventJob?.cancel()
+                    eventJob = null
+                    runCatching { room.disconnect() }
+                    connectedRoomName = null
+                    _isConnected.value = false
+                    delay(200L)
+                }
+                val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
+                applyMediaQualityPriority()
+                startObservingRoomEvents()
+                room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
+            }
+
+            performConnectAttempt()
+            if (!awaitRoomConnectedOrSettled(maxAttempts = 20)) {
+                Log.w(TAG, "Room did not settle to CONNECTED after initial connect (state=${room.state}); retrying once")
                 eventJob?.cancel()
                 eventJob = null
                 runCatching { room.disconnect() }
                 connectedRoomName = null
                 _isConnected.value = false
-                delay(150L)
+                delay(320L)
+                performConnectAttempt()
+                if (!awaitRoomConnectedOrSettled(maxAttempts = 25)) {
+                    _isConnected.value = false
+                    connectedRoomName = null
+                    error("Live connection could not settle (state=${room.state})")
+                }
             }
-            val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
-            applyMediaQualityPriority()
-            startObservingRoomEvents()
-            room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
+
             connectedRoomName = roomName
             _isConnected.value = true
             applyRemoteAudioMuteState()
@@ -551,12 +596,17 @@ class LiveKitRoomManager(
         }
 
         // Wait briefly if the LiveKit room is still settling into CONNECTED state.
-        var waitAttempts = 0
-        while ((room.state == Room.State.CONNECTING || room.state == Room.State.RECONNECTING) &&
-            waitAttempts < 25
-        ) {
-            delay(100L)
-            waitAttempts++
+        awaitRoomConnectedOrSettled(maxAttempts = 25)
+        if (room.state != Room.State.CONNECTED) {
+            val cachedRoom = lastRoomName
+            val cachedIdentity = lastParticipantIdentity
+            val cachedName = lastParticipantName ?: "Member"
+            if (!cachedRoom.isNullOrBlank() && !cachedIdentity.isNullOrBlank()) {
+                Log.w(TAG, "Room state was ${room.state} before enabling camera; auto-reconnecting to $cachedRoom")
+                delay(250L)
+                connectToRoom(cachedRoom, cachedIdentity, cachedName)
+                awaitRoomConnectedOrSettled(maxAttempts = 20)
+            }
         }
         if (room.state != Room.State.CONNECTED) {
             lastCameraError = "Live video connection was interrupted — please tap Camera again."

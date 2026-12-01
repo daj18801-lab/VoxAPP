@@ -2698,8 +2698,8 @@ class MainViewModel(
         fromRoomId: String = "",
         reason: String = ""
     ) {
-        if (!staffCapabilities.value.isAdmin) {
-            _snackbarEvents.tryEmit("Only Administrators can move users between rooms.")
+        if (!staffCapabilities.value.isStaff) {
+            _snackbarEvents.tryEmit("Only Staff and Administrators can move users between rooms.")
             return
         }
         viewModelScope.launch {

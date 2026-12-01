@@ -75,11 +75,12 @@ fun DmLiveStageSection(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("dm_live_stage_section")
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        val isShowingMiniPreview = miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 30.dp)
                     .clickable(onClick = onToggleExpand)
                     .testTag("dm_live_stage_header"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -137,7 +138,7 @@ fun DmLiveStageSection(
                     contentDescription = if (expanded) "Collapse live stage" else "Expand live stage",
                     tint = VoiceCyan,
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(22.dp)
                         .testTag("dm_live_stage_arrow")
                 )
             }
@@ -148,44 +149,42 @@ fun DmLiveStageSection(
                 exit = shrinkVertically() + fadeOut()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    if (!isShowingMiniPreview) {
+                        Spacer(modifier = Modifier.height(3.dp))
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = LiveCoral,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = null,
+                                    tint = LiveCoral,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "ON VIDEO",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = LiveCoral
+                                )
+                            }
                             Text(
-                                text = "ON VIDEO",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = LiveCoral
+                                text = "Tap a name to show/hide video",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = if (miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId) {
-                                "Tap video to close · 2× to float"
-                            } else {
-                                "Tap a name to show/hide video"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
 
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 1.dp)
                     ) {
                         items(videoStreamEntries, key = { "dm_cam_${it.userId}" }) { entry ->
                             val isMiniOpen = entry.userId == miniPreviewUserId && entry.userId != floatingCameraUserId
@@ -212,13 +211,13 @@ fun DmLiveStageSection(
                                     .testTag("dm_stage_video_user_${entry.userId}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(7.dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
                                             .background(if (isFloating) VoiceCyan else LiveCoral)
                                     )
@@ -230,7 +229,7 @@ fun DmLiveStageSection(
                                         },
                                         contentDescription = null,
                                         tint = if (isFloating) VoiceCyan else LiveCoral,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = if (entry.isSelf) "${entry.displayName} (You)" else entry.displayName,
@@ -256,7 +255,7 @@ fun DmLiveStageSection(
                     }
 
                     AnimatedVisibility(
-                        visible = miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId,
+                        visible = isShowingMiniPreview,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -264,7 +263,7 @@ fun DmLiveStageSection(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp, bottom = 4.dp),
+                                    .padding(top = 5.dp, bottom = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 MiniStageCameraPreview(
@@ -273,7 +272,9 @@ fun DmLiveStageSection(
                                     liveAmplitude = 0.45f,
                                     onDoubleTapPopOut = { onPopOutFloatingVideo(miniPreviewEntry.userId) },
                                     onFlipCamera = onFlipCamera,
-                                    onClose = onCloseMiniVideo
+                                    onClose = onCloseMiniVideo,
+                                    previewWidth = 136.dp,
+                                    previewHeight = 94.dp
                                 )
                             }
                         }

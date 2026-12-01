@@ -2,7 +2,9 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,6 +23,7 @@ import android.speech.RecognizerIntent
 import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -316,9 +319,20 @@ class MainActivity : ComponentActivity() {
 
     private val foregroundScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != Intent.ACTION_SCREEN_OFF) return
-            com.example.media.LockScreenPttActivity.dismissedUntilNextScreenOff = false
-            if (!isActivityForeground) return
+            val action = intent?.action ?: return
+            if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
+            if (action == Intent.ACTION_SCREEN_OFF) {
+                com.example.media.LockScreenPttActivity.dismissedUntilNextScreenOff = false
+            }
+            if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@MainActivity)) return
+            if (action == Intent.ACTION_SCREEN_ON) {
+                if (com.example.media.LockScreenPttActivity.dismissedUntilNextScreenOff) return
+                val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+                if (km != null && !km.isKeyguardLocked) return
+            }
+            if (com.example.media.LockScreenPttActivity.dismissedUntilNextScreenOff) return
+            // Always launch when foregrounded, or act as fallback if the background service isn't armed.
+            if (!isActivityForeground && com.example.media.PrivateCallForegroundService.isPttMode) return
             maybeLaunchLockScreenPttFromForeground()
         }
     }
@@ -329,27 +343,68 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastLockScreenLaunchMs < 1_500L) return
         lastLockScreenLaunchMs = now
+        val lockIntent = Intent(this, com.example.media.LockScreenPttActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        }
         runCatching {
-            val lockIntent = Intent(this, com.example.media.LockScreenPttActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            if (!isActivityForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic().apply {
+                    setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                }
+                val pendingIntent = PendingIntent.getActivity(
+                    this,
+                    4410,
+                    lockIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    options.toBundle()
+                )
+                pendingIntent.send()
+            } else {
+                startActivity(lockIntent)
             }
-            startActivity(lockIntent)
         }.onFailure { err ->
-            Log.w("MainActivity", "Unable to launch LockScreenPttActivity on screen lock", err)
+            runCatching { startActivity(lockIntent) }.onFailure { fallbackErr ->
+                Log.w("MainActivity", "Unable to launch LockScreenPttActivity on screen lock", fallbackErr)
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LivePttSessionManager.syncAudioPrefs(this)
+        // Register lowest-priority root back handler BEFORE setContent so NavHost & dialogs
+        // still consume back presses first. When at root, minimize to background instead of
+        // finishing MainActivity while Lock Screen PTT, live PTT, or a call is active so the
+        // lock screen stays armed the next time the phone locks.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val keepAliveInBackground =
+                    DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@MainActivity) ||
+                        LivePttSessionManager.isConnected.value ||
+                        PrivateVoiceCallSessionManager.isVoiceCallActive.value
+                if (keepAliveInBackground) {
+                    moveTaskToBack(true)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
         if (!screenOffReceiverRegistered) {
             runCatching {
+                val screenFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                }
                 ContextCompat.registerReceiver(
                     this,
                     foregroundScreenOffReceiver,
-                    IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    screenFilter,
                     ContextCompat.RECEIVER_NOT_EXPORTED
                 )
                 screenOffReceiverRegistered = true
@@ -942,7 +997,7 @@ private fun AuthenticatedVoxStageApp(
             val key = "${alert.id}_${alert.updatedAt?.seconds ?: 0L}"
             val isUrgent = alert.severityEnum() == AlertSeverity.URGENT
             if (isDndActive && !isUrgent) false
-            else isUrgent || key !in dismissedNonUrgentAlertKeys
+            else key !in dismissedNonUrgentAlertKeys
         }
     }
     LaunchedEffect(nextPendingUserAlert?.id, nextPendingUserAlert?.updatedAt, activePopupAlert?.id) {
@@ -1988,21 +2043,24 @@ private fun AuthenticatedVoxStageApp(
         val transfer = pendingRoomTransfer ?: return@LaunchedEffect
         val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
         if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
-            mainViewModel.consumeRoomTransfer()
             val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
-            snackbarHostState.showTopMessage(
-                "${transfer.movedByAdminName} connected you with $supportLabel for support chat$note"
-            )
+            val message = "${transfer.movedByAdminName} connected you with $supportLabel for support chat$note"
             navController.navigate("dm/${transfer.targetThreadId}") {
                 launchSingleTop = true
             }
-        } else if (transfer.targetRoomId.isNotBlank()) {
             mainViewModel.consumeRoomTransfer()
-            snackbarHostState.showTopMessage(
-                "${transfer.movedByAdminName} moved you to \"${transfer.targetRoomTitle}\"$note"
-            )
+            scope.launch {
+                snackbarHostState.showTopMessage(message)
+            }
+        } else if (transfer.targetRoomId.isNotBlank()) {
+            val message = "${transfer.movedByAdminName} moved you to \"${transfer.targetRoomTitle}\"$note"
             navController.navigate("room/${transfer.targetRoomId}") {
+                popUpTo(ROUTE_ROOM) { inclusive = true }
                 launchSingleTop = true
+            }
+            mainViewModel.consumeRoomTransfer()
+            scope.launch {
+                snackbarHostState.showTopMessage(message)
             }
         }
     }
@@ -3323,6 +3381,15 @@ private fun AuthenticatedVoxStageApp(
                 val popupAlert = activePopupAlert
                 if (popupAlert != null) {
                     val isUrgent = popupAlert.severityEnum() == AlertSeverity.URGENT
+                    val dismissAndAcknowledgeAlert: () -> Unit = {
+                        val key = "${popupAlert.id}_${popupAlert.updatedAt?.seconds ?: 0L}"
+                        DirectMessageNotificationPrefs.markNonUrgentAlertDismissed(context, currentUserId, key)
+                        dismissedNonUrgentAlertKeys = dismissedNonUrgentAlertKeys + key
+                        if (popupAlert.id.isNotBlank()) {
+                            mainViewModel.acknowledgeAlert(popupAlert.id)
+                        }
+                        activePopupAlert = null
+                    }
                     ThemedInAppNotificationDialog(
                         title = popupAlert.title.ifBlank { "Account Notice" },
                         subtitle = if (isUrgent) "Priority Notice" else "In-App Notification",
@@ -3331,10 +3398,10 @@ private fun AuthenticatedVoxStageApp(
                         accentColor = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         onAccentColor = if (isUrgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
                         primaryButtonLabel = "Got It",
-                        onPrimaryClick = { activePopupAlert = null },
+                        onPrimaryClick = { dismissAndAcknowledgeAlert() },
                         onDismiss = {
                             if (!isUrgent) {
-                                activePopupAlert = null
+                                dismissAndAcknowledgeAlert()
                             }
                         }
                     )
@@ -3343,6 +3410,13 @@ private fun AuthenticatedVoxStageApp(
                 val popupBroadcast = activePopupBroadcast
                 if (popupBroadcast != null) {
                     val isUrgent = popupBroadcast.severityEnum() == AlertSeverity.URGENT
+                    val dismissBroadcast: () -> Unit = {
+                        if (popupBroadcast.id.isNotBlank()) {
+                            DirectMessageNotificationPrefs.markBroadcastDismissed(context, currentUserId, popupBroadcast.id)
+                            dismissedBroadcastIds = dismissedBroadcastIds + popupBroadcast.id
+                        }
+                        activePopupBroadcast = null
+                    }
                     ThemedInAppNotificationDialog(
                         title = popupBroadcast.title.ifBlank { "VOX Announcement" },
                         subtitle = "Official Update",
@@ -3351,10 +3425,10 @@ private fun AuthenticatedVoxStageApp(
                         accentColor = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         onAccentColor = if (isUrgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
                         primaryButtonLabel = "Close",
-                        onPrimaryClick = { activePopupBroadcast = null },
+                        onPrimaryClick = { dismissBroadcast() },
                         onDismiss = {
                             if (!isUrgent) {
-                                activePopupBroadcast = null
+                                dismissBroadcast()
                             }
                         }
                     )

@@ -3346,7 +3346,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_smartwatch_dm_forwarding")) {
                                                 ToggleSettingRow(
                                                     title = "Send DMs to Smartwatch",
-                                                    subtitle = "Forward incoming DMs to a connected Wear OS, Galaxy Watch, Pixel Watch, Garmin, or Fitbit smartwatch with quick replies & mark-as-read (enable VOX in your watch app)",
+                                                    subtitle = "Forward incoming DMs to a connected Wear OS, Galaxy Watch, Pixel Watch, Garmin, or Fitbit smartwatch with quick replies & mark-as-read (also enable VOX inside your watch companion app)",
                                                     checked = smartwatchDmEnabled && dmNotificationsEnabled && hasNotificationPermission,
                                                     onCheckedChange = { enable ->
                                                         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -3364,6 +3364,58 @@ fun ProfileScreen(
                                                         }
                                                     }
                                                 )
+                                            }
+
+                                            if (smartwatchDmEnabled) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                                !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                            ) {
+                                                                dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                            } else {
+                                                                DirectMessageNotificationHelper.sendTestSmartwatchNotification(context)
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 38.dp)
+                                                            .testTag("test_smartwatch_dm_button")
+                                                    ) {
+                                                        Text(
+                                                            text = "Test Watch Alert",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            runCatching {
+                                                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                                }
+                                                                context.startActivity(intent)
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 38.dp)
+                                                            .testTag("open_dm_notif_settings_button")
+                                                    ) {
+                                                        Text(
+                                                            text = "Notification Settings",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {

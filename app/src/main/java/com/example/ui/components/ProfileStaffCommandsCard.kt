@@ -474,6 +474,14 @@ fun ProfileStaffCommandsCard(
                                     testTag = "profile_cmd_grant_unlimited_pass",
                                     onClick = { controller.openGrantUnlimitedPass(snapshot) }
                                 )
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.MeetingRoom,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    title = "Move User to Room",
+                                    subtitle = "Transfer user directly into an active room",
+                                    testTag = "profile_cmd_send_room",
+                                    onClick = { controller.openSendToRoom(snapshot) }
+                                )
                                 if (isAdmin) {
                                     StaffCommandActionRow(
                                         icon = Icons.Rounded.SupportAgent,
@@ -482,14 +490,6 @@ fun ProfileStaffCommandsCard(
                                         subtitle = "Connect ${snapshot.displayName} with a Support Staff member",
                                         testTag = "profile_cmd_send_support",
                                         onClick = { controller.openSendToSupport(snapshot) }
-                                    )
-                                    StaffCommandActionRow(
-                                        icon = Icons.Rounded.MeetingRoom,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        title = "Move User to Room",
-                                        subtitle = "Transfer user directly into an active room",
-                                        testTag = "profile_cmd_send_room",
-                                        onClick = { controller.openSendToRoom(snapshot) }
                                     )
                                 }
                             }

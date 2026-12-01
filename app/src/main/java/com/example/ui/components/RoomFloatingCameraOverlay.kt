@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,7 +92,9 @@ fun MiniStageCameraPreview(
     onDoubleTapPopOut: () -> Unit,
     onFlipCamera: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewWidth: Dp = 196.dp,
+    previewHeight: Dp = 142.dp
 ) {
     val track = entry.activeVideoTrack
     Surface(
@@ -100,8 +103,8 @@ fun MiniStageCameraPreview(
         border = BorderStroke(1.5.dp, LiveCoral.copy(alpha = 0.78f)),
         shadowElevation = 6.dp,
         modifier = modifier
-            .width(196.dp)
-            .height(142.dp)
+            .width(previewWidth)
+            .height(previewHeight)
             .testTag("mini_stage_camera_preview_${entry.userId}")
     ) {
         Box(

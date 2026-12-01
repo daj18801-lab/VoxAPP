@@ -257,9 +257,15 @@ object PrivateVoiceCallSessionManager {
         }
 
         if (markAsVoiceCall) {
+            val hadActivePtt = LivePttSessionManager.isConnected.value ||
+                LivePttSessionManager.isConnecting.value ||
+                !LivePttSessionManager.activeThreadId.value.isNullOrBlank()
             // End ALL live PTT connections across the entire app while this voice call is active;
             // they are saved and will automatically turn back on when the voice call ends.
             LivePttSessionManager.pauseAllPttForVoiceCall(appContext)
+            if (hadActivePtt) {
+                kotlinx.coroutines.delay(300L)
+            }
         }
 
         // If switching away from an older non-voice/video-only connection on a different thread,

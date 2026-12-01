@@ -42,21 +42,27 @@ class VoxStageApplication : Application() {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
 
             override fun onActivityStarted(activity: Activity) {
-                startedActivityCount += 1
-                VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                if (activity !is com.example.media.LockScreenPttActivity) {
+                    startedActivityCount += 1
+                    VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                }
                 startDmMonitorIfSignedIn()
             }
 
             override fun onActivityResumed(activity: Activity) {
-                VoxStageNotificationState.isAppInForeground = true
+                if (activity !is com.example.media.LockScreenPttActivity) {
+                    VoxStageNotificationState.isAppInForeground = true
+                }
                 startDmMonitorIfSignedIn()
             }
 
             override fun onActivityPaused(activity: Activity) = Unit
 
             override fun onActivityStopped(activity: Activity) {
-                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-                VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                if (activity !is com.example.media.LockScreenPttActivity) {
+                    startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                    VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                }
             }
 
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

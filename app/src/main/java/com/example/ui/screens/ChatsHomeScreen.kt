@@ -1030,20 +1030,20 @@ fun ChatsHomeScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val isStoriesSelected = selectedFilter == 5
-                                        val friendStoriesCount = friendStoryGroups.size
-                                        val hasFriendStories = friendStoriesCount > 0
-                                        val storiesAccent = if (unviewedFriendStoriesCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
+                                        val unviewedStoriesBadgeCount = unviewedFriendStoriesCount
+                                        val hasUnviewedFriendStories = unviewedStoriesBadgeCount > 0
+                                        val storiesAccent = if (hasUnviewedFriendStories) LiveCoral else MaterialTheme.colorScheme.primary
                                         Surface(
                                             onClick = { selectedFilter = 5 },
                                             shape = RoundedCornerShape(999.dp),
                                             color = when {
                                                 isStoriesSelected -> storiesAccent
-                                                hasFriendStories -> storiesAccent.copy(alpha = 0.14f)
+                                                hasUnviewedFriendStories -> storiesAccent.copy(alpha = 0.14f)
                                                 else -> MaterialTheme.colorScheme.surface
                                             },
                                             border = if (isStoriesSelected) null else BorderStroke(
                                                 1.dp,
-                                                if (hasFriendStories) storiesAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                                if (hasUnviewedFriendStories) storiesAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1062,7 +1062,7 @@ fun ChatsHomeScreen(
                                                     contentDescription = "Friends' Stories",
                                                     tint = when {
                                                         isStoriesSelected -> Color.White
-                                                        hasFriendStories -> storiesAccent
+                                                        hasUnviewedFriendStories -> storiesAccent
                                                         else -> MaterialTheme.colorScheme.primary
                                                     },
                                                     modifier = Modifier.size(12.dp)
@@ -1071,24 +1071,24 @@ fun ChatsHomeScreen(
                                                     text = "Stories",
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontSize = 11.sp,
-                                                        fontWeight = if (isStoriesSelected || hasFriendStories) FontWeight.Bold else FontWeight.SemiBold
+                                                        fontWeight = if (isStoriesSelected || hasUnviewedFriendStories) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
                                                     color = when {
                                                         isStoriesSelected -> Color.White
-                                                        hasFriendStories -> storiesAccent
+                                                        hasUnviewedFriendStories -> storiesAccent
                                                         else -> MaterialTheme.colorScheme.onSurface
                                                     },
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (friendStoriesCount > 0) {
+                                                if (unviewedStoriesBadgeCount > 0) {
                                                     Surface(
                                                         shape = RoundedCornerShape(999.dp),
                                                         color = if (isStoriesSelected) Color.White.copy(alpha = 0.24f) else storiesAccent
                                                     ) {
                                                         Text(
-                                                            text = if (friendStoriesCount > 99) "99+" else friendStoriesCount.toString(),
+                                                            text = if (unviewedStoriesBadgeCount > 99) "99+" else unviewedStoriesBadgeCount.toString(),
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontSize = 9.sp,
                                                                 fontWeight = FontWeight.Bold

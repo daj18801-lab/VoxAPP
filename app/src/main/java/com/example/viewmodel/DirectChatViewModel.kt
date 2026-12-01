@@ -1322,11 +1322,13 @@ class DirectChatViewModel(
         }
         viewModelScope.launch {
             if (wantActive) {
-                val hadPttOnThisThread = LivePttSessionManager.activeThreadId.value == threadId
+                val hadAnyPtt = LivePttSessionManager.activeThreadId.value != null ||
+                    LivePttSessionManager.isConnected.value ||
+                    LivePttSessionManager.isConnecting.value
                 // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video stream
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
-                if (hadPttOnThisThread) {
-                    delay(180L)
+                if (hadAnyPtt) {
+                    delay(350L)
                 }
             }
             val shouldStartVoiceWithVideo = wantActive &&
@@ -1341,11 +1343,34 @@ class DirectChatViewModel(
                     startForegroundService = true
                 )
             ) return@launch
-            val ok = PrivateVoiceCallSessionManager.setCameraEnabled(
+            var ok = PrivateVoiceCallSessionManager.setCameraEnabled(
                 context = appContext,
                 threadId = threadId,
                 enabled = wantActive
             )
+            if (wantActive && !ok && localVideoTrack.value == null) {
+                val hasCamPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                    appContext,
+                    android.Manifest.permission.CAMERA
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasCamPerm) {
+                    delay(350L)
+                    val reconnected = ensureCallConnected(
+                        myName = safeMyName,
+                        markAsVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
+                        isExplicitVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                        isListenOnly = false,
+                        startForegroundService = true
+                    )
+                    if (reconnected) {
+                        ok = PrivateVoiceCallSessionManager.setCameraEnabled(
+                            context = appContext,
+                            threadId = threadId,
+                            enabled = true
+                        )
+                    }
+                }
+            }
             if (wantActive) {
                 if (!ok && localVideoTrack.value == null) {
                     disconnectLiveKitIfIdle()

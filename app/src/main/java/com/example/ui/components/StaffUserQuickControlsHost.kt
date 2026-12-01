@@ -361,7 +361,7 @@ class StaffUserQuickController(
     }
 
     fun openSendToRoom(snapshot: StaffUserQuickSnapshot) {
-        if (!isAdmin) return
+        if (!isStaff) return
         if (checkOwnerProtection(snapshot, "Attempted to force-move App Owner to another room")) return
         sendingToRoomTarget = snapshot.userId to snapshot.displayName
     }

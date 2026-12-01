@@ -1082,10 +1082,16 @@ class LockScreenPttActivity : ComponentActivity() {
      */
     private fun markLockScreenDmAsRead(dm: LockScreenRecentDm) {
         if (dm.threadId.isBlank()) return
+        val pm = getSystemService(POWER_SERVICE) as? android.os.PowerManager
+        if (pm?.isInteractive == false) return
         val dedupeKey = "${dm.threadId}|${dm.senderId}|${dm.messageText.hashCode()}"
         if (!markedReadDmKeys.add(dedupeKey)) return
         val appContext = applicationContext
-        DirectMessageNotificationHelper.cancelThreadNotification(appContext, dm.threadId)
+        // Keep the system notification alive when Smartwatch DM forwarding is enabled so
+        // Wear OS / Galaxy Watch / Garmin / Fitbit bridges always receive and mirror the DM.
+        if (!DirectMessageNotificationPrefs.isSmartwatchDmEnabled(appContext)) {
+            DirectMessageNotificationHelper.cancelThreadNotification(appContext, dm.threadId)
+        }
         activityScope.launch(Dispatchers.IO) {
             runCatching {
                 val uid = Firebase.auth.currentUser?.uid ?: return@runCatching

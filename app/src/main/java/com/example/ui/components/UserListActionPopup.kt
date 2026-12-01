@@ -771,6 +771,16 @@ fun StaffUserQuickControlsSection(
             }
 
             StaffQuickControlChipButton(
+                icon = Icons.Rounded.SwapHoriz,
+                label = "Send to Room",
+                tint = VoiceCyan,
+                testTag = "user_list_popup_send_to_room",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendToRoom(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
                 icon = Icons.Rounded.NotificationsActive,
                 label = "Alert",
                 tint = ModAmber,
