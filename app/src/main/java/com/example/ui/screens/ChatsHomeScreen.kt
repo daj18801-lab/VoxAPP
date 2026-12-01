@@ -569,7 +569,7 @@ fun ChatsHomeScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     IconButton(
                                         onClick = {
@@ -582,7 +582,7 @@ fun ChatsHomeScreen(
                                             imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
                                             contentDescription = "Search chats",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -645,7 +645,7 @@ fun ChatsHomeScreen(
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(38.dp)
                                     ) {
                                         IconButton(
                                             onClick = onOpenFriendsTab,
@@ -655,7 +655,7 @@ fun ChatsHomeScreen(
                                                 imageVector = Icons.Rounded.PersonAdd,
                                                 contentDescription = "Friends and requests",
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -663,14 +663,14 @@ fun ChatsHomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(18.dp)
+                                                .size(16.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.primary),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "$incomingRequestCount",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                                 color = androidx.compose.ui.graphics.Color.White
                                             )
                                         }
@@ -684,7 +684,7 @@ fun ChatsHomeScreen(
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(38.dp)
                                     ) {
                                         IconButton(
                                             onClick = {
@@ -709,7 +709,7 @@ fun ChatsHomeScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -717,14 +717,14 @@ fun ChatsHomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(18.dp)
+                                                .size(16.dp)
                                                 .clip(CircleShape)
                                                 .background(LiveCoral),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = if (unreadPostActivityCount > 9) "9+" else "$unreadPostActivityCount",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                                 color = androidx.compose.ui.graphics.Color.White
                                             )
                                         }
@@ -935,13 +935,13 @@ fun ChatsHomeScreen(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
 
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     val showReportsPill = staffCapabilities.isStaff && !isSubAccount
                                     val tabs = listOf(
@@ -949,10 +949,10 @@ fun ChatsHomeScreen(
                                         Triple("Unread", unreadCount, 1),
                                         Triple("Friends", unreadFriendsCount, 2)
                                     )
-                                    // Row 1: All, Unread, Friends — zero horizontal scrolling
+                                    // Row 1: All, Unread, Friends — compact & zero horizontal scrolling
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         tabs.forEach { (label, count, idx) ->
@@ -971,20 +971,20 @@ fun ChatsHomeScreen(
                                                 ),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = 38.dp)
+                                                    .heightIn(min = 30.dp)
                                                     .testTag("chats_filter_$idx")
                                             ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                        .padding(horizontal = 5.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                                 ) {
                                                     Text(
                                                         text = label,
                                                         style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 12.sp,
+                                                            fontSize = 11.sp,
                                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                                                         ),
                                                         color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -1004,7 +1004,7 @@ fun ChatsHomeScreen(
                                                             Text(
                                                                 text = if (count > 99) "99+" else count.toString(),
                                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontSize = 10.sp,
+                                                                    fontSize = 9.sp,
                                                                     fontWeight = FontWeight.Bold
                                                                 ),
                                                                 color = if (isSelected) {
@@ -1012,7 +1012,7 @@ fun ChatsHomeScreen(
                                                                 } else {
                                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                                 },
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
                                                                 maxLines = 1,
                                                                 softWrap = false
                                                             )
@@ -1026,7 +1026,7 @@ fun ChatsHomeScreen(
                                     // Row 2: Stories (with friend stories count badge), Support, and Staff Reports
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val isStoriesSelected = selectedFilter == 5
@@ -1047,15 +1047,15 @@ fun ChatsHomeScreen(
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 38.dp)
+                                                .heightIn(min = 30.dp)
                                                 .testTag("chats_filter_stories")
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                    .padding(horizontal = 5.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.AutoAwesome,
@@ -1065,12 +1065,12 @@ fun ChatsHomeScreen(
                                                         hasFriendStories -> storiesAccent
                                                         else -> MaterialTheme.colorScheme.primary
                                                     },
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = "Stories",
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 12.sp,
+                                                        fontSize = 11.sp,
                                                         fontWeight = if (isStoriesSelected || hasFriendStories) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
                                                     color = when {
@@ -1090,11 +1090,11 @@ fun ChatsHomeScreen(
                                                         Text(
                                                             text = if (friendStoriesCount > 99) "99+" else friendStoriesCount.toString(),
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
+                                                                fontSize = 9.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             ),
                                                             color = Color.White,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -1119,15 +1119,15 @@ fun ChatsHomeScreen(
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 38.dp)
+                                                .heightIn(min = 30.dp)
                                                 .testTag("chats_filter_support")
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                    .padding(horizontal = 5.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.SupportAgent,
@@ -1137,12 +1137,12 @@ fun ChatsHomeScreen(
                                                         openTicketCount > 0 -> LiveCoral
                                                         else -> MaterialTheme.colorScheme.primary
                                                     },
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = "Support",
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 12.sp,
+                                                        fontSize = 11.sp,
                                                         fontWeight = if (isSupportSelected || openTicketCount > 0) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
                                                     color = when {
@@ -1162,11 +1162,11 @@ fun ChatsHomeScreen(
                                                         Text(
                                                             text = if (openTicketCount > 99) "99+" else openTicketCount.toString(),
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
+                                                                fontSize = 9.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             ),
                                                             color = Color.White,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
@@ -1192,26 +1192,26 @@ fun ChatsHomeScreen(
                                                 ),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = 38.dp)
+                                                    .heightIn(min = 30.dp)
                                                     .testTag("chats_filter_open_reports")
                                             ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                        .padding(horizontal = 5.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Flag,
                                                         contentDescription = "Open Reports",
                                                         tint = if (isReportsSelected) Color.White else LiveCoral,
-                                                        modifier = Modifier.size(13.dp)
+                                                        modifier = Modifier.size(11.dp)
                                                     )
                                                     Text(
                                                         text = "Reports",
                                                         style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 12.sp,
+                                                            fontSize = 11.sp,
                                                             fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold
                                                         ),
                                                         color = when {
@@ -1235,11 +1235,11 @@ fun ChatsHomeScreen(
                                                             Text(
                                                                 text = if (openReportsCount > 99) "99+" else openReportsCount.toString(),
                                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontSize = 10.sp,
+                                                                    fontSize = 9.sp,
                                                                     fontWeight = FontWeight.Bold
                                                                 ),
                                                                 color = Color.White,
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
                                                                 maxLines = 1,
                                                                 softWrap = false
                                                             )
