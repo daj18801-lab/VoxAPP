@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -91,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -401,6 +405,7 @@ fun SafetyScreen(
     }
 
     var adminConsoleTab by remember { mutableIntStateOf(0) }
+    var expandedAppSection by remember { mutableStateOf<String?>(null) } // "vox_chat", "login_banner", "app_tabs"
     var adminReportsSubTab by remember { mutableIntStateOf(0) } // 0=Reports, 1=Suspensions, 2=Mod Files, 3=Devices
     var limitHitsRangeFilter by remember { mutableStateOf(LimitHitRangeFilter.TODAY) }
     var limitHitsCategoryFilter by remember { mutableStateOf(LimitCategoryFilter.ALL) }
@@ -898,14 +903,14 @@ fun SafetyScreen(
                     2 -> {
                         item(key = "add_support_card") {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -918,30 +923,72 @@ fun SafetyScreen(
                                                 Icons.Rounded.SupportAgent
                                             },
                                             contentDescription = "Add Staff",
-                                            tint = usernameColor(inviteTier)
+                                            tint = usernameColor(inviteTier),
+                                            modifier = Modifier.size(19.dp)
                                         )
                                         Text(
                                             text = "Invite App Admin or Support by Email",
-                                            style = MaterialTheme.typography.titleSmall
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
 
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        SegmentedButton(
-                                            selected = inviteTier == StaffTier.SUPPORT,
-                                            onClick = { inviteTier = StaffTier.SUPPORT },
-                                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                                            modifier = Modifier.testTag("invite_tier_support")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        val isSupportSelected = inviteTier == StaffTier.SUPPORT
+                                        val isAdminSelected = inviteTier == StaffTier.ADMIN
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSupportSelected) {
+                                                usernameColor(StaffTier.SUPPORT).copy(alpha = 0.16f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { inviteTier = StaffTier.SUPPORT }
+                                                .testTag("invite_tier_support")
                                         ) {
-                                            Text("Support Staff")
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Support Staff",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
-                                        SegmentedButton(
-                                            selected = inviteTier == StaffTier.ADMIN,
-                                            onClick = { inviteTier = StaffTier.ADMIN },
-                                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                                            modifier = Modifier.testTag("invite_tier_admin")
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isAdminSelected) {
+                                                usernameColor(StaffTier.ADMIN).copy(alpha = 0.16f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { inviteTier = StaffTier.ADMIN }
+                                                .testTag("invite_tier_admin")
                                         ) {
-                                            Text("App Admin")
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "App Admin",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
 
@@ -974,7 +1021,7 @@ fun SafetyScreen(
                                     } else {
                                         Text(
                                             text = "App Admins get full console control, user renaming, room editing, invisible entry, and exclusive mic priority.",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = usernameColor(StaffTier.ADMIN)
                                         )
                                     }
@@ -997,16 +1044,18 @@ fun SafetyScreen(
                                             containerColor = usernameColor(inviteTier),
                                             contentColor = Color.White
                                         ),
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
+                                            .height(36.dp)
                                             .testTag("add_support_invite_button")
                                     ) {
-                                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            if (inviteTier == StaffTier.ADMIN) "Add App Admin" else "Add Support Staff"
+                                            text = if (inviteTier == StaffTier.ADMIN) "Add App Admin" else "Add Support Staff",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
                                 }
@@ -1025,13 +1074,13 @@ fun SafetyScreen(
                             items(activeAdmins, key = { "admin_role_${it.userId}" }) { role ->
                                 val isOwnerAccount = role.email.equals("daj18801@gmail.com", ignoreCase = true)
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, usernameColor(StaffTier.ADMIN).copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1049,7 +1098,7 @@ fun SafetyScreen(
                                             }
                                             Text(
                                                 text = if (isOwnerAccount) "App Owner · Protected" else "App Administrator · Details hidden",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = if (isOwnerAccount) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -1063,13 +1112,14 @@ fun SafetyScreen(
                                                         )
                                                     },
                                                     modifier = Modifier
-                                                        .size(48.dp)
+                                                        .size(34.dp)
                                                         .testTag("owner_protected_remove_lock_${role.userId}")
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Lock,
                                                         contentDescription = "App Owner Protected",
-                                                        tint = usernameColor(StaffTier.ADMIN)
+                                                        tint = usernameColor(StaffTier.ADMIN),
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             } else {
@@ -1077,7 +1127,9 @@ fun SafetyScreen(
                                                     imageVector = Icons.Rounded.Shield,
                                                     contentDescription = "App Owner Protected",
                                                     tint = usernameColor(StaffTier.ADMIN),
-                                                    modifier = Modifier.padding(end = 8.dp)
+                                                    modifier = Modifier
+                                                        .padding(end = 6.dp)
+                                                        .size(18.dp)
                                                 )
                                             }
                                         } else if (role.userId != currentUserId) {
@@ -1085,12 +1137,13 @@ fun SafetyScreen(
                                                 onClick = {
                                                     onSetUserStaffTier(role.userId, role.displayName, StaffTier.USER, false)
                                                 },
-                                                modifier = Modifier.size(48.dp)
+                                                modifier = Modifier.size(34.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Delete,
                                                     contentDescription = "Remove App Admin",
-                                                    tint = LiveCoral
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
@@ -1110,14 +1163,14 @@ fun SafetyScreen(
                             }
                             items(activeSupport, key = { "role_${it.userId}" }) { role ->
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1139,30 +1192,41 @@ fun SafetyScreen(
                                                 if (role.email.isNotBlank()) {
                                                     Text(
                                                         text = role.email,
-                                                        style = MaterialTheme.typography.bodySmall,
+                                                        style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
                                                 OutlinedButton(
                                                     onClick = {
                                                         onSetUserStaffTier(role.userId, role.displayName, StaffTier.ADMIN, true)
                                                     },
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(30.dp)
                                                 ) {
-                                                    Text("Make Admin", style = MaterialTheme.typography.labelSmall, color = usernameColor(StaffTier.ADMIN))
+                                                    Text(
+                                                        text = "Make Admin",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = usernameColor(StaffTier.ADMIN)
+                                                    )
                                                 }
                                                 IconButton(
                                                     onClick = {
                                                         onSetUserStaffTier(role.userId, role.displayName, StaffTier.USER, false)
                                                     },
-                                                    modifier = Modifier.size(48.dp)
+                                                    modifier = Modifier.size(34.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Delete,
                                                         contentDescription = "Remove support staff",
-                                                        tint = LiveCoral
+                                                        tint = LiveCoral,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
@@ -1180,7 +1244,8 @@ fun SafetyScreen(
                                                 checked = role.canEnterInvisible,
                                                 onCheckedChange = { allow ->
                                                     onToggleSupportRoleInvisible(role.userId, role.displayName, allow)
-                                                }
+                                                },
+                                                modifier = Modifier.scale(0.82f)
                                             )
                                         }
                                         SupportStaffPerkAuditSection(
@@ -1207,14 +1272,14 @@ fun SafetyScreen(
                             items(staffInvites, key = { "invite_${it.id}" }) { invite ->
                                 val invTier = invite.tierEnum()
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1243,18 +1308,19 @@ fun SafetyScreen(
                                                     } else {
                                                         invite.email
                                                     },
-                                                    style = MaterialTheme.typography.bodySmall,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             IconButton(
                                                 onClick = { onRemoveSupportInvite(invite.id) },
-                                                modifier = Modifier.size(48.dp)
+                                                modifier = Modifier.size(34.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Delete,
                                                     contentDescription = "Remove invite",
-                                                    tint = LiveCoral
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
@@ -1272,7 +1338,8 @@ fun SafetyScreen(
                                                     checked = invite.canEnterInvisible,
                                                     onCheckedChange = { allow ->
                                                         onToggleSupportInviteInvisible(invite.id, allow)
-                                                    }
+                                                    },
+                                                    modifier = Modifier.scale(0.82f)
                                                 )
                                             }
                                         }
@@ -1411,7 +1478,7 @@ fun SafetyScreen(
                                         .testTag("admin_personal_unread_alerts_card")
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
@@ -1419,40 +1486,51 @@ fun SafetyScreen(
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = LiveCoral
                                         )
-                                        unreadPersonalAlerts.forEach { alert ->
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surface,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 72.dp, max = 220.dp)
+                                                .testTag("admin_personal_unread_alerts_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            items(unreadPersonalAlerts, key = { "personal_alert_${it.id}" }) { alert ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier.fillMaxWidth()
                                                 ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = alert.title.ifBlank { "Account Alert" },
-                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        if (alert.message.isNotBlank()) {
-                                                            Text(
-                                                                text = alert.message,
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                    }
-                                                    OutlinedButton(
-                                                        onClick = { onAcknowledgePersonalAlert(alert.id) },
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                        modifier = Modifier.testTag("admin_ack_personal_alert_${alert.id}")
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
-                                                        Text("Mark Read", style = MaterialTheme.typography.labelSmall)
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = alert.title.ifBlank { "Account Alert" },
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            if (alert.message.isNotBlank()) {
+                                                                Text(
+                                                                    text = alert.message,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { onAcknowledgePersonalAlert(alert.id) },
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                            modifier = Modifier
+                                                                .height(30.dp)
+                                                                .testTag("admin_ack_personal_alert_${alert.id}")
+                                                        ) {
+                                                            Text("Mark Read", fontSize = 11.sp)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1469,14 +1547,14 @@ fun SafetyScreen(
                         }
                         item(key = "admin_send_app_broadcast_card") {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1485,26 +1563,26 @@ fun SafetyScreen(
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier.size(34.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Campaign,
                                                     contentDescription = "Broadcast app message",
                                                     tint = Color.White,
-                                                    modifier = Modifier.size(22.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "App Message to All Users",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Deliver a real-time in-app announcement to every signed-in member.",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                text = "Real-time in-app announcement to every signed-in member.",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -1512,20 +1590,21 @@ fun SafetyScreen(
                                     Button(
                                         onClick = { showSendBroadcastDialog = true },
                                         shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
+                                            .height(38.dp)
                                             .testTag("admin_send_app_broadcast_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Campaign,
                                             contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Send App Message to All Users",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
                                 }
@@ -1534,14 +1613,14 @@ fun SafetyScreen(
 
                         item(key = "admin_mass_vox_dm_card") {
                             Card(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(1.2.dp, SnapBlue.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1550,26 +1629,26 @@ fun SafetyScreen(
                                         Surface(
                                             shape = CircleShape,
                                             color = SnapBlue.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier.size(34.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Verified,
                                                     contentDescription = null,
                                                     tint = SnapBlue,
-                                                    modifier = Modifier.size(22.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "Mass VOX Private Message",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Send an official \"VOX\" private message directly to every user's inbox. Users can react; only Support Staff and Admins can chime in.",
-                                                style = MaterialTheme.typography.bodySmall,
+                                                text = "Official \"VOX\" DM to every user's inbox (only Staff/Admins can chime in).",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -1581,20 +1660,21 @@ fun SafetyScreen(
                                             containerColor = SnapBlue,
                                             contentColor = Color.White
                                         ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
+                                            .height(38.dp)
                                             .testTag("admin_send_mass_vox_dm_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.MarkEmailRead,
                                             contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Send VOX Private Message to Everyone",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
                                 }
@@ -1602,218 +1682,281 @@ fun SafetyScreen(
                         }
 
                         if (massVoxMessages.isNotEmpty()) {
-                            item(key = "admin_mass_vox_sent_header") {
-                                Text(
-                                    text = "Sent Mass VOX Messages (${massVoxMessages.size})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            items(massVoxMessages, key = { "mass_vox_${it.id}" }) { massMsg ->
-                                val msgTier = massMsg.senderTierEnum()
-                                val isOfficialOnly = massMsg.senderName.equals("VOX", ignoreCase = true)
-                                Card(
+                            item(key = "admin_mass_vox_scrollable_card") {
+                                Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.35f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_mass_vox_item_${massMsg.id}")
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = massMsg.senderName.ifBlank { "VOX" },
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = if (isOfficialOnly) SnapBlue else usernameColor(msgTier, userId = massMsg.senderId)
-                                                    )
-                                                    if (isOfficialOnly) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            color = SnapBlue.copy(alpha = 0.14f)
-                                                        ) {
-                                                            Text(
-                                                                text = "OFFICIAL",
-                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                                color = SnapBlue,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                    } else {
-                                                        StaffTierBadge(tier = msgTier)
-                                                    }
-                                                }
-                                                Text(
-                                                    text = formatTimestampShort(massMsg.createdAt),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { editingMassVoxMessage = massMsg },
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .testTag("admin_edit_mass_vox_${massMsg.id}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Edit,
-                                                    contentDescription = "Edit Mass VOX message",
-                                                    tint = VoiceCyan,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { deletingMassVoxMessage = massMsg },
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .testTag("admin_delete_mass_vox_${massMsg.id}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Delete,
-                                                    contentDescription = "Delete Mass VOX message",
-                                                    tint = LiveCoral,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
                                         Text(
-                                            text = massMsg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            text = "Sent Mass VOX Messages (${massVoxMessages.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 96.dp, max = 260.dp)
+                                                .testTag("admin_mass_vox_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(massVoxMessages, key = { "mass_vox_${it.id}" }) { massMsg ->
+                                                val msgTier = massMsg.senderTierEnum()
+                                                val isOfficialOnly = massMsg.senderName.equals("VOX", ignoreCase = true)
+                                                Card(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                                    border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.3f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("admin_mass_vox_item_${massMsg.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = massMsg.senderName.ifBlank { "VOX" },
+                                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                                        color = if (isOfficialOnly) SnapBlue else usernameColor(msgTier, userId = massMsg.senderId)
+                                                                    )
+                                                                    if (isOfficialOnly) {
+                                                                        Surface(
+                                                                            shape = RoundedCornerShape(999.dp),
+                                                                            color = SnapBlue.copy(alpha = 0.14f)
+                                                                        ) {
+                                                                            Text(
+                                                                                text = "OFFICIAL",
+                                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                                color = SnapBlue,
+                                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                            )
+                                                                        }
+                                                                    } else {
+                                                                        StaffTierBadge(tier = msgTier)
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = formatTimestampShort(massMsg.createdAt),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { editingMassVoxMessage = massMsg },
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .testTag("admin_edit_mass_vox_${massMsg.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Edit,
+                                                                    contentDescription = "Edit Mass VOX message",
+                                                                    tint = VoiceCyan,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { deletingMassVoxMessage = massMsg },
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .testTag("admin_delete_mass_vox_${massMsg.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Delete,
+                                                                    contentDescription = "Delete Mass VOX message",
+                                                                    tint = LiveCoral,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = massMsg.text,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
                         if (appBroadcasts.isNotEmpty()) {
-                            item(key = "admin_broadcasts_header") {
-                                Text(
-                                    text = "Sent App-Wide Messages (${appBroadcasts.size})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            items(appBroadcasts, key = { "bcast_${it.id}" }) { bcast ->
-                                val severityColor = when (bcast.severityEnum()) {
-                                    AlertSeverity.URGENT -> LiveCoral
-                                    AlertSeverity.WARNING -> ModAmber
-                                    AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
-                                }
-                                Card(
+                            item(key = "admin_broadcasts_scrollable_card") {
+                                Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, severityColor.copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_broadcast_card_${bcast.id}")
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = severityColor.copy(alpha = 0.16f)
-                                                ) {
-                                                    Text(
-                                                        text = bcast.severityEnum().name,
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = severityColor,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "ALL USERS",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            Text(
-                                                text = bcast.title,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = bcast.message,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = "Sent by ${bcast.senderName} · ${formatTimestampShort(bcast.createdAt)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteAppBroadcast(bcast.id) },
+                                        Text(
+                                            text = "Sent App-Wide Messages (${appBroadcasts.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        LazyColumn(
                                             modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("admin_delete_broadcast_${bcast.id}")
+                                                .fillMaxWidth()
+                                                .heightIn(min = 96.dp, max = 260.dp)
+                                                .testTag("admin_broadcasts_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Delete,
-                                                contentDescription = "Delete app broadcast",
-                                                tint = LiveCoral
-                                            )
+                                            items(appBroadcasts, key = { "bcast_${it.id}" }) { bcast ->
+                                                val severityColor = when (bcast.severityEnum()) {
+                                                    AlertSeverity.URGENT -> LiveCoral
+                                                    AlertSeverity.WARNING -> ModAmber
+                                                    AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
+                                                }
+                                                Card(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                                    border = BorderStroke(1.dp, severityColor.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("admin_broadcast_card_${bcast.id}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalAlignment = Alignment.Top,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(999.dp),
+                                                                    color = severityColor.copy(alpha = 0.16f)
+                                                                ) {
+                                                                    Text(
+                                                                        text = bcast.severityEnum().name,
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                        color = severityColor,
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = "ALL USERS",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                    color = MaterialTheme.colorScheme.primary
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = bcast.title,
+                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = bcast.message,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = "Sent by ${bcast.senderName} · ${formatTimestampShort(bcast.createdAt)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { onDeleteAppBroadcast(bcast.id) },
+                                                            modifier = Modifier
+                                                                .size(34.dp)
+                                                                .testTag("admin_delete_broadcast_${bcast.id}")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Delete,
+                                                                contentDescription = "Delete app broadcast",
+                                                                tint = LiveCoral,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        item(key = "admin_direct_alerts_header") {
-                            Text(
-                                text = "Direct User Alerts (${allAlerts.size})",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-
-                        if (allAlerts.isEmpty()) {
-                            item(key = "alerts_empty") {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
+                        item(key = "admin_direct_alerts_scrollable_card") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = "No direct user alerts sent yet. Send individual alerts from any room or the Users tab above.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(16.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Direct User Alerts (${allAlerts.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (allAlerts.size > 2) {
+                                            Text(
+                                                text = "Scroll to view all",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (allAlerts.isEmpty()) {
+                                        Text(
+                                            text = "No direct user alerts sent yet. Send individual alerts from any room or the Users tab above.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 110.dp, max = 320.dp)
+                                                .testTag("admin_direct_alerts_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(allAlerts, key = { "alert_${it.id}" }) { alert ->
+                                                AdminAlertHistoryCard(
+                                                    alert = alert,
+                                                    onEdit = { alertBeingEdited = alert },
+                                                    onDelete = { onAdminDeleteAlert(alert.id) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        } else {
-                            items(allAlerts, key = { "alert_${it.id}" }) { alert ->
-                                AdminAlertHistoryCard(
-                                    alert = alert,
-                                    onEdit = { alertBeingEdited = alert },
-                                    onDelete = { onAdminDeleteAlert(alert.id) }
-                                )
                             }
                         }
                     }
@@ -1850,283 +1993,350 @@ fun SafetyScreen(
                     }
 
                     6 -> {
+                        item(key = "admin_app_quick_nav") {
+                            val appSections = listOf(
+                                Triple("vox_chat", "VOX CHAT", Icons.Rounded.Forum),
+                                Triple("login_banner", "Login & Trials", Icons.Rounded.Campaign),
+                                Triple("app_tabs", "App Tabs", Icons.Rounded.Tune)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                appSections.forEach { (sectionKey, label, icon) ->
+                                    val selected = expandedAppSection == sectionKey
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .height(32.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                expandedAppSection = if (selected) null else sectionKey
+                                            }
+                                            .testTag("admin_app_nav_$sectionKey")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         item(key = "admin_vox_chat_control_card") {
                             val isVoxEnabled = officialVoxChatRoom?.statusEnum() != RoomStatus.CLOSED
                             val isVoxHidden = officialVoxChatRoom?.hiddenFromLobby == true
                             val isVoxPinLocked = officialVoxChatRoom?.pinLocked == true
                             val voxOnlineCount = officialVoxChatRoom?.participantCount ?: 0L
+                            val isExpanded = expandedAppSection == "vox_chat"
                             Card(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = BorderStroke(
-                                    1.2.dp,
-                                    if (isVoxEnabled) SafetyEmerald.copy(alpha = 0.55f) else LiveCoral.copy(alpha = 0.55f)
+                                    1.dp,
+                                    if (isExpanded) SnapBlue.copy(alpha = 0.7f)
+                                    else if (isVoxEnabled) SafetyEmerald.copy(alpha = 0.45f)
+                                    else LiveCoral.copy(alpha = 0.45f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_vox_chat_control_card")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedAppSection = if (isExpanded) null else "vox_chat"
+                                            }
+                                            .testTag("admin_vox_chat_header"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = SnapBlue.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(40.dp)
+                                            color = SnapBlue.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(34.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Forum,
                                                     contentDescription = "VOX CHAT official room",
                                                     tint = SnapBlue,
-                                                    modifier = Modifier.size(22.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
                                             Text(
-                                                text = "VOX CHAT (Official Always-Open Room)",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                text = "VOX CHAT Room",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
-                                            Text(
-                                                text = "App-created permanent lounge controlled by Admins & Support Staff. Enable/disable, hide from Lobby, or PIN lock anytime.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isVoxEnabled) SafetyEmerald.copy(alpha = 0.16f) else LiveCoral.copy(alpha = 0.16f)
-                                        ) {
-                                            Text(
-                                                text = if (isVoxEnabled) "ENABLED" else "DISABLED",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isVoxEnabled) SafetyEmerald else LiveCoral,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isVoxHidden) ModAmber.copy(alpha = 0.18f) else SnapBlue.copy(alpha = 0.14f)
-                                        ) {
-                                            Text(
-                                                text = if (isVoxHidden) "HIDDEN" else "VISIBLE",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isVoxHidden) ModAmber else SnapBlue,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isVoxPinLocked) ModAmber.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Text(
-                                                text = if (isVoxPinLocked) "PIN: ${officialVoxChatRoom?.roomPinCode.orEmpty()}" else "OPEN ACCESS",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isVoxPinLocked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant
-                                        ) {
-                                            Text(
-                                                text = "$voxOnlineCount online",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                            Text(
-                                                text = "Enable VOX CHAT",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "When disabled, VOX CHAT is closed and members cannot join.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = voxChatEnabledDraft,
-                                            onCheckedChange = { voxChatEnabledDraft = it },
-                                            modifier = Modifier.testTag("admin_vox_chat_enable_switch")
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                             Row(
-                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.VisibilityOff,
-                                                    contentDescription = null,
-                                                    tint = ModAmber,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = "Hide from Lobby",
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isVoxEnabled) SafetyEmerald.copy(alpha = 0.16f) else LiveCoral.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = if (isVoxEnabled) "ON" else "OFF",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isVoxEnabled) SafetyEmerald else LiveCoral,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isVoxHidden) ModAmber.copy(alpha = 0.18f) else SnapBlue.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = if (isVoxHidden) "Hidden" else "Visible",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isVoxHidden) ModAmber else SnapBlue,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                if (isVoxPinLocked) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = ModAmber.copy(alpha = 0.18f)
+                                                    ) {
+                                                        Text(
+                                                            text = "PIN: ${officialVoxChatRoom?.roomPinCode.orEmpty()}",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = ModAmber,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                                ) {
+                                                    Text(
+                                                        text = "$voxOnlineCount online",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                             }
-                                            Text(
-                                                text = "Hides VOX CHAT from regular users while Admins & Support can still access it.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
-                                        Switch(
-                                            checked = voxChatHiddenDraft,
-                                            onCheckedChange = { voxChatHiddenDraft = it },
-                                            modifier = Modifier.testTag("admin_vox_chat_hide_switch")
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isExpanded) "Collapse VOX CHAT settings" else "Expand VOX CHAT settings",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically()
                                     ) {
-                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
                                             Row(
+                                                modifier = Modifier.fillMaxWidth(),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Pin,
-                                                    contentDescription = null,
-                                                    tint = ModAmber,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = "PIN Lock VOX CHAT",
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.onSurface
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Enable VOX CHAT",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                    Text(
+                                                        text = "Close room so members cannot join",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = voxChatEnabledDraft,
+                                                    onCheckedChange = { voxChatEnabledDraft = it },
+                                                    modifier = Modifier
+                                                        .scale(0.82f)
+                                                        .testTag("admin_vox_chat_enable_switch")
                                                 )
                                             }
-                                            Text(
-                                                text = "Require a 4-digit PIN for regular members to enter VOX CHAT.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = voxChatPinLockedDraft,
-                                            onCheckedChange = { locked ->
-                                                voxChatPinLockedDraft = locked
-                                                if (!locked) {
-                                                    voxChatPinDraft = ""
-                                                    voxChatPinError = null
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("admin_vox_chat_pin_switch")
-                                        )
-                                    }
 
-                                    if (voxChatPinLockedDraft) {
-                                        OutlinedTextField(
-                                            value = voxChatPinDraft,
-                                            onValueChange = { raw ->
-                                                voxChatPinDraft = raw.filter { it.isDigit() }.take(4)
-                                                voxChatPinError = null
-                                            },
-                                            label = { Text("4-Digit VOX CHAT PIN") },
-                                            placeholder = { Text("e.g. 1234") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            supportingText = {
-                                                Text(
-                                                    text = voxChatPinError ?: "${voxChatPinDraft.length}/4 digits",
-                                                    color = if (voxChatPinError != null) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Hide from Lobby",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                    Text(
+                                                        text = "Visible to Admins & Support only",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = voxChatHiddenDraft,
+                                                    onCheckedChange = { voxChatHiddenDraft = it },
+                                                    modifier = Modifier
+                                                        .scale(0.82f)
+                                                        .testTag("admin_vox_chat_hide_switch")
                                                 )
-                                            },
-                                            isError = voxChatPinError != null,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("admin_vox_chat_pin_input")
-                                        )
-                                    }
+                                            }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                if (voxChatPinLockedDraft && voxChatPinDraft.length != 4) {
-                                                    voxChatPinError = "Enter a 4-digit PIN before saving."
-                                                } else {
-                                                    voxChatPinError = null
-                                                    onUpdateOfficialVoxChat(
-                                                        voxChatEnabledDraft,
-                                                        voxChatHiddenDraft,
-                                                        voxChatPinLockedDraft,
-                                                        if (voxChatPinLockedDraft) voxChatPinDraft else ""
-                                                    ) {}
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "PIN Lock Room",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                    Text(
+                                                        text = "Require 4-digit PIN for regular members",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
                                                 }
-                                            },
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = SafetyEmerald,
-                                                contentColor = Color.White
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1.2f)
-                                                .height(48.dp)
-                                                .testTag("admin_vox_chat_save_button")
-                                        ) {
-                                            Text(
-                                                text = "Save VOX CHAT",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = onOpenOfficialVoxChat,
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .testTag("admin_vox_chat_enter_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MeetingRoom,
-                                                contentDescription = "Enter VOX CHAT",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Enter",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                            )
+                                                Switch(
+                                                    checked = voxChatPinLockedDraft,
+                                                    onCheckedChange = { locked ->
+                                                        voxChatPinLockedDraft = locked
+                                                        if (!locked) {
+                                                            voxChatPinDraft = ""
+                                                            voxChatPinError = null
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .scale(0.82f)
+                                                        .testTag("admin_vox_chat_pin_switch")
+                                                )
+                                            }
+
+                                            if (voxChatPinLockedDraft) {
+                                                OutlinedTextField(
+                                                    value = voxChatPinDraft,
+                                                    onValueChange = { raw ->
+                                                        voxChatPinDraft = raw.filter { it.isDigit() }.take(4)
+                                                        voxChatPinError = null
+                                                    },
+                                                    label = { Text("4-Digit PIN") },
+                                                    placeholder = { Text("1234") },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    supportingText = {
+                                                        Text(
+                                                            text = voxChatPinError ?: "${voxChatPinDraft.length}/4 digits",
+                                                            color = if (voxChatPinError != null) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    },
+                                                    isError = voxChatPinError != null,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("admin_vox_chat_pin_input")
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        if (voxChatPinLockedDraft && voxChatPinDraft.length != 4) {
+                                                            voxChatPinError = "Enter a 4-digit PIN before saving."
+                                                        } else {
+                                                            voxChatPinError = null
+                                                            onUpdateOfficialVoxChat(
+                                                                voxChatEnabledDraft,
+                                                                voxChatHiddenDraft,
+                                                                voxChatPinLockedDraft,
+                                                                if (voxChatPinLockedDraft) voxChatPinDraft else ""
+                                                            ) {}
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = SafetyEmerald,
+                                                        contentColor = Color.White
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1.2f)
+                                                        .height(36.dp)
+                                                        .testTag("admin_vox_chat_save_button")
+                                                ) {
+                                                    Text(
+                                                        text = "Save",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = onOpenOfficialVoxChat,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(36.dp)
+                                                        .testTag("admin_vox_chat_enter_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MeetingRoom,
+                                                        contentDescription = "Enter VOX CHAT",
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Enter",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2134,234 +2344,345 @@ fun SafetyScreen(
                         }
 
                         item(key = "admin_app_banner_and_trial_card") {
+                            val isExpanded = expandedAppSection == "login_banner"
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                expandedAppSection = if (isExpanded) null else "login_banner"
+                                            }
+                                            .testTag("admin_login_banner_header"),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Campaign,
+                                                    contentDescription = "Login news banner",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "Login Banner & Trial Access",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (bannerEnabledDraft) SafetyEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
+                                                ) {
+                                                    Text(
+                                                        text = if (bannerEnabledDraft) "Banner ON" else "Banner OFF",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (bannerEnabledDraft) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (trialLoginsEnabledDraft) SnapBlue.copy(alpha = 0.14f) else LiveCoral.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = if (trialLoginsEnabledDraft) "Trials ON" else "Trials OFF",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (trialLoginsEnabledDraft) SnapBlue else LiveCoral,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Icon(
-                                            imageVector = Icons.Rounded.Campaign,
-                                            contentDescription = "Login news banner",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Login Screen News Banner & Trial Access",
-                                            style = MaterialTheme.typography.titleMedium
+                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isExpanded) "Collapse Login Banner settings" else "Expand Login Banner settings",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically()
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Show News & Updates Banner on Login",
-                                                style = MaterialTheme.typography.titleSmall
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Show Login News Banner",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                    Text(
+                                                        text = "Show updates or maintenance notices on login",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = bannerEnabledDraft,
+                                                    onCheckedChange = { bannerEnabledDraft = it },
+                                                    modifier = Modifier
+                                                        .scale(0.82f)
+                                                        .testTag("admin_toggle_login_banner")
+                                                )
+                                            }
+
+                                            OutlinedTextField(
+                                                value = bannerTitleDraft,
+                                                onValueChange = { bannerTitleDraft = it.take(80) },
+                                                label = { Text("Banner Headline") },
+                                                placeholder = { Text("e.g., Welcome to VOX v2!") },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_banner_title_input")
                                             )
-                                            Text(
-                                                text = "Broadcast app news, maintenance notices, or updates on the main login screen",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                                            OutlinedTextField(
+                                                value = bannerMessageDraft,
+                                                onValueChange = { bannerMessageDraft = it.take(400) },
+                                                label = { Text("News / Updates Message") },
+                                                placeholder = { Text("Write app news shown on login…") },
+                                                minLines = 2,
+                                                maxLines = 4,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_banner_message_input")
                                             )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Allow 1-Day Trial Logins",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                    )
+                                                    Text(
+                                                        text = "Disable to require Google Sign-In only",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = trialLoginsEnabledDraft,
+                                                    onCheckedChange = { trialLoginsEnabledDraft = it },
+                                                    modifier = Modifier
+                                                        .scale(0.82f)
+                                                        .testTag("admin_toggle_trial_logins")
+                                                )
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    onUpdateAppConfig(
+                                                        bannerTitleDraft,
+                                                        bannerMessageDraft,
+                                                        bannerEnabledDraft,
+                                                        trialLoginsEnabledDraft,
+                                                        hiddenTabsDraft.toList()
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp)
+                                                    .testTag("admin_save_banner_button")
+                                            ) {
+                                                Text(
+                                                    text = "Save Banner & Trial Settings",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
                                         }
-                                        Switch(
-                                            checked = bannerEnabledDraft,
-                                            onCheckedChange = { bannerEnabledDraft = it },
-                                            modifier = Modifier.testTag("admin_toggle_login_banner")
-                                        )
-                                    }
-
-                                    OutlinedTextField(
-                                        value = bannerTitleDraft,
-                                        onValueChange = { bannerTitleDraft = it.take(80) },
-                                        label = { Text("Banner Headline") },
-                                        placeholder = { Text("e.g., Welcome to VOX v2!") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("admin_banner_title_input")
-                                    )
-
-                                    OutlinedTextField(
-                                        value = bannerMessageDraft,
-                                        onValueChange = { bannerMessageDraft = it.take(400) },
-                                        label = { Text("Updates / News Message") },
-                                        placeholder = { Text("Write app news or feature updates shown on the login screen…") },
-                                        minLines = 3,
-                                        maxLines = 5,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("admin_banner_message_input")
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Allow 1-Day Trial Logins",
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            Text(
-                                                text = "When disabled, guest trial logins are hidden and active trial sessions require Google Sign-In.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = trialLoginsEnabledDraft,
-                                            onCheckedChange = { trialLoginsEnabledDraft = it },
-                                            modifier = Modifier.testTag("admin_toggle_trial_logins")
-                                        )
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            onUpdateAppConfig(
-                                                bannerTitleDraft,
-                                                bannerMessageDraft,
-                                                bannerEnabledDraft,
-                                                trialLoginsEnabledDraft,
-                                                hiddenTabsDraft.toList()
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("admin_save_banner_button")
-                                    ) {
-                                        Text("Save Login Banner & Trial Settings")
                                     }
                                 }
                             }
                         }
 
                         item(key = "admin_hidden_tabs_card") {
+                            val isExpanded = expandedAppSection == "app_tabs"
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_app_tabs_visibility_card")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = "App tab visibility",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Hide / Show App Tabs",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                            Text(
-                                                text = "Select which bottom navigation tabs are hidden across the app. At least 1 tab must stay visible.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    val tabOptions = listOf(
-                                        Triple(
-                                            AppConfig.TAB_ROOMS,
-                                            "Hide Rooms Tab",
-                                            "Hides the Rooms tab and removes Public/Private Chat descriptions from VOX Pro & VIP Pro"
-                                        ),
-                                        Triple(
-                                            AppConfig.TAB_DISCOVER,
-                                            "Hide Discover Tab",
-                                            "Hides the Discover feed and people directory tab"
-                                        ),
-                                        Triple(
-                                            AppConfig.TAB_CHATS,
-                                            "Hide Chats Tab",
-                                            "Hides the Private & Group DM Chats tab"
-                                        ),
-                                        Triple(
-                                            AppConfig.TAB_PROFILE,
-                                            "Hide Profile Tab",
-                                            "Hides the Profile, Membership & Settings tab"
-                                        )
-                                    )
-                                    tabOptions.forEach { (tabKey, title, subtitle) ->
-                                        val isHidden = hiddenTabsDraft.any { it.equals(tabKey, ignoreCase = true) }
-                                        val canHideMore = hiddenTabsDraft.size < AppConfig.ALL_CONFIGURABLE_TABS.size - 1
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(end = 12.dp)
-                                            ) {
-                                                Text(
-                                                    text = title,
-                                                    style = MaterialTheme.typography.titleSmall
-                                                )
-                                                Text(
-                                                    text = subtitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            Switch(
-                                                checked = isHidden,
-                                                enabled = isHidden || canHideMore,
-                                                onCheckedChange = { hideNow ->
-                                                    hiddenTabsDraft = if (hideNow) {
-                                                        if (canHideMore) hiddenTabsDraft + tabKey else hiddenTabsDraft
-                                                    } else {
-                                                        hiddenTabsDraft.filterNot { it.equals(tabKey, ignoreCase = true) }.toSet()
-                                                    }
-                                                },
-                                                modifier = Modifier.testTag("admin_hide_tab_$tabKey")
-                                            )
-                                        }
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            onUpdateAppConfig(
-                                                bannerTitleDraft,
-                                                bannerMessageDraft,
-                                                bannerEnabledDraft,
-                                                trialLoginsEnabledDraft,
-                                                hiddenTabsDraft.toList()
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("admin_save_hidden_tabs_button")
+                                            .clickable {
+                                                expandedAppSection = if (isExpanded) null else "app_tabs"
+                                            }
+                                            .testTag("admin_app_tabs_header"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text("Save App Tab Visibility")
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Tune,
+                                                    contentDescription = "App tab visibility",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "Hide / Show App Tabs",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (hiddenTabsDraft.isEmpty()) SafetyEmerald.copy(alpha = 0.16f) else ModAmber.copy(alpha = 0.18f)
+                                            ) {
+                                                Text(
+                                                    text = if (hiddenTabsDraft.isEmpty()) "All Tabs Visible" else "${hiddenTabsDraft.size} Hidden",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (hiddenTabsDraft.isEmpty()) SafetyEmerald else ModAmber,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isExpanded) "Collapse App Tabs settings" else "Expand App Tabs settings",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically()
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                            Text(
+                                                text = "At least 1 bottom tab must stay visible.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+
+                                            val tabOptions = listOf(
+                                                Triple(AppConfig.TAB_ROOMS, "Hide Rooms", "Rooms tab & room perks"),
+                                                Triple(AppConfig.TAB_DISCOVER, "Hide Discover", "Discover feed & people"),
+                                                Triple(AppConfig.TAB_CHATS, "Hide Chats", "Private & Group DMs"),
+                                                Triple(AppConfig.TAB_PROFILE, "Hide Profile", "Profile & Settings")
+                                            )
+                                            tabOptions.forEach { (tabKey, title, subtitle) ->
+                                                val isHidden = hiddenTabsDraft.any { it.equals(tabKey, ignoreCase = true) }
+                                                val canHideMore = hiddenTabsDraft.size < AppConfig.ALL_CONFIGURABLE_TABS.size - 1
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                        Text(
+                                                            text = title,
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                        )
+                                                        Text(
+                                                            text = subtitle,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Switch(
+                                                        checked = isHidden,
+                                                        enabled = isHidden || canHideMore,
+                                                        onCheckedChange = { hideNow ->
+                                                            hiddenTabsDraft = if (hideNow) {
+                                                                if (canHideMore) hiddenTabsDraft + tabKey else hiddenTabsDraft
+                                                            } else {
+                                                                hiddenTabsDraft.filterNot { it.equals(tabKey, ignoreCase = true) }.toSet()
+                                                            }
+                                                        },
+                                                        modifier = Modifier
+                                                            .scale(0.82f)
+                                                            .testTag("admin_hide_tab_$tabKey")
+                                                    )
+                                                }
+                                            }
+
+                                            Button(
+                                                onClick = {
+                                                    onUpdateAppConfig(
+                                                        bannerTitleDraft,
+                                                        bannerMessageDraft,
+                                                        bannerEnabledDraft,
+                                                        trialLoginsEnabledDraft,
+                                                        hiddenTabsDraft.toList()
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp)
+                                                    .testTag("admin_save_hidden_tabs_button")
+                                            ) {
+                                                Text(
+                                                    text = "Save Tab Visibility",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

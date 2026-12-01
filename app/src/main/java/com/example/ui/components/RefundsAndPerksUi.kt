@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AdminNotification
 import com.example.data.AdminNotificationType
 import com.example.data.AppPerkType
@@ -104,8 +108,8 @@ fun AdminNotificationsCard(
         )
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -114,14 +118,23 @@ fun AdminNotificationsCard(
                 Icon(
                     imageVector = Icons.Rounded.NotificationsActive,
                     contentDescription = "Admin Alerts",
-                    tint = if (unreadCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
+                    tint = if (unreadCount > 0) LiveCoral else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
-                Text(
-                    text = "Staff & Admin Safety Alerts",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Staff & Admin Safety Alerts",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (notifications.size > 2) {
+                        Text(
+                            text = "Scroll to view all ${notifications.size} alerts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (unreadCount > 0) {
                     Surface(
                         color = LiveCoral,
@@ -132,7 +145,20 @@ fun AdminNotificationsCard(
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                } else if (notifications.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "${notifications.size} total",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -145,86 +171,97 @@ fun AdminNotificationsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                notifications.take(15).forEach { notif ->
-                    val notifType = notif.typeEnum()
-                    val isOwnerAlert = notifType == AdminNotificationType.OWNER_PROTECTION_ALERT
-                    val isUrgentAlert = isOwnerAlert ||
-                        notifType == AdminNotificationType.SUPPORT_PERK_THRESHOLD_30_IN_5D ||
-                        notifType == AdminNotificationType.SUPPORT_PRO_PACKAGES_5_IN_5D ||
-                        notifType == AdminNotificationType.SUPPORT_POINTS_50_IN_5D ||
-                        notifType == AdminNotificationType.AUTOMOD_ROOM_FLOOD_SUSPENSION ||
-                        notifType == AdminNotificationType.DELETED_ACCOUNT_WITH_REPORTS ||
-                        notifType == AdminNotificationType.RETURNING_REPORTED_DEVICE ||
-                        notifType == AdminNotificationType.ADULT_TO_MINOR_DM ||
-                        notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION ||
-                        notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION ||
-                        notifType == AdminNotificationType.STAFF_BAN_REQUEST ||
-                        notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET
-                    val accent = if (isUrgentAlert) LiveCoral else ModAmber
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (!notif.read) {
-                            accent.copy(alpha = 0.10f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (!notif.read) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = when {
-                                        isOwnerAlert -> Icons.Rounded.Shield
-                                        isUrgentAlert -> Icons.Rounded.WarningAmber
-                                        else -> Icons.Rounded.CurrencyExchange
-                                    },
-                                    contentDescription = notif.typeEnum().label,
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = notif.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = formatTimestampShort(notif.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = notif.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 110.dp, max = 340.dp)
+                        .testTag("admin_notifications_scrollable_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(notifications, key = { "admin_notif_${it.id}" }) { notif ->
+                        val notifType = notif.typeEnum()
+                        val isOwnerAlert = notifType == AdminNotificationType.OWNER_PROTECTION_ALERT
+                        val isUrgentAlert = isOwnerAlert ||
+                            notifType == AdminNotificationType.SUPPORT_PERK_THRESHOLD_30_IN_5D ||
+                            notifType == AdminNotificationType.SUPPORT_PRO_PACKAGES_5_IN_5D ||
+                            notifType == AdminNotificationType.SUPPORT_POINTS_50_IN_5D ||
+                            notifType == AdminNotificationType.AUTOMOD_ROOM_FLOOD_SUSPENSION ||
+                            notifType == AdminNotificationType.DELETED_ACCOUNT_WITH_REPORTS ||
+                            notifType == AdminNotificationType.RETURNING_REPORTED_DEVICE ||
+                            notifType == AdminNotificationType.ADULT_TO_MINOR_DM ||
+                            notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION ||
+                            notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION ||
+                            notifType == AdminNotificationType.STAFF_BAN_REQUEST ||
+                            notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET
+                        val accent = if (isUrgentAlert) LiveCoral else ModAmber
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!notif.read) {
+                                accent.copy(alpha = 0.10f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (!notif.read) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
                             )
-                            if (!notif.read) {
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    TextButton(
-                                        onClick = { onMarkRead(notif.id) },
-                                        modifier = Modifier.testTag("mark_admin_notif_read_${notif.id}")
+                                    Icon(
+                                        imageVector = when {
+                                            isOwnerAlert -> Icons.Rounded.Shield
+                                            isUrgentAlert -> Icons.Rounded.WarningAmber
+                                            else -> Icons.Rounded.CurrencyExchange
+                                        },
+                                        contentDescription = notif.typeEnum().label,
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = notif.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = formatTimestampShort(notif.createdAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = notif.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (!notif.read) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MarkEmailRead,
-                                            contentDescription = "Mark Read",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Mark Read")
+                                        TextButton(
+                                            onClick = { onMarkRead(notif.id) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .height(30.dp)
+                                                .testTag("mark_admin_notif_read_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MarkEmailRead,
+                                                contentDescription = "Mark Read",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Mark Read", fontSize = 11.sp)
+                                        }
                                     }
                                 }
                             }
@@ -1475,47 +1512,54 @@ fun SupportStaffPerkAuditSection(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = { expanded = !expanded },
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .height(32.dp)
                         .testTag("perk_audit_toggle_$staffUserId"),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.History,
                         contentDescription = "Toggle perk log",
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = if (expanded) "Hide Log (${staffLogs.size})" else "Perk Log (${staffLogs.size})",
-                        style = MaterialTheme.typography.labelSmall
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
 
                 if (isAdmin) {
                     OutlinedButton(
                         onClick = { showConfirmRemoveDialog = true },
-                        modifier = Modifier.testTag("remove_support_abuse_$staffUserId"),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .testTag("remove_support_abuse_$staffUserId"),
                         border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f)),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PersonRemove,
                             contentDescription = "Remove Support Staff",
                             tint = LiveCoral,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Revoke Support",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Revoke",
+                            fontSize = 11.sp,
                             color = LiveCoral,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
                 }

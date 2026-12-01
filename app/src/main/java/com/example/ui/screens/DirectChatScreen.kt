@@ -1118,10 +1118,11 @@ fun DirectChatScreen(
     ) {
         val entries = mutableListOf<RoomVideoStreamEntry>()
         val addedIds = mutableSetOf<String>()
-        if (isCamActive || localVideoTrack != null) {
+        val selfMarkedBroadcaster = thread?.videoBroadcasterIds?.contains(viewModel.currentUserId) == true
+        if (isCamActive || localVideoTrack != null || selfMarkedBroadcaster) {
             entries += RoomVideoStreamEntry(
                 userId = viewModel.currentUserId,
-                displayName = myEffectiveName.ifBlank { "You" },
+                displayName = myEffectiveName.ifBlank { userProfile.handle.ifBlank { "You" } },
                 avatarColorHex = userProfile.avatarColorHex,
                 staffTier = myStaffTier,
                 isSelf = true,
@@ -1341,12 +1342,36 @@ fun DirectChatScreen(
         }
     }
 
-    LaunchedEffect(isCamActive) {
-        if (isCamActive) {
-            dmStageExpanded = true
-            if (dmMiniPreviewUserId == null && dmFloatingCameraUserId == null) {
-                dmMiniPreviewUserId = viewModel.currentUserId
+    fun floatDmVideoForUser(uid: String, displayName: String) {
+        if (uid != viewModel.currentUserId && watchingVideoUserId != uid) {
+            val (callAllowed, blockReason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(viewModel.threadId)
+            if (!callAllowed) {
+                scope.launch {
+                    snackbarHostState.showTopMessage(blockReason ?: "You can only be in 1 phone voice call at a time.")
+                }
+                return
             }
+            viewModel.startWatchingVideo(
+                broadcasterUid = uid,
+                broadcasterName = displayName,
+                viewerName = myEffectiveName,
+                viewerTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                isAlreadyInPttLive = isMutualPttActive || isThisThreadLivePttConnected
+            )
+        } else if (uid == viewModel.currentUserId && watchingVideoUserId != null) {
+            viewModel.stopWatchingVideo()
+        }
+        dmFloatingCameraUserId = uid
+        dmMiniPreviewUserId = null
+        dmStageExpanded = true
+    }
+
+    LaunchedEffect(isCamActive, localVideoTrack) {
+        if (isCamActive || localVideoTrack != null) {
+            // Expand LIVE STAGE so the user's own username chip is visible right away;
+            // tapping their name opens the compact preview and double-tapping floats it.
+            dmStageExpanded = true
         } else {
             if (dmMiniPreviewUserId == viewModel.currentUserId) dmMiniPreviewUserId = null
             if (dmFloatingCameraUserId == viewModel.currentUserId) dmFloatingCameraUserId = null
@@ -4293,8 +4318,8 @@ fun DirectChatScreen(
                             toggleDmVideoForUser(entry.userId, entry.displayName, fromUserList = false)
                         },
                         onPopOutFloatingVideo = { uid ->
-                            dmFloatingCameraUserId = uid
-                            dmMiniPreviewUserId = null
+                            val targetEntry = dmVideoStreamEntries.firstOrNull { it.userId == uid }
+                            floatDmVideoForUser(uid, targetEntry?.displayName ?: myEffectiveName)
                         },
                         onCloseMiniVideo = { closeDmVideoWindow() },
                         onFlipCamera = { viewModel.flipCamera() },

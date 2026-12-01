@@ -105,8 +105,28 @@ fun ProfileStaffCommandsCard(
         if (!snapshot.isPttSuspended) "" else formatPttRemaining(snapshot.pttSuspendedUntilMillis)
     }
 
+    val hasStatusPills = snapshot.isPttSuspended ||
+        snapshot.isCurrentlySuspended ||
+        snapshot.isGloballyBanned ||
+        snapshot.isMessagingDisabled ||
+        snapshot.fileReportCount > 0 ||
+        snapshot.activeUnlimitedPasses.isNotEmpty() ||
+        snapshot.isBusinessAccount
+
+    val collapsedStatusHint = remember(snapshot, expanded) {
+        when {
+            snapshot.protectOwnerFromCaller -> "App Owner account (protected)"
+            expanded -> "Quick moderation, PTT controls & passes for ${snapshot.displayName}"
+            snapshot.isGloballyBanned -> "Banned · Tap arrow to view commands"
+            snapshot.isCurrentlySuspended -> "Account suspended · Tap arrow to view commands"
+            snapshot.isPttSuspended -> "PTT suspended · Tap arrow to view commands"
+            snapshot.fileReportCount > 0 -> "${snapshot.fileReportCount} report${if (snapshot.fileReportCount == 1) "" else "s"} · Tap arrow for commands"
+            else -> "Tap down arrow to view commands"
+        }
+    }
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.25.dp, accentColor.copy(alpha = 0.45f)),
         tonalElevation = 2.dp,
@@ -117,14 +137,14 @@ fun ProfileStaffCommandsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = if (expanded) 12.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header row (expand / collapse)
+            // Header row (expand / collapse via down arrow)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 42.dp)
                     .clickable(onClick = onToggleExpanded)
                     .testTag("profile_staff_commands_header"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -133,14 +153,14 @@ fun ProfileStaffCommandsCard(
                 Surface(
                     shape = CircleShape,
                     color = accentColor.copy(alpha = 0.16f),
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isAdmin) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Shield,
                             contentDescription = if (isAdmin) "Admin Commands" else "Staff Commands",
                             tint = accentColor,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -152,168 +172,167 @@ fun ProfileStaffCommandsCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (snapshot.protectOwnerFromCaller) {
-                            "App Owner account (protected)"
-                        } else if (expanded) {
-                            "Quick moderation, PTT controls & passes for ${snapshot.displayName}"
-                        } else {
-                            "Tap to open moderation, PTT & pass tools"
-                        },
+                        text = collapsedStatusHint,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (!expanded && (snapshot.isGloballyBanned || snapshot.isCurrentlySuspended || snapshot.isPttSuspended)) {
+                            LiveCoral
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse commands" else "Expand commands",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            // Live moderation status strip
-            val hasStatusPills = snapshot.isPttSuspended ||
-                snapshot.isCurrentlySuspended ||
-                snapshot.isGloballyBanned ||
-                snapshot.isMessagingDisabled ||
-                snapshot.fileReportCount > 0 ||
-                snapshot.activeUnlimitedPasses.isNotEmpty() ||
-                snapshot.isBusinessAccount
-
-            if (hasStatusPills) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (snapshot.isPttSuspended) {
-                        StaffStatusChip(
-                            label = "PTT Suspended ($pttRemainingLabel)",
-                            tint = LiveCoral
-                        )
-                    }
-                    if (snapshot.isCurrentlySuspended) {
-                        StaffStatusChip(label = "Account Suspended", tint = LiveCoral)
-                    }
-                    if (snapshot.isGloballyBanned) {
-                        StaffStatusChip(label = "Banned", tint = LiveCoral)
-                    }
-                    if (snapshot.isMessagingDisabled) {
-                        StaffStatusChip(label = "DMs Disabled", tint = ModAmber)
-                    }
-                    if (snapshot.fileReportCount > 0) {
-                        StaffStatusChip(
-                            label = "${snapshot.fileReportCount} Report${if (snapshot.fileReportCount == 1) "" else "s"}",
-                            tint = ModAmber
-                        )
-                    }
-                    if (snapshot.activeUnlimitedPasses.isNotEmpty()) {
-                        StaffStatusChip(
-                            label = "Unlimited Pass (${snapshot.activeUnlimitedPasses.keys.joinToString("/") { it.uppercase() }})",
-                            tint = VoiceCyan
-                        )
-                    }
-                    if (snapshot.isBusinessAccount) {
-                        StaffStatusChip(label = "Business", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-
-            // Always-visible urgent 1-tap Lift PTT Suspension banner whenever target is PTT-suspended
-            if (snapshot.isPttSuspended && !snapshot.protectOwnerFromCaller) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LiveCoral.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.12f),
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MicOff,
-                                contentDescription = "PTT Live suspended",
-                                tint = LiveCoral,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "PTT Live Suspended · $pttRemainingLabel left",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = LiveCoral
-                            )
-                        }
-                        if (snapshot.suspensionReason.isNotBlank()) {
-                            Text(
-                                text = snapshot.suspensionReason,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = { controller.liftPttSuspension(snapshot) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SafetyEmerald,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_lift_ptt_suspension_banner_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LockOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Lift PTT Live Suspension",
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (expanded) "Collapse commands" else "Expand commands",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                }
-            }
-
-            // Always-visible urgent 1-tap Lift Account Suspension banner for Admins
-            if (isAdmin && snapshot.isCurrentlySuspended && !snapshot.protectOwnerFromCaller) {
-                Button(
-                    onClick = { controller.liftSuspension(snapshot) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SafetyEmerald,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("profile_lift_account_suspension_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Lift Account Suspension", fontWeight = FontWeight.Bold)
                 }
             }
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // Live moderation status strip (shown when expanded)
+                    if (hasStatusPills) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (snapshot.isPttSuspended) {
+                                StaffStatusChip(
+                                    label = "PTT Suspended ($pttRemainingLabel)",
+                                    tint = LiveCoral
+                                )
+                            }
+                            if (snapshot.isCurrentlySuspended) {
+                                StaffStatusChip(label = "Account Suspended", tint = LiveCoral)
+                            }
+                            if (snapshot.isGloballyBanned) {
+                                StaffStatusChip(label = "Banned", tint = LiveCoral)
+                            }
+                            if (snapshot.isMessagingDisabled) {
+                                StaffStatusChip(label = "DMs Disabled", tint = ModAmber)
+                            }
+                            if (snapshot.fileReportCount > 0) {
+                                StaffStatusChip(
+                                    label = "${snapshot.fileReportCount} Report${if (snapshot.fileReportCount == 1) "" else "s"}",
+                                    tint = ModAmber
+                                )
+                            }
+                            if (snapshot.activeUnlimitedPasses.isNotEmpty()) {
+                                StaffStatusChip(
+                                    label = "Unlimited Pass (${snapshot.activeUnlimitedPasses.keys.joinToString("/") { it.uppercase() }})",
+                                    tint = VoiceCyan
+                                )
+                            }
+                            if (snapshot.isBusinessAccount) {
+                                StaffStatusChip(label = "Business", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+
+                    // Urgent 1-tap Lift PTT Suspension banner whenever target is PTT-suspended
+                    if (snapshot.isPttSuspended && !snapshot.protectOwnerFromCaller) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = LiveCoral.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MicOff,
+                                        contentDescription = "PTT Live suspended",
+                                        tint = LiveCoral,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "PTT Live Suspended · $pttRemainingLabel left",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = LiveCoral
+                                    )
+                                }
+                                if (snapshot.suspensionReason.isNotBlank()) {
+                                    Text(
+                                        text = snapshot.suspensionReason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = { controller.liftPttSuspension(snapshot) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SafetyEmerald,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("profile_lift_ptt_suspension_banner_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LockOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Lift PTT Live Suspension",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Urgent 1-tap Lift Account Suspension banner for Admins
+                    if (isAdmin && snapshot.isCurrentlySuspended && !snapshot.protectOwnerFromCaller) {
+                        Button(
+                            onClick = { controller.liftSuspension(snapshot) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafetyEmerald,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_lift_account_suspension_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Lift Account Suspension", fontWeight = FontWeight.Bold)
+                        }
+                    }
 
                     // Clean Segmented Category Tabs
                     Row(

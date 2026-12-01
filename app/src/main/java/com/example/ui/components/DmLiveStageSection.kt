@@ -6,8 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,8 +52,9 @@ import io.livekit.android.room.Room
  * Chatroom-style expandable LIVE STAGE bar for Private & Group DMs.
  * Shows an expand/collapse arrow at the top of the DM whenever you or any peer is
  * broadcasting live video, allowing each participant to toggle viewing their own or
- * a peer's compact preview window (single-tap to close, double-tap to float).
+ * a peer's compact preview window (tap name to preview, double-tap to float).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DmLiveStageSection(
     liveKitRoom: Room,
@@ -173,7 +176,7 @@ fun DmLiveStageSection(
                                 )
                             }
                             Text(
-                                text = "Tap a name to show/hide video",
+                                text = "Tap name to preview · 2× tap to float",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -207,7 +210,10 @@ fun DmLiveStageSection(
                                 ),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onToggleMiniVideoUser(entry) }
+                                    .combinedClickable(
+                                        onClick = { onToggleMiniVideoUser(entry) },
+                                        onDoubleClick = { onPopOutFloatingVideo(entry.userId) }
+                                    )
                                     .testTag("dm_stage_video_user_${entry.userId}")
                             ) {
                                 Row(

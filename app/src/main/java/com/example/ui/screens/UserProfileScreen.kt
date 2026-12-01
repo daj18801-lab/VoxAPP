@@ -192,7 +192,7 @@ fun UserProfileScreen(
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
-    var staffCommandsExpanded by remember(viewModel.targetUserId) { mutableStateOf(true) }
+    var staffCommandsExpanded by remember(viewModel.targetUserId) { mutableStateOf(false) }
     val nowMillis = rememberPresenceClockMillis()
 
     LaunchedEffect(Unit) {
