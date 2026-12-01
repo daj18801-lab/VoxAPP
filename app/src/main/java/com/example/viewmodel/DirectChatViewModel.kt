@@ -151,6 +151,19 @@ class DirectChatViewModel(
         } else emptyMap()
     )
 
+    val remoteVideoStreams: StateFlow<List<com.example.media.RemoteVideoStream>> = combine(
+        PrivateVoiceCallSessionManager.activeThreadId,
+        PrivateVoiceCallSessionManager.remoteVideoStreams
+    ) { activeTid, streams ->
+        if (activeTid == threadId) streams else emptyList()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = if (PrivateVoiceCallSessionManager.activeThreadId.value == threadId) {
+            PrivateVoiceCallSessionManager.remoteVideoStreams.value
+        } else emptyList()
+    )
+
     private val _useFrontCamera = MutableStateFlow(true)
     val useFrontCamera: StateFlow<Boolean> = _useFrontCamera.asStateFlow()
 
@@ -386,8 +399,11 @@ class DirectChatViewModel(
                 _watchingVideoUserId.value = null
                 _pendingVideoAudioConsent.value = null
                 lastPromptedVideoBroadcasterUid = null
-                PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
-                _snackbarEvents.tryEmit("Voice call ended — Push-to-Talk connections restored.")
+                val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
+                _snackbarEvents.tryEmit(
+                    if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
+                    else "Voice call ended."
+                )
             }
         }
     }
@@ -633,10 +649,13 @@ class DirectChatViewModel(
         isAdmin: Boolean = false,
         nowMs: Long
     ) {
-        val thread = (threadState.value as? UiState.Success)?.data
-        val isOfficial = thread?.voxOfficial == true
+        // Never purge expired messages until the thread metadata (including pinnedMessageId) has loaded.
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val effectivePinnedId = thread.pinnedMessageId.ifBlank { pinnedMessageId }
+        val isOfficial = thread.voxOfficial
         val expiredDeletable = messages.filter { msg ->
-            val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
+            val isPinned = (effectivePinnedId.isNotBlank() && msg.id == effectivePinnedId) ||
+                (pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId)
             if (isPinned) return@filter false
             val canDelete = isAdmin ||
                 (!isOfficial && currentUserId in msg.participantIds) ||
@@ -736,6 +755,11 @@ class DirectChatViewModel(
 
     fun deleteMessageForMe(message: DirectMessage) {
         if (message.id.isBlank()) return
+        val thread = (threadState.value as? UiState.Success)?.data
+        if (thread != null && thread.pinnedMessageId.isNotBlank() && thread.pinnedMessageId == message.id) {
+            _snackbarEvents.tryEmit("Pinned messages cannot be deleted until unpinned.")
+            return
+        }
         viewModelScope.launch {
             repository.hideDirectMessageForSelf(
                 threadId = threadId,
@@ -1592,8 +1616,11 @@ class DirectChatViewModel(
             _watchingVideoUserId.value = null
             _pendingVideoAudioConsent.value = null
             lastPromptedVideoBroadcasterUid = null
-            PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
-            _snackbarEvents.tryEmit("Voice call ended")
+            val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
+            _snackbarEvents.tryEmit(
+                if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
+                else "Voice call ended."
+            )
         }
     }
 

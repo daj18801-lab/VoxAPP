@@ -24,11 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -820,6 +823,8 @@ fun UserFileNotesDialog(
     file: UserModerationFile,
     notesFlow: Flow<List<UserFileNote>>,
     isAdmin: Boolean = true,
+    onAddNote: ((noteText: String, onSaved: () -> Unit) -> Unit)? = null,
+    onEditNote: ((note: UserFileNote, updatedText: String, onSaved: () -> Unit) -> Unit)? = null,
     onDeleteNote: ((UserFileNote) -> Unit)? = null,
     onDismiss: () -> Unit,
     onResolveClick: () -> Unit
@@ -827,74 +832,216 @@ fun UserFileNotesDialog(
     val notes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val canResolve = (file.investigationActive || file.isCurrentlySuspended()) &&
         (!file.pendingAdminReview || isAdmin)
+    var showAddComposer by remember { mutableStateOf(false) }
+    var newNoteText by remember { mutableStateOf("") }
+    var editingNote by remember { mutableStateOf<UserFileNote?>(null) }
+    var editingNoteText by remember { mutableStateOf("") }
     var pendingDeleteNote by remember { mutableStateOf<UserFileNote?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${file.targetName.ifBlank { "User" }}'s Moderation File",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${file.reportCount} report(s) · Status: ${file.statusEnum().label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "${file.targetName.ifBlank { "User" }}'s Notes",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${notes.size} note(s) · ${file.reportCount} report(s) · ${file.statusEnum().label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (onAddNote != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { showAddComposer = !showAddComposer },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("toggle_add_user_file_note_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showAddComposer) Icons.Rounded.Close else Icons.Rounded.Add,
+                            contentDescription = if (showAddComposer) "Cancel add note" else "Add note",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (showAddComposer) "Hide" else "Add",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         },
         text = {
-            if (notes.isEmpty()) {
-                Text(
-                    text = "No file notes recorded yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .testTag("user_file_notes_list"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(notes, key = { it.id }) { note ->
-                        val noteColor = when (note.actionEnum()) {
-                            FileNoteAction.INVESTIGATION_RESOLVED,
-                            FileNoteAction.ADMIN_REVIEW_COMPLETED -> SafetyEmerald
-                            FileNoteAction.SUPPORT_SUSPENSION_REQUESTED,
-                            FileNoteAction.SUSPENDED_PENDING_REVIEW,
-                            FileNoteAction.SUSPENDED_2H,
-                            FileNoteAction.SUSPENDED_1H -> LiveCoral
-                            FileNoteAction.WARNING_ISSUED -> ModAmber
-                            FileNoteAction.INVESTIGATION_STARTED,
-                            FileNoteAction.STAFF_NOTE -> SnapBlue
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, noteColor.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (showAddComposer && onAddNote != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
+                            OutlinedTextField(
+                                value = newNoteText,
+                                onValueChange = { newNoteText = it.take(450) },
+                                label = { Text("New Note") },
+                                placeholder = { Text("Write a note for this user's file…") },
+                                minLines = 2,
+                                maxLines = 4,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = if (isAdmin && onDeleteNote != null) 2.dp else 10.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    .testTag("add_user_file_note_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        newNoteText = ""
+                                        showAddComposer = false
+                                    }
+                                ) {
+                                    Text("Cancel")
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    enabled = newNoteText.trim().length >= 2,
+                                    onClick = {
+                                        val clean = newNoteText.trim()
+                                        if (clean.length >= 2) {
+                                            onAddNote(clean) {
+                                                newNoteText = ""
+                                                showAddComposer = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("save_user_file_note_button")
+                                ) {
+                                    Text("Save Note")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (notes.isEmpty()) {
+                    Text(
+                        text = if (onAddNote != null) {
+                            "No notes recorded yet. Tap Add above to create one."
+                        } else {
+                            "No file notes recorded yet."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .testTag("user_file_notes_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(notes, key = { it.id }) { note ->
+                            val noteColor = when (note.actionEnum()) {
+                                FileNoteAction.INVESTIGATION_RESOLVED,
+                                FileNoteAction.ADMIN_REVIEW_COMPLETED -> SafetyEmerald
+                                FileNoteAction.SUPPORT_SUSPENSION_REQUESTED,
+                                FileNoteAction.SUSPENDED_PENDING_REVIEW,
+                                FileNoteAction.SUSPENDED_2H,
+                                FileNoteAction.SUSPENDED_1H -> LiveCoral
+                                FileNoteAction.WARNING_ISSUED -> ModAmber
+                                FileNoteAction.INVESTIGATION_STARTED,
+                                FileNoteAction.STAFF_NOTE -> SnapBlue
+                            }
+                            val canEditThisNote = onEditNote != null && note.id.isNotBlank()
+                            val canDeleteThisNote = isAdmin && onDeleteNote != null && note.id.isNotBlank()
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, noteColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = note.actionEnum().label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = noteColor
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = note.actionEnum().label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = noteColor,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (canEditThisNote || canDeleteThisNote) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (canEditThisNote) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editingNote = note
+                                                            editingNoteText = note.reason
+                                                        },
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("edit_user_file_note_${note.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Edit,
+                                                            contentDescription = "Edit note",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (canDeleteThisNote) {
+                                                    IconButton(
+                                                        onClick = { pendingDeleteNote = note },
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("delete_user_file_note_${note.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Delete,
+                                                            contentDescription = "Delete note from user file",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = note.reason,
                                         style = MaterialTheme.typography.bodySmall,
@@ -905,21 +1052,6 @@ fun UserFileNotesDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                                if (isAdmin && onDeleteNote != null && note.id.isNotBlank()) {
-                                    IconButton(
-                                        onClick = { pendingDeleteNote = note },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("delete_user_file_note_${note.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Delete,
-                                            contentDescription = "Remove note from user file",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -953,6 +1085,53 @@ fun UserFileNotesDialog(
         }
     )
 
+    editingNote?.let { targetNote ->
+        AlertDialog(
+            onDismissRequest = { editingNote = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("Edit Note", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editingNoteText,
+                    onValueChange = { editingNoteText = it.take(450) },
+                    label = { Text("Note Text") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_user_file_note_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = editingNoteText.trim().length >= 2 && editingNoteText.trim() != targetNote.reason.trim(),
+                    onClick = {
+                        val updated = editingNoteText.trim()
+                        if (updated.length >= 2) {
+                            onEditNote?.invoke(targetNote, updated) {
+                                editingNote = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_edit_user_file_note_button")
+                ) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingNote = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     pendingDeleteNote?.let { targetNote ->
         AlertDialog(
             onDismissRequest = { pendingDeleteNote = null },
@@ -963,10 +1142,10 @@ fun UserFileNotesDialog(
                     tint = MaterialTheme.colorScheme.error
                 )
             },
-            title = { Text("Remove File Note?", fontWeight = FontWeight.Bold) },
+            title = { Text("Delete File Note?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "Remove this note from ${file.targetName.ifBlank { "this user" }}'s moderation file?\n\n\"${targetNote.reason.take(180)}\"",
+                    text = "Delete this note from ${file.targetName.ifBlank { "this user" }}'s file?\n\n\"${targetNote.reason.take(180)}\"",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -982,7 +1161,7 @@ fun UserFileNotesDialog(
                     ),
                     modifier = Modifier.testTag("confirm_delete_user_file_note_button")
                 ) {
-                    Text("Remove")
+                    Text("Delete")
                 }
             },
             dismissButton = {

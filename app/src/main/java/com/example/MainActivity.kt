@@ -203,6 +203,7 @@ import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
 import com.example.ui.components.StaffUserQuickControlsDialogHost
+import com.example.ui.components.ThemedInAppNotificationDialog
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
@@ -755,6 +756,7 @@ private fun AuthenticatedVoxStageApp(
     val directoryEntries by mainViewModel.userDirectoryState.collectAsStateWithLifecycle()
     val myPostsState by mainViewModel.myPostsState.collectAsStateWithLifecycle()
     val recentPostsState by mainViewModel.recentPostsState.collectAsStateWithLifecycle()
+    val activeStories by mainViewModel.activeStoriesState.collectAsStateWithLifecycle()
     val followerCountsByUserId by mainViewModel.followerCountsByUserId.collectAsStateWithLifecycle()
     val myFollowers by mainViewModel.myFollowersState.collectAsStateWithLifecycle()
     val myFollowing by mainViewModel.myFollowingState.collectAsStateWithLifecycle()
@@ -1400,7 +1402,12 @@ private fun AuthenticatedVoxStageApp(
         )
     }
 
+    var discoverPostsResetToken by remember { mutableIntStateOf(0) }
+
     fun navigateToTopTab(route: String) {
+        if (route == ROUTE_DISCOVER_USERS) {
+            discoverPostsResetToken += 1
+        }
         if (currentRoute != route) {
             navController.navigate(route) {
                 popUpTo(ROUTE_CHATS) { saveState = true }
@@ -1447,18 +1454,21 @@ private fun AuthenticatedVoxStageApp(
         if (granted) {
             DirectMessageNotificationHelper.ensureChannel(context)
             DirectMessageSyncWorker.schedule(context)
+            com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
         }
     }
 
     LaunchedEffect(currentUserId) {
         try {
             DirectMessageNotificationHelper.ensureChannel(context)
+            VoxStageApplication.ensureNotificationMonitorAlive(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !DirectMessageNotificationHelper.hasNotificationPermission(context)
             ) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
                 DirectMessageSyncWorker.schedule(context)
+                com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
             }
         } catch (e: Exception) {
             Log.e("MainActivity", "Notification/SyncWorker init failed", e)
@@ -1712,8 +1722,11 @@ private fun AuthenticatedVoxStageApp(
                 activeThread.voiceCallState == DirectThread.VOICE_CALL_REJECTED)
         ) {
             CallRingtoneEngine.stopAll()
-            PrivateVoiceCallSessionManager.endCallForThread(context, activeTid)
-            snackbarHostState.showTopMessage("Voice call ended — Push-to-Talk connections restored.")
+            val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(context, activeTid)
+            snackbarHostState.showTopMessage(
+                if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
+                else "Voice call ended."
+            )
         }
     }
 
@@ -2016,6 +2029,14 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.postActivityEvents.collect { event ->
+            if (!latestIsDndActive) {
+                snackbarHostState.showTopMessage("${event.badgeEmoji} ${event.title}")
+            }
+        }
+    }
+
     val allLiveRoomsForStaffQuick = (publicRoomsState as? UiState.Success)?.data.orEmpty()
     val staffUserQuickController = rememberStaffUserQuickController(
         staffCapabilities = staffCapabilities,
@@ -2028,6 +2049,15 @@ private fun AuthenticatedVoxStageApp(
         liveRooms = allLiveRoomsForStaffQuick,
         businessUserIds = businessUserIds,
         onObserveUserFileNotes = mainViewModel::observeUserFileNotes,
+        onAddStaffNoteToUserFile = { uid, name, text, onSaved ->
+            mainViewModel.addStaffNoteToUserFile(
+                targetUserId = uid,
+                targetName = name,
+                noteText = text,
+                onSaved = onSaved
+            )
+        },
+        onUpdateUserFileNote = mainViewModel::updateUserFileNote,
         onDeleteUserFileNote = mainViewModel::deleteUserFileNote,
         onResolveInvestigation = mainViewModel::resolveUserInvestigation,
         onLoadUserProfile = mainViewModel::fetchUserProfileOnce,
@@ -2393,6 +2423,20 @@ private fun AuthenticatedVoxStageApp(
                                              mainViewModel.suspendUserFromReport(targetUid, targetName, minutes, reason, reportIds)
                                          },
                                          onLoadUserProfileForRestrictions = mainViewModel::fetchUserProfileOnce,
+                                          supportTickets = supportTickets,
+                                          onCreateSupportTicket = mainViewModel::createSupportTicket,
+                                          onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
+                                          onEditSupportTicket = mainViewModel::editSupportTicket,
+                                          onDeleteSupportTicket = mainViewModel::deleteSupportTicket,
+                                          onCloseSupportTicket = mainViewModel::closeMySupportTicket,
+                                          activeStories = activeStories,
+                                          onCreateStory = mainViewModel::createStory,
+                                          onReactToStory = mainViewModel::togglePostReaction,
+                                          onEditStory = { story, encodedText ->
+                                              mainViewModel.updateProfilePost(story, encodedText)
+                                          },
+                                          onDeleteStory = mainViewModel::deleteProfilePost,
+                                          onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
                                          onRestrictPrivilegesFromReport = { targetUid, targetName, disabledFeatures, featureSuspensions, reason, reportIds ->
                                              mainViewModel.updateUserFeatureRestrictions(
                                                  targetUserId = targetUid,
@@ -2600,7 +2644,12 @@ private fun AuthenticatedVoxStageApp(
                                             )
                                         },
                                         safetyBadgeCount = safetyBadgeCount,
-                                        onOpenSafety = ::openSafetyCenter
+                                        onOpenSafety = ::openSafetyCenter,
+                                        resetToPostsToken = discoverPostsResetToken,
+                                        activeStories = activeStories,
+                                        onCreateStory = mainViewModel::createStory,
+                                        onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                                        onEditPost = mainViewModel::updateProfilePost
                                     )
                                 }
 
@@ -2762,6 +2811,7 @@ private fun AuthenticatedVoxStageApp(
                                         onOpenUserProfile = ::openUserProfile,
                                         onToggleLikePost = mainViewModel::toggleLikePost,
                                         onTogglePostReaction = mainViewModel::togglePostReaction,
+                                        onEditPost = mainViewModel::updateProfilePost,
                                         onDeletePost = mainViewModel::deleteProfilePost,
                                         onBuyPoints = { pts ->
                                             val hostActivity = context as? Activity
@@ -2798,6 +2848,7 @@ private fun AuthenticatedVoxStageApp(
                                         onRedeemReferralCode = mainViewModel::redeemReferralCode,
                                         onRequestAgeVerification = {},
                                         onSetDmPolicy = mainViewModel::setDmPolicy,
+                                        onSetStoryFriendsOnly = mainViewModel::setStoryFriendsOnly,
                                         onKickPaidDmMember = mainViewModel::kickPaidDmMember,
                                         onSaveProfile = mainViewModel::updateProfile,
                                         onSelectVipProNameColor = mainViewModel::setVipProNameColor,
@@ -2914,6 +2965,15 @@ private fun AuthenticatedVoxStageApp(
                                         onBack = { navController.popBackStack() },
                                         moderationFiles = allModerationFiles,
                                         onObserveUserFileNotes = mainViewModel::observeUserFileNotes,
+                                        onAddStaffNoteToUserFile = { uid, name, text, onSaved ->
+                                            mainViewModel.addStaffNoteToUserFile(
+                                                targetUserId = uid,
+                                                targetName = name,
+                                                noteText = text,
+                                                onSaved = onSaved
+                                            )
+                                        },
+                                        onUpdateUserFileNote = mainViewModel::updateUserFileNote,
                                         onDeleteUserFileNote = mainViewModel::deleteUserFileNote,
                                         onResolveInvestigation = mainViewModel::resolveUserInvestigation,
                                         suspensionRequests = suspensionRequests,
@@ -3245,59 +3305,32 @@ private fun AuthenticatedVoxStageApp(
 
                 val buzzAlert = activeBuzzAlert
                 if (buzzAlert != null) {
-                    AlertDialog(
-                        onDismissRequest = { activeBuzzAlert = null },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.PhonelinkRing,
-                                contentDescription = null,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        },
-                        title = { Text("Urgent Buzz from ${buzzAlert.first}") },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(buzzAlert.second)
-                                Text(
-                                    text = formatTimestampShort(null),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            Button(onClick = { activeBuzzAlert = null }) {
-                                Text("Acknowledge")
-                            }
-                        }
+                    ThemedInAppNotificationDialog(
+                        title = "Urgent Buzz from ${buzzAlert.first}",
+                        subtitle = formatTimestampShort(null),
+                        message = buzzAlert.second,
+                        icon = Icons.Rounded.PhonelinkRing,
+                        primaryButtonLabel = "Acknowledge",
+                        onPrimaryClick = { activeBuzzAlert = null },
+                        onDismiss = { activeBuzzAlert = null }
                     )
                 }
 
                 val popupAlert = activePopupAlert
                 if (popupAlert != null) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (popupAlert.severityEnum() != AlertSeverity.URGENT) {
+                    val isUrgent = popupAlert.severityEnum() == AlertSeverity.URGENT
+                    ThemedInAppNotificationDialog(
+                        title = popupAlert.title.ifBlank { "Account Notice" },
+                        subtitle = if (isUrgent) "Priority Notice" else "In-App Notification",
+                        message = popupAlert.message,
+                        icon = Icons.Rounded.NotificationsActive,
+                        accentColor = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        onAccentColor = if (isUrgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                        primaryButtonLabel = "Got It",
+                        onPrimaryClick = { activePopupAlert = null },
+                        onDismiss = {
+                            if (!isUrgent) {
                                 activePopupAlert = null
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = null,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        },
-                        title = { Text(popupAlert.title.ifBlank { "Account Notice" }) },
-                        text = { Text(popupAlert.message) },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    activePopupAlert = null
-                                    activePopupAlert = null
-                                }
-                            ) {
-                                Text("Got It")
                             }
                         }
                     )
@@ -3305,24 +3338,19 @@ private fun AuthenticatedVoxStageApp(
 
                 val popupBroadcast = activePopupBroadcast
                 if (popupBroadcast != null) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (popupBroadcast.severityEnum() != AlertSeverity.URGENT) {
+                    val isUrgent = popupBroadcast.severityEnum() == AlertSeverity.URGENT
+                    ThemedInAppNotificationDialog(
+                        title = popupBroadcast.title.ifBlank { "VOX Announcement" },
+                        subtitle = "Official Update",
+                        message = popupBroadcast.message,
+                        icon = Icons.Rounded.Campaign,
+                        accentColor = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        onAccentColor = if (isUrgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                        primaryButtonLabel = "Close",
+                        onPrimaryClick = { activePopupBroadcast = null },
+                        onDismiss = {
+                            if (!isUrgent) {
                                 activePopupBroadcast = null
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Campaign,
-                                contentDescription = null,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        },
-                        title = { Text(popupBroadcast.title.ifBlank { "VOX Announcement" }) },
-                        text = { Text(popupBroadcast.message) },
-                        confirmButton = {
-                            Button(onClick = { activePopupBroadcast = null }) {
-                                Text("Close")
                             }
                         }
                     )
@@ -3437,49 +3465,33 @@ private fun AuthenticatedVoxStageApp(
                             incomingGroupUrgentAlertThread = null
                         }
 
-                        AlertDialog(
-                            onDismissRequest = { dismissAlertAndMarkRead() },
-                            title = { Text(alertThread.displayTitle(currentUserId)) },
-                            text = {
-                                Text(
-                                    text = alertThread.lastMessageText.ifBlank { "New message alert" },
-                                    style = MaterialTheme.typography.bodyMedium
+                        ThemedInAppNotificationDialog(
+                            title = alertThread.displayTitle(currentUserId),
+                            subtitle = if (alertThread.isGroup) "New Group Message" else "New Private Message",
+                            message = alertThread.lastMessageText.ifBlank { "New message alert" },
+                            icon = Icons.Rounded.NotificationsActive,
+                            primaryButtonLabel = "Open Chat",
+                            primaryButtonTestTag = "quick_reply_confirm_button",
+                            onPrimaryClick = {
+                                val tid = alertThread.id
+                                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(alertThread)
+                                DirectMessageNotificationPrefs.markPopupMessageDismissed(
+                                    context = context,
+                                    uid = currentUserId,
+                                    threadId = tid,
+                                    key = msgKey
                                 )
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        val tid = alertThread.id
-                                        val msgKey = DirectMessageNotificationPrefs.buildMessageKey(alertThread)
-                                        DirectMessageNotificationPrefs.markPopupMessageDismissed(
-                                            context = context,
-                                            uid = currentUserId,
-                                            threadId = tid,
-                                            key = msgKey
-                                        )
-                                        DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
-                                        incomingFriendAlertThread = null
-                                        incomingGroupUrgentAlertThread = null
-                                        if (tid.isNotBlank()) {
-                                            navController.navigate("dm/$tid")
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    modifier = Modifier.testTag("quick_reply_confirm_button")
-                                ) {
-                                    Text("Open Chat")
+                                DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
+                                incomingFriendAlertThread = null
+                                incomingGroupUrgentAlertThread = null
+                                if (tid.isNotBlank()) {
+                                    navController.navigate("dm/$tid")
                                 }
                             },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = { dismissAlertAndMarkRead() },
-                                    modifier = Modifier.testTag("quick_reply_dismiss_button")
-                                ) {
-                                    Text("Dismiss", textAlign = TextAlign.Center)
-                                }
-                            }
+                            secondaryButtonLabel = "Dismiss",
+                            secondaryButtonTestTag = "quick_reply_dismiss_button",
+                            onSecondaryClick = { dismissAlertAndMarkRead() },
+                            onDismiss = { dismissAlertAndMarkRead() }
                         )
                     }
                 }

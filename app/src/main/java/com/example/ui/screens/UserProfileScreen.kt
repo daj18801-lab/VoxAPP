@@ -96,6 +96,7 @@ import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
+import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.ProfileStaffCommandsCard
 import com.example.ui.components.SharePostDialog
@@ -185,6 +186,7 @@ fun UserProfileScreen(
     var showBuyPointsDialog by remember { mutableStateOf(false) }
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
+    var editingPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showSendToSupportDialog by remember { mutableStateOf(false) }
@@ -462,26 +464,26 @@ fun UserProfileScreen(
                                         // Interactive Followers & Following Counts Row
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Surface(
                                                 onClick = { activeConnectionsPopup = "FOLLOWERS" },
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = 54.dp)
+                                                    .heightIn(min = 46.dp)
                                                     .testTag("user_profile_followers_count")
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                     verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
                                                         text = "${followers.size}",
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
                                                     Text(
@@ -493,22 +495,22 @@ fun UserProfileScreen(
                                             }
                                             Surface(
                                                 onClick = { activeConnectionsPopup = "FOLLOWING" },
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = 54.dp)
+                                                    .heightIn(min = 46.dp)
                                                     .testTag("user_profile_following_count")
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                     verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
                                                         text = "${following.size}",
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
                                                     Text(
@@ -519,15 +521,17 @@ fun UserProfileScreen(
                                                 }
                                             }
                                             Surface(
-                                                shape = RoundedCornerShape(14.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .heightIn(min = 46.dp)
                                                     .testTag("user_profile_time_spent")
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -537,11 +541,11 @@ fun UserProfileScreen(
                                                             imageVector = Icons.Rounded.Schedule,
                                                             contentDescription = "Time on app",
                                                             tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(14.dp)
+                                                            modifier = Modifier.size(13.dp)
                                                         )
                                                         Text(
                                                             text = user.formattedTimeSpent(),
-                                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                             color = MaterialTheme.colorScheme.primary,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
@@ -558,7 +562,7 @@ fun UserProfileScreen(
 
                                         // Quick Stats & Pictures Button Row
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Surface(
@@ -574,25 +578,25 @@ fun UserProfileScreen(
                                                     .testTag("user_profile_posts_pill")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.DynamicFeed,
                                                         contentDescription = null,
                                                         tint = if (selectedProfileTab == 0) Color.White else MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(16.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
                                                         text = "${posts.size} ${if (posts.size == 1) "Post" else "Posts"}",
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                         color = if (selectedProfileTab == 0) Color.White else MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
 
-                                            // Prominent Pictures Button -> Opens Photos Tab
+                                            // Pictures Button -> Opens Photos Tab
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = if (selectedProfileTab == 1) {
@@ -600,84 +604,102 @@ fun UserProfileScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.primaryContainer
                                                 },
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .clickable { selectedProfileTab = 1 }
                                                     .testTag("user_profile_pictures_button")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.PhotoLibrary,
                                                         contentDescription = "View all photos",
                                                         tint = if (selectedProfileTab == 1) Color.White else MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(16.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
                                                         text = "Pictures (${photoPosts.size})",
-                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                         color = if (selectedProfileTab == 1) Color.White else MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
                                         }
 
-                                        // Action Buttons (for other users)
+                                        // Compact, Neat Action Buttons (for other users)
                                         if (!isSelf) {
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            // Follow / Following Toggle Button
-                                            if (isFollowing) {
-                                                OutlinedButton(
-                                                    onClick = { viewModel.toggleFollow(currentlyFollowing = true) },
-                                                    enabled = !isUpdatingFollow,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("user_profile_follow_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("Following")
-                                                }
-                                            } else {
-                                                Button(
-                                                    onClick = { viewModel.toggleFollow(currentlyFollowing = false) },
-                                                    enabled = !isUpdatingFollow,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = Color.White
-                                                    ),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("user_profile_follow_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PersonAdd,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("Follow")
-                                                }
-                                            }
+                                            val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            val compactShape = RoundedCornerShape(14.dp)
+                                            val dmPolicy = user.dmPolicyEnum()
+                                            val isFriendsOnlyBlocked = dmPolicy == DmPolicy.FRIENDS_ONLY &&
+                                                friendship?.isAccepted() != true
+                                            val targetTier = user.effectiveProTier(nowMillis)
+                                            val canReceiveProGift = !user.proLifetime &&
+                                                (targetTier == ProTier.FREE || targetTier == ProTier.PRO)
+
+                                            // Row 1: Follow + Message
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                val dmPolicy = user.dmPolicyEnum()
-                                                val isFriendsOnlyBlocked = dmPolicy == DmPolicy.FRIENDS_ONLY &&
-                                                    friendship?.isAccepted() != true
+                                                if (isFollowing) {
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.toggleFollow(currentlyFollowing = true) },
+                                                        enabled = !isUpdatingFollow,
+                                                        shape = compactShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(38.dp)
+                                                            .testTag("user_profile_follow_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = "Following",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                } else {
+                                                    Button(
+                                                        onClick = { viewModel.toggleFollow(currentlyFollowing = false) },
+                                                        enabled = !isUpdatingFollow,
+                                                        shape = compactShape,
+                                                        contentPadding = compactPadding,
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = Color.White
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(38.dp)
+                                                            .testTag("user_profile_follow_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PersonAdd,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = "Follow",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+
                                                 Button(
                                                     onClick = {
                                                         onMessageUser(
@@ -687,7 +709,8 @@ fun UserProfileScreen(
                                                             tier
                                                         )
                                                     },
-                                                    shape = RoundedCornerShape(999.dp),
+                                                    shape = compactShape,
+                                                    contentPadding = compactPadding,
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = when {
                                                             dmPolicy == DmPolicy.PAID -> ModAmber
@@ -701,7 +724,7 @@ fun UserProfileScreen(
                                                     ),
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .height(48.dp)
+                                                        .height(38.dp)
                                                         .testTag("user_profile_message_button")
                                                 ) {
                                                     Icon(
@@ -711,137 +734,163 @@ fun UserProfileScreen(
                                                             else -> Icons.Rounded.ChatBubble
                                                         },
                                                         contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(15.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Spacer(modifier = Modifier.width(5.dp))
                                                     Text(
-                                                        when {
+                                                        text = when {
                                                             dmPolicy == DmPolicy.PAID -> "DM (\$5)"
                                                             dmPolicy == DmPolicy.DISABLED -> "DMs Off"
                                                             isFriendsOnlyBlocked -> "Friends Only"
                                                             else -> "Message"
-                                                        }
+                                                        },
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
+                                                }
+                                            }
+
+                                            // Row 2: Friend Action + Gift Pro (compact & neatly aligned)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                                            ) {
+                                                val friendBtnModifier = if (canReceiveProGift) {
+                                                    Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                } else {
+                                                    Modifier
+                                                        .fillMaxWidth(0.55f)
+                                                        .height(38.dp)
                                                 }
 
                                                 when {
                                                     friendship == null -> {
                                                         OutlinedButton(
                                                             onClick = { onSendFriendRequest(user) },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                                .testTag("user_profile_add_friend_button")
+                                                            shape = compactShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = friendBtnModifier.testTag("user_profile_add_friend_button")
                                                         ) {
                                                             Icon(
                                                                 Icons.Rounded.PersonAdd,
                                                                 contentDescription = null,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(15.dp)
                                                             )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Text("Add Friend")
+                                                            Spacer(modifier = Modifier.width(5.dp))
+                                                            Text(
+                                                                text = "Add Friend",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
 
                                                     friendship.isAccepted() -> {
                                                         OutlinedButton(
                                                             onClick = { onRemoveOrDeclineFriendship(friendship) },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                                .testTag("user_profile_friends_button")
+                                                            shape = compactShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = friendBtnModifier.testTag("user_profile_friends_button")
                                                         ) {
                                                             Icon(
                                                                 Icons.Rounded.Check,
                                                                 contentDescription = null,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(15.dp)
                                                             )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Text("Friends")
+                                                            Spacer(modifier = Modifier.width(5.dp))
+                                                            Text(
+                                                                text = "Friends",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
 
                                                     friendship.isIncomingFor(viewModel.currentUserId) -> {
                                                         Button(
                                                             onClick = { onAcceptFriendRequest(friendship) },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                                .testTag("user_profile_accept_friend_button")
+                                                            shape = compactShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = friendBtnModifier.testTag("user_profile_accept_friend_button")
                                                         ) {
                                                             Icon(
                                                                 Icons.Rounded.Check,
                                                                 contentDescription = null,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(15.dp)
                                                             )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Text("Accept")
+                                                            Spacer(modifier = Modifier.width(5.dp))
+                                                            Text(
+                                                                text = "Accept",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
 
                                                     else -> {
                                                         OutlinedButton(
                                                             onClick = { onRemoveOrDeclineFriendship(friendship) },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                                .testTag("user_profile_cancel_request_button")
+                                                            shape = compactShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = friendBtnModifier.testTag("user_profile_cancel_request_button")
                                                         ) {
                                                             Icon(
                                                                 Icons.Rounded.HourglassTop,
                                                                 contentDescription = null,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(15.dp)
                                                             )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Text("Requested")
+                                                            Spacer(modifier = Modifier.width(5.dp))
+                                                            Text(
+                                                                text = "Requested",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
                                                         }
                                                     }
                                                 }
-                                            }
 
-                                            // Gift 1-Month VOX Pro Pass (15 Points Store)
-                                            val targetTier = user.effectiveProTier(nowMillis)
-                                            val canReceiveProGift = !user.proLifetime &&
-                                                (targetTier == ProTier.FREE || targetTier == ProTier.PRO)
-                                            if (canReceiveProGift) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        if (myPointsBalance < UserProfile.PRO_GIFT_POINTS) {
-                                                            buyPointsNeededCount = UserProfile.PRO_GIFT_POINTS.toInt()
-                                                            showBuyPointsDialog = true
-                                                        } else {
-                                                            showGiftProDialog = true
-                                                        }
-                                                    },
-                                                    enabled = !isProcessingWallet,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    border = BorderStroke(1.5.dp, ModAmber),
-                                                    colors = ButtonDefaults.outlinedButtonColors(
-                                                        contentColor = ModAmber
-                                                    ),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag("user_profile_gift_pro_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.CardGiftcard,
-                                                        contentDescription = "Gift 1-Month VOX Pro Pass",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    Text(
-                                                        text = if (targetTier == ProTier.PRO) {
-                                                            "Gift +30 Days VOX Pro (${UserProfile.PRO_GIFT_POINTS} pts)"
-                                                        } else {
-                                                            "Gift 1-Month VOX Pro (${UserProfile.PRO_GIFT_POINTS} pts)"
+                                                if (canReceiveProGift) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            if (myPointsBalance < UserProfile.PRO_GIFT_POINTS) {
+                                                                buyPointsNeededCount = UserProfile.PRO_GIFT_POINTS.toInt()
+                                                                showBuyPointsDialog = true
+                                                            } else {
+                                                                showGiftProDialog = true
+                                                            }
                                                         },
-                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                                    )
+                                                        enabled = !isProcessingWallet,
+                                                        shape = compactShape,
+                                                        contentPadding = compactPadding,
+                                                        border = BorderStroke(1.25.dp, ModAmber),
+                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                            contentColor = ModAmber
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(38.dp)
+                                                            .testTag("user_profile_gift_pro_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.CardGiftcard,
+                                                            contentDescription = "Gift 1-Month VOX Pro Pass",
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = "Gift Pro (${UserProfile.PRO_GIFT_POINTS} pts)",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1091,6 +1140,8 @@ fun UserProfileScreen(
                                     onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                     isStaffFreePerks = staffCapabilities.isStaff,
                                     onToggleLike = { viewModel.toggleLikePost(post) },
+                                    canEdit = post.authorId == viewModel.currentUserId,
+                                    onEdit = { editingPost = post },
                                     onDelete = { viewModel.deletePost(post) }
                                 )
                             }
@@ -1168,6 +1219,19 @@ fun UserProfileScreen(
                 onDeletePostComment(post.id, commentId)
             },
             onDismiss = { activeCommentsPost = null }
+        )
+    }
+
+    editingPost?.let { postToEdit ->
+        EditProfilePostDialog(
+            post = postToEdit,
+            onSave = { newText, newImageBase64 ->
+                viewModel.updatePost(postToEdit, newText, newImageBase64) {
+                    editingPost = null
+                }
+            },
+            onDelete = { viewModel.deletePost(postToEdit) },
+            onDismiss = { editingPost = null }
         )
     }
 

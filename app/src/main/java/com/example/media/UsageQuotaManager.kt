@@ -401,7 +401,7 @@ object UsageQuotaManager {
         UsageLimitType.VOICE_MONTHLY -> snap.voiceMonthUsedMin.toLong()
         UsageLimitType.VIDEO_DAILY -> snap.videoDayUsedMin.toLong()
         UsageLimitType.VIDEO_MONTHLY -> snap.videoMonthUsedMin.toLong()
-        UsageLimitType.STORIES_WEEKLY -> 1L
+        UsageLimitType.STORIES_WEEKLY -> 3L
         UsageLimitType.CUSTOM_THEME -> 0L
     }
 
@@ -411,7 +411,7 @@ object UsageQuotaManager {
         UsageLimitType.VOICE_MONTHLY -> (snap.voiceMonthlyLimitMin ?: 150).toLong()
         UsageLimitType.VIDEO_DAILY -> (snap.videoDailyLimitMin ?: 15).toLong()
         UsageLimitType.VIDEO_MONTHLY -> (snap.videoMonthlyLimitMin ?: 120).toLong()
-        UsageLimitType.STORIES_WEEKLY -> 1L
+        UsageLimitType.STORIES_WEEKLY -> 3L
         UsageLimitType.CUSTOM_THEME -> 0L
     }
 
@@ -560,15 +560,15 @@ object UsageQuotaManager {
                 currentTier = tier,
                 recommendedTier = ProTier.PRO,
                 title = "Weekly Story Limit Reached",
-                explanation = "Free accounts include 1 Story post per week. Upgrade to VOX Pro to post Unlimited Stories and share moments anytime.",
+                explanation = "Free accounts include 3 Story posts per week. Upgrade to VOX Pro to post Unlimited Stories and share moments anytime.",
                 upgradeBenefits = listOf(
                     "Unlimited Story posts every week",
                     "Unlimited PTT Live walkie-talkie minutes",
                     "600 min/month voice calls + 120 min/month video",
                     "Custom app themes & lock-screen backgrounds"
                 ),
-                usageBadgeText = "1 / 1 Story this week",
-                limitLabel = "1 Story/week"
+                usageBadgeText = "3 / 3 Stories this week",
+                limitLabel = "3 Stories/week"
             )
             UsageLimitType.CUSTOM_THEME -> UsageLimitHitPrompt(
                 limitType = limitType,

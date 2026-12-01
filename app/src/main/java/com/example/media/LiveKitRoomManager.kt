@@ -108,6 +108,9 @@ class LiveKitRoomManager(
     private var remoteAudioMuted: Boolean = false
 
     @Volatile
+    private var remoteAudioVolumeGain: Double = 1.0
+
+    @Volatile
     private var audioPausedForSpeech: Boolean = false
 
     @Volatile
@@ -197,15 +200,33 @@ class LiveKitRoomManager(
         applyRemoteAudioMuteState()
     }
 
+    /**
+     * Scales incoming remote LiveKit audio track gain (0.0..1.0) so loudspeaker volume
+     * controls lower live PTT audio smoothly even below Android's hardware VOICE_CALL floor.
+     */
+    fun setRemoteAudioVolumeGain(gain: Double) {
+        remoteAudioVolumeGain = gain.coerceIn(0.0, 1.0)
+        applyRemoteAudioMuteState()
+    }
+
+    /**
+     * Re-enforces the currently selected speakerphone or earpiece route on AudioManager.
+     */
+    fun reapplyCurrentAudioOutputRoute() {
+        applyCurrentAudioOutputRoute()
+    }
+
     private fun applyRemoteAudioMuteState() {
         val muted = remoteAudioMuted
+        val targetGain = if (muted) 0.0 else remoteAudioVolumeGain.coerceIn(0.0, 1.0)
+        val shouldEnable = !muted && targetGain > 0.001
         runCatching {
             room.remoteParticipants.values.forEach { participant ->
                 participant.audioTrackPublications.forEach { (_, track) ->
                     val remoteAudio = track as? RemoteAudioTrack
                     remoteAudio?.let { audio ->
-                        runCatching { audio.rtcTrack.setEnabled(!muted) }
-                        runCatching { audio.rtcTrack.setVolume(if (muted) 0.0 else 1.0) }
+                        runCatching { audio.rtcTrack.setEnabled(shouldEnable) }
+                        runCatching { audio.rtcTrack.setVolume(targetGain) }
                     }
                 }
             }
@@ -460,8 +481,10 @@ class LiveKitRoomManager(
     fun isHdPriorityActive(): Boolean = UsageQuotaManager.hasHdMediaPriority()
 
     private fun currentVideoCaptureParams(): VideoCaptureParameter {
+        // Use native 4:3 full-sensor aspect ratio (960x720 HD / 640x480 SD) so Android front
+        // cameras capture their widest uncropped field of view instead of 16:9 sensor crop-zoom.
         return if (UsageQuotaManager.hasHdMediaPriority()) {
-            VideoCaptureParameter(width = 1280, height = 720, maxFps = 30)
+            VideoCaptureParameter(width = 960, height = 720, maxFps = 30)
         } else {
             VideoCaptureParameter(width = 640, height = 480, maxFps = 24)
         }

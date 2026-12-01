@@ -482,6 +482,19 @@ class MainViewModel(
                 initialValue = UiState.Loading
             )
 
+    val activeStoriesState: StateFlow<List<ProfilePost>> =
+        repository.observeActiveStories()
+            .catch { error ->
+                val root = unwrapFirestoreError(error)
+                Log.w(TAG, "Error observing active stories", root)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
+
     val publicRoomsState: StateFlow<UiState<List<ChatRoom>>> = repository.observePublicRooms()
         .map<List<ChatRoom>, UiState<List<ChatRoom>>> { UiState.Success(it) }
         .catch { error ->
@@ -1190,6 +1203,23 @@ class MainViewModel(
         }
     }
 
+    fun setStoryFriendsOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateStoryFriendsOnly(
+                enabled = enabled,
+                currentProfile = effectiveMyProfile(),
+                currentStaffTier = staffCapabilities.value.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit(
+                    if (enabled) "Stories set to Friends Only (hidden from public Discovery)."
+                    else "Stories are now Public (visible to everyone in Discovery)."
+                )
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update Story privacy setting")
+            }
+        }
+    }
+
     fun kickPaidDmMember(senderId: String, senderName: String) {
         viewModelScope.launch {
             repository.kickPaidDmMember(
@@ -1684,8 +1714,70 @@ class MainViewModel(
                     com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
                         limitType = UsageLimitType.STORIES_WEEKLY,
                         showPopup = true,
-                        customUsed = 1L,
-                        customLimit = 1L
+                        customUsed = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong(),
+                        customLimit = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong()
+                    )
+                }
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    suspend fun loadStoryVideoChunks(storyId: String): Result<List<ReelChunk>> =
+        repository.loadStoryVideoChunks(storyId)
+
+    fun createStory(
+        caption: String,
+        imageBase64: String,
+        backgroundStyleId: String,
+        preparedVideo: com.example.media.PreparedReelVideo? = null,
+        onPosted: () -> Unit = {}
+    ) {
+        if (_isPublishingPost.value) return
+        val caps = staffCapabilities.value
+        val currentProfile = (userProfileState.value as? UiState.Success)?.data
+        if (!caps.isAdmin && currentProfile != null) {
+            if (currentProfile.globallyBanned) {
+                _snackbarEvents.tryEmit("Your account is banned from posting Stories.")
+                return
+            }
+            if (currentProfile.currentlySuspended()) {
+                _snackbarEvents.tryEmit("Suspended for ${currentProfile.remainingSuspensionLabel()}.")
+                return
+            }
+            currentProfile.featureRestrictionNotice(RestrictableFeature.POSTING)?.let { notice ->
+                _snackbarEvents.tryEmit(notice)
+                return
+            }
+        }
+        viewModelScope.launch {
+            _isPublishingPost.value = true
+            val myEffective = effectiveMyProfile()
+            val friendsOnly = currentProfile?.storyFriendsOnly ?: myEffective.storyFriendsOnly
+            repository.createStory(
+                myProfile = myEffective,
+                myTier = caps.tier,
+                caption = caption,
+                imageBase64 = imageBase64,
+                backgroundStyleId = backgroundStyleId,
+                friendsOnly = friendsOnly,
+                preparedVideo = preparedVideo
+            ).onSuccess {
+                _isPublishingPost.value = false
+                _snackbarEvents.tryEmit(
+                    if (friendsOnly) "Friends-only Story shared! Auto-deletes after 24 hours."
+                    else "Story shared! Visible in Discovery & Chats for 24 hours."
+                )
+                onPosted()
+            }.onFailure { err ->
+                _isPublishingPost.value = false
+                val msg = err.message ?: "Could not publish Story"
+                if (msg.contains("Weekly Story limit reached", ignoreCase = true)) {
+                    com.example.media.UsageQuotaManager.recordAndPromptLimitHit(
+                        limitType = UsageLimitType.STORIES_WEEKLY,
+                        showPopup = true,
+                        customUsed = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong(),
+                        customLimit = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong()
                     )
                 }
                 _snackbarEvents.tryEmit(msg)
@@ -1924,8 +2016,30 @@ class MainViewModel(
     fun deleteProfilePost(post: ProfilePost) {
         viewModelScope.launch {
             repository.deleteProfilePost(post)
-                .onSuccess { _snackbarEvents.tryEmit("Post deleted") }
+                .onSuccess {
+                    _snackbarEvents.tryEmit(if (post.isStory()) "Story deleted" else "Post deleted")
+                }
                 .onFailure { err -> _snackbarEvents.tryEmit(err.message ?: "Could not delete post") }
+        }
+    }
+
+    fun updateProfilePost(
+        post: ProfilePost,
+        newText: String,
+        newImageBase64: String? = null,
+        onUpdated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateProfilePost(
+                post = post,
+                newText = newText,
+                newImageBase64 = newImageBase64
+            ).onSuccess {
+                _snackbarEvents.tryEmit(if (post.isStory()) "Story updated" else "Post updated")
+                onUpdated()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update post")
+            }
         }
     }
 
@@ -3581,6 +3695,34 @@ class MainViewModel(
                 onSaved()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not save staff note")
+            }
+        }
+    }
+
+    fun updateUserFileNote(
+        targetUserId: String,
+        targetName: String,
+        noteId: String,
+        updatedText: String,
+        onSaved: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can edit file notes.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateUserFileNote(
+                targetUserId = targetUserId,
+                noteId = noteId,
+                updatedText = updatedText,
+                actorName = effectiveMyProfile().displayName,
+                actorTier = caps.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Updated note in ${targetName.ifBlank { "user" }}'s file.")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update note")
             }
         }
     }

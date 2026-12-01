@@ -105,7 +105,8 @@ internal fun DiscoverChatStylePill(
     count: Int? = null,
     badgeText: String? = null,
     selectedColor: Color = MaterialTheme.colorScheme.primary,
-    accentAlert: Boolean = false
+    accentAlert: Boolean = false,
+    compact: Boolean = false
 ) {
     val containerColor = when {
         selected -> selectedColor
@@ -132,27 +133,41 @@ internal fun DiscoverChatStylePill(
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
         border = borderStroke,
-        modifier = modifier.heightIn(min = 36.dp)
+        modifier = modifier.heightIn(min = if (compact) 34.dp else 36.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            modifier = Modifier
+                .then(if (compact) Modifier.fillMaxWidth() else Modifier)
+                .padding(
+                    horizontal = if (compact) 6.dp else 11.dp,
+                    vertical = if (compact) 6.dp else 7.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = if (compact) {
+                Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.spacedBy(5.dp)
+            }
         ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (selected) Color.White else if (accentAlert) selectedColor else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(if (compact) 13.dp else 15.dp)
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
                 fontWeight = if (selected || accentAlert) FontWeight.Bold else FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             if (!resolvedBadge.isNullOrBlank()) {
@@ -172,8 +187,12 @@ internal fun DiscoverChatStylePill(
                             selected || accentAlert -> Color.White
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        maxLines = 1
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 4.dp else 5.dp,
+                            vertical = if (compact) 0.dp else 1.dp
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

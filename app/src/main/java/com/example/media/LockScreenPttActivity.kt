@@ -208,6 +208,65 @@ class LockScreenPttActivity : ComponentActivity() {
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var isReactingToDm by mutableStateOf(false)
     private var pttSpamAlertDialog by mutableStateOf<LivePttSessionManager.PttSpamAlertEvent?>(null)
+    private var pendingLockScreenPttConnect: Pair<String, String>? = null
+
+    private fun connectPttLiveForTarget(threadId: String, peerName: String) {
+        val cleanThreadId = threadId.trim()
+        val cleanPeer = peerName.trim().ifBlank { "Private Chat" }
+        if (cleanThreadId.isBlank()) {
+            replyFeedbackIsError = false
+            replyFeedbackMessage = "Open a DM in VOX first to connect PTT Live."
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            pendingLockScreenPttConnect = cleanThreadId to cleanPeer
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                202
+            )
+            return
+        }
+        if (isDictating) cancelDictation()
+        isDmReplySelected = false
+        typingReplyTargetDm = null
+        liveTranscript = ""
+        LivePttSessionManager.triggerPttHaptic(this)
+        LivePttSessionManager.connectLivePttFromLockScreen(
+            context = this,
+            threadId = cleanThreadId,
+            peerName = cleanPeer
+        ).onSuccess { msg ->
+            replyFeedbackIsError = false
+            replyFeedbackMessage = msg
+        }.onFailure { err ->
+            replyFeedbackIsError = true
+            replyFeedbackMessage = err.message ?: "Unable to connect PTT Live right now."
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 202) {
+            val pending = pendingLockScreenPttConnect
+            pendingLockScreenPttConnect = null
+            if (pending != null && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                connectPttLiveForTarget(pending.first, pending.second)
+            } else if (pending != null) {
+                replyFeedbackIsError = true
+                replyFeedbackMessage = "Microphone permission is needed to connect PTT Live."
+            }
+        }
+    }
 
     private fun refreshLockScreenBackgroundPrefs() {
         lockScreenBgPresetId = DirectMessageNotificationPrefs.getLockScreenBgPresetId(this)
@@ -215,20 +274,82 @@ class LockScreenPttActivity : ComponentActivity() {
         isLockScreenCustomBgUnlocked = DirectMessageNotificationPrefs.isLockScreenCustomBgUnlocked(this)
     }
 
-    private fun activeVolumeStream(): Int {
+    private fun isInCommunicationOrPtt(): Boolean {
         val am = getSystemService(AUDIO_SERVICE) as? AudioManager
         val inComm = am?.mode == AudioManager.MODE_IN_COMMUNICATION ||
             am?.mode == AudioManager.MODE_IN_CALL
         val pttActive = LivePttSessionManager.isConnected.value ||
             LivePttSessionManager.isConnecting.value
-        val loudspeakerOn = LivePttSessionManager.isLoudspeakerEnabled.value
-        // LiveKit / WebRTC routes BOTH Loudspeaker and Earpiece communication audio through
-        // STREAM_VOICE_CALL in MODE_IN_COMMUNICATION. Targeting STREAM_VOICE_CALL whenever
-        // Loudspeaker is active (or in a call/PTT) ensures turning volume down lowers the loudspeaker!
-        return if (inComm || pttActive || loudspeakerOn) {
+        return inComm || pttActive
+    }
+
+    private fun activeVolumeStream(): Int {
+        // When in active PTT / communication mode, WebRTC plays on STREAM_VOICE_CALL (routed to
+        // built-in speakerphone when Loudspeaker is ON, or earpiece when OFF).
+        // When NOT in active communication, loudspeaker audio (alerts/beeps/media) plays on
+        // STREAM_MUSIC — targeting STREAM_MUSIC avoids adjusting the earpiece stream instead!
+        return if (isInCommunicationOrPtt()) {
             AudioManager.STREAM_VOICE_CALL
         } else {
             AudioManager.STREAM_MUSIC
+        }
+    }
+
+    private fun readStreamPercent(am: AudioManager, stream: Int): Int {
+        val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            am.getStreamMinVolume(stream).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val max = am.getStreamMaxVolume(stream).coerceAtLeast(min + 1)
+        val current = am.getStreamVolume(stream).coerceIn(min, max)
+        val span = (max - min).coerceAtLeast(1)
+        return (((current - min) * 100f) / span).toInt().coerceIn(0, 100)
+    }
+
+    private fun setStreamToPercent(am: AudioManager, stream: Int, percent: Int, flags: Int): Int {
+        val clamped = percent.coerceIn(0, 100)
+        val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            am.getStreamMinVolume(stream).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val max = am.getStreamMaxVolume(stream).coerceAtLeast(min + 1)
+        val span = (max - min).coerceAtLeast(1)
+        val targetIndex = (min + kotlin.math.round((clamped / 100f) * span).toInt()).coerceIn(min, max)
+        am.setStreamVolume(stream, targetIndex, flags)
+        return (((targetIndex - min) * 100f) / span).toInt().coerceIn(0, 100)
+    }
+
+    private fun applyRemoteLoudspeakerGainForPercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        val gain = when {
+            clamped <= 0 -> 0.0
+            clamped >= 100 -> 1.0
+            else -> (clamped / 100.0).coerceIn(0.06, 1.0)
+        }
+        LivePttSessionManager.setRemoteAudioVolumeGain(gain)
+    }
+
+    private fun ensureLoudspeakerOutputRouteBeforeVolumeAdjust(am: AudioManager) {
+        if (!LivePttSessionManager.isLoudspeakerEnabled.value) return
+        if (!isInCommunicationOrPtt()) return
+        // Android stores separate STREAM_VOICE_CALL volume levels for earpiece vs built-in speaker.
+        // Re-enforcing loudspeaker routing right before adjusting ensures Android adjusts the
+        // loudspeaker speakerphone curve instead of the earpiece curve.
+        LivePttSessionManager.ensureActiveAudioOutputRoute()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = am.availableCommunicationDevices.firstOrNull {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speaker != null && am.communicationDevice?.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                    am.setCommunicationDevice(speaker)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (!am.isSpeakerphoneOn) am.isSpeakerphoneOn = true
+            }
         }
     }
 
@@ -237,15 +358,7 @@ class LockScreenPttActivity : ComponentActivity() {
         runCatching {
             val stream = activeVolumeStream()
             volumeControlStream = stream
-            val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                am.getStreamMinVolume(stream).coerceAtLeast(0)
-            } else {
-                0
-            }
-            val max = am.getStreamMaxVolume(stream).coerceAtLeast(min + 1)
-            val current = am.getStreamVolume(stream).coerceIn(min, max)
-            val span = (max - min).coerceAtLeast(1)
-            phoneVolumePercent = (((current - min) * 100f) / span).toInt().coerceIn(0, 100)
+            phoneVolumePercent = readStreamPercent(am, stream)
         }
     }
 
@@ -269,10 +382,46 @@ class LockScreenPttActivity : ComponentActivity() {
     private fun stepPhoneVolume(direction: Int) {
         val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
         runCatching {
+            val loudspeakerOn = LivePttSessionManager.isLoudspeakerEnabled.value
+            val inComm = isInCommunicationOrPtt()
             val stream = activeVolumeStream()
             volumeControlStream = stream
+            if (loudspeakerOn && inComm) {
+                ensureLoudspeakerOutputRouteBeforeVolumeAdjust(am)
+            }
+
+            val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                am.getStreamMinVolume(stream).coerceAtLeast(0)
+            } else {
+                0
+            }
+            val currentIndex = am.getStreamVolume(stream)
+
             am.adjustStreamVolume(stream, direction, AudioManager.FLAG_SHOW_UI)
-            refreshPhoneVolumePercent()
+            var updatedPercent = readStreamPercent(am, stream)
+
+            // Android's STREAM_VOICE_CALL hardware minimum is often 1 (still loud on loudspeaker).
+            // When lowering at the hardware floor on loudspeaker, step remote audio gain down to 0%.
+            if (loudspeakerOn && stream == AudioManager.STREAM_VOICE_CALL &&
+                direction == AudioManager.ADJUST_LOWER && currentIndex <= min
+            ) {
+                updatedPercent = 0
+            }
+
+            phoneVolumePercent = updatedPercent
+
+            if (loudspeakerOn) {
+                // Keep loudspeaker media stream synced silently when in active call/PTT so
+                // loudspeaker tones/playback also turn down alongside speakerphone voice volume.
+                if (stream == AudioManager.STREAM_VOICE_CALL) {
+                    runCatching {
+                        setStreamToPercent(am, AudioManager.STREAM_MUSIC, updatedPercent, 0)
+                    }
+                }
+                applyRemoteLoudspeakerGainForPercent(updatedPercent)
+            } else {
+                LivePttSessionManager.setRemoteAudioVolumeGain(if (updatedPercent <= 0) 0.0 else 1.0)
+            }
         }
     }
 
@@ -280,18 +429,28 @@ class LockScreenPttActivity : ComponentActivity() {
         val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
         val clamped = percent.coerceIn(0, 100)
         runCatching {
+            val loudspeakerOn = LivePttSessionManager.isLoudspeakerEnabled.value
+            val inComm = isInCommunicationOrPtt()
             val stream = activeVolumeStream()
             volumeControlStream = stream
-            val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                am.getStreamMinVolume(stream).coerceAtLeast(0)
-            } else {
-                0
+            if (loudspeakerOn && inComm) {
+                ensureLoudspeakerOutputRouteBeforeVolumeAdjust(am)
             }
-            val max = am.getStreamMaxVolume(stream).coerceAtLeast(min + 1)
-            val span = (max - min).coerceAtLeast(1)
-            val targetIndex = (min + kotlin.math.round((clamped / 100f) * span).toInt()).coerceIn(min, max)
-            am.setStreamVolume(stream, targetIndex, AudioManager.FLAG_SHOW_UI)
-            phoneVolumePercent = (((targetIndex - min) * 100f) / span).toInt().coerceIn(0, 100)
+
+            val appliedPercent = setStreamToPercent(am, stream, clamped, AudioManager.FLAG_SHOW_UI)
+            val effectivePercent = if (loudspeakerOn && clamped == 0) 0 else appliedPercent
+            phoneVolumePercent = effectivePercent
+
+            if (loudspeakerOn) {
+                if (stream == AudioManager.STREAM_VOICE_CALL) {
+                    runCatching {
+                        setStreamToPercent(am, AudioManager.STREAM_MUSIC, effectivePercent, 0)
+                    }
+                }
+                applyRemoteLoudspeakerGainForPercent(effectivePercent)
+            } else {
+                LivePttSessionManager.setRemoteAudioVolumeGain(if (effectivePercent <= 0) 0.0 else 1.0)
+            }
         }
     }
 
@@ -585,8 +744,16 @@ class LockScreenPttActivity : ComponentActivity() {
                     onSetPhoneVolumePercent = { percent ->
                         applyPhoneVolumePercent(percent)
                     },
+                    onConnectPttLive = { threadId, peerName ->
+                        connectPttLiveForTarget(threadId, peerName)
+                    },
                     onClose = { dismissLockScreenUntilNextScreenOff() }
                 )
+                val observedLoudspeaker by LivePttSessionManager.isLoudspeakerEnabled.collectAsStateWithLifecycle()
+                val observedPttConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
+                LaunchedEffect(observedLoudspeaker, observedPttConnected) {
+                    refreshPhoneVolumePercent()
+                }
                 pttSpamAlertDialog?.let { spamEvent ->
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { pttSpamAlertDialog = null },
@@ -1643,6 +1810,7 @@ private fun LockScreenPttContent(
     onToggleVolumeAdjustMode: () -> Unit,
     onStepPhoneVolume: (Int) -> Unit,
     onSetPhoneVolumePercent: (Int) -> Unit,
+    onConnectPttLive: (threadId: String, peerName: String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1984,6 +2152,9 @@ private fun LockScreenPttContent(
             onSetTypingReplyTarget(null)
             typedReplyText = ""
         }
+        BackHandler(enabled = reactionPickerTargetDm != null) {
+            reactionPickerTargetDm = null
+        }
 
         LaunchedEffect(typingReplyTargetDm?.threadId) {
             if (typingReplyTargetDm != null) {
@@ -1994,17 +2165,28 @@ private fun LockScreenPttContent(
         }
 
         if (showRecentDm) {
+            val isReactionPickerOpen = reactionPickerTargetDm != null &&
+                recentDm != null &&
+                reactionPickerTargetDm?.threadId == recentDm.threadId
             LockScreenRecentDmCard(
                 recentDms = effectiveDmList,
                 recentDm = recentDm,
                 isSelected = isDmReplySelected && recentDm != null,
+                isReactionPickerOpen = isReactionPickerOpen,
+                isReactingToDm = isReactingToDm,
                 newMsgThreadIds = newMsgWhileLockedThreadIds,
                 isDictating = isDictating,
                 isSendingReply = isSendingReply,
                 liveTranscript = liveTranscript,
                 currentUserId = currentUserId,
                 latestReactions = activeDmReactions,
-                onToggleSelect = { onToggleSelectRecentDm(recentDm) },
+                onToggleSelect = {
+                    if (reactionPickerTargetDm != null) {
+                        reactionPickerTargetDm = null
+                    } else {
+                        onToggleSelectRecentDm(recentDm)
+                    }
+                },
                 onDoubleTapTypeReply = { target ->
                     if (target.voxOfficial) {
                         onShowReadOnlyNotice()
@@ -2021,13 +2203,25 @@ private fun LockScreenPttContent(
                     keyboardController?.hide()
                     reactionPickerTargetDm = target
                 },
+                onSelectReactionEmoji = { emoji ->
+                    val target = reactionPickerTargetDm ?: recentDm
+                    if (target != null && !isReactingToDm) {
+                        onReactToDm(target, emoji)
+                        reactionPickerTargetDm = null
+                    }
+                },
+                onDismissReactionPicker = { reactionPickerTargetDm = null },
                 onSelectDm = { dm ->
+                    reactionPickerTargetDm = null
                     if (typingReplyTargetDm != null && !dm.voxOfficial) {
                         onSetTypingReplyTarget(dm)
                     }
                     onSelectDmThread(dm)
                 },
-                onCycleDm = onCycleDm,
+                onCycleDm = { delta ->
+                    reactionPickerTargetDm = null
+                    onCycleDm(delta)
+                },
                 onSendQuickTextReply = { quickText ->
                     recentDm?.let { onSendQuickTextReply(it, quickText) }
                 }
@@ -2157,97 +2351,6 @@ private fun LockScreenPttContent(
                     }
                 }
             }
-            AnimatedVisibility(visible = reactionPickerTargetDm != null) {
-                val target = reactionPickerTargetDm
-                if (target != null) {
-                    val targetReactions = reactionsByThreadId[target.threadId].orEmpty()
-                    val myActiveEmoji = targetReactions[currentUserId]
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF0F172A).copy(alpha = 0.96f),
-                        border = BorderStroke(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .testTag("lock_screen_reaction_picker")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "React to ${target.threadTitle.ifBlank { target.senderName }}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF38BDF8),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    onClick = { reactionPickerTargetDm = null },
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .testTag("lock_screen_reaction_picker_close")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Close reaction picker",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
-                                    val selectedEmoji = myActiveEmoji == emoji
-                                    Surface(
-                                        onClick = {
-                                            if (!isReactingToDm) {
-                                                onReactToDm(target, emoji)
-                                                reactionPickerTargetDm = null
-                                            }
-                                        },
-                                        enabled = !isReactingToDm,
-                                        shape = CircleShape,
-                                        color = if (selectedEmoji) {
-                                            Color(0xFF0EA5E9).copy(alpha = 0.38f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.10f)
-                                        },
-                                        border = BorderStroke(
-                                            width = if (selectedEmoji) 2.dp else 1.dp,
-                                            color = if (selectedEmoji) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.16f)
-                                        ),
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("lock_screen_react_emoji_$idx")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(text = emoji, fontSize = 22.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         } else {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -2281,6 +2384,16 @@ private fun LockScreenPttContent(
 
         // Flexible Middle Stage — centers the Channel Header, Status Pill, and dynamically-sized
         // PTT button to fill any phone screen while guaranteeing it NEVER clips under bottom controls.
+        val connectPttCandidate = remember(recentDm, effectiveDmList, effectivePttThreadId, effectivePeerName) {
+            val dmTarget = recentDm?.takeIf { !it.voxOfficial && it.threadId.isNotBlank() }
+                ?: effectiveDmList.firstOrNull { !it.voxOfficial && it.threadId.isNotBlank() }
+            when {
+                dmTarget != null -> dmTarget.threadId to dmTarget.threadTitle.ifBlank { dmTarget.senderName }.ifBlank { "Private Chat" }
+                !effectivePttThreadId.isNullOrBlank() -> effectivePttThreadId to effectivePeerName.ifBlank { "Last Chat" }
+                else -> null
+            }
+        }
+        val showQuickConnectPttButton = !hasLivePttConnection
         val hasStageFeedbackBanner = !replyFeedbackMessage.isNullOrBlank() ||
             (!voiceReplyModeActive && (livePttTranscript.isNotBlank() || !lastPttTranscriptFeedback.isNullOrBlank())) ||
             !beepFeedbackText.isNullOrBlank()
@@ -2293,11 +2406,13 @@ private fun LockScreenPttContent(
             val isTallStage = maxHeight >= 250.dp
             val titleToPillGap = if (maxHeight >= 220.dp) 5.dp else 2.dp
             val pillToPttGap = if (maxHeight >= 220.dp) 10.dp else 5.dp
+            val quickConnectReserve = if (showQuickConnectPttButton) 40.dp else 0.dp
             val reservedForHeaderAndBanners = (if (hasStageFeedbackBanner) 106.dp else 68.dp) +
+                quickConnectReserve +
                 titleToPillGap + pillToPttGap
-            val pttOuterSize = (maxHeight - reservedForHeaderAndBanners).coerceIn(78.dp, 144.dp)
-            val pttHaloSize = (pttOuterSize - 8.dp).coerceAtLeast(70.dp)
-            val pttCoreSize = (pttOuterSize - 18.dp).coerceAtLeast(62.dp)
+            val pttOuterSize = (maxHeight - reservedForHeaderAndBanners).coerceIn(74.dp, 144.dp)
+            val pttHaloSize = (pttOuterSize - 8.dp).coerceAtLeast(66.dp)
+            val pttCoreSize = (pttOuterSize - 18.dp).coerceAtLeast(58.dp)
             val pttIconSize = (pttCoreSize * 0.27f).coerceIn(18.dp, 34.dp)
 
             Column(
@@ -2406,6 +2521,48 @@ private fun LockScreenPttContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        if (showQuickConnectPttButton) {
+            Spacer(Modifier.height(6.dp))
+            val targetName = connectPttCandidate?.second?.take(22)
+            Surface(
+                onClick = {
+                    val candidate = connectPttCandidate
+                    onConnectPttLive(candidate?.first.orEmpty(), candidate?.second.orEmpty())
+                },
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF10B981).copy(alpha = 0.26f),
+                border = BorderStroke(1.25.dp, Color(0xFF34D399).copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .height(34.dp)
+                    .testTag("lock_screen_connect_ptt_live_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Radio,
+                        contentDescription = "Connect PTT Live",
+                        tint = Color(0xFF6EE7B7),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (!targetName.isNullOrBlank()) {
+                            "Connect PTT · $targetName"
+                        } else {
+                            "Connect PTT Live"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -3095,6 +3252,8 @@ private fun LockScreenRecentDmCard(
     recentDms: List<LockScreenRecentDm>,
     recentDm: LockScreenRecentDm?,
     isSelected: Boolean,
+    isReactionPickerOpen: Boolean,
+    isReactingToDm: Boolean,
     newMsgThreadIds: Set<String>,
     isDictating: Boolean,
     isSendingReply: Boolean,
@@ -3104,18 +3263,21 @@ private fun LockScreenRecentDmCard(
     onToggleSelect: () -> Unit,
     onDoubleTapTypeReply: (LockScreenRecentDm) -> Unit,
     onLongPressReact: (LockScreenRecentDm) -> Unit,
+    onSelectReactionEmoji: (String) -> Unit,
+    onDismissReactionPicker: () -> Unit,
     onSelectDm: (LockScreenRecentDm) -> Unit,
     onCycleDm: (Int) -> Unit,
     onSendQuickTextReply: (String) -> Unit
 ) {
     val accentBlue = Color(0xFF38BDF8)
+    val isHighlighted = isSelected || isReactionPickerOpen
     val borderColor = when {
-        isSelected -> accentBlue
+        isHighlighted -> accentBlue
         recentDm != null -> Color.White.copy(alpha = 0.18f)
         else -> Color.White.copy(alpha = 0.10f)
     }
     val containerColor = when {
-        isSelected -> Color(0xFF0A2438).copy(alpha = 0.78f)
+        isHighlighted -> Color(0xFF0A2438).copy(alpha = 0.78f)
         else -> Color.Black.copy(alpha = 0.42f)
     }
     val currentIndex = remember(recentDms, recentDm) {
@@ -3138,7 +3300,7 @@ private fun LockScreenRecentDmCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
+        border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -3173,14 +3335,18 @@ private fun LockScreenRecentDmCard(
                     Icon(
                         imageVector = Icons.Filled.MarkChatUnread,
                         contentDescription = null,
-                        tint = if (isSelected) accentBlue else Color.White.copy(alpha = 0.85f),
+                        tint = if (isHighlighted) accentBlue else Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (isSelected) "QUICK DM REPLY ACTIVE" else "RECENT DMS",
+                        text = when {
+                            isReactionPickerOpen -> "REACT TO MESSAGE"
+                            isSelected -> "QUICK DM REPLY ACTIVE"
+                            else -> "RECENT DMS"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (isSelected) accentBlue else Color.White.copy(alpha = 0.78f),
+                        color = if (isHighlighted) accentBlue else Color.White.copy(alpha = 0.78f),
                         letterSpacing = 0.6.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -3402,39 +3568,88 @@ private fun LockScreenRecentDmCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    color = if (isReactionPickerOpen) Color(0xFF0F172A).copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.28f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isReactionPickerOpen) accentBlue.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .combinedClickable(
-                            onClick = onToggleSelect,
-                            onDoubleClick = { onDoubleTapTypeReply(recentDm) },
-                            onLongClick = { onLongPressReact(recentDm) }
+                        .then(
+                            if (isReactionPickerOpen) {
+                                Modifier.testTag("lock_screen_reaction_picker")
+                            } else {
+                                Modifier
+                                    .combinedClickable(
+                                        onClick = onToggleSelect,
+                                        onDoubleClick = { onDoubleTapTypeReply(recentDm) },
+                                        onLongClick = { onLongPressReact(recentDm) }
+                                    )
+                                    .testTag("lock_screen_recent_dm_message_box")
+                            }
                         )
-                        .testTag("lock_screen_recent_dm_message_box")
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp, max = 96.dp)
-                            .verticalScroll(messageScrollState)
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = recentDm.messageText,
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
-                            color = Color.White.copy(alpha = 0.96f),
+                    if (isReactionPickerOpen) {
+                        // Inline reaction picker inside the exact same 54.dp message slot — zero height shift!
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("lock_screen_recent_dm_message_text")
-                        )
+                                .height(54.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
+                                val selectedEmoji = myReactionEmoji == emoji
+                                Surface(
+                                    onClick = { onSelectReactionEmoji(emoji) },
+                                    enabled = !isReactingToDm,
+                                    shape = CircleShape,
+                                    color = if (selectedEmoji) {
+                                        Color(0xFF0EA5E9).copy(alpha = 0.38f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.10f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selectedEmoji) 2.dp else 1.dp,
+                                        color = if (selectedEmoji) accentBlue else Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .testTag("lock_screen_react_emoji_$idx")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = emoji, fontSize = 20.sp)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp, max = 96.dp)
+                                .verticalScroll(messageScrollState)
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = recentDm.messageText,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                                color = Color.White.copy(alpha = 0.96f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lock_screen_recent_dm_message_text")
+                            )
+                        }
                     }
                 }
 
-                // Single permanent fixed-height footer slot (always 32.dp) so clicking the Recent DM
-                // box swaps the hint/reactions row with Quick Reply chips or Live Transcript in-place
-                // with ZERO card height change — the PTT button below never shifts or clips.
+                // Single permanent fixed-height footer slot (always 32.dp) so clicking or long-pressing
+                // the Recent DM box swaps the hint/reactions row with Quick Replies, Live Transcript,
+                // or Reaction Picker status in-place with ZERO card height change — the PTT button below
+                // never shifts or clips.
                 val showLiveDictationBar = isDictating || (isSendingReply && liveTranscript.isNotBlank())
                 Box(
                     modifier = Modifier
@@ -3443,6 +3658,53 @@ private fun LockScreenRecentDmCard(
                     contentAlignment = Alignment.CenterStart
                 ) {
                     when {
+                        isReactionPickerOpen -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Tap an emoji to react to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentBlue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    onClick = onDismissReactionPicker,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .height(26.dp)
+                                        .testTag("lock_screen_reaction_picker_close")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Close reaction picker",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Close",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         showLiveDictationBar && !recentDm.voxOfficial -> {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),

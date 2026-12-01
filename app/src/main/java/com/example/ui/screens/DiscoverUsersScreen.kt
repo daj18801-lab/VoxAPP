@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
@@ -57,10 +58,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -68,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,11 +80,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AgeFilterRange
 import com.example.data.DirectoryEntry
@@ -89,6 +96,7 @@ import com.example.data.Friendship
 import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
+import com.example.data.ReelChunk
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.SupportTicket
@@ -97,17 +105,25 @@ import com.example.data.SupportTicketStatus
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.UserSex
+import com.example.media.PreparedReelVideo
+import com.example.media.StoryViewTracker
 import com.example.ui.components.DiscoveryPhotoGridRow
 import com.example.ui.components.DiscoveryPhotoPostDialog
 import com.example.ui.components.DiscoveryPhotoPreviewDialog
 import com.example.ui.components.DiscoveryRecentPhotosQuotaCard
+import com.example.ui.components.DiscoveryStoryCard
+import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
+import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
+import com.example.ui.components.QuickCreateMode
+import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -115,7 +131,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import kotlinx.coroutines.flow.Flow
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverUsersScreen(
     currentUserId: String,
@@ -185,16 +201,40 @@ fun DiscoverUsersScreen(
     ) -> Unit = { _, _, _, _, _, _ -> },
     followerCountsByUserId: Map<String, Int> = emptyMap(),
     safetyBadgeCount: Int = 0,
-    onOpenSafety: () -> Unit = {}
+    onOpenSafety: () -> Unit = {},
+    resetToPostsToken: Int = 0,
+    activeStories: List<ProfilePost> = emptyList(),
+    onCreateStory: (
+        caption: String,
+        imageBase64: String,
+        backgroundStyleId: String,
+        preparedVideo: PreparedReelVideo?,
+        onPosted: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
+    onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=People, 1=Photos, 2=Posts, 3=Suggested, 4=Friends, 5=Support, 6=Top 10
-    var supportSubFilter by remember { mutableIntStateOf(0) } // 0=All Tickets, 1=Open, 2=Resolved, 3=Staff Team
+    var selectedTab by remember { mutableIntStateOf(2) } // 2=Posts (default), 7=Stories, 0=People, 1=Photos, 3=Suggested, 4=Friends, 6=Top 10
+    LaunchedEffect(resetToPostsToken) {
+        if (resetToPostsToken > 0) {
+            selectedTab = 2
+        }
+    }
+    LaunchedEffect(Unit) {
+        StoryViewTracker.load(context)
+    }
+    val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
+    var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
+    var showAddStorySheet by remember { mutableStateOf(false) }
+    var supportSubFilter by remember { mutableIntStateOf(0) } // legacy kept unused
     var showBuyPointsDialog by remember { mutableStateOf(false) }
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
+    var editingPost by remember { mutableStateOf<ProfilePost?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var showCreateTicketDialog by remember { mutableStateOf(false) }
     var ticketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
@@ -237,6 +277,42 @@ fun DiscoverUsersScreen(
     }
     val acceptedFriendUidSet = remember(acceptedFriends, currentUserId) {
         acceptedFriends.map { it.otherUserId(currentUserId) }.toSet()
+    }
+    val discoveryStoryGroups = remember(
+        activeStories,
+        currentUserId,
+        acceptedFriendUidSet,
+        directoryByUid,
+        viewedStoryIds,
+        staffCapabilities.isStaff,
+        nowMillis,
+        blockedUserIds,
+        searchQuery
+    ) {
+        val baseGroups = filterAndGroupStories(
+            stories = activeStories,
+            currentUserId = currentUserId,
+            acceptedFriendIds = acceptedFriendUidSet,
+            directoryByUid = directoryByUid,
+            viewedStoryIds = viewedStoryIds,
+            viewerIsStaff = staffCapabilities.isStaff,
+            nowMs = nowMillis,
+            forPublicDiscovery = true,
+            blockedUserIds = blockedUserIds
+        )
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            baseGroups
+        } else {
+            baseGroups.filter { g ->
+                g.authorName.contains(q, ignoreCase = true) ||
+                    g.authorHandle.contains(q, ignoreCase = true) ||
+                    g.stories.any { it.storyDisplayText().contains(q, ignoreCase = true) }
+            }
+        }
+    }
+    val unviewedDiscoveryStoriesCount = remember(discoveryStoryGroups) {
+        discoveryStoryGroups.count { it.hasUnviewed }
     }
     val outgoingRequests = remember(friendships, currentUserId) {
         friendships.filter { it.isOutgoingFor(currentUserId) }
@@ -484,7 +560,7 @@ fun DiscoverUsersScreen(
                                     2 -> "${filteredPosts.size} community posts"
                                     3 -> "${suggestedFriends.size} mutual suggestions"
                                     4 -> "${acceptedFriends.size} friends"
-                                    5 -> if (openTicketCount > 0) "$openTicketCount open tickets · ${staffMembers.size} staff" else "Support desk & team"
+                                    7 -> "${discoveryStoryGroups.size} active stories"
                                     else -> "Top 10 most followed"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
@@ -563,55 +639,80 @@ fun DiscoverUsersScreen(
                         )
                     }
 
-                    // Clean single-row horizontal Chat-style pill tabs
-                    LazyRow(
+                    // Two neat non-scrolling rows so all Discovery tabs are visible at once without horizontal scrolling
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
                             .padding(bottom = 10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        item(key = "tab_people") {
-                            DiscoverChatStylePill(
-                                label = "People",
-                                selected = selectedTab == 0,
-                                icon = Icons.Rounded.People,
-                                count = browseUsers.size,
-                                onClick = { selectedTab = 0 },
-                                modifier = Modifier.testTag("discover_tab_0")
-                            )
-                        }
-                        item(key = "tab_photos") {
-                            DiscoverChatStylePill(
-                                label = "Photos",
-                                selected = selectedTab == 1,
-                                icon = Icons.Rounded.PhotoLibrary,
-                                count = allRecentPhotoPosts.size,
-                                onClick = { selectedTab = 1 },
-                                modifier = Modifier.testTag("discover_tab_1")
-                            )
-                        }
-                        item(key = "tab_posts") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             DiscoverChatStylePill(
                                 label = "Posts",
                                 selected = selectedTab == 2,
                                 icon = Icons.Rounded.DynamicFeed,
                                 count = allRecentPosts.size,
+                                compact = true,
                                 onClick = { selectedTab = 2 },
-                                modifier = Modifier.testTag("discover_tab_2")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_2")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Stories",
+                                selected = selectedTab == 7,
+                                icon = Icons.Rounded.AutoAwesome,
+                                selectedColor = LiveCoral,
+                                count = discoveryStoryGroups.size,
+                                accentAlert = unviewedDiscoveryStoriesCount > 0,
+                                compact = true,
+                                onClick = { selectedTab = 7 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_stories")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Photos",
+                                selected = selectedTab == 1,
+                                icon = Icons.Rounded.PhotoLibrary,
+                                count = allRecentPhotoPosts.size,
+                                compact = true,
+                                onClick = { selectedTab = 1 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_1")
+                            )
+                            DiscoverChatStylePill(
+                                label = "People",
+                                selected = selectedTab == 0,
+                                icon = Icons.Rounded.People,
+                                count = browseUsers.size,
+                                compact = true,
+                                onClick = { selectedTab = 0 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_0")
                             )
                         }
-                        item(key = "tab_suggested") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             DiscoverChatStylePill(
                                 label = "Suggested",
                                 selected = selectedTab == 3,
                                 icon = Icons.Rounded.PersonSearch,
                                 count = suggestedFriends.size,
+                                compact = true,
                                 onClick = { selectedTab = 3 },
-                                modifier = Modifier.testTag("discover_tab_3")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_3")
                             )
-                        }
-                        item(key = "tab_friends") {
                             DiscoverChatStylePill(
                                 label = "Friends",
                                 selected = selectedTab == 4,
@@ -622,30 +723,22 @@ fun DiscoverUsersScreen(
                                     acceptedFriends.size.toString()
                                 } else null,
                                 accentAlert = incomingRequests.isNotEmpty(),
+                                compact = true,
                                 onClick = { selectedTab = 4 },
-                                modifier = Modifier.testTag("discover_tab_4")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_4")
                             )
-                        }
-                        item(key = "tab_support") {
-                            DiscoverChatStylePill(
-                                label = "Support",
-                                selected = selectedTab == 5,
-                                icon = Icons.Rounded.SupportAgent,
-                                count = openTicketCount,
-                                selectedColor = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary,
-                                accentAlert = openTicketCount > 0,
-                                onClick = { selectedTab = 5 },
-                                modifier = Modifier.testTag("discover_tab_5")
-                            )
-                        }
-                        item(key = "tab_top10") {
                             DiscoverChatStylePill(
                                 label = "Top 10",
                                 selected = selectedTab == 6,
                                 icon = Icons.Rounded.EmojiEvents,
                                 selectedColor = ModAmber,
+                                compact = true,
                                 onClick = { selectedTab = 6 },
-                                modifier = Modifier.testTag("discover_tab_top10")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_top10")
                             )
                         }
                     }
@@ -1137,6 +1230,8 @@ fun DiscoverUsersScreen(
                                         onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                         isStaffFreePerks = staffCapabilities.isStaff,
                                         onToggleLike = { onToggleLikePost(post) },
+                                        canEdit = post.authorId == currentUserId,
+                                        onEdit = { editingPost = post },
                                         onDelete = { onDeletePost(post) }
                                     )
                                 }
@@ -1882,6 +1977,188 @@ fun DiscoverUsersScreen(
                         }
                     }
                 }
+
+                7 -> {
+                    item(key = "discover_stories_header") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LiveCoral.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = "Discover Stories",
+                                            tint = LiveCoral,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Discover Stories",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Online & unviewed Stories appear first · Auto-delete after 24h",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = { showAddStorySheet = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LiveCoral),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("discover_add_story_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add Story",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Add Story",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (myUserProfile?.storyFriendsOnly == true) {
+                        item(key = "discover_stories_privacy_notice") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ModAmber.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Friends only story privacy",
+                                        tint = ModAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Your Stories are set to Friends Only in Settings, so they stay private on Chats and never appear in public Discovery.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (discoveryStoryGroups.isEmpty()) {
+                        item(key = "discover_stories_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "No public stories",
+                                        tint = LiveCoral,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) "No Stories match \"$searchQuery\"" else "No public Stories right now",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Post a photo, text card, or short video clip so new people can discover your profile. Stories auto-delete after 24 hours.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Button(
+                                        onClick = { showAddStorySheet = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = LiveCoral),
+                                        modifier = Modifier.testTag("discover_empty_add_story_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Share Your Story", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val storyRows = discoveryStoryGroups.chunked(2)
+                        itemsIndexed(
+                            items = storyRows,
+                            key = { rowIdx, row ->
+                                "discover_story_row_${rowIdx}_${row.joinToString("_") { it.authorId }}"
+                            }
+                        ) { rowIdx, rowGroups ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowGroups.forEachIndexed { colIdx, group ->
+                                    val flatIndex = rowIdx * 2 + colIdx
+                                    DiscoveryStoryCard(
+                                        group = group,
+                                        isMine = group.authorId == currentUserId,
+                                        onOpenStory = { viewingStoryGroupIndex = flatIndex },
+                                        onOpenProfile = { onOpenUserProfile(group.authorId) },
+                                        onMessageAuthor = {
+                                            onMessageUser(
+                                                group.authorId,
+                                                group.authorName,
+                                                group.authorColorHex,
+                                                group.authorTier
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (rowGroups.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "discover_bottom_spacer") {
@@ -2152,9 +2429,71 @@ fun DiscoverUsersScreen(
                 reactionUsersTarget = emoji to uids
             },
             onToggleLike = { onToggleLikePost(previewPost) },
+            canEdit = previewPost.authorId == currentUserId,
+            onEdit = { editingPost = previewPost },
             onDelete = { onDeletePost(previewPost) },
             onDismiss = { previewPhotoPostId = null }
         )
+    }
+
+    editingPost?.let { postToEdit ->
+        EditProfilePostDialog(
+            post = postToEdit,
+            onSave = { newText, newImageBase64 ->
+                onEditPost(postToEdit, newText, newImageBase64) {
+                    editingPost = null
+                }
+            },
+            onDelete = { onDeletePost(postToEdit) },
+            onDismiss = { editingPost = null }
+        )
+    }
+
+    if (showAddStorySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAddStorySheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            QuickCreatePostSheet(
+                isPublishingPost = isPublishingPost,
+                viewerIsAdultVerified = viewerIsAdultVerified,
+                onRequestAgeVerification = onRequestAgeVerification,
+                onCreatePost = onCreateDiscoveryPhotoPost,
+                onInsufficientPointsForBoost = {
+                    buyPointsNeededCount = 5
+                    showBuyPointsDialog = true
+                },
+                onDismiss = { showAddStorySheet = false },
+                initialMode = QuickCreateMode.STORY,
+                userProfile = myUserProfile,
+                staffTier = staffCapabilities.tier,
+                onCreateStory = onCreateStory
+            )
+        }
+    }
+
+    viewingStoryGroupIndex?.let { initialIdx ->
+        if (discoveryStoryGroups.isNotEmpty()) {
+            FullScreenStoryViewerDialog(
+                storyGroups = discoveryStoryGroups,
+                initialGroupIndex = initialIdx,
+                currentUserId = currentUserId,
+                isAdmin = staffCapabilities.isAdmin,
+                onReactToStory = onTogglePostReaction,
+                onDeleteStory = onDeletePost,
+                onMessageAuthor = { authorId, authorName, authorColor, authorTier ->
+                    onMessageUser(authorId, authorName, authorColor, authorTier)
+                },
+                onOpenAuthorProfile = onOpenUserProfile,
+                onDismiss = { viewingStoryGroupIndex = null },
+                onLoadStoryVideoChunks = onLoadStoryVideoChunks,
+                onEditStory = { story, encodedText ->
+                    onEditPost(story, encodedText, null) {}
+                }
+            )
+        } else {
+            viewingStoryGroupIndex = null
+        }
     }
 }
 

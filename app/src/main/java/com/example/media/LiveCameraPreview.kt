@@ -43,7 +43,7 @@ fun LiveCameraPreview(
 
     val previewView = remember(context) {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
@@ -74,7 +74,8 @@ fun LiveCameraPreview(
 
                 cameraProvider.unbindAll()
                 if (resolvedSelector != null) {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, resolvedSelector, preview)
+                    val camera = cameraProvider.bindToLifecycle(lifecycleOwner, resolvedSelector, preview)
+                    runCatching { camera.cameraControl.setLinearZoom(0f) }
                     cameraError = null
                 } else {
                     cameraError = "No camera sensor available on this device."

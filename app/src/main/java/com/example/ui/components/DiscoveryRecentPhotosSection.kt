@@ -128,8 +128,8 @@ fun DiscoveryRecentPhotosQuotaCard(
                     Text(
                         text = when {
                             isPaid -> "VOX Pro / VIP / Staff · Unlimited Stories & Discovery photos"
-                            limitReached -> "Free limit reached (0 of 1 Story left this week) · Upgrade to VOX Pro"
-                            else -> "Free Member · $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Story left this week"
+                            limitReached -> "Free limit reached (0 of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Stories left this week) · Upgrade to VOX Pro"
+                            else -> "Free Member · $remaining of ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Stories left this week"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (limitReached) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
@@ -149,8 +149,8 @@ fun DiscoveryRecentPhotosQuotaCard(
                                 limitType = com.example.data.UsageLimitType.STORIES_WEEKLY,
                                 context = ctx,
                                 showPopup = true,
-                                customUsed = 1L,
-                                customLimit = 1L
+                                customUsed = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong(),
+                                customLimit = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong()
                             )
                         } else {
                             onPostPhotoClick()
@@ -511,8 +511,8 @@ fun DiscoveryPhotoPostDialog(
                             limitType = com.example.data.UsageLimitType.STORIES_WEEKLY,
                             context = context,
                             showPopup = true,
-                            customUsed = 1L,
-                            customLimit = 1L
+                            customUsed = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong(),
+                            customLimit = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong()
                         )
                     },
                     modifier = Modifier.testTag("discover_limit_buy_points_button")
@@ -568,6 +568,8 @@ fun DiscoveryPhotoPreviewDialog(
     onLongPressReaction: ((emoji: String, userIds: List<String>) -> Unit)? = null,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
+    canEdit: Boolean = false,
+    onEdit: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -637,6 +639,13 @@ fun DiscoveryPhotoPreviewDialog(
                     onToggleReaction = onToggleReaction,
                     onLongPressReaction = onLongPressReaction,
                     onToggleLike = onToggleLike,
+                    canEdit = canEdit,
+                    onEdit = onEdit?.let { edit ->
+                        {
+                            onDismiss()
+                            edit()
+                        }
+                    },
                     onDelete = {
                         onDelete()
                         onDismiss()

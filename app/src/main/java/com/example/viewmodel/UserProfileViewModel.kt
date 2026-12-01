@@ -164,6 +164,26 @@ class UserProfileViewModel(
         }
     }
 
+    fun updatePost(
+        post: ProfilePost,
+        newText: String,
+        newImageBase64: String? = null,
+        onUpdated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateProfilePost(
+                post = post,
+                newText = newText,
+                newImageBase64 = newImageBase64
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Post updated")
+                onUpdated()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update post")
+            }
+        }
+    }
+
     private var recordedViewTier: StaffTier? = null
 
     fun recordProfileViewIfNeeded(viewerProfile: UserProfile?, viewerTier: StaffTier) {

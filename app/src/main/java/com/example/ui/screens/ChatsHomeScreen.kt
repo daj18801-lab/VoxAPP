@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -66,7 +68,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +89,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -94,21 +99,29 @@ import com.example.data.DirectoryEntry
 import com.example.data.DmPolicy
 import com.example.data.Friendship
 import com.example.data.PresenceStatus
+import com.example.data.ProfilePost
+import com.example.data.ReelChunk
 import com.example.data.ReportStatus
 import com.example.data.SafetyReport
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
+import com.example.data.SupportTicket
+import com.example.data.SupportTicketCategory
+import com.example.data.SupportTicketStatus
 import com.example.data.UiState
 import com.example.data.UserFileNote
 import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
+import com.example.media.PreparedReelVideo
 import com.example.media.PrivateVoiceCallSessionManager
+import com.example.media.StoryViewTracker
 import com.example.ui.components.AddStaffNoteDialog
 import com.example.ui.components.AddUserToDirectThreadDialog
 import com.example.ui.components.AskForAdminDialog
 import com.example.ui.components.ConfirmRemoveDirectThreadDialog
 import com.example.ui.components.DirectThreadLongPressDialog
 import com.example.ui.components.FeatureRestrictionsDialog
+import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.OpenReportUserLongPressMenuDialog
 import com.example.ui.components.OpenReportedUserItem
 import com.example.ui.components.OpenReportedUserRow
@@ -120,10 +133,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import com.example.ui.components.PresenceStatusDot
+import com.example.ui.components.QuickCreateMode
 import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.RemoveUserFromDirectThreadDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.StoriesTrayRow
+import com.example.ui.components.filterAndGroupStories
+import com.example.ui.components.rememberStoryRingBrush
 import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.formatTimestampShort
@@ -190,7 +207,46 @@ fun ChatsHomeScreen(
     onBanOrRequestBanFromReport: (targetUserId: String, targetName: String, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _ -> },
     onSuspendUserFromReport: (targetUserId: String, targetName: String, minutes: Long, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _ -> },
     onLoadUserProfileForRestrictions: suspend (userId: String) -> UserProfile? = { null },
-    onRestrictPrivilegesFromReport: (targetUserId: String, targetName: String, disabledFeatures: List<String>?, featureSuspensions: Map<String, Long>, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _, _ -> }
+    onRestrictPrivilegesFromReport: (targetUserId: String, targetName: String, disabledFeatures: List<String>?, featureSuspensions: Map<String, Long>, reason: String, reportIds: List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    supportTickets: List<SupportTicket> = emptyList(),
+    onCreateSupportTicket: (
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        assignedStaffId: String,
+        assignedStaffName: String,
+        onCreated: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onRespondToSupportTicket: (
+        ticketId: String,
+        status: SupportTicketStatus,
+        staffResponse: String,
+        onUpdated: () -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onEditSupportTicket: (
+        ticketId: String,
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        onUpdated: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSupportTicket: (
+        ticket: SupportTicket,
+        onDeleted: () -> Unit
+    ) -> Unit = { _, _ -> },
+    onCloseSupportTicket: (ticketId: String) -> Unit = {},
+    activeStories: List<ProfilePost> = emptyList(),
+    onCreateStory: (
+        caption: String,
+        imageBase64: String,
+        backgroundStyleId: String,
+        preparedVideo: PreparedReelVideo?,
+        onPosted: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
+    onEditStory: (ProfilePost, String) -> Unit = { _, _ -> },
+    onDeleteStory: (ProfilePost) -> Unit = {},
+    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) }
 ) {
     val context = LocalContext.current
     val isSubAccount = userProfile?.companySubAccount == true
@@ -207,11 +263,42 @@ fun ChatsHomeScreen(
     var selectedFilter by remember { mutableIntStateOf(0) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
+    var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
+    var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
+    val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
+    var showPostActivityNotifSheet by remember { mutableStateOf(false) }
+    val postActivityNotifEnabled by com.example.notifications.DirectMessageNotificationHelper.postActivityEnabled
+        .collectAsStateWithLifecycle()
+    val recentPostActivities by com.example.notifications.DirectMessageNotificationHelper.recentPostActivities
+        .collectAsStateWithLifecycle()
+    val unreadPostActivityCount by com.example.notifications.DirectMessageNotificationHelper.unreadPostActivityCount
+        .collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        StoryViewTracker.load(context)
+        com.example.notifications.DirectMessageNotificationHelper.loadPostActivityEnabledState(context)
+    }
+    val postNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, true)
+            com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
+        }
+    }
     var longPressedThread by remember { mutableStateOf<DirectThread?>(null) }
     var addUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
     var removeUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
     var confirmRemoveDmThread by remember { mutableStateOf<DirectThread?>(null) }
     var pendingPttMicThread by remember { mutableStateOf<DirectThread?>(null) }
+    // Support Desk state & dialogs (moved from Discovery into main Chat tab)
+    var supportSubFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Open, 2=Resolved, 3=Staff
+    var showCreateTicketDialog by remember { mutableStateOf(false) }
+    var ticketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
+    var ticketBeingReplied by remember { mutableStateOf<SupportTicket?>(null) }
+    var longPressedTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var viewingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var editingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var deletingTicket by remember { mutableStateOf<SupportTicket?>(null) }
     // Open Reports tab moderation dialogs (Staff & Admin only)
     var longPressedReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
     var viewingReportsTarget by remember { mutableStateOf<OpenReportedUserItem?>(null) }
@@ -256,6 +343,31 @@ fun ChatsHomeScreen(
     val acceptedFriends = remember(friendships) { friendships.filter { it.isAccepted() } }
     val acceptedFriendIds = remember(acceptedFriends, currentUserId) {
         acceptedFriends.map { it.otherUserId(currentUserId) }.toSet()
+    }
+    val blockedUserIds = remember(userProfile?.blockedUserIds) {
+        userProfile?.blockedUserIds.orEmpty().toSet()
+    }
+    val groupedStories = remember(
+        activeStories,
+        currentUserId,
+        acceptedFriendIds,
+        directoryByUid,
+        viewedStoryIds,
+        staffCapabilities.isStaff,
+        nowMillis,
+        blockedUserIds
+    ) {
+        filterAndGroupStories(
+            stories = activeStories,
+            currentUserId = currentUserId,
+            acceptedFriendIds = acceptedFriendIds,
+            directoryByUid = directoryByUid,
+            viewedStoryIds = viewedStoryIds,
+            viewerIsStaff = staffCapabilities.isStaff,
+            nowMs = nowMillis,
+            forPublicDiscovery = false,
+            blockedUserIds = blockedUserIds
+        )
     }
     val incomingRequestCount = remember(friendships, currentUserId) {
         friendships.count { it.isIncomingFor(currentUserId) }
@@ -334,6 +446,38 @@ fun ChatsHomeScreen(
 
     val otherDirectoryUsers = remember(directoryEntries, currentUserId) {
         directoryEntries.filter { it.userId != currentUserId }
+    }
+    val staffMembers = remember(directoryEntries, searchQuery, nowMillis) {
+        val q = searchQuery.trim()
+        directoryEntries
+            .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
+            .filter { entry ->
+                q.isEmpty() ||
+                    entry.displayName.contains(q, ignoreCase = true) ||
+                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.bio.contains(q, ignoreCase = true)
+            }
+            .sortedWith(
+                compareBy<DirectoryEntry> { if (it.tierEnum() == StaffTier.ADMIN) 0 else 1 }
+                    .thenByDescending {
+                        it.displayedStatusFor(viewerIsStaff = staffCapabilities.isStaff, nowMillis = nowMillis) == PresenceStatus.ONLINE
+                    }
+                    .thenBy { it.displayName.lowercase() }
+            )
+    }
+    val filteredSupportTickets = remember(supportTickets, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) supportTickets
+        else supportTickets.filter { ticket ->
+            ticket.subject.contains(q, ignoreCase = true) ||
+                ticket.effectiveMessage().contains(q, ignoreCase = true) ||
+                ticket.categoryEnum().label.contains(q, ignoreCase = true) ||
+                ticket.requesterName.contains(q, ignoreCase = true) ||
+                ticket.assignedStaffName.contains(q, ignoreCase = true)
+        }
+    }
+    val openTicketCount = remember(supportTickets) {
+        supportTickets.count { it.statusEnum() != SupportTicketStatus.RESOLVED }
     }
 
     Box(
@@ -505,6 +649,60 @@ fun ChatsHomeScreen(
                                         ) {
                                             Text(
                                                 text = "$incomingRequestCount",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = androidx.compose.ui.graphics.Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                                Box {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (postActivityNotifEnabled) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
+                                                showPostActivityNotifSheet = true
+                                            },
+                                            modifier = Modifier.testTag("chats_post_activity_notif_toggle")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (postActivityNotifEnabled) {
+                                                    Icons.Rounded.NotificationsActive
+                                                } else {
+                                                    Icons.Rounded.NotificationsOff
+                                                },
+                                                contentDescription = if (postActivityNotifEnabled) {
+                                                    "Post and picture notifications on"
+                                                } else {
+                                                    "Post and picture notifications off"
+                                                },
+                                                tint = if (postActivityNotifEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    if (unreadPostActivityCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(LiveCoral),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (unreadPostActivityCount > 9) "9+" else "$unreadPostActivityCount",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = androidx.compose.ui.graphics.Color.White
                                             )
@@ -686,6 +884,9 @@ fun ChatsHomeScreen(
                                         val otherName = friendship.otherName(currentUserId)
                                         val otherColor = friendship.otherColorHex(currentUserId)
                                         val otherTier = friendship.otherTier(currentUserId)
+                                        val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
+                                        val hasStory = friendStoryIndex >= 0
+                                        val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
                                         QuickFriendCircleItem(
                                             userId = otherId,
                                             name = otherName,
@@ -696,6 +897,15 @@ fun ChatsHomeScreen(
                                                 viewerIsStaff = staffCapabilities.isStaff,
                                                 nowMillis = nowMillis
                                             ) ?: PresenceStatus.OFFLINE,
+                                            hasStory = hasStory,
+                                            hasUnviewedStory = hasUnviewedStory,
+                                            onAvatarClick = {
+                                                if (hasStory) {
+                                                    viewingStoryGroupIndex = friendStoryIndex
+                                                } else {
+                                                    onStartChatWithUser(otherId, otherName, otherColor, otherTier)
+                                                }
+                                            },
                                             onClick = {
                                                 onStartChatWithUser(otherId, otherName, otherColor, otherTier)
                                             }
@@ -705,19 +915,22 @@ fun ChatsHomeScreen(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                FlowRow(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val showReportsPill = staffCapabilities.isStaff && !isSubAccount
+                                    val compactFontSize = if (showReportsPill) 10.5.sp else 11.5.sp
+                                    val compactHPadding = if (showReportsPill) 3.dp else 6.dp
                                     val tabs = listOf(
-                                        "All" to allThreads.size,
-                                        "Unread" to unreadCount,
-                                        "Friends" to unreadFriendsCount
+                                        Triple("All", allThreads.size, 0.85f),
+                                        Triple("Unread", unreadCount, 1.05f),
+                                        Triple("Friends", unreadFriendsCount, 1.05f)
                                     )
-                                    tabs.forEachIndexed { idx, (label, count) ->
+                                    tabs.forEachIndexed { idx, (label, count, weightVal) ->
                                         val isSelected = selectedFilter == idx
                                         Surface(
                                             onClick = { selectedFilter = idx },
@@ -732,47 +945,132 @@ fun ChatsHomeScreen(
                                                 MaterialTheme.colorScheme.outlineVariant
                                             ),
                                             modifier = Modifier
-                                                .heightIn(min = 34.dp)
+                                                .weight(weightVal)
+                                                .heightIn(min = 36.dp)
                                                 .testTag("chats_filter_$idx")
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = compactHPadding, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Text(
                                                     text = label,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = compactFontSize,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                    ),
                                                     color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 if (count > 0) {
                                                     Surface(
                                                         shape = RoundedCornerShape(999.dp),
                                                         color = if (isSelected) {
-                                                            Color.White.copy(alpha = 0.22f)
+                                                            Color.White.copy(alpha = 0.24f)
                                                         } else {
                                                             MaterialTheme.colorScheme.surfaceVariant
                                                         }
                                                     ) {
                                                         Text(
-                                                            text = count.toString(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
+                                                            text = if (count > 99) "99+" else count.toString(),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
                                                             color = if (isSelected) {
                                                                 Color.White
                                                             } else {
                                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                                             },
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                    if (staffCapabilities.isStaff && !isSubAccount) {
+
+                                    // Support button moved from Discovery to main Chat tab — fits cleanly without scrolling
+                                    val isSupportSelected = selectedFilter == 4
+                                    val supportAccent = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
+                                    Surface(
+                                        onClick = { selectedFilter = 4 },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = when {
+                                            isSupportSelected -> supportAccent
+                                            openTicketCount > 0 -> LiveCoral.copy(alpha = 0.14f)
+                                            else -> MaterialTheme.colorScheme.surface
+                                        },
+                                        border = if (isSupportSelected) null else BorderStroke(
+                                            1.dp,
+                                            if (openTicketCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1.15f)
+                                            .heightIn(min = 36.dp)
+                                            .testTag("chats_filter_support")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = compactHPadding, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SupportAgent,
+                                                contentDescription = "Support",
+                                                tint = when {
+                                                    isSupportSelected -> Color.White
+                                                    openTicketCount > 0 -> LiveCoral
+                                                    else -> MaterialTheme.colorScheme.primary
+                                                },
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Support",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = compactFontSize,
+                                                    fontWeight = if (isSupportSelected || openTicketCount > 0) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = when {
+                                                    isSupportSelected -> Color.White
+                                                    openTicketCount > 0 -> LiveCoral
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (openTicketCount > 0) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isSupportSelected) Color.White.copy(alpha = 0.24f) else LiveCoral
+                                                ) {
+                                                    Text(
+                                                        text = if (openTicketCount > 99) "99+" else openTicketCount.toString(),
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (showReportsPill) {
                                         val openReportsCount = openSafetyReports.size
                                         val isReportsSelected = selectedFilter == 3
                                         Surface(
@@ -788,30 +1086,37 @@ fun ChatsHomeScreen(
                                                 if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else LiveCoral.copy(alpha = 0.35f)
                                             ),
                                             modifier = Modifier
-                                                .heightIn(min = 34.dp)
+                                                .weight(1.1f)
+                                                .heightIn(min = 36.dp)
                                                 .testTag("chats_filter_open_reports")
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = compactHPadding, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Flag,
                                                     contentDescription = "Open Reports",
                                                     tint = if (isReportsSelected) Color.White else LiveCoral,
-                                                    modifier = Modifier.size(14.dp)
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = "Reports",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = compactFontSize,
+                                                        fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                    ),
                                                     color = when {
                                                         isReportsSelected -> Color.White
                                                         openReportsCount > 0 -> LiveCoral
                                                         else -> MaterialTheme.colorScheme.onSurface
                                                     },
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 if (openReportsCount > 0) {
                                                     Surface(
@@ -823,11 +1128,15 @@ fun ChatsHomeScreen(
                                                         }
                                                     ) {
                                                         Text(
-                                                            text = openReportsCount.toString(),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
+                                                            text = if (openReportsCount > 99) "99+" else openReportsCount.toString(),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
                                                             color = Color.White,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
                                                     }
                                                 }
@@ -841,7 +1150,246 @@ fun ChatsHomeScreen(
                     }
                 }
 
-                if (staffCapabilities.isStaff && !isSubAccount && selectedFilter == 3) {
+                if (!isSubAccount && selectedFilter == 4) {
+                    val openOnlyTickets = filteredSupportTickets.filter { it.statusEnum() != SupportTicketStatus.RESOLVED }
+                    val resolvedOnlyTickets = filteredSupportTickets.filter { it.statusEnum() == SupportTicketStatus.RESOLVED }
+                    val displayedTickets = when (supportSubFilter) {
+                        1 -> openOnlyTickets
+                        2 -> resolvedOnlyTickets
+                        else -> filteredSupportTickets
+                    }
+
+                    item(key = "chats_support_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SupportAgent,
+                                            contentDescription = "Support desk",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Support Desk",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Long-press any ticket for actions & staff tools",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                DiscoverChatStylePill(
+                                    label = "New Ticket",
+                                    selected = true,
+                                    icon = Icons.Rounded.Add,
+                                    onClick = {
+                                        ticketTargetStaff = null
+                                        showCreateTicketDialog = true
+                                    },
+                                    modifier = Modifier.testTag("chats_create_support_ticket_button")
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "chats_support_subfilters") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val subTabs = listOf(
+                                Triple("All", filteredSupportTickets.size, 0),
+                                Triple("Open", openOnlyTickets.size, 1),
+                                Triple("Resolved", resolvedOnlyTickets.size, 2),
+                                Triple("Staff", staffMembers.size, 3)
+                            )
+                            subTabs.forEach { (label, count, idx) ->
+                                val isSel = supportSubFilter == idx
+                                val isOpenAlert = idx == 1 && count > 0
+                                val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
+                                Surface(
+                                    onClick = { supportSubFilter = idx },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = when {
+                                        isSel -> activeColor
+                                        isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
+                                        else -> MaterialTheme.colorScheme.surface
+                                    },
+                                    border = if (isSel) null else BorderStroke(
+                                        1.dp,
+                                        if (isOpenAlert) LiveCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 34.dp)
+                                        .testTag("chats_support_filter_$idx")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = when {
+                                                isSel -> Color.White
+                                                isOpenAlert -> LiveCoral
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (count > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = when {
+                                                    isSel -> Color.White.copy(alpha = 0.24f)
+                                                    isOpenAlert -> LiveCoral
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = if (isSel || isOpenAlert) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (supportSubFilter == 3) {
+                        if (staffMembers.isEmpty()) {
+                            item(key = "chats_staff_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "No Admin or Support members matched your search. You can still open a support ticket above.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(staffMembers, key = { "chats_staff_${it.userId}" }) { member ->
+                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
+                                    SupportStaffMemberCard(
+                                        entry = member,
+                                        presenceStatus = member.displayedStatusFor(
+                                            viewerIsStaff = staffCapabilities.isStaff,
+                                            nowMillis = nowMillis
+                                        ),
+                                        isSelf = member.userId == currentUserId,
+                                        onClickProfile = { onOpenUserProfile(member.userId) },
+                                        onMessageStaff = {
+                                            onStartChatWithUser(
+                                                member.userId,
+                                                member.displayName,
+                                                member.avatarColorHex,
+                                                member.tierEnum()
+                                            )
+                                        },
+                                        onOpenTicketWithStaff = {
+                                            ticketTargetStaff = member
+                                            showCreateTicketDialog = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        if (displayedTickets.isEmpty()) {
+                            item(key = "chats_tickets_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            supportSubFilter == 1 -> "No open support tickets right now."
+                                            supportSubFilter == 2 -> "No resolved support tickets yet."
+                                            staffCapabilities.isStaff -> "No support tickets submitted yet."
+                                            else -> "You haven't created any support tickets yet. Tap \"New Ticket\" above anytime you need help."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(displayedTickets, key = { "chats_ticket_${it.id}" }) { ticket ->
+                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
+                                    SupportTicketCard(
+                                        ticket = ticket,
+                                        currentUserId = currentUserId,
+                                        isStaff = staffCapabilities.isStaff,
+                                        onViewTicket = { viewingTicket = ticket },
+                                        onLongPressTicket = { longPressedTicket = ticket },
+                                        onReplyTicket = { ticketBeingReplied = ticket },
+                                        onCloseTicket = { onCloseSupportTicket(ticket.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (staffCapabilities.isStaff && !isSubAccount && selectedFilter == 3) {
                     val groupedReportedUsers = OpenReportedUserItem.buildGroups(
                         openReports = openSafetyReports,
                         directoryByUid = directoryByUid,
@@ -947,7 +1495,25 @@ fun ChatsHomeScreen(
                             )
                         }
                     }
-                } else when (directThreadsState) {
+                } else {
+                    if (!isSubAccount) {
+                        item(key = "chats_stories_tray") {
+                            StoriesTrayRow(
+                                currentUserId = currentUserId,
+                                userProfile = userProfile,
+                                storyGroups = groupedStories,
+                                onAddStoryClick = {
+                                    quickCreateInitialMode = QuickCreateMode.STORY
+                                    showQuickCreateSheet = true
+                                },
+                                onOpenStoryGroup = { idx ->
+                                    viewingStoryGroupIndex = idx
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                    when (directThreadsState) {
                     is UiState.Loading -> {
                         item(key = "chats_loading") {
                             Box(
@@ -1153,12 +1719,16 @@ fun ChatsHomeScreen(
                         }
                     }
                 }
+                }
             }
         }
 
         if (!isSubAccount) {
             FloatingActionButton(
-                onClick = { showQuickCreateSheet = true },
+                onClick = {
+                    quickCreateInitialMode = QuickCreateMode.POST
+                    showQuickCreateSheet = true
+                },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = androidx.compose.ui.graphics.Color.White,
                 shape = CircleShape,
@@ -1171,7 +1741,7 @@ fun ChatsHomeScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Quick post, snap, or picture to profile",
+                    contentDescription = "Add post or 24-hour story",
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -1227,8 +1797,34 @@ fun ChatsHomeScreen(
                 onRequestAgeVerification = onRequestAgeVerification,
                 onCreatePost = onCreateQuickPost,
                 onInsufficientPointsForBoost = onOpenBuyPoints,
-                onDismiss = { showQuickCreateSheet = false }
+                onDismiss = { showQuickCreateSheet = false },
+                initialMode = quickCreateInitialMode,
+                userProfile = userProfile,
+                staffTier = staffCapabilities.tier,
+                onCreateStory = onCreateStory
             )
+        }
+    }
+
+    viewingStoryGroupIndex?.let { initialIdx ->
+        if (groupedStories.isNotEmpty()) {
+            FullScreenStoryViewerDialog(
+                storyGroups = groupedStories,
+                initialGroupIndex = initialIdx,
+                currentUserId = currentUserId,
+                isAdmin = staffCapabilities.isAdmin,
+                onReactToStory = onReactToStory,
+                onDeleteStory = onDeleteStory,
+                onMessageAuthor = { authorId, authorName, authorColor, authorTier ->
+                    onStartChatWithUser(authorId, authorName, authorColor, authorTier)
+                },
+                onOpenAuthorProfile = onOpenUserProfile,
+                onDismiss = { viewingStoryGroupIndex = null },
+                onLoadStoryVideoChunks = onLoadStoryVideoChunks,
+                onEditStory = onEditStory
+            )
+        } else {
+            viewingStoryGroupIndex = null
         }
     }
 
@@ -1525,6 +2121,297 @@ fun ChatsHomeScreen(
             onDismiss = { restrictingReportUser = null }
         )
     }
+
+    if (showPostActivityNotifSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPostActivityNotifSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Post & Picture Notifications",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Alerts when someone reacts, likes, or comments on your posts or pictures",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (recentPostActivities.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                com.example.notifications.DirectMessageNotificationHelper.clearPostActivities()
+                            },
+                            modifier = Modifier.testTag("chats_post_activity_clear_button")
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (postActivityNotifEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !postActivityNotifEnabled
+                                if (next && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                    !com.example.notifications.DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    postNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, next)
+                                    if (next) {
+                                        com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (postActivityNotifEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = if (postActivityNotifEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (postActivityNotifEnabled) "Notifications ON" else "Notifications OFF",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (postActivityNotifEnabled) {
+                                    "You'll be notified for reactions, likes & comments"
+                                } else {
+                                    "Muted — turn on to get post & picture alerts"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = postActivityNotifEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                    !com.example.notifications.DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    postNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, enable)
+                                    if (enable) {
+                                        com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("chats_post_activity_notif_switch")
+                        )
+                    }
+                }
+
+                if (recentPostActivities.isEmpty()) {
+                    Text(
+                        text = "No recent reactions or comments yet. When someone reacts or comments on your posts or pictures, it will appear here and send a notification.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .testTag("chats_post_activity_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(recentPostActivities.size, key = { recentPostActivities[it].id }) { idx ->
+                            val item = recentPostActivities[idx]
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showPostActivityNotifSheet = false
+                                        onOpenProfileTab()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = item.badgeEmoji.ifBlank { "❤️" },
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (item.body.isNotBlank()) {
+                                            Text(
+                                                text = item.body,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateTicketDialog) {
+        CreateSupportTicketDialog(
+            initialStaffMember = ticketTargetStaff,
+            onDismiss = {
+                showCreateTicketDialog = false
+                ticketTargetStaff = null
+            },
+            onSubmit = { category, subject, details, assignedStaffId, assignedStaffName ->
+                onCreateSupportTicket(
+                    category,
+                    subject,
+                    details,
+                    assignedStaffId,
+                    assignedStaffName
+                ) {
+                    showCreateTicketDialog = false
+                    ticketTargetStaff = null
+                }
+            }
+        )
+    }
+
+    ticketBeingReplied?.let { ticket ->
+        RespondSupportTicketDialog(
+            ticket = ticket,
+            onDismiss = { ticketBeingReplied = null },
+            onSubmit = { status, response ->
+                onRespondToSupportTicket(ticket.id, status, response) {
+                    ticketBeingReplied = null
+                }
+            }
+        )
+    }
+
+    longPressedTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        SupportTicketLongPressMenuDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            requesterEntry = requesterEntry,
+            onViewTicket = { viewingTicket = ticket },
+            onReplyTicket = { ticketBeingReplied = ticket },
+            onEditTicket = { editingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDeleteTicket = { deletingTicket = ticket },
+            onQuickUpdateStatus = { newStatus ->
+                onRespondToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            },
+            onDismiss = { longPressedTicket = null }
+        )
+    }
+
+    viewingTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        ViewSupportTicketDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            onReply = { ticketBeingReplied = ticket },
+            onEdit = { editingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDismiss = { viewingTicket = null }
+        )
+    }
+
+    editingTicket?.let { ticket ->
+        EditSupportTicketDialog(
+            ticket = ticket,
+            onDismiss = { editingTicket = null },
+            onSubmit = { category, subject, details ->
+                onEditSupportTicket(ticket.id, category, subject, details) {
+                    editingTicket = null
+                }
+            }
+        )
+    }
+
+    deletingTicket?.let { ticket ->
+        ConfirmDeleteSupportTicketDialog(
+            ticket = ticket,
+            isStaff = staffCapabilities.isStaff,
+            onConfirm = {
+                onDeleteSupportTicket(ticket) {
+                    deletingTicket = null
+                }
+            },
+            onDismiss = { deletingTicket = null }
+        )
+    }
 }
 
 @Composable
@@ -1535,8 +2422,14 @@ private fun QuickFriendCircleItem(
     photoBase64: String,
     tier: StaffTier,
     presenceStatus: PresenceStatus,
+    hasStory: Boolean = false,
+    hasUnviewedStory: Boolean = false,
+    onAvatarClick: () -> Unit = {},
     onClick: () -> Unit
 ) {
+    val storyRingBrush = rememberStoryRingBrush()
+    val viewedRingColor = MaterialTheme.colorScheme.outlineVariant
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -1545,10 +2438,21 @@ private fun QuickFriendCircleItem(
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(58.dp)
                 .clip(CircleShape)
-                .border(2.5.dp, SnapBlue, CircleShape)
-                .padding(2.dp),
+                .clickable(
+                    onClickLabel = if (hasStory) "View $name's story" else "Message $name",
+                    onClick = onAvatarClick
+                )
+                .then(
+                    when {
+                        hasStory && hasUnviewedStory -> Modifier.border(2.8.dp, storyRingBrush, CircleShape)
+                        hasStory -> Modifier.border(2.2.dp, viewedRingColor, CircleShape)
+                        else -> Modifier.border(2.dp, SnapBlue, CircleShape)
+                    }
+                )
+                .padding(3.dp)
+                .testTag(if (hasStory) "quick_friend_story_avatar_$userId" else "quick_friend_avatar_$userId"),
             contentAlignment = Alignment.Center
         ) {
             SpeakingAvatarCircle(
@@ -1572,7 +2476,9 @@ private fun QuickFriendCircleItem(
             )
             Text(
                 text = name.substringBefore(" "),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (hasUnviewedStory) FontWeight.ExtraBold else FontWeight.SemiBold
+                ),
                 color = usernameColor(tier, userId = userId),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

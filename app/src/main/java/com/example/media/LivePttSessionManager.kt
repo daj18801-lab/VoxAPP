@@ -2117,6 +2117,9 @@ object LivePttSessionManager {
         }
     }
 
+    @Volatile
+    private var remoteAudioVolumeGain: Double = 1.0
+
     fun setLoudspeakerEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
         _isLoudspeakerEnabled.value = enabled
@@ -2127,6 +2130,15 @@ object LivePttSessionManager {
 
     fun toggleLoudspeaker(context: Context) {
         setLoudspeakerEnabled(context, !_isLoudspeakerEnabled.value)
+    }
+
+    fun setRemoteAudioVolumeGain(gain: Double) {
+        remoteAudioVolumeGain = gain.coerceIn(0.0, 1.0)
+        liveKitManager?.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
+    }
+
+    fun ensureActiveAudioOutputRoute() {
+        liveKitManager?.reapplyCurrentAudioOutputRoute()
     }
 
     fun setPttSilentMode(context: Context, silent: Boolean) {
@@ -2319,8 +2331,11 @@ object LivePttSessionManager {
     /**
      * Re-enables PTT after a Private Voice/Video Call finishes and automatically restores
      * the live PTT connection that was connected before the call.
+     *
+     * @return true if an active PTT connection was paused for the call and is now being restored,
+     *   false if the user had no active PTT connections before the call.
      */
-    fun resumePausedPttAfterVoiceCall(context: Context) {
+    fun resumePausedPttAfterVoiceCall(context: Context): Boolean {
         val appContext = context.applicationContext
         _isAllPttPausedForVoiceCall.value = false
         _suppressedForCallThreadId.value = null
@@ -2344,7 +2359,9 @@ object LivePttSessionManager {
                     myDisplayName = snapshot.myDisplayName
                 )
             }
+            return true
         }
+        return false
     }
 
     /**
@@ -2816,6 +2833,7 @@ object LivePttSessionManager {
         syncAudioPrefs(appContext)
         val manager = LiveKitRoomManager(appContext, forceLoudspeaker = true)
         manager.setAudioOutputLoudspeaker(_isLoudspeakerEnabled.value)
+        manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
         manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
         liveKitManager = manager
 
@@ -3236,6 +3254,86 @@ object LivePttSessionManager {
                 myDisplayName = displayName
             )
         }
+    }
+
+    /**
+     * Connects PTT Live directly from the lock screen quick-connect button for [threadId].
+     * Enables PTT Live in Firestore (`pttEnabledUserIds`), unchecks Voice-to-Text for this DM
+     * and the lock screen, and connects the live walkie-talkie channel in standby mode.
+     */
+    fun connectLivePttFromLockScreen(
+        context: Context,
+        threadId: String,
+        peerName: String
+    ): Result<String> {
+        val appContext = context.applicationContext
+        val cleanThreadId = threadId.trim()
+        if (cleanThreadId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Select a recent DM first to connect PTT Live."))
+        }
+        val uid = Firebase.auth.currentUser?.uid
+            ?: cachedMyUserId.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("Sign in to VOX to connect PTT Live."))
+        val displayName = cachedMyDisplayName.ifBlank {
+            Firebase.auth.currentUser?.displayName.orEmpty().ifBlank { "Member" }
+        }
+        val cleanPeer = peerName.trim().ifBlank { "Private Chat" }
+
+        if (getActivePttSuspensionUntilMillis(appContext, uid) > 0L) {
+            checkLivePttAntiSpam(appContext, uid, cleanThreadId)
+            return Result.failure(IllegalStateException("PTT Live is temporarily suspended on your account."))
+        }
+        val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
+        if (!pttAllowed) {
+            val msg = pttLimitReason
+                ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+            _limitReachedEvents.tryEmit(msg)
+            return Result.failure(IllegalStateException(msg))
+        }
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPermission) {
+            return Result.failure(SecurityException("Microphone permission required for PTT Live."))
+        }
+
+        val currentPolicy = threadPttPolicyById[cleanThreadId]
+        _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - cleanThreadId
+        _isListenOnlyMode.value = false
+        _activeThreadSenderSelfVttOn.value = false
+        if (_isPttVoiceToTextEnabled.value) {
+            _isPttVoiceToTextEnabled.value = false
+            DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, false)
+        }
+        threadPttPolicyById[cleanThreadId] = if (currentPolicy != null) {
+            currentPolicy.copy(
+                senderSelfVttOn = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true,
+                anyNeedsVtt = !currentPolicy.hasAnyLiveListener || currentPolicy.allOthersInDnd
+            )
+        } else {
+            ThreadPttPolicy(
+                senderSelfVttOn = false,
+                hasAnyLiveListener = true,
+                anyNeedsVtt = false,
+                allOthersInDnd = false,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true
+            )
+        }
+
+        enablePttLiveInThreadFirestore(appContext, cleanThreadId, uid)
+        ensureConnected(
+            context = appContext,
+            threadId = cleanThreadId,
+            peerName = cleanPeer,
+            myUserId = uid,
+            myDisplayName = displayName
+        )
+        return Result.success("Connecting PTT Live with $cleanPeer…")
     }
 
     private fun enablePttLiveInThreadFirestore(

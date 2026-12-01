@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -21,14 +24,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CardMembership
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -37,28 +45,36 @@ import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.ProfilePost
+import kotlinx.coroutines.launch
 import com.example.data.StaffTier
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -96,6 +112,8 @@ fun ProfilePostCard(
     isStaffFreePerks: Boolean = false,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
+    canEdit: Boolean = false,
+    onEdit: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val tier = post.authorTierEnum()
@@ -224,11 +242,26 @@ fun ProfilePostCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (canEdit && onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("edit_post_${post.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit post",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
                 if (canDelete) {
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(44.dp)
                             .testTag("delete_post_${post.id}")
                     ) {
                         Icon(
@@ -547,4 +580,253 @@ fun ProfilePostCard(
         )
     }
 }
+
+@Composable
+fun EditProfilePostDialog(
+    post: ProfilePost,
+    onSave: (newText: String, newImageBase64: String?) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var draftText by remember(post.id) { mutableStateOf(post.text) }
+    var draftImageBase64 by remember(post.id) { mutableStateOf(post.imageBase64) }
+    var imageChanged by remember(post.id) { mutableStateOf(false) }
+    var isEncodingPhoto by remember(post.id) { mutableStateOf(false) }
+    var confirmDelete by remember(post.id) { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isEncodingPhoto = true
+            scope.launch {
+                val encoded = encodeImageUriToBase64Jpeg(
+                    context = context,
+                    uri = uri,
+                    maxDimensionPx = 960,
+                    squareCrop = false,
+                    maxBase64Chars = 360_000
+                )
+                if (!encoded.isNullOrBlank()) {
+                    draftImageBase64 = encoded
+                    imageChanged = true
+                }
+                isEncodingPhoto = false
+            }
+        }
+    }
+
+    val previewBitmap = rememberBase64ImageBitmap(draftImageBase64)
+    val canSave = !isEncodingPhoto && (draftText.trim().isNotBlank() || draftImageBase64.isNotBlank())
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 24.dp)
+                .testTag("edit_profile_post_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (post.imageBase64.isNotBlank()) "Edit Picture Post" else "Edit Post",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("edit_post_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close edit post dialog"
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it.take(1000) },
+                    label = { Text(if (draftImageBase64.isNotBlank()) "Caption" else "Post text") },
+                    placeholder = { Text("Write an update or caption…") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_post_text_input")
+                )
+
+                if (previewBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 240.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Image(
+                            bitmap = previewBitmap,
+                            contentDescription = "Post photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isEncodingPhoto,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_post_pick_photo_button")
+                    ) {
+                        if (isEncodingPhoto) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Loading…")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (draftImageBase64.isNotBlank()) "Change Photo" else "Add Photo")
+                        }
+                    }
+
+                    if (draftImageBase64.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                draftImageBase64 = ""
+                                imageChanged = true
+                            },
+                            enabled = !isEncodingPhoto,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.testTag("edit_post_remove_photo_button")
+                        ) {
+                            Text("Remove")
+                        }
+                    }
+                }
+
+                if (confirmDelete) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Delete this post permanently?",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { confirmDelete = false }) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    onDelete()
+                                    onDismiss()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("edit_post_confirm_delete_button")
+                            ) {
+                                Text("Delete")
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { confirmDelete = true },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.testTag("edit_post_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete")
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onDismiss) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    onSave(
+                                        draftText.trim(),
+                                        if (imageChanged) draftImageBase64 else null
+                                    )
+                                },
+                                enabled = canSave,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("edit_post_save_button")
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

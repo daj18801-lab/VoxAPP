@@ -192,4 +192,131 @@ object ReelVideoHelper {
             Result.failure(e)
         }
     }
+
+    private const val STORY_MAX_DURATION_MS = 15_900L // up to 15s short video clip for Stories
+    private const val STORY_MAX_CHUNKS = 12
+    private const val STORY_MAX_RAW_BYTES = CHUNK_RAW_BYTES * STORY_MAX_CHUNKS // ~5.5 MB
+
+    suspend fun prepareStoryVideoForUpload(
+        context: Context,
+        uri: Uri
+    ): Result<PreparedReelVideo> = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val durationMs = retriever
+                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?: 0L
+
+            if (durationMs <= 0L) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Could not read video clip. Please pick an MP4 clip.")
+                )
+            }
+            if (durationMs > STORY_MAX_DURATION_MS) {
+                val actualSec = ((durationMs + 500L) / 1000L)
+                return@withContext Result.failure(
+                    IllegalArgumentException("Story video clips must be 15 seconds or shorter (selected clip is ${actualSec}s).")
+                )
+            }
+            val durationSec = ((durationMs + 500L) / 1000L).coerceIn(1L, 15L)
+
+            val frame = retriever.getFrameAtTime(
+                minOf(400_000L, durationMs * 500L),
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            )
+            val thumbnailBase64 = if (frame != null) encodeThumbnail(frame) else ""
+
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(32_768)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > STORY_MAX_RAW_BYTES) {
+                        return@withContext Result.failure(
+                            IllegalArgumentException("Story clip is too large (max ~5.5 MB). Trim it shorter or record in 720p.")
+                        )
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            } ?: return@withContext Result.failure(
+                IllegalArgumentException("Unable to open selected video clip.")
+            )
+
+            if (rawBytes.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Selected video clip is empty."))
+            }
+
+            val chunks = ArrayList<String>()
+            var offset = 0
+            while (offset < rawBytes.size) {
+                val len = minOf(CHUNK_RAW_BYTES, rawBytes.size - offset)
+                val encoded = Base64.encodeToString(rawBytes, offset, len, Base64.NO_WRAP)
+                chunks.add(encoded)
+                offset += len
+            }
+
+            if (chunks.isEmpty() || chunks.size > STORY_MAX_CHUNKS) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Video clip exceeds maximum chunk count. Try a shorter clip.")
+                )
+            }
+
+            Result.success(
+                PreparedReelVideo(
+                    durationSec = durationSec,
+                    thumbnailBase64 = thumbnailBase64,
+                    chunksBase64 = chunks,
+                    mimeType = "video/mp4"
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException(e.message ?: "Failed to prepare video clip."))
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun getOrAssembleCachedStoryVideoFile(
+        context: Context,
+        storyId: String,
+        loadChunks: suspend () -> Result<List<ReelChunk>>
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "story_videos_cache").apply { mkdirs() }
+        val safeName = storyId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val target = File(dir, "$safeName.mp4")
+        if (target.exists() && target.length() > 0L) {
+            return@withContext Result.success(target)
+        }
+
+        val chunksResult = loadChunks()
+        val chunks = chunksResult.getOrElse { return@withContext Result.failure(it) }
+        if (chunks.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("Story video clip not found."))
+        }
+
+        val tmpFile = File(dir, "$safeName.tmp")
+        return@withContext try {
+            FileOutputStream(tmpFile).use { fos ->
+                chunks.sortedBy { it.chunkIndex }.forEach { chunk ->
+                    val decoded = Base64.decode(chunk.dataBase64, Base64.DEFAULT)
+                    fos.write(decoded)
+                }
+            }
+            if (target.exists()) target.delete()
+            if (!tmpFile.renameTo(target)) {
+                tmpFile.copyTo(target, overwrite = true)
+                tmpFile.delete()
+            }
+            Result.success(target)
+        } catch (e: Exception) {
+            runCatching { tmpFile.delete() }
+            Result.failure(e)
+        }
+    }
 }

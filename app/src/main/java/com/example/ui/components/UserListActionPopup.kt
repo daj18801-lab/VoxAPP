@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +80,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.Friendship
 import com.example.data.SafetyReport
@@ -224,29 +226,34 @@ fun UserListLongPressMenuDialog(
         onBan != null ||
         onToggleRoomAdmin != null
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 16.dp,
+            tonalElevation = 6.dp,
+            shadowElevation = 14.dp,
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             ),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.84f)
+                .widthIn(max = 304.dp)
+                .heightIn(max = 460.dp)
                 .testTag("user_list_long_press_popup")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Header: avatar + colored username + badges + close button
+                // Compact Header: avatar + colored username + badges + close button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -256,19 +263,19 @@ fun UserListLongPressMenuDialog(
                         colorHex = targetColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 42.dp,
+                        size = 34.dp,
                         photoBase64 = targetPhotoBase64,
                         userId = targetUserId
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = targetDisplayName,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = usernameColor(
                                     targetTier,
@@ -296,26 +303,27 @@ fun UserListLongPressMenuDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(34.dp)
                             .testTag("user_list_popup_close_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close user menu"
+                            contentDescription = "Close user menu",
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                // 1. Add Friend (friendship-aware)
+                // Compact 3-action primary bar: Friend · Message · Profile
                 val friendAccepted = friendship?.isAccepted() == true
                 val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
                 val friendOutgoing = friendship?.isOutgoingFor(currentUserId) == true
                 val friendLabel = when {
-                    friendAccepted -> "Already Friends"
-                    friendIncoming -> "Accept Friend Request"
-                    friendOutgoing -> "Friend Request Sent"
+                    friendAccepted -> "Friends"
+                    friendIncoming -> "Accept"
+                    friendOutgoing -> "Sent"
                     else -> "Add Friend"
                 }
                 val friendIcon = when {
@@ -324,58 +332,61 @@ fun UserListLongPressMenuDialog(
                     else -> Icons.Rounded.PersonAdd
                 }
                 val friendEnabled = !friendAccepted && !friendOutgoing
-                UserListPopupActionRow(
-                    icon = friendIcon,
-                    label = friendLabel,
-                    tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                    enabled = friendEnabled,
-                    testTag = "user_list_popup_add_friend",
-                    onClick = {
-                        if (friendIncoming && friendship != null) {
-                            onAcceptFriendRequest(friendship)
-                        } else if (!friendAccepted && !friendOutgoing) {
-                            onAddFriend()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    UserListPopupCompactTile(
+                        icon = friendIcon,
+                        label = friendLabel,
+                        tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        enabled = friendEnabled,
+                        testTag = "user_list_popup_add_friend",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (friendIncoming && friendship != null) {
+                                onAcceptFriendRequest(friendship)
+                            } else if (!friendAccepted && !friendOutgoing) {
+                                onAddFriend()
+                            }
+                            onDismiss()
                         }
-                        onDismiss()
-                    }
-                )
-
-                // 2. Private Message
-                UserListPopupActionRow(
-                    icon = Icons.Rounded.Mail,
-                    label = "Private Message",
-                    tint = VoiceCyan,
-                    enabled = true,
-                    testTag = "user_list_popup_private_message",
-                    onClick = {
-                        onDismiss()
-                        onPrivateMessage()
-                    }
-                )
-
-                // 3. View Profile
-                UserListPopupActionRow(
-                    icon = Icons.Rounded.Person,
-                    label = "View Profile",
-                    tint = SnapBlue,
-                    enabled = true,
-                    testTag = "user_list_popup_view_profile",
-                    onClick = {
-                        onDismiss()
-                        onViewProfile()
-                    }
-                )
+                    )
+                    UserListPopupCompactTile(
+                        icon = Icons.Rounded.Mail,
+                        label = "Message",
+                        tint = VoiceCyan,
+                        enabled = true,
+                        testTag = "user_list_popup_private_message",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onPrivateMessage()
+                        }
+                    )
+                    UserListPopupCompactTile(
+                        icon = Icons.Rounded.Person,
+                        label = "Profile",
+                        tint = SnapBlue,
+                        enabled = true,
+                        testTag = "user_list_popup_view_profile",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onViewProfile()
+                        }
+                    )
+                }
 
                 // 4. Admin, Staff & Room Admin Controls
                 if (hasModControls) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Text(
                         text = modSectionTitle,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = ModAmber,
-                        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+                        modifier = Modifier.padding(top = 1.dp, start = 2.dp)
                     )
 
                     if (onViewReport != null) {
@@ -556,8 +567,8 @@ fun StaffUserQuickControlsSection(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("user_list_popup_full_staff_controls"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // 1. Notes (Admin & Support)
         StaffQuickControlChipButton(
@@ -803,20 +814,20 @@ private fun StaffQuickControlChipButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 34.dp)
             .testTag(testTag)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(14.dp)
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -1041,6 +1052,55 @@ fun StaffSendWarningDialog(
 }
 
 @Composable
+private fun UserListPopupCompactTile(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    enabled: Boolean,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+            alpha = if (enabled) 0.55f else 0.25f
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun UserListPopupActionRow(
     icon: ImageVector,
     label: String,
@@ -1050,33 +1110,33 @@ private fun UserListPopupActionRow(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(11.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(
-            alpha = if (enabled) 0.50f else 0.25f
+            alpha = if (enabled) 0.48f else 0.22f
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(11.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(9.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface

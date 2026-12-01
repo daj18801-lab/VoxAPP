@@ -25,7 +25,11 @@ import com.example.R
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.Friendship
+import com.example.data.PostComment
 import com.example.data.PresenceStatus
+import com.example.data.ProfilePost
+import com.example.data.Reel
+import com.example.data.ReelComment
 import com.example.data.StaffTier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -60,6 +64,22 @@ data class LockScreenRecentDm(
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
 }
+
+/**
+ * Notification event emitted when someone reacts, likes, or comments on one of the
+ * signed-in user's posts, pictures, or reels.
+ */
+data class PostActivityNotificationEvent(
+    val id: String,
+    val postId: String,
+    val actorId: String,
+    val actorName: String,
+    val title: String,
+    val body: String,
+    val badgeEmoji: String,
+    val isPicture: Boolean,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
 
 /**
  * Lock screen background themes. Default Midnight Navy is free for all users;
@@ -207,6 +227,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_LOCK_SCREEN_BG_PHOTO_BASE64 = "lock_screen_bg_photo_base64"
     private const val KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED = "lock_screen_custom_bg_unlocked"
     private const val KEY_KEEP_CPU_AWAKE_ENABLED = "ptt_keep_cpu_awake_enabled"
+    private const val KEY_POST_ACTIVITY_NOTIFY_ENABLED = "post_activity_notify_enabled"
+    private const val KEY_SMARTWATCH_DM_ENABLED = "dm_smartwatch_bridge_enabled"
     private const val KEY_PTT_SPAM_WARNING_AT_PREFIX = "ptt_spam_warning_at_"
     private const val KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX = "ptt_local_suspended_until_"
 
@@ -374,6 +396,21 @@ object DirectMessageNotificationPrefs {
 
     fun setKeepCpuAwakeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_KEEP_CPU_AWAKE_ENABLED, enabled).apply()
+    }
+
+    fun isPostActivityNotifyEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_POST_ACTIVITY_NOTIFY_ENABLED, true)
+
+    fun setPostActivityNotifyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_POST_ACTIVITY_NOTIFY_ENABLED, enabled).apply()
+        DirectMessageNotificationHelper.syncPostActivityEnabledState(enabled)
+    }
+
+    fun isSmartwatchDmEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SMARTWATCH_DM_ENABLED, true)
+
+    fun setSmartwatchDmEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SMARTWATCH_DM_ENABLED, enabled).apply()
     }
 
     fun saveLastRecentDm(context: Context, dm: LockScreenRecentDm) {
@@ -620,6 +657,7 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_FRIEND_ALERT = "voxstage_friend_attention_alerts"
     const val CHANNEL_ID_GROUP_URGENT_ALERT = "voxstage_group_urgent_alerts"
     const val CHANNEL_ID_FRIEND_ONLINE = "voxstage_friend_online_alerts"
+    const val CHANNEL_ID_POST_ACTIVITY = "voxstage_post_activity_alerts"
     const val EXTRA_DM_THREAD_ID = "extra_dm_thread_id"
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
@@ -631,6 +669,7 @@ object DirectMessageNotificationHelper {
     private const val FRIEND_ALERT_NOTIFICATION_ID_BASE = 46_000
     private const val GROUP_ALERT_NOTIFICATION_ID_BASE = 48_000
     private const val FRIEND_ONLINE_NOTIFICATION_ID_BASE = 49_800
+    private const val POST_ACTIVITY_NOTIFICATION_ID_BASE = 50_400
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val DISMISS_REQ_BASE = 56_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
@@ -647,6 +686,37 @@ object DirectMessageNotificationHelper {
 
     private val _friendOnlineEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
     val friendOnlineEvents: SharedFlow<Pair<String, String>> = _friendOnlineEvents.asSharedFlow()
+
+    private val _postActivityEvents = MutableSharedFlow<PostActivityNotificationEvent>(extraBufferCapacity = 16)
+    val postActivityEvents: SharedFlow<PostActivityNotificationEvent> = _postActivityEvents.asSharedFlow()
+
+    private val _recentPostActivities = MutableStateFlow<List<PostActivityNotificationEvent>>(emptyList())
+    val recentPostActivities: StateFlow<List<PostActivityNotificationEvent>> = _recentPostActivities.asStateFlow()
+
+    private val _unreadPostActivityCount = MutableStateFlow(0)
+    val unreadPostActivityCount: StateFlow<Int> = _unreadPostActivityCount.asStateFlow()
+
+    private val _postActivityEnabled = MutableStateFlow(true)
+    val postActivityEnabled: StateFlow<Boolean> = _postActivityEnabled.asStateFlow()
+
+    fun syncPostActivityEnabledState(enabled: Boolean) {
+        _postActivityEnabled.value = enabled
+    }
+
+    fun loadPostActivityEnabledState(context: Context): Boolean {
+        val enabled = DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context)
+        _postActivityEnabled.value = enabled
+        return enabled
+    }
+
+    fun markPostActivitiesRead() {
+        _unreadPostActivityCount.value = 0
+    }
+
+    fun clearPostActivities() {
+        _recentPostActivities.value = emptyList()
+        _unreadPostActivityCount.value = 0
+    }
 
     private val _recentDmForLockScreen = MutableStateFlow<LockScreenRecentDm?>(null)
     val recentDmForLockScreen: StateFlow<LockScreenRecentDm?> = _recentDmForLockScreen.asStateFlow()
@@ -837,6 +907,18 @@ object DirectMessageNotificationHelper {
                 }
                 manager.createNotificationChannel(friendOnlineChannel)
             }
+            if (manager.getNotificationChannel(CHANNEL_ID_POST_ACTIVITY) == null) {
+                val postActivityChannel = NotificationChannel(
+                    CHANNEL_ID_POST_ACTIVITY,
+                    "Post & Picture Activity",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifies you when someone likes, reacts, or comments on your posts or pictures."
+                    enableVibration(true)
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(postActivityChannel)
+            }
         }
     }
 
@@ -860,8 +942,27 @@ object DirectMessageNotificationHelper {
     fun groupAlertNotificationIdForThread(threadId: String): Int =
         GROUP_ALERT_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
 
+    private data class NotifiedDmEntry(
+        val senderId: String,
+        val senderName: String,
+        val text: String,
+        val timestampMillis: Long
+    )
+
+    private val recentNotifiedMessagesByThread =
+        java.util.concurrent.ConcurrentHashMap<String, MutableList<NotifiedDmEntry>>()
+
+    private val SMARTWATCH_QUICK_REPLIES: Array<CharSequence> = arrayOf(
+        "On my way",
+        "Call you soon",
+        "Got it 👍",
+        "Busy right now",
+        "Sounds good!"
+    )
+
     fun cancelThreadNotification(context: Context, threadId: String) {
         if (threadId.isBlank()) return
+        recentNotifiedMessagesByThread.remove(threadId)
         try {
             NotificationManagerCompat.from(context).cancel(notificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(alertNotificationIdForThread(threadId))
@@ -872,6 +973,7 @@ object DirectMessageNotificationHelper {
     }
 
     fun cancelAllNotifications(context: Context) {
+        recentNotifiedMessagesByThread.clear()
         try {
             NotificationManagerCompat.from(context).cancelAll()
         } catch (_: SecurityException) {
@@ -1481,10 +1583,14 @@ object DirectMessageNotificationHelper {
         )
         if (msgKey == lastNotified || wasDismissed) return
 
-        // Suppress top-bar notification if the user has this DM window open OR the VOX lock screen is open
+        val smartwatchDmEnabled = DirectMessageNotificationPrefs.isSmartwatchDmEnabled(context)
+
+        // Suppress top-bar notification if the user has this exact DM window open in the foreground.
+        // When the VOX lock screen is open, still post the bridged notification if Smartwatch DM
+        // forwarding is enabled so a connected smartwatch receives incoming DMs on the wrist.
         val readingThisChatNow = VoxStageNotificationState.isAppInForeground &&
             VoxStageNotificationState.activeDmThreadId == thread.id
-        if (readingThisChatNow || VoxStageNotificationState.isLockScreenOpen) {
+        if (readingThisChatNow || (VoxStageNotificationState.isLockScreenOpen && !smartwatchDmEnabled)) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             return
         }
@@ -1517,15 +1623,37 @@ object DirectMessageNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val senderPerson = Person.Builder()
-            .setName(senderName)
-            .setKey(thread.lastMessageSenderId)
-            .build()
+        // Append to short per-thread history so connected smartwatches display conversation context
+        val threadHistory = recentNotifiedMessagesByThread.getOrPut(thread.id) { mutableListOf() }
+        val historySnapshot = synchronized(threadHistory) {
+            val newEntry = NotifiedDmEntry(
+                senderId = thread.lastMessageSenderId,
+                senderName = senderName,
+                text = messagePreview,
+                timestampMillis = messageTimestamp
+            )
+            if (threadHistory.lastOrNull()?.let { it.text == newEntry.text && it.timestampMillis == newEntry.timestampMillis } != true) {
+                threadHistory.add(newEntry)
+                while (threadHistory.size > 5) {
+                    threadHistory.removeAt(0)
+                }
+            }
+            threadHistory.toList()
+        }
+
         val messagingStyle = NotificationCompat.MessagingStyle(
             Person.Builder().setName("You").setKey(currentUserId).build()
         )
+            .setGroupConversation(thread.isGroup)
             .setConversationTitle(if (thread.isGroup) thread.displayTitle(currentUserId) else null)
-            .addMessage(messagePreview, messageTimestamp, senderPerson)
+
+        historySnapshot.forEach { entry ->
+            val person = Person.Builder()
+                .setName(entry.senderName)
+                .setKey(entry.senderId.ifBlank { entry.senderName })
+                .build()
+            messagingStyle.addMessage(entry.text, entry.timestampMillis, person)
+        }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_message)
@@ -1536,14 +1664,27 @@ object DirectMessageNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(
+                if (smartwatchDmEnabled) NotificationCompat.VISIBILITY_PUBLIC
+                else NotificationCompat.VISIBILITY_PRIVATE
+            )
+            .setLocalOnly(!smartwatchDmEnabled)
             .setAutoCancel(true)
             .setGroup(GROUP_KEY_DM)
             .setContentIntent(pendingIntent)
 
+        if (smartwatchDmEnabled) {
+            builder.extend(
+                NotificationCompat.WearableExtender()
+                    .setBridgeTag("vox_dm")
+                    .setDismissalId("vox_dm_${thread.id}")
+            )
+        }
+
         if (!thread.voxOfficial) {
             val remoteInput = RemoteInput.Builder(KEY_QUICK_REPLY_TEXT)
                 .setLabel(context.getString(R.string.hint_quick_reply))
+                .setChoices(SMARTWATCH_QUICK_REPLIES)
                 .build()
             val replyIntent = Intent(context, DirectMessageQuickReplyReceiver::class.java).apply {
                 putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
@@ -1566,6 +1707,8 @@ object DirectMessageNotificationHelper {
                 replyPendingIntent
             )
                 .addRemoteInput(remoteInput)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(false)
                 .setAllowGeneratedReplies(true)
                 .build()
             builder.addAction(quickReplyAction)
@@ -1581,11 +1724,15 @@ object DirectMessageNotificationHelper {
             dismissIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        builder.addAction(
+        val markReadAction = NotificationCompat.Action.Builder(
             0,
             context.getString(R.string.action_dismiss_mark_read),
             dismissPendingIntent
         )
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
+        builder.addAction(markReadAction)
 
         try {
             NotificationManagerCompat.from(context).notify(
@@ -1662,6 +1809,61 @@ object DirectMessageNotificationHelper {
         }
     }
 
+    fun notifyPostActivity(
+        context: Context,
+        currentUserId: String,
+        event: PostActivityNotificationEvent
+    ) {
+        if (currentUserId.isBlank() || event.actorId == currentUserId) return
+        val enabled = DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context)
+        _postActivityEnabled.value = enabled
+        if (!enabled) return
+
+        // Record in recent activity feed for the Chat tab bell panel (deduplicated by id)
+        val existing = _recentPostActivities.value
+        if (existing.any { it.id == event.id }) return
+        _recentPostActivities.value = (listOf(event) + existing).take(40)
+        _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
+
+        if (VoxStageNotificationState.isAppInForeground) {
+            _postActivityEvents.tryEmit(event)
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val notifId = POST_ACTIVITY_NOTIFICATION_ID_BASE + (event.id.hashCode() and 0x0FFF)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_USER_PROFILE_ID, currentUserId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_POST_ACTIVITY)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle(event.title)
+            .setContentText(event.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for post activity alert", sec)
+        }
+    }
+
     private const val TAG = "DMNotificationHelper"
     private const val BEEP_FRESHNESS_WINDOW_MS = 45_000L
 }
@@ -1680,12 +1882,21 @@ class DirectMessageNotificationMonitor(
     private var threadsRegistration: ListenerRegistration? = null
     private var friendshipsRegistration: ListenerRegistration? = null
     private var directoryRegistration: ListenerRegistration? = null
+    private var myPostsRegistration: ListenerRegistration? = null
+    private var myReelsRegistration: ListenerRegistration? = null
     private var initialSnapshotProcessed: Boolean = false
     private var friendshipsInitialized: Boolean = false
     private var directoryInitialized: Boolean = false
+    private var myPostsInitialized: Boolean = false
+    private var myReelsInitialized: Boolean = false
     private var acceptedFriendIds: Set<String> = emptySet()
     private val lastOnlineSeenAtMs = mutableMapOf<String, Long>()
     private val latestDirectoryEntries = mutableMapOf<String, DirectoryEntry>()
+    private val seenPostLikesByPostId = mutableMapOf<String, Set<String>>()
+    private val seenPostReactionsByPostId = mutableMapOf<String, Map<String, Set<String>>>()
+    private val seenPostCommentCountByPostId = mutableMapOf<String, Long>()
+    private val seenReelLikesByReelId = mutableMapOf<String, Set<String>>()
+    private val seenReelCommentCountByReelId = mutableMapOf<String, Long>()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val uid = firebaseAuth.currentUser?.uid
@@ -1696,6 +1907,7 @@ class DirectMessageNotificationMonitor(
 
     fun start() {
         DirectMessageNotificationHelper.ensureChannel(appContext)
+        DirectMessageNotificationHelper.loadPostActivityEnabledState(appContext)
         try {
             Firebase.auth.addAuthStateListener(authStateListener)
             rebindForUser(Firebase.auth.currentUser?.uid)
@@ -1711,17 +1923,29 @@ class DirectMessageNotificationMonitor(
         friendshipsRegistration = null
         directoryRegistration?.remove()
         directoryRegistration = null
+        myPostsRegistration?.remove()
+        myPostsRegistration = null
+        myReelsRegistration?.remove()
+        myReelsRegistration = null
         activeUserId = uid
         initialSnapshotProcessed = false
         friendshipsInitialized = false
         directoryInitialized = false
+        myPostsInitialized = false
+        myReelsInitialized = false
         acceptedFriendIds = emptySet()
         lastOnlineSeenAtMs.clear()
         latestDirectoryEntries.clear()
+        seenPostLikesByPostId.clear()
+        seenPostReactionsByPostId.clear()
+        seenPostCommentCountByPostId.clear()
+        seenReelLikesByReelId.clear()
+        seenReelCommentCountByReelId.clear()
 
         if (uid.isNullOrBlank()) {
             DirectMessageNotificationHelper.cancelAllNotifications(appContext)
             DirectMessageNotificationHelper.clearRecentDm(appContext)
+            DirectMessageNotificationHelper.clearPostActivities()
             DirectMessageSyncWorker.cancel(appContext)
             return
         }
@@ -2013,6 +2237,225 @@ class DirectMessageNotificationMonitor(
                             }
                         } else {
                             lastOnlineSeenAtMs.remove(entryId)
+                        }
+                    }
+                }
+
+            // Watch user's own posts & pictures for new likes, emoji reactions, and comments
+            myPostsRegistration = db.collection("profilePosts")
+                .whereEqualTo("authorId", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!myPostsInitialized) {
+                        myPostsInitialized = true
+                        snapshot.documents.forEach { doc ->
+                            val post = doc.toObject(ProfilePost::class.java) ?: return@forEach
+                            val pid = post.id.ifBlank { doc.id }
+                            seenPostLikesByPostId[pid] = post.likedByUserIds.toSet()
+                            seenPostReactionsByPostId[pid] = post.reactionsByEmoji.mapValues { it.value.toSet() }
+                            seenPostCommentCountByPostId[pid] = post.commentCount
+                        }
+                        return@addSnapshotListener
+                    }
+
+                    for (change in snapshot.documentChanges) {
+                        val doc = change.document
+                        val post = doc.toObject(ProfilePost::class.java)
+                        val pid = post.id.ifBlank { doc.id }
+                        if (change.type == DocumentChange.Type.REMOVED) {
+                            seenPostLikesByPostId.remove(pid)
+                            seenPostReactionsByPostId.remove(pid)
+                            seenPostCommentCountByPostId.remove(pid)
+                            continue
+                        }
+                        if (change.type == DocumentChange.Type.ADDED) {
+                            seenPostLikesByPostId[pid] = post.likedByUserIds.toSet()
+                            seenPostReactionsByPostId[pid] = post.reactionsByEmoji.mapValues { it.value.toSet() }
+                            seenPostCommentCountByPostId[pid] = post.commentCount
+                            continue
+                        }
+
+                        val hasPicture = post.imageBase64.isNotBlank()
+                        val itemNoun = if (hasPicture) "picture" else "post"
+                        val postPreview = post.text.trim().take(70)
+                        val nowMs = System.currentTimeMillis()
+
+                        // 1. New Likes
+                        val prevLikes = seenPostLikesByPostId[pid] ?: emptySet()
+                        val newLikes = post.likedByUserIds.toSet()
+                        seenPostLikesByPostId[pid] = newLikes
+                        (newLikes - prevLikes).filter { it.isNotBlank() && it != uid }.forEach { likerUid ->
+                            val actorName = latestDirectoryEntries[likerUid]?.effectiveDisplayName()
+                                ?.ifBlank { null } ?: "Someone"
+                            DirectMessageNotificationHelper.notifyPostActivity(
+                                context = appContext,
+                                currentUserId = uid,
+                                event = PostActivityNotificationEvent(
+                                    id = "post_like_${pid}_${likerUid}_${nowMs / 1000L}",
+                                    postId = pid,
+                                    actorId = likerUid,
+                                    actorName = actorName,
+                                    title = "$actorName liked your $itemNoun",
+                                    body = if (postPreview.isNotBlank()) "❤️ \"$postPreview\"" else "❤️ Tap to view your $itemNoun",
+                                    badgeEmoji = "❤️",
+                                    isPicture = hasPicture,
+                                    timestampMillis = nowMs
+                                )
+                            )
+                        }
+
+                        // 2. New Emoji Reactions
+                        val prevReactions = seenPostReactionsByPostId[pid] ?: emptyMap()
+                        val newReactions = post.reactionsByEmoji.mapValues { it.value.toSet() }
+                        seenPostReactionsByPostId[pid] = newReactions
+                        newReactions.forEach { (emoji, users) ->
+                            val oldUsers = prevReactions[emoji] ?: emptySet()
+                            (users - oldUsers).filter { it.isNotBlank() && it != uid }.forEach { reactorUid ->
+                                val actorName = latestDirectoryEntries[reactorUid]?.effectiveDisplayName()
+                                    ?.ifBlank { null } ?: "Someone"
+                                DirectMessageNotificationHelper.notifyPostActivity(
+                                    context = appContext,
+                                    currentUserId = uid,
+                                    event = PostActivityNotificationEvent(
+                                        id = "post_react_${pid}_${emoji}_${reactorUid}_${nowMs / 1000L}",
+                                        postId = pid,
+                                        actorId = reactorUid,
+                                        actorName = actorName,
+                                        title = "$actorName reacted $emoji to your $itemNoun",
+                                        body = if (postPreview.isNotBlank()) "\"$postPreview\"" else "Tap to view your $itemNoun",
+                                        badgeEmoji = emoji,
+                                        isPicture = hasPicture,
+                                        timestampMillis = nowMs
+                                    )
+                                )
+                            }
+                        }
+
+                        // 3. New Comments
+                        val prevCommentCount = seenPostCommentCountByPostId[pid] ?: post.commentCount
+                        seenPostCommentCountByPostId[pid] = post.commentCount
+                        if (post.commentCount > prevCommentCount) {
+                            db.collection("profilePosts").document(pid)
+                                .collection("comments")
+                                .get()
+                                .addOnSuccessListener { commentSnap ->
+                                    val latest = commentSnap.documents
+                                        .mapNotNull { it.toObject(PostComment::class.java) }
+                                        .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                                        ?: return@addOnSuccessListener
+                                    if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
+                                    val commenterName = latest.authorName.trim().ifBlank {
+                                        latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
+                                    }.ifBlank { "Someone" }
+                                    val commentPreview = latest.text.trim().take(120)
+                                    DirectMessageNotificationHelper.notifyPostActivity(
+                                        context = appContext,
+                                        currentUserId = uid,
+                                        event = PostActivityNotificationEvent(
+                                            id = "post_comment_${pid}_${latest.id.ifBlank { nowMs.toString() }}",
+                                            postId = pid,
+                                            actorId = latest.authorId,
+                                            actorName = commenterName,
+                                            title = "$commenterName commented on your $itemNoun",
+                                            body = if (commentPreview.isNotBlank()) "\"$commentPreview\"" else "Tap to view comment",
+                                            badgeEmoji = "💬",
+                                            isPicture = hasPicture,
+                                            timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
+                                        )
+                                    )
+                                }
+                        }
+                    }
+                }
+
+            // Watch user's own reels/videos for new likes and comments
+            myReelsRegistration = db.collection("reels")
+                .whereEqualTo("authorId", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!myReelsInitialized) {
+                        myReelsInitialized = true
+                        snapshot.documents.forEach { doc ->
+                            val reel = doc.toObject(Reel::class.java) ?: return@forEach
+                            val rid = reel.id.ifBlank { doc.id }
+                            seenReelLikesByReelId[rid] = reel.likedByUserIds.toSet()
+                            seenReelCommentCountByReelId[rid] = reel.commentCount
+                        }
+                        return@addSnapshotListener
+                    }
+
+                    for (change in snapshot.documentChanges) {
+                        val doc = change.document
+                        val reel = doc.toObject(Reel::class.java)
+                        val rid = reel.id.ifBlank { doc.id }
+                        if (change.type == DocumentChange.Type.REMOVED) {
+                            seenReelLikesByReelId.remove(rid)
+                            seenReelCommentCountByReelId.remove(rid)
+                            continue
+                        }
+                        if (change.type == DocumentChange.Type.ADDED) {
+                            seenReelLikesByReelId[rid] = reel.likedByUserIds.toSet()
+                            seenReelCommentCountByReelId[rid] = reel.commentCount
+                            continue
+                        }
+                        val nowMs = System.currentTimeMillis()
+                        val captionPreview = reel.caption.trim().take(70)
+
+                        val prevLikes = seenReelLikesByReelId[rid] ?: emptySet()
+                        val newLikes = reel.likedByUserIds.toSet()
+                        seenReelLikesByReelId[rid] = newLikes
+                        (newLikes - prevLikes).filter { it.isNotBlank() && it != uid }.forEach { likerUid ->
+                            val actorName = latestDirectoryEntries[likerUid]?.effectiveDisplayName()
+                                ?.ifBlank { null } ?: "Someone"
+                            DirectMessageNotificationHelper.notifyPostActivity(
+                                context = appContext,
+                                currentUserId = uid,
+                                event = PostActivityNotificationEvent(
+                                    id = "reel_like_${rid}_${likerUid}_${nowMs / 1000L}",
+                                    postId = rid,
+                                    actorId = likerUid,
+                                    actorName = actorName,
+                                    title = "$actorName liked your video",
+                                    body = if (captionPreview.isNotBlank()) "❤️ \"$captionPreview\"" else "❤️ Tap to view your video",
+                                    badgeEmoji = "❤️",
+                                    isPicture = true,
+                                    timestampMillis = nowMs
+                                )
+                            )
+                        }
+
+                        val prevComments = seenReelCommentCountByReelId[rid] ?: reel.commentCount
+                        seenReelCommentCountByReelId[rid] = reel.commentCount
+                        if (reel.commentCount > prevComments) {
+                            db.collection("reels").document(rid)
+                                .collection("comments")
+                                .get()
+                                .addOnSuccessListener { commentSnap ->
+                                    val latest = commentSnap.documents
+                                        .mapNotNull { it.toObject(ReelComment::class.java) }
+                                        .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                                        ?: return@addOnSuccessListener
+                                    if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
+                                    val commenterName = latest.authorName.trim().ifBlank {
+                                        latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
+                                    }.ifBlank { "Someone" }
+                                    val commentPreview = latest.text.trim().take(120)
+                                    DirectMessageNotificationHelper.notifyPostActivity(
+                                        context = appContext,
+                                        currentUserId = uid,
+                                        event = PostActivityNotificationEvent(
+                                            id = "reel_comment_${rid}_${latest.id.ifBlank { nowMs.toString() }}",
+                                            postId = rid,
+                                            actorId = latest.authorId,
+                                            actorName = commenterName,
+                                            title = "$commenterName commented on your video",
+                                            body = if (commentPreview.isNotBlank()) "\"$commentPreview\"" else "Tap to view comment",
+                                            badgeEmoji = "💬",
+                                            isPicture = true,
+                                            timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
+                                        )
+                                    )
+                                }
                         }
                     }
                 }

@@ -1028,7 +1028,8 @@ class VoxStageRepository(
         profileBoostedUntilMillis: Long? = null,
         spotlightFrameUntilMillis: Long? = null,
         spotlightFrameColorHex: String? = null,
-        referralCode: String? = null
+        referralCode: String? = null,
+        storyFriendsOnly: Boolean? = null
     ) {
         val safeName = displayName.trim().ifBlank { "Member" }.take(40)
         val safeHandle = handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
@@ -1098,6 +1099,7 @@ class VoxStageRepository(
                 "referralCode" to effectiveReferralCode,
                 "postCount" to existingPostCount,
                 "dmPolicy" to effectivePolicy.name,
+                "storyFriendsOnly" to (storyFriendsOnly ?: (existing.getBoolean("storyFriendsOnly") == true)),
                 "sex" to effectiveSex.name,
                 "age" to effectiveAge,
                 "online" to effectiveOnline,
@@ -1692,7 +1694,7 @@ class VoxStageRepository(
     }
 
     /**
-     * Enforces the Discovery weekly Story/photo limit for free members: max 1 Story per 7-day rolling window.
+     * Enforces the weekly Story/Discovery photo limit for free members: max 3 Stories per 7-day rolling window.
      * VOX Pro ($7.99/mo), VIP Pro ($15.99/mo), paid members, and Staff/Admins have unlimited Stories.
      */
     private suspend fun reserveWeeklyDiscoveryPhotoSlot(uid: String, myTier: StaffTier): List<Long>? {
@@ -1727,7 +1729,7 @@ class VoxStageRepository(
                 else -> "under 1 hour"
             }
             throw IllegalStateException(
-                "Weekly Story limit reached: Free members can post 1 Story per week. Try again in $waitLabel or upgrade to VOX Pro (\$7.99/mo) for unlimited Stories."
+                "Weekly Story limit reached: Free members can post ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} Stories per week. Try again in $waitLabel or upgrade to VOX Pro (\$7.99/mo) for unlimited Stories."
             )
         }
         return (activeTimestamps + nowMs).takeLast(UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK)
@@ -6518,10 +6520,15 @@ class VoxStageRepository(
         if (threadId.isBlank() || messageId.isBlank()) {
             return Result.failure(IllegalArgumentException("Invalid message reference"))
         }
-        val msgRef = db.collection("directThreads").document(threadId)
-            .collection("messages").document(messageId)
+        val threadRef = db.collection("directThreads").document(threadId)
+        val msgRef = threadRef.collection("messages").document(messageId)
         val path = msgRef.path
         return try {
+            val threadSnap = threadRef.get().await()
+            val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
+            if (currentPinnedId.isNotBlank() && currentPinnedId == messageId) {
+                return Result.failure(IllegalStateException("Pinned messages cannot be deleted until unpinned."))
+            }
             msgRef.update("hiddenByUserIds", FieldValue.arrayUnion(uid)).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -6761,7 +6768,9 @@ class VoxStageRepository(
                     snap.toObjects(
                         ProfilePost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    )
+                        .filterNot { it.isStory() }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -6784,11 +6793,13 @@ class VoxStageRepository(
                     snap.toObjects(
                         ProfilePost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedWith(
-                        compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
-                            .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                            .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                    ).take(80)
+                    )
+                        .filterNot { it.isStory() }
+                        .sortedWith(
+                            compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
+                                .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
+                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                        ).take(80)
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -6798,6 +6809,238 @@ class VoxStageRepository(
                     throw error
                 }
         )
+    }
+
+    /**
+     * Observes active 24-hour Stories (Snapchat/Facebook-style) stored in profilePosts
+     * with the [[VOX_STORY:...]] prefix. Automatically excludes stories older than 24 hours
+     * and cleans up any expired stories authored by the current user so they auto-delete after 24h.
+     */
+    fun observeActiveStories(): Flow<List<ProfilePost>> = flow {
+        val uid = requireUserId()
+        val path = "profilePosts"
+        val cleanedIds = HashSet<String>()
+        emitAll(
+            db.collection("profilePosts")
+                .snapshots()
+                .map { snap ->
+                    val nowMs = System.currentTimeMillis()
+                    val allDocs = snap.toObjects(
+                        ProfilePost::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    // Auto-delete expired 24h stories authored by the current user
+                    val myExpired = allDocs.filter { post ->
+                        post.isExpiredStory(nowMs) &&
+                            post.authorId == uid &&
+                            post.id.isNotBlank() &&
+                            cleanedIds.add(post.id)
+                    }
+                    if (myExpired.isNotEmpty()) {
+                        myExpired.forEach { expired ->
+                            db.collection("profilePosts").document(expired.id)
+                                .collection("storyChunks")
+                                .get()
+                                .addOnSuccessListener { chunkSnap ->
+                                    chunkSnap.documents.forEach { it.reference.delete() }
+                                    db.collection("profilePosts").document(expired.id).delete()
+                                }
+                                .addOnFailureListener {
+                                    db.collection("profilePosts").document(expired.id).delete()
+                                }
+                        }
+                    }
+                    allDocs
+                        .filter { it.isActiveStory(nowMs) }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: nowMs }
+                        .take(120)
+                }
+                .catch { error ->
+                    val unwrapped = unwrapFirestoreError(error)
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(unwrapped, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Updates the user's "Only allow friends to see my story" privacy setting
+     * in both users/{uid} and userDirectory/{uid}.
+     */
+    suspend fun updateStoryFriendsOnly(
+        enabled: Boolean,
+        currentProfile: UserProfile,
+        currentStaffTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "storyFriendsOnly" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            syncUserDirectoryEntry(
+                userId = uid,
+                displayName = currentProfile.displayName,
+                handle = currentProfile.handle,
+                bio = currentProfile.bio,
+                avatarColorHex = currentProfile.avatarColorHex,
+                photoBase64 = currentProfile.photoBase64,
+                staffTier = currentStaffTier,
+                storyFriendsOnly = enabled
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Loads chunked video bytes for a short video clip Story.
+     */
+    suspend fun loadStoryVideoChunks(storyId: String): Result<List<ReelChunk>> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "profilePosts/$storyId/storyChunks"
+        return try {
+            val snap = db.collection("profilePosts")
+                .document(storyId)
+                .collection("storyChunks")
+                .orderBy("chunkIndex")
+                .get()
+                .await()
+            val chunks = snap.toObjects(ReelChunk::class.java).sortedBy { it.chunkIndex }
+            Result.success(chunks)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.LIST, path)
+            }
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Publishes a 24-hour Snapchat/Facebook-style Story (photo + optional text, text with gradient background, or short video clip).
+     * Free members can post up to 3 Stories per rolling 7-day window; VOX Pro/VIP/paid members and Staff are unlimited.
+     */
+    suspend fun createStory(
+        myProfile: UserProfile,
+        myTier: StaffTier,
+        caption: String,
+        imageBase64: String,
+        backgroundStyleId: String,
+        friendsOnly: Boolean = myProfile.storyFriendsOnly,
+        preparedVideo: com.example.media.PreparedReelVideo? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val docRef = db.collection("profilePosts").document()
+        val path = docRef.path
+        return try {
+            val cleanCaption = caption.trim().take(880)
+            val effectiveImage = (preparedVideo?.thumbnailBase64 ?: imageBase64).trim()
+            val isVideo = preparedVideo != null
+            require(cleanCaption.isNotEmpty() || effectiveImage.isNotEmpty() || isVideo) {
+                "Write a Story message, add a photo, or pick a short video clip first."
+            }
+            require(effectiveImage.length <= 460_000) {
+                "Story photo is too large. Try selecting another photo."
+            }
+            val encodedText = ProfilePost.encodeStoryText(
+                backgroundStyleId = backgroundStyleId,
+                caption = cleanCaption,
+                friendsOnly = friendsOnly,
+                isVideo = isVideo,
+                videoDurationSec = preparedVideo?.durationSec?.toInt() ?: 0
+            )
+            val safeName = myProfile.displayName.trim().ifBlank { "Member" }.take(40)
+            val safeHandle = myProfile.handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
+            val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
+            val safeAvatarPhoto = if (myProfile.photoBase64.length <= 140_000) myProfile.photoBase64 else ""
+
+            val storyPayload = mapOf(
+                "authorId" to uid,
+                "authorName" to safeName,
+                "authorHandle" to safeHandle,
+                "authorColorHex" to safeColor,
+                "authorPhotoBase64" to safeAvatarPhoto,
+                "authorTier" to myTier.name,
+                "text" to encodedText,
+                "imageBase64" to effectiveImage,
+                "locked" to false,
+                "unlockPricePoints" to 2L,
+                "unlockedByUserIds" to emptyList<String>(),
+                "boostedAtMillis" to 0L,
+                "boostedUntilMillis" to 0L,
+                "likedByUserIds" to emptyList<String>(),
+                "commentCount" to 0L,
+                "shareCount" to 0L,
+                "sharedFromPostId" to "",
+                "sharedFromAuthorId" to "",
+                "sharedFromAuthorName" to "",
+                "sharedFromAuthorHandle" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            // Always enforce weekly Story quota (3/week for free members; unlimited for Pro/VIP/paid/Staff)
+            val updatedWeeklyStoryTimestamps = reserveWeeklyDiscoveryPhotoSlot(uid, myTier)
+            val updatedPicTimestamps = if (effectiveImage.isNotEmpty()) {
+                reservePictureUploadSlot(uid)
+            } else null
+
+            val userRef = db.collection("users").document(uid)
+            if (updatedWeeklyStoryTimestamps != null || updatedPicTimestamps != null) {
+                val batch = db.batch()
+                batch.set(docRef, storyPayload)
+                val userPatch = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (updatedWeeklyStoryTimestamps != null) {
+                    userPatch["discoveryPhotoTimestamps"] = updatedWeeklyStoryTimestamps
+                }
+                if (updatedPicTimestamps != null) {
+                    userPatch["pictureUploadTimestamps"] = updatedPicTimestamps
+                }
+                batch.update(userRef, userPatch)
+                batch.commit().await()
+            } else {
+                docRef.set(storyPayload).await()
+            }
+
+            // Upload video clip chunks if this Story is a short video clip
+            if (preparedVideo != null && preparedVideo.chunksBase64.isNotEmpty()) {
+                val chunksCol = docRef.collection("storyChunks")
+                preparedVideo.chunksBase64.forEachIndexed { idx, chunkData ->
+                    chunksCol.document("chunk_$idx").set(
+                        mapOf(
+                            "reelId" to docRef.id,
+                            "authorId" to uid,
+                            "chunkIndex" to idx,
+                            "dataBase64" to chunkData
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun createProfilePost(
@@ -7350,6 +7593,40 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfilePost(
+        post: ProfilePost,
+        newText: String,
+        newImageBase64: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (post.authorId != uid) {
+            return Result.failure(IllegalAccessException("Only the author can edit this post."))
+        }
+        val trimmedText = newText.trim().take(1000)
+        val effectiveImage = newImageBase64 ?: post.imageBase64
+        if (!post.isStory() && trimmedText.isBlank() && effectiveImage.isBlank()) {
+            return Result.failure(IllegalArgumentException("Post must have text or a photo."))
+        }
+        val path = "profilePosts/${post.id}"
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "text" to trimmedText,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newImageBase64 != null) {
+                updates["imageBase64"] = newImageBase64
+            }
+            db.collection("profilePosts").document(post.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -8534,9 +8811,14 @@ class VoxStageRepository(
         messageId: String
     ): Result<Unit> {
         if (auth.currentUser?.uid == null) return Result.success(Unit)
-        val path = "directThreads/$threadId/messages/$messageId"
         return try {
-            db.collection("directThreads").document(threadId)
+            val threadRef = db.collection("directThreads").document(threadId)
+            val threadSnap = threadRef.get().await()
+            val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
+            if (currentPinnedId.isNotBlank() && currentPinnedId == messageId) {
+                return Result.success(Unit)
+            }
+            threadRef
                 .collection("messages").document(messageId)
                 .delete()
                 .await()
@@ -8552,6 +8834,7 @@ class VoxStageRepository(
     /**
      * Sweeps the user's non-official DM threads and deletes messages older than 12 hours
      * (or past their custom disappearing timer) from Firestore to save server storage.
+     * Pinned messages are always protected and never deleted unless unpinned first.
      */
     suspend fun purgeExpiredDirectMessagesForThreads(
         threads: List<DirectThread>,
@@ -8569,15 +8852,19 @@ class VoxStageRepository(
 
         for (thread in eligibleThreads) {
             runCatching {
-                val snap = db.collection("directThreads")
-                    .document(thread.id)
+                val threadRef = db.collection("directThreads").document(thread.id)
+                val freshThreadSnap = threadRef.get().await()
+                if (!freshThreadSnap.exists()) return@runCatching
+                val freshPinnedId = freshThreadSnap.getString("pinnedMessageId").orEmpty()
+                val snap = threadRef
                     .collection("messages")
                     .whereArrayContains("participantIds", uid)
                     .get()
                     .await()
                 val expiredRefs = snap.documents.mapNotNull { doc ->
                     val msg = doc.toObject(DirectMessage::class.java) ?: return@mapNotNull null
-                    val isPinned = thread.pinnedMessageId.isNotBlank() && msg.id == thread.pinnedMessageId
+                    val isPinned = (freshPinnedId.isNotBlank() && msg.id == freshPinnedId) ||
+                        (thread.pinnedMessageId.isNotBlank() && msg.id == thread.pinnedMessageId)
                     if (msg.isExpired(nowMs, isPinned = isPinned)) doc.reference else null
                 }
                 if (expiredRefs.isNotEmpty()) {
@@ -12268,6 +12555,43 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserFileNote(
+        targetUserId: String,
+        noteId: String,
+        updatedText: String,
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "userModerationFiles/$targetUserId/notes/$noteId"
+        return try {
+            require(actorTier.isStaff()) { "Only Support Staff or Admins can edit file notes." }
+            require(targetUserId.isNotBlank() && noteId.isNotBlank()) { "Invalid note selection." }
+            val cleanText = updatedText.trim().take(450)
+            require(cleanText.length >= 2) { "Please enter a note (at least 2 characters)." }
+            guardAppOwnerProtection(
+                targetUserId = targetUserId,
+                attemptedAction = "edit a note in the App Owner's moderation file",
+                actorName = actorName,
+                actorTier = actorTier
+            )?.let { return it }
+
+            db.collection("userModerationFiles")
+                .document(targetUserId)
+                .collection("notes")
+                .document(noteId)
+                .update("reason", cleanText)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

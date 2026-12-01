@@ -87,6 +87,9 @@ object PrivateVoiceCallSessionManager {
     private val _remoteVideoTracks = MutableStateFlow<Map<String, RemoteVideoTrack>>(emptyMap())
     val remoteVideoTracks: StateFlow<Map<String, RemoteVideoTrack>> = _remoteVideoTracks.asStateFlow()
 
+    private val _remoteVideoStreams = MutableStateFlow<List<RemoteVideoStream>>(emptyList())
+    val remoteVideoStreams: StateFlow<List<RemoteVideoStream>> = _remoteVideoStreams.asStateFlow()
+
     private val _remoteActiveSpeakerName = MutableStateFlow<String?>(null)
     val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
 
@@ -136,6 +139,11 @@ object PrivateVoiceCallSessionManager {
         scope.launch {
             roomManager.remoteVideoTracks.collect { tracks ->
                 _remoteVideoTracks.value = tracks
+            }
+        }
+        scope.launch {
+            roomManager.remoteVideoStreams.collect { streams ->
+                _remoteVideoStreams.value = streams
             }
         }
         scope.launch {
@@ -402,12 +410,12 @@ object PrivateVoiceCallSessionManager {
         }
     }
 
-    fun endCallForThread(context: Context, threadId: String) {
-        if (_activeThreadId.value != threadId) return
-        endAnyActiveCall(context)
+    fun endCallForThread(context: Context, threadId: String): Boolean {
+        if (_activeThreadId.value != threadId) return false
+        return endAnyActiveCall(context)
     }
 
-    fun endAnyActiveCall(context: Context) {
+    fun endAnyActiveCall(context: Context): Boolean {
         val appContext = context.applicationContext
         val prevThread = _activeThreadId.value
         clearLocalCallFlags()
@@ -419,6 +427,7 @@ object PrivateVoiceCallSessionManager {
                 runCatching { roomManager.disconnectSuspend() }
             }
         }
+        var restoredPtt = false
         if (!prevThread.isNullOrBlank()) {
             UsageQuotaManager.flushNow()
             if (!PrivateCallForegroundService.isPttMode &&
@@ -426,8 +435,9 @@ object PrivateVoiceCallSessionManager {
             ) {
                 PrivateCallForegroundService.stop(appContext)
             }
-            LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+            restoredPtt = LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
         }
+        return restoredPtt
     }
 
     /**
@@ -474,6 +484,7 @@ object PrivateVoiceCallSessionManager {
         _isConnecting.value = false
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()
+        _remoteVideoStreams.value = emptyList()
         _remoteActiveSpeakerName.value = null
     }
 }

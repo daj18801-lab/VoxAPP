@@ -163,6 +163,7 @@ import com.example.ui.components.InviteFriendReferralCard
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.ProMemberBadge
+import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.PttCustomizationShopCard
 import com.example.ui.components.SharePostDialog
@@ -229,6 +230,7 @@ fun ProfileScreen(
     onExternalSharePost: (ProfilePost) -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onToggleLikePost: (ProfilePost) -> Unit,
+    onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onDeletePost: (ProfilePost) -> Unit,
     onBuyPoints: (Long) -> Unit,
     onUpgradeToProPlay: () -> Unit = {},
@@ -247,6 +249,7 @@ fun ProfileScreen(
     onRedeemReferralCode: (String) -> Unit = {},
     playBillingManager: com.example.billing.PlayBillingManager? = null,
     onSetDmPolicy: (DmPolicy) -> Unit,
+    onSetStoryFriendsOnly: (Boolean) -> Unit = {},
     onKickPaidDmMember: (senderId: String, senderName: String) -> Unit,
     onRequestAgeVerification: () -> Unit,
     onSaveProfile: (
@@ -356,6 +359,7 @@ fun ProfileScreen(
     val effectiveFriendsCount = maxOf(friendsCount, myFriendConnectionItems.size)
     var showNeedPointsForBoostDialog by remember { mutableStateOf(false) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
+    var editingPost by remember { mutableStateOf<ProfilePost?>(null) }
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var settingsSubTab by remember { mutableIntStateOf(0) } // 0=Profile, 1=VIP & Points, 2=PTT & Alerts, 3=Privacy & Team
@@ -364,6 +368,9 @@ fun ProfileScreen(
 
     var dmNotificationsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isDmNotificationsEnabled(context))
+    }
+    var smartwatchDmEnabled by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.isSmartwatchDmEnabled(context))
     }
     var friendAttentionAlertsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isFriendAttentionAlertsEnabled(context))
@@ -1644,6 +1651,8 @@ fun ProfileScreen(
                                     onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                                     isStaffFreePerks = staffCapabilities.isStaff,
                                     onToggleLike = { onToggleLikePost(post) },
+                                    canEdit = post.authorId == currentUserId,
+                                    onEdit = { editingPost = post },
                                     onDelete = { onDeletePost(post) }
                                 )
                             }
@@ -2219,6 +2228,13 @@ fun ProfileScreen(
                                         subtitle = "Hold button to transmit voice on stage (classic Paltalk style)",
                                         checked = pushToTalkPreferred,
                                         onCheckedChange = { pushToTalkPreferred = it }
+                                    )
+
+                                    ToggleSettingRow(
+                                        title = "Only allow friends to see my story",
+                                        subtitle = "Keep your 24-hour Stories private to accepted friends and hide them from public Discovery",
+                                        checked = userProfile?.storyFriendsOnly == true,
+                                        onCheckedChange = onSetStoryFriendsOnly
                                     )
 
                                     if (staffCapabilities.effectiveCanEnterInvisible) {
@@ -3327,6 +3343,29 @@ fun ProfileScreen(
                                                 }
                                             )
 
+                                            Box(modifier = Modifier.testTag("toggle_smartwatch_dm_forwarding")) {
+                                                ToggleSettingRow(
+                                                    title = "Send DMs to Smartwatch",
+                                                    subtitle = "Forward incoming DMs to a connected Wear OS, Galaxy Watch, Pixel Watch, Garmin, or Fitbit smartwatch with quick replies & mark-as-read (enable VOX in your watch app)",
+                                                    checked = smartwatchDmEnabled && dmNotificationsEnabled && hasNotificationPermission,
+                                                    onCheckedChange = { enable ->
+                                                        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                            !DirectMessageNotificationHelper.hasNotificationPermission(context)
+                                                        ) {
+                                                            dmNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                        }
+                                                        smartwatchDmEnabled = enable
+                                                        DirectMessageNotificationPrefs.setSmartwatchDmEnabled(context, enable)
+                                                        if (enable && !dmNotificationsEnabled) {
+                                                            dmNotificationsEnabled = true
+                                                            DirectMessageNotificationPrefs.setDmNotificationsEnabled(context, true)
+                                                            DirectMessageNotificationHelper.ensureChannel(context)
+                                                            DirectMessageSyncWorker.schedule(context)
+                                                        }
+                                                    }
+                                                )
+                                            }
+
                                             Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {
                                                 ToggleSettingRow(
                                                     title = "Private Message Read Receipts",
@@ -3461,7 +3500,67 @@ fun ProfileScreen(
                     }
 
                     else -> {
-                        // SUB-TAB 3: PRIVATE MESSAGE PRIVACY
+                        // SUB-TAB 3: STORY & PRIVATE MESSAGE PRIVACY
+                        item(key = "story_privacy_settings_card") {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = LiveCoral.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = "Story privacy",
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Story Privacy",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (userProfile?.storyFriendsOnly == true) {
+                                                    "Friends Only · Hidden from public Discovery"
+                                                } else {
+                                                    "Public · Visible on Chats and Discovery Stories"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (userProfile?.storyFriendsOnly == true) ModAmber else SafetyEmerald
+                                            )
+                                        }
+                                        Switch(
+                                            checked = userProfile?.storyFriendsOnly == true,
+                                            onCheckedChange = onSetStoryFriendsOnly,
+                                            modifier = Modifier.testTag("story_friends_only_switch")
+                                        )
+                                    }
+                                    Text(
+                                        text = "Only allow friends to see my story. When turned on, only your accepted friends can view your 24-hour Stories on the DM bar and your Stories will never appear in public Discovery.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
                         item(key = "private_message_privacy_card") {
                             PrivateMessageSettingsCard(
                                 currentPolicy = userProfile?.dmPolicyEnum() ?: DmPolicy.OPEN,
@@ -3530,6 +3629,19 @@ fun ProfileScreen(
                 onDeletePostComment(post.id, commentId)
             },
             onDismiss = { activeCommentsPost = null }
+        )
+    }
+
+    editingPost?.let { postToEdit ->
+        EditProfilePostDialog(
+            post = postToEdit,
+            onSave = { newText, newImageBase64 ->
+                onEditPost(postToEdit, newText, newImageBase64) {
+                    editingPost = null
+                }
+            },
+            onDelete = { onDeletePost(postToEdit) },
+            onDismiss = { editingPost = null }
         )
     }
 
@@ -3853,7 +3965,7 @@ private fun ProMembershipCard(
                         .testTag("support_staff_free_perks_banner")
                 ) {
                     Text(
-                        text = "Support Staff Full Perks Active — Free of Charge. All VOX Pro/VIP features, boosts, Spotlight Frames, PTT Themes & Chirps are unlocked for you at 0 pts. All perk usage is logged for App Admins; abuse results in Support Staff removal.",
+                        text = "Support Staff Full Perks Active — Free of Charge. All VOX Pro/VIP features, boosts, Spotlight Frames & PTT Themes are unlocked for you at 0 pts. All perk usage is logged for App Admins; abuse results in Support Staff removal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(12.dp)
@@ -4022,7 +4134,7 @@ private fun ProMembershipCard(
                             text = "• PTT Live: 500 min/month\n" +
                                 "• Phone Voice Calls: 30 min/day (150 min/month)\n" +
                                 "• Video Calls: 15 min/day\n" +
-                                "• Stories: 1 Story per week · Standard Light & Dark themes",
+                                "• Stories: 3 Stories per week · Standard Light & Dark themes",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -4399,7 +4511,7 @@ private fun PointsWalletSettingsCard(
             }
 
             Text(
-                text = "Earn usable in-app points (added directly to your Points Balance, never cash) from paid DMs (+1 pt per \$5 paid DM) and login streaks. Spend points on Pro Membership (10 pts), promoting posts, videos, or your profile (5 pts), Spotlight Frames, and Custom PTT Themes & Walkie Chirps!",
+                text = "Earn usable in-app points (added directly to your Points Balance, never cash) from paid DMs (+1 pt per \$5 paid DM) and login streaks. Spend points on Pro Membership (10 pts), promoting posts, videos, or your profile (5 pts), Spotlight Frames, and Custom PTT Themes!",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

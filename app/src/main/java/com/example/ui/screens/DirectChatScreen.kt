@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +77,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -173,6 +175,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -212,11 +216,16 @@ import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.DockedCirclePttButton
+import com.example.ui.components.ChatTimeBreakDivider
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.formatSmartTimeDividerLabel
+import com.example.ui.components.shouldGroupConsecutiveMessages
+import com.example.ui.components.shouldShowTimeDivider
 import com.example.ui.components.StaffSendWarningDialog
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserReportsDialog
 import com.example.ui.components.TalkStreakBadge
+import com.example.ui.components.EnableVolumeDownPttInDialog
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserListLongPressMenuDialog
 import com.example.ui.components.encodeBitmapToBase64Jpeg
@@ -297,6 +306,7 @@ fun DirectChatScreen(
     val listState = rememberLazyListState()
 
     var composerText by remember { mutableStateOf("") }
+    var showQuickThumbEmojiPicker by remember { mutableStateOf(false) }
     var draftSnapBase64 by remember { mutableStateOf("") }
     var isEncodingSnap by remember { mutableStateOf(false) }
     var fullScreenPhotoBase64 by remember { mutableStateOf<String?>(null) }
@@ -931,8 +941,8 @@ fun DirectChatScreen(
         }
     }
 
-    LaunchedEffect(messages, pinnedMessageId, myStaffTier, expiryClockMs) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(thread?.id, messages, pinnedMessageId, myStaffTier, expiryClockMs) {
+        if (thread != null && messages.isNotEmpty()) {
             viewModel.purgeExpiredSentMessages(
                 messages = messages,
                 pinnedMessageId = pinnedMessageId,
@@ -942,11 +952,12 @@ fun DirectChatScreen(
         }
     }
 
-    val visibleMessages = remember(messages, pinnedMessageId, expiryClockMs, viewModel.currentUserId) {
+    val visibleMessages = remember(thread?.id, messages, pinnedMessageId, expiryClockMs, viewModel.currentUserId) {
         messages.filterNot { msg ->
             val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
+            val shouldHideExpired = thread != null && msg.isExpired(expiryClockMs, isPinned = isPinned)
             msg.isHiddenFor(viewModel.currentUserId) ||
-                msg.isExpired(expiryClockMs, isPinned = isPinned) ||
+                shouldHideExpired ||
                 (msg.isSystemNotice() && (
                     msg.text.trim().endsWith("entered the chat", ignoreCase = true) ||
                         msg.text.trim().endsWith("exited the chat", ignoreCase = true)
@@ -1089,27 +1100,9 @@ fun DirectChatScreen(
     var dmMiniPreviewUserId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
     var dmFloatingCameraUserId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
 
-    val activeVideoBroadcasterIds = remember(
-        thread?.videoBroadcasterIds,
-        remoteVideoTracks,
-        isCamActive,
-        viewModel.currentUserId
-    ) {
-        buildSet {
-            thread?.videoBroadcasterIds?.forEach { uid ->
-                if (uid.isNotBlank() && uid != viewModel.currentUserId) add(uid)
-            }
-            remoteVideoTracks.keys.forEach { uid ->
-                if (uid.isNotBlank() && uid != viewModel.currentUserId) add(uid)
-            }
-            if (isCamActive) {
-                add(viewModel.currentUserId)
-            }
-        }
-    }
+    val remoteVideoStreams by viewModel.remoteVideoStreams.collectAsStateWithLifecycle()
 
     val dmVideoStreamEntries = remember(
-        activeVideoBroadcasterIds,
         thread,
         directoryByUid,
         userProfile,
@@ -1120,10 +1113,12 @@ fun DirectChatScreen(
         isMicActive,
         useFrontCamera,
         localVideoTrack,
-        remoteVideoTracks
+        remoteVideoTracks,
+        remoteVideoStreams
     ) {
         val entries = mutableListOf<RoomVideoStreamEntry>()
-        if (isCamActive) {
+        val addedIds = mutableSetOf<String>()
+        if (isCamActive || localVideoTrack != null) {
             entries += RoomVideoStreamEntry(
                 userId = viewModel.currentUserId,
                 displayName = myEffectiveName.ifBlank { "You" },
@@ -1134,42 +1129,160 @@ fun DirectChatScreen(
                 localTrack = localVideoTrack,
                 isMicActive = isMicActive
             )
+            addedIds += viewModel.currentUserId
         }
-        activeVideoBroadcasterIds
-            .filter { it != viewModel.currentUserId }
-            .forEach { uid ->
-                val dir = directoryByUid[uid]
-                val resolvedName = when {
-                    !dir?.effectiveDisplayName().isNullOrBlank() -> dir!!.effectiveDisplayName()
-                    !thread?.participantNamesById?.get(uid).isNullOrBlank() -> thread!!.participantNamesById[uid].orEmpty()
-                    uid == thread?.userAId -> thread.userAName.ifBlank { "Member" }
-                    uid == thread?.userBId -> thread.userBName.ifBlank { "Member" }
-                    else -> "Member"
+
+        val availableStreams = if (remoteVideoStreams.isNotEmpty()) {
+            remoteVideoStreams.toMutableList()
+        } else {
+            remoteVideoTracks.map { (id, track) ->
+                com.example.media.RemoteVideoStream(identity = id, participantName = "", track = track)
+            }.toMutableList()
+        }
+
+        fun resolvePeerMeta(uid: String): Triple<String, String, StaffTier> {
+            val dir = directoryByUid[uid]
+            val resolvedName = when {
+                !dir?.effectiveDisplayName().isNullOrBlank() -> dir!!.effectiveDisplayName()
+                !thread?.participantNamesById?.get(uid).isNullOrBlank() -> thread!!.participantNamesById[uid].orEmpty()
+                uid == thread?.userAId -> thread.userAName.ifBlank { "Member" }
+                uid == thread?.userBId -> thread.userBName.ifBlank { "Member" }
+                else -> "Member"
+            }
+            val resolvedColor = when {
+                !dir?.avatarColorHex.isNullOrBlank() -> dir!!.avatarColorHex
+                uid == thread?.userAId -> thread.userAColorHex
+                uid == thread?.userBId -> thread.userBColorHex
+                else -> "#0088FF"
+            }
+            val resolvedTier = when {
+                dir != null -> dir.tierEnum()
+                uid == thread?.userAId -> StaffTier.fromRaw(thread.userATier)
+                uid == thread?.userBId -> StaffTier.fromRaw(thread.userBTier)
+                else -> StaffTier.USER
+            }
+            return Triple(resolvedName, resolvedColor, resolvedTier)
+        }
+
+        fun consumeBestStreamFor(uid: String, displayName: String): com.example.media.RemoteVideoStream? {
+            // 1. Exact Firebase UID identity match
+            val byIdentity = availableStreams.indexOfFirst { it.identity == uid }
+            if (byIdentity >= 0) return availableStreams.removeAt(byIdentity)
+            // 2. Match by LiveKit participantName / sandbox identity matching displayName
+            val cleanName = displayName.trim()
+            if (cleanName.isNotEmpty() && !cleanName.equals("Member", ignoreCase = true)) {
+                val byName = availableStreams.indexOfFirst {
+                    it.participantName.equals(cleanName, ignoreCase = true) ||
+                        it.identity.equals(cleanName, ignoreCase = true)
                 }
-                val resolvedColor = when {
-                    !dir?.avatarColorHex.isNullOrBlank() -> dir!!.avatarColorHex
-                    uid == thread?.userAId -> thread.userAColorHex
-                    uid == thread?.userBId -> thread.userBColorHex
-                    else -> "#0088FF"
-                }
-                val resolvedTier = when {
-                    dir != null -> dir.tierEnum()
-                    uid == thread?.userAId -> StaffTier.fromRaw(thread.userATier)
-                    uid == thread?.userBId -> StaffTier.fromRaw(thread.userBTier)
-                    else -> StaffTier.USER
-                }
+                if (byName >= 0) return availableStreams.removeAt(byName)
+            }
+            return null
+        }
+
+        // Pass 1: Add every Firestore video broadcaster with direct UID/name stream matching
+        val remoteEntriesWithoutTrackIndices = mutableListOf<Int>()
+        val firestoreBroadcasterUids = thread?.videoBroadcasterIds
+            .orEmpty()
+            .filter { it.isNotBlank() && it != viewModel.currentUserId }
+            .distinct()
+
+        firestoreBroadcasterUids.forEach { uid ->
+            val (resolvedName, resolvedColor, resolvedTier) = resolvePeerMeta(uid)
+            val directMatch = consumeBestStreamFor(uid, resolvedName)
+            val idx = entries.size
+            entries += RoomVideoStreamEntry(
+                userId = uid,
+                displayName = resolvedName,
+                avatarColorHex = resolvedColor,
+                staffTier = resolvedTier,
+                isSelf = false,
+                mirror = false,
+                remoteTrack = directMatch?.track,
+                isMicActive = false
+            )
+            addedIds += uid
+            if (directMatch == null) {
+                remoteEntriesWithoutTrackIndices += idx
+            }
+        }
+
+        // Pass 2: LiveKit Sandbox assigns a random/server participant identity instead of Firebase UID.
+        // Pair any remaining live video streams with Firestore broadcasters still awaiting their track
+        // so Derek's stream binds directly onto Derek's card instead of creating a duplicate "Member".
+        for (idx in remoteEntriesWithoutTrackIndices) {
+            if (availableStreams.isEmpty()) break
+            val fallbackStream = availableStreams.removeAt(0)
+            entries[idx] = entries[idx].copy(remoteTrack = fallbackStream.track)
+        }
+
+        // Pass 3: Any remote video stream that arrived before Firestore videoBroadcasterIds updated
+        val otherDirectUid = if (thread != null && !thread.isGroup) {
+            thread.otherUserId(viewModel.currentUserId).takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val groupOtherUids = thread?.participantIds
+            .orEmpty()
+            .filter { it.isNotBlank() && it != viewModel.currentUserId && it !in addedIds }
+
+        availableStreams.forEach { stream ->
+            val matchedUid: String? = when {
+                // Exact participant UID
+                thread?.participantIds?.contains(stream.identity) == true && stream.identity != viewModel.currentUserId ->
+                    stream.identity
+                // In a 1-on-1 DM, the only possible remote broadcaster is the other participant!
+                otherDirectUid != null && otherDirectUid !in addedIds ->
+                    otherDirectUid
+                // In a Group DM, try matching by LiveKit participantName against group members
+                stream.participantName.isNotBlank() ->
+                    groupOtherUids.firstOrNull { candidateUid ->
+                        val (candName, _, _) = resolvePeerMeta(candidateUid)
+                        candName.equals(stream.participantName.trim(), ignoreCase = true)
+                    }
+                else -> null
+            }
+
+            if (matchedUid != null && matchedUid !in addedIds) {
+                val (resolvedName, resolvedColor, resolvedTier) = resolvePeerMeta(matchedUid)
                 entries += RoomVideoStreamEntry(
-                    userId = uid,
+                    userId = matchedUid,
                     displayName = resolvedName,
                     avatarColorHex = resolvedColor,
                     staffTier = resolvedTier,
                     isSelf = false,
                     mirror = false,
-                    remoteTrack = remoteVideoTracks[uid],
+                    remoteTrack = stream.track,
                     isMicActive = false
                 )
+                addedIds += matchedUid
+            } else if (otherDirectUid != null && otherDirectUid in addedIds) {
+                // 1-on-1 DM already has the peer's card — attach track if missing and never spawn a duplicate "Member"
+                val existingIdx = entries.indexOfFirst { it.userId == otherDirectUid }
+                if (existingIdx >= 0 && entries[existingIdx].remoteTrack == null) {
+                    entries[existingIdx] = entries[existingIdx].copy(remoteTrack = stream.track)
+                }
+            } else if (stream.identity.isNotBlank() && stream.identity !in addedIds) {
+                val fallbackName = stream.participantName.trim().ifBlank { "Member" }
+                entries += RoomVideoStreamEntry(
+                    userId = stream.identity,
+                    displayName = fallbackName,
+                    avatarColorHex = "#0088FF",
+                    staffTier = StaffTier.USER,
+                    isSelf = false,
+                    mirror = false,
+                    remoteTrack = stream.track,
+                    isMicActive = false
+                )
+                addedIds += stream.identity
             }
+        }
+
         entries
+    }
+
+    val activeVideoBroadcasterIds = remember(dmVideoStreamEntries) {
+        dmVideoStreamEntries.mapTo(mutableSetOf()) { it.userId }
     }
 
     fun closeDmVideoWindow() {
@@ -4120,26 +4233,32 @@ fun DirectChatScreen(
                                     }
                                 }
                             } else {
-                                // 1-Tap Thumbs Up 👍 Quick Send Button
+                                // 1-Tap Thumbs Up 👍 Quick Send Button (Long-press for more emojis)
                                 val canSendThumbsUp = !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isMessagingDisabledByStaff && !isSending && !isEncodingSnap
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            enabled = canSendThumbsUp,
+                                            onClick = {
+                                                viewModel.sendMessage(
+                                                    senderName = myEffectiveName,
+                                                    senderTier = myStaffTier,
+                                                    text = "👍",
+                                                    hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
+                                                    displayedSenderTier = myDisplayedStaffTier
+                                                )
+                                            },
+                                            onLongClick = {
+                                                showQuickThumbEmojiPicker = true
+                                            }
+                                        )
+                                        .testTag("dm_thumbs_up_button")
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            viewModel.sendMessage(
-                                                senderName = myEffectiveName,
-                                                senderTier = myStaffTier,
-                                                text = "👍",
-                                                hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
-                                                displayedSenderTier = myDisplayedStaffTier
-                                            )
-                                        },
-                                        enabled = canSendThumbsUp,
-                                        modifier = Modifier.testTag("dm_thumbs_up_button")
-                                    ) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = "👍",
                                             fontSize = 22.sp
@@ -4468,59 +4587,116 @@ fun DirectChatScreen(
                                         top = 12.dp,
                                         bottom = if (isDockedCirclePttShown) 92.dp else 12.dp
                                     ),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    items(visibleMessages, key = { it.id }) { msg ->
+                                    itemsIndexed(visibleMessages, key = { _, it -> it.id }) { idx, msg ->
+                                        val prevMsg = visibleMessages.getOrNull(idx - 1)
+                                        val nextMsg = visibleMessages.getOrNull(idx + 1)
                                         val isPlayingThis = playingVoiceMessageId == msg.id
                                         val isMine = msg.senderId == viewModel.currentUserId
                                         val msgCreatedMs = msg.createdAt?.toDate()?.time ?: 0L
+                                        val prevCreatedMs = prevMsg?.createdAt?.toDate()?.time ?: 0L
+                                        val nextCreatedMs = nextMsg?.createdAt?.toDate()?.time ?: 0L
+
+                                        val msgGroupable = !msg.isSystemNotice() && !msg.isPriorityChirp() && !msg.isGroupUrgentAlert()
+                                        val prevGroupable = prevMsg != null && !prevMsg.isSystemNotice() && !prevMsg.isPriorityChirp() && !prevMsg.isGroupUrgentAlert()
+                                        val nextGroupable = nextMsg != null && !nextMsg.isSystemNotice() && !nextMsg.isPriorityChirp() && !nextMsg.isGroupUrgentAlert()
+
+                                        val isGroupedWithPrev = msgGroupable && prevGroupable && prevMsg != null &&
+                                            shouldGroupConsecutiveMessages(
+                                                prevSenderId = prevMsg.senderId,
+                                                prevSenderName = prevMsg.senderName,
+                                                prevMillis = prevCreatedMs,
+                                                currSenderId = msg.senderId,
+                                                currSenderName = msg.senderName,
+                                                currMillis = msgCreatedMs,
+                                                prevExtraKey = prevMsg.hideSenderName.toString(),
+                                                currExtraKey = msg.hideSenderName.toString()
+                                            )
+                                        val isGroupedWithNext = msgGroupable && nextGroupable && nextMsg != null &&
+                                            shouldGroupConsecutiveMessages(
+                                                prevSenderId = msg.senderId,
+                                                prevSenderName = msg.senderName,
+                                                prevMillis = msgCreatedMs,
+                                                currSenderId = nextMsg.senderId,
+                                                currSenderName = nextMsg.senderName,
+                                                currMillis = nextCreatedMs,
+                                                prevExtraKey = msg.hideSenderName.toString(),
+                                                currExtraKey = nextMsg.hideSenderName.toString()
+                                            )
+                                        val showTimeBreak = idx > 0 && shouldShowTimeDivider(prevCreatedMs, msgCreatedMs)
                                         val isReadByOther = isMine && showReadReceipts &&
                                             msgCreatedMs > 0L && otherLastReadMs >= msgCreatedMs
-                                        SnapChatMessageBlock(
-                                            message = msg,
-                                            currentUserId = viewModel.currentUserId,
-                                            isMe = isMine,
-                                            isVoxOfficial = isVoxOfficial,
-                                            isPinned = !isVoxOfficial && thread?.pinnedMessageId == msg.id,
-                                            nowMs = expiryClockMs,
-                                            showReadReceipt = !isVoxOfficial && isMine && showReadReceipts && !msg.isSystemNotice(),
-                                            isReadByOther = isReadByOther,
-                                            showReadTimeLabel = !isVoxOfficial && isMine && msg.id == latestMyMessageId && isReadByOther,
-                                            otherReadMillis = otherLastReadMs,
-                                            isPlayingVoice = isPlayingThis,
-                                            voicePlaybackProgress = if (isPlayingThis) voicePlaybackProgress else 0f,
-                                            onToggleVoicePlay = {
-                                                voicePlayer.togglePlay(
-                                                    messageId = msg.id,
-                                                    audioBase64 = msg.audioBase64,
-                                                    scope = scope,
-                                                    onError = { errMsg ->
-                                                        scope.launch { snackbarHostState.showTopMessage(errMsg) }
-                                                    }
-                                                )
-                                            },
-                                            onOpenPhoto = { photo -> fullScreenPhotoBase64 = photo },
-                                            onLongPressMessage = {
-                                                if (!msg.isSystemNotice()) {
-                                                    actionTargetMessage = msg
-                                                }
-                                            },
-                                            onToggleReaction = { emoji ->
-                                                viewModel.toggleMessageReaction(msg, emoji)
-                                            },
-                                            onLongPressReaction = { emoji, uids ->
-                                                reactionUsersTarget = emoji to uids
-                                            },
-                                            onTapVideoBroadcastNotice = { broadcasterUid, broadcasterName ->
-                                                if (activeVideoBroadcasterIds.contains(broadcasterUid)) {
-                                                    toggleDmVideoForUser(broadcasterUid, broadcasterName, fromUserList = false)
-                                                } else {
-                                                    scope.launch {
-                                                        snackbarHostState.showTopMessage("$broadcasterName is no longer broadcasting live video.")
-                                                    }
-                                                }
+                                        val senderDir = directoryByUid[msg.senderId]
+                                        val senderPhoto = if (isMine) {
+                                            userProfile?.photoBase64.orEmpty()
+                                        } else {
+                                            senderDir?.photoBase64.orEmpty()
+                                        }
+                                        val senderColorHex = if (isMine) {
+                                            userProfile?.avatarColorHex ?: "#0088FF"
+                                        } else {
+                                            senderDir?.avatarColorHex ?: "#0088FF"
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = if (idx == 0 || isGroupedWithPrev || showTimeBreak) 0.dp else 10.dp)
+                                        ) {
+                                            if (showTimeBreak) {
+                                                ChatTimeBreakDivider(label = formatSmartTimeDividerLabel(msgCreatedMs))
                                             }
-                                        )
+                                            SnapChatMessageBlock(
+                                                message = msg,
+                                                currentUserId = viewModel.currentUserId,
+                                                isMe = isMine,
+                                                isVoxOfficial = isVoxOfficial,
+                                                isPinned = !isVoxOfficial && thread?.pinnedMessageId == msg.id,
+                                                isGroupedWithPrev = isGroupedWithPrev && !showTimeBreak,
+                                                isGroupedWithNext = isGroupedWithNext,
+                                                senderPhotoBase64 = senderPhoto,
+                                                senderAvatarColorHex = senderColorHex,
+                                                nowMs = expiryClockMs,
+                                                showReadReceipt = !isVoxOfficial && isMine && showReadReceipts && !msg.isSystemNotice(),
+                                                isReadByOther = isReadByOther,
+                                                showReadTimeLabel = !isVoxOfficial && isMine && msg.id == latestMyMessageId && isReadByOther,
+                                                otherReadMillis = otherLastReadMs,
+                                                isPlayingVoice = isPlayingThis,
+                                                voicePlaybackProgress = if (isPlayingThis) voicePlaybackProgress else 0f,
+                                                onToggleVoicePlay = {
+                                                    voicePlayer.togglePlay(
+                                                        messageId = msg.id,
+                                                        audioBase64 = msg.audioBase64,
+                                                        scope = scope,
+                                                        onError = { errMsg ->
+                                                            scope.launch { snackbarHostState.showTopMessage(errMsg) }
+                                                        }
+                                                    )
+                                                },
+                                                onOpenPhoto = { photo -> fullScreenPhotoBase64 = photo },
+                                                onLongPressMessage = {
+                                                    if (!msg.isSystemNotice()) {
+                                                        actionTargetMessage = msg
+                                                    }
+                                                },
+                                                onToggleReaction = { emoji ->
+                                                    viewModel.toggleMessageReaction(msg, emoji)
+                                                },
+                                                onLongPressReaction = { emoji, uids ->
+                                                    reactionUsersTarget = emoji to uids
+                                                },
+                                                onTapVideoBroadcastNotice = { broadcasterUid, broadcasterName ->
+                                                    if (activeVideoBroadcasterIds.contains(broadcasterUid)) {
+                                                        toggleDmVideoForUser(broadcasterUid, broadcasterName, fromUserList = false)
+                                                    } else {
+                                                        scope.launch {
+                                                            snackbarHostState.showTopMessage("$broadcasterName is no longer broadcasting live video.")
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -5414,8 +5590,102 @@ fun DirectChatScreen(
         )
     }
 
+    if (showQuickThumbEmojiPicker) {
+        Dialog(
+            onDismissRequest = { showQuickThumbEmojiPicker = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            EnableVolumeDownPttInDialog()
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                shadowElevation = 16.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .widthIn(max = 340.dp)
+                    .testTag("dm_quick_emoji_picker_dialog")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Quick Emojis",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Tap any emoji to send it right away",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { showQuickThumbEmojiPicker = false },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("dm_quick_emoji_picker_close")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close emoji picker",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        showQuickThumbEmojiPicker = false
+                                        viewModel.sendMessage(
+                                            senderName = myEffectiveName,
+                                            senderTier = myStaffTier,
+                                            text = emoji,
+                                            hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
+                                            displayedSenderTier = myDisplayedStaffTier
+                                        )
+                                    }
+                                    .testTag("dm_quick_emoji_send_$idx")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = emoji, fontSize = 22.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     actionTargetMessage?.let { targetMsg ->
         val myActiveReaction = targetMsg.myReaction(viewModel.currentUserId)
+        var showAllReactionEmojis by remember(targetMsg.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { actionTargetMessage = null },
             title = {
@@ -5425,7 +5695,7 @@ fun DirectChatScreen(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val previewText = when {
                         targetMsg.text.isNotBlank() -> targetMsg.text.take(100)
                         targetMsg.hasVoiceNote() -> "Voice note (${formatVoiceDuration(targetMsg.audioDurationSec)})"
@@ -5439,39 +5709,114 @@ fun DirectChatScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "Tap an emoji to react",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
-                            val isSelected = myActiveReaction == emoji
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = if (isSelected) {
-                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                } else null,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        viewModel.toggleMessageReaction(targetMsg, emoji)
-                                        actionTargetMessage = null
-                                    }
-                                    .testTag("dm_react_option_$idx")
+                        Text(
+                            text = if (showAllReactionEmojis) "Choose an emoji" else "Tap to react · Hold 👍 for more",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showAllReactionEmojis = !showAllReactionEmojis }
+                                .testTag("dm_react_more_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(text = emoji, fontSize = 20.sp)
+                                Icon(
+                                    imageVector = if (showAllReactionEmojis) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.Add,
+                                    contentDescription = if (showAllReactionEmojis) "Show fewer emojis" else "More emojis",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (showAllReactionEmojis) "Less" else "More",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (showAllReactionEmojis) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 210.dp)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
+                                val isSelected = myActiveReaction == emoji
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                    } else null,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            viewModel.toggleMessageReaction(targetMsg, emoji)
+                                            actionTargetMessage = null
+                                        }
+                                        .testTag("dm_react_expanded_$idx")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = emoji, fontSize = 19.sp)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
+                                val isSelected = myActiveReaction == emoji
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                    } else null,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            onClick = {
+                                                viewModel.toggleMessageReaction(targetMsg, emoji)
+                                                actionTargetMessage = null
+                                            },
+                                            onLongClick = {
+                                                showAllReactionEmojis = true
+                                            }
+                                        )
+                                        .testTag("dm_react_option_$idx")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = emoji, fontSize = 20.sp)
+                                    }
                                 }
                             }
                         }
@@ -5581,14 +5926,20 @@ fun DirectChatScreen(
                             }
                         }
 
+                        val isPinnedTarget = thread?.pinnedMessageId?.isNotBlank() == true &&
+                            thread.pinnedMessageId == targetMsg.id
+
                         Button(
                             onClick = {
                                 actionTargetMessage = null
                                 viewModel.deleteMessageForMe(targetMsg)
                             },
+                            enabled = !isPinnedTarget,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -5598,12 +5949,16 @@ fun DirectChatScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete message on your end",
+                                contentDescription = if (isPinnedTarget) {
+                                    "Unpin message before deleting"
+                                } else {
+                                    "Delete message on your end"
+                                },
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Delete Message (For Me)",
+                                text = if (isPinnedTarget) "Unpin Message to Delete" else "Delete Message (For Me)",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -6385,6 +6740,10 @@ private fun SnapChatMessageBlock(
     isMe: Boolean,
     isVoxOfficial: Boolean = false,
     isPinned: Boolean = false,
+    isGroupedWithPrev: Boolean = false,
+    isGroupedWithNext: Boolean = false,
+    senderPhotoBase64: String = "",
+    senderAvatarColorHex: String = "#0088FF",
     nowMs: Long,
     showReadReceipt: Boolean,
     isReadByOther: Boolean,
@@ -6522,102 +6881,185 @@ private fun SnapChatMessageBlock(
     val isStandaloneThumbsUp = message.isStandaloneThumbsUp()
     val groupedReactions = remember(message.reactionsByUserId) { message.groupedReactions() }
     val myReaction = message.myReaction(currentUserId)
+    var revealGroupedTimestamp by remember(message.id) { mutableStateOf(false) }
+
+    val bubbleShape = RoundedCornerShape(
+        topStart = if (isGroupedWithPrev) 6.dp else 14.dp,
+        topEnd = if (isGroupedWithPrev) 6.dp else 14.dp,
+        bottomStart = if (isGroupedWithNext) 6.dp else 14.dp,
+        bottomEnd = if (isGroupedWithNext) 6.dp else 14.dp
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 2.dp else 4.dp)
     ) {
         val isOfficialAnonymousVox = isVoxOfficial && message.senderName.equals("VOX", ignoreCase = true)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = when {
-                    isVoxOfficial -> {
-                        val base = message.senderName.ifBlank { "VOX" }.uppercase()
-                        if (isMe && !isOfficialAnonymousVox) "$base · YOU" else base
-                    }
-                    isMe && message.hideSenderName -> "ME · NAME HIDDEN"
-                    isMe -> "ME"
-                    isHiddenForViewer -> "HIDDEN MEMBER"
-                    else -> message.senderName.uppercase()
-                },
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = if (isOfficialAnonymousVox) SnapBlue else accentBarColor,
-                modifier = Modifier.openReportUsernameBorder(
-                    if (!isMe && !isHiddenForViewer && !isOfficialAnonymousVox) message.senderId else null
+        if (!isGroupedWithPrev) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!isHiddenForViewer && !isOfficialAnonymousVox) {
+                    SpeakingAvatarCircle(
+                        displayName = message.senderName.ifBlank { if (isMe) "Me" else "Member" },
+                        colorHex = senderAvatarColorHex,
+                        speakingLevel = 0f,
+                        micActive = false,
+                        size = 20.dp,
+                        photoBase64 = senderPhotoBase64,
+                        userId = message.senderId
+                    )
+                }
+                Text(
+                    text = when {
+                        isVoxOfficial -> {
+                            val base = message.senderName.ifBlank { "VOX" }.uppercase()
+                            if (isMe && !isOfficialAnonymousVox) "$base · YOU" else base
+                        }
+                        isMe && message.hideSenderName -> "ME · NAME HIDDEN"
+                        isMe -> "ME"
+                        isHiddenForViewer -> "HIDDEN MEMBER"
+                        else -> message.senderName.uppercase()
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = if (isOfficialAnonymousVox) SnapBlue else accentBarColor,
+                    modifier = Modifier.openReportUsernameBorder(
+                        if (!isMe && !isHiddenForViewer && !isOfficialAnonymousVox) message.senderId else null
+                    )
                 )
-            )
-            if (isVoxOfficial) {
-                if (isOfficialAnonymousVox) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SnapBlue.copy(alpha = 0.14f)
-                    ) {
-                        Text(
-                            text = "OFFICIAL",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = SnapBlue,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                if (isVoxOfficial) {
+                    if (isOfficialAnonymousVox) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SnapBlue.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "OFFICIAL",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = SnapBlue,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        StaffTierBadge(tier = tier)
                     }
-                } else {
+                } else if (!isMe && !isHiddenForViewer) {
                     StaffTierBadge(tier = tier)
                 }
-            } else if (!isMe && !isHiddenForViewer) {
-                StaffTierBadge(tier = tier)
-            }
-            Text(
-                text = formatTimestampShort(message.createdAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (isPinned) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                Text(
+                    text = formatTimestampShort(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isPinned) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = "Pinned message badge",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "Pinned",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Pinned message badge",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "Pinned",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                if (message.isDisappearing()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = ModAmber.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = "Disappearing countdown",
+                                tint = ModAmber,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = message.remainingExpiryLabel(nowMs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ModAmber
+                            )
+                        }
                     }
                 }
             }
-            if (message.isDisappearing()) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = ModAmber.copy(alpha = 0.16f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+        } else if (isPinned || message.isDisappearing() || revealGroupedTimestamp) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (revealGroupedTimestamp) {
+                    Text(
+                        text = formatTimestampShort(message.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isPinned) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = "Disappearing countdown",
-                            tint = ModAmber,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = message.remainingExpiryLabel(nowMs),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = ModAmber
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Pinned message badge",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "Pinned",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+                if (message.isDisappearing()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = ModAmber.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = "Disappearing countdown",
+                                tint = ModAmber,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = message.remainingExpiryLabel(nowMs),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ModAmber
+                            )
+                        }
                     }
                 }
             }
@@ -6637,7 +7079,7 @@ private fun SnapChatMessageBlock(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = bubbleShape,
                 color = if (isStandaloneThumbsUp) {
                     Color.Transparent
                 } else if (isMe) {
@@ -6647,9 +7089,15 @@ private fun SnapChatMessageBlock(
                 },
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(bubbleShape)
                     .combinedClickable(
-                        onClick = if (isVoxOfficial) onLongPressMessage else ({}),
+                        onClick = {
+                            if (isVoxOfficial) {
+                                onLongPressMessage()
+                            } else if (isGroupedWithPrev) {
+                                revealGroupedTimestamp = !revealGroupedTimestamp
+                            }
+                        },
                         onLongClick = onLongPressMessage
                     )
                     .testTag("dm_message_bubble_${message.id}")
@@ -6757,7 +7205,7 @@ private fun SnapChatMessageBlock(
                     }
                     if (isStandaloneThumbsUp) {
                         Text(
-                            text = "👍",
+                            text = message.text.trim(),
                             fontSize = 36.sp
                         )
                     } else if (message.text.isNotBlank()) {

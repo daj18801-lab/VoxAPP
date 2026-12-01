@@ -609,6 +609,7 @@ data class UserProfile(
     val ownedPttChirps: List<String> = emptyList(),
     val selectedPttChirp: String = PttChirpStyle.STANDARD.id,
     val dmPolicy: String = DmPolicy.OPEN.name,
+    val storyFriendsOnly: Boolean = false,
     val age13Verified: Boolean = false,
     val adultVerified: Boolean = false,
     val birthYear: Long = 0L,
@@ -918,7 +919,7 @@ data class UserProfile(
         const val PRO_DURATION_MILLIS = 30L * 24L * 60L * 60L * 1000L
         const val PRO_REDEEM_POINTS = 10L
         const val PRO_GIFT_POINTS = 15L
-        const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 1
+        const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 3
         const val DISCOVERY_PHOTO_WEEK_MS = 7L * 24L * 60L * 60L * 1000L
         const val UNLIMITED_MEDIA_FOREVER_MILLIS = 9_000_000_000_000L
         const val MEDIA_KEY_PTT = "ptt"
@@ -1367,6 +1368,7 @@ data class DirectoryEntry(
     val referralCode: String = "",
     val postCount: Long = 0L,
     val dmPolicy: String = DmPolicy.OPEN.name,
+    val storyFriendsOnly: Boolean = false,
     val sex: String = UserSex.UNSPECIFIED.name,
     val age: Long = 0L,
     val online: Boolean = false,
@@ -1891,7 +1893,7 @@ data class DirectMessage(
     fun isGroupUrgentAlert(): Boolean = messageType == TYPE_GROUP_URGENT_ALERT
     fun isSystemNotice(): Boolean = isScreenshotNotice() || isSupportHandoffNotice()
     fun isStandaloneThumbsUp(): Boolean =
-        !isSystemNotice() && !isPriorityChirp() && !isGroupUrgentAlert() && imageBase64.isBlank() && audioBase64.isBlank() && text.trim() == "👍"
+        !isSystemNotice() && !isPriorityChirp() && !isGroupUrgentAlert() && imageBase64.isBlank() && audioBase64.isBlank() && text.trim() in ALLOWED_REACTIONS
     fun myReaction(myUid: String): String? = reactionsByUserId[myUid]?.takeIf { it.isNotBlank() }
     fun groupedReactions(): List<Pair<String, Int>> =
         reactionsByUserId.values
@@ -1937,7 +1939,14 @@ data class DirectMessage(
         const val TYPE_SUPPORT_HANDOFF = "SUPPORT_HANDOFF"
         const val TYPE_PRIORITY_CHIRP = "PRIORITY_CHIRP"
         const val TYPE_GROUP_URGENT_ALERT = "GROUP_URGENT_ALERT"
-        val ALLOWED_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
+        val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
+        val ALLOWED_REACTIONS = listOf(
+            "👍", "❤️", "😂", "🤣", "😍", "🔥",
+            "😮", "😢", "😡", "👏", "🙌", "🎉",
+            "💯", "🙏", "😎", "🥳", "😘", "🤯",
+            "👀", "✨", "💀", "💔", "🤝", "🫡",
+            "🤔", "😴", "😈", "👑", "🫶", "🤗"
+        )
     }
 }
 
@@ -1996,8 +2005,102 @@ data class ProfilePost(
         }
     }
 
+    fun isStory(): Boolean = text.startsWith(STORY_PREFIX)
+
+    fun isActiveStory(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isStory()) return false
+        val createdMs = createdAt?.toDate()?.time ?: return true
+        return (nowMs - createdMs) in -120_000L..STORY_TTL_MS
+    }
+
+    fun isExpiredStory(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isStory()) return false
+        val createdMs = createdAt?.toDate()?.time ?: return false
+        return (nowMs - createdMs) > STORY_TTL_MS
+    }
+
+    private fun storyHeaderParts(): List<String> {
+        if (!isStory()) return emptyList()
+        val closeIdx = text.indexOf(STORY_SUFFIX, startIndex = STORY_PREFIX.length)
+        if (closeIdx <= STORY_PREFIX.length) return emptyList()
+        return text.substring(STORY_PREFIX.length, closeIdx).split("|")
+    }
+
+    fun storyBackgroundStyle(): StoryBackgroundStyle {
+        val bgId = storyHeaderParts().getOrNull(0)
+        return StoryBackgroundStyle.fromId(bgId)
+    }
+
+    fun isFriendsOnlyStory(): Boolean =
+        storyHeaderParts().getOrNull(1)?.equals("friends", ignoreCase = true) == true
+
+    fun isVideoStory(): Boolean =
+        storyHeaderParts().getOrNull(2)?.equals("video", ignoreCase = true) == true
+
+    fun storyVideoDurationSec(): Int =
+        storyHeaderParts().getOrNull(3)?.toIntOrNull()?.coerceIn(1, 30) ?: 10
+
+    fun storyDisplayText(): String {
+        if (!isStory()) return text
+        val closeIdx = text.indexOf(STORY_SUFFIX, startIndex = STORY_PREFIX.length)
+        return if (closeIdx >= STORY_PREFIX.length) {
+            text.substring(closeIdx + STORY_SUFFIX.length).trim()
+        } else {
+            text.removePrefix(STORY_PREFIX).trim()
+        }
+    }
+
+    fun storyTimeAgoLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val createdMs = createdAt?.toDate()?.time ?: return "Just now"
+        val diffMs = (nowMs - createdMs).coerceAtLeast(0L)
+        val mins = diffMs / 60_000L
+        val hours = diffMs / 3_600_000L
+        return when {
+            mins < 1L -> "Just now"
+            mins < 60L -> "${mins}m ago"
+            else -> "${hours}h ago"
+        }
+    }
+
     companion object {
         val ALLOWED_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
+        const val STORY_PREFIX = "[[VOX_STORY:"
+        const val STORY_SUFFIX = "]]"
+        const val STORY_TTL_MS = 24L * 60L * 60L * 1000L
+
+        fun encodeStoryText(
+            backgroundStyleId: String,
+            caption: String,
+            friendsOnly: Boolean = false,
+            isVideo: Boolean = false,
+            videoDurationSec: Int = 0
+        ): String {
+            val safeBg = StoryBackgroundStyle.fromId(backgroundStyleId).id
+            val audience = if (friendsOnly) "friends" else "public"
+            val media = if (isVideo) "video" else "std"
+            val safeDur = if (isVideo) videoDurationSec.coerceIn(1, 30) else 0
+            val cleanCaption = caption.trim().take(880)
+            return "$STORY_PREFIX$safeBg|$audience|$media|$safeDur$STORY_SUFFIX$cleanCaption"
+        }
+    }
+}
+
+enum class StoryBackgroundStyle(
+    val id: String,
+    val label: String,
+    val startHex: String,
+    val endHex: String
+) {
+    OCEAN("ocean", "Ocean", "#0EA5E9", "#2563EB"),
+    SUNSET("sunset", "Sunset", "#F97316", "#EC4899"),
+    EMERALD("emerald", "Mint", "#10B981", "#0D9488"),
+    VIOLET("violet", "Violet", "#8B5CF6", "#EC4899"),
+    GOLD("gold", "Gold", "#F59E0B", "#B45309"),
+    MIDNIGHT("midnight", "Midnight", "#0F172A", "#334155");
+
+    companion object {
+        fun fromId(raw: String?): StoryBackgroundStyle =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: OCEAN
     }
 }
 

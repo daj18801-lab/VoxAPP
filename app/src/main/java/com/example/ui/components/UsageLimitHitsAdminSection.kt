@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,8 +48,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AppPerkType
 import com.example.data.PerkGrant
 import com.example.data.ProTier
@@ -250,47 +250,151 @@ fun LazyListScope.usageLimitHitsAdminSection(
                 }
             }
 
-            // Simple quick filter chips at the top: All | Voice Call | Video Call | PTT | Stories
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
+            // Compact non-scrolling category filter buttons: All | Voice | Video | PTT | Stories (+ Themes)
+            val categoryRows = if (visibleCategories.size <= 5) {
+                listOf(visibleCategories)
+            } else {
+                visibleCategories.chunked(3)
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("admin_limits_category_chips_row")
             ) {
-                items(visibleCategories, key = { it.name }) { cat ->
-                    val count = rangeFiltered.count { cat.matches(it.limitTypeEnum()) }
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { onSelectCategory(cat) },
-                        label = {
-                            Text(
-                                text = if (count > 0 || cat == LimitCategoryFilter.ALL) "${cat.label} ($count)" else cat.label,
-                                fontWeight = if (selectedCategory == cat) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        modifier = Modifier.testTag("admin_limits_cat_${cat.name.lowercase()}")
-                    )
+                categoryRows.forEach { rowCats ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        rowCats.forEach { cat ->
+                            val count = rangeFiltered.count { cat.matches(it.limitTypeEnum()) }
+                            val isSelected = selectedCategory == cat
+                            val shortLabel = when (cat) {
+                                LimitCategoryFilter.ALL -> "All"
+                                LimitCategoryFilter.VOICE_CALL -> "Voice"
+                                LimitCategoryFilter.VIDEO_CALL -> "Video"
+                                LimitCategoryFilter.PTT -> "PTT"
+                                LimitCategoryFilter.STORIES -> "Stories"
+                                LimitCategoryFilter.THEMES -> "Themes"
+                            }
+                            Surface(
+                                onClick = { onSelectCategory(cat) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.25.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_limits_cat_${cat.name.lowercase()}")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = shortLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isSelected || count > 0) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                            count > 0 -> ModAmber
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // Timeframe filter row
+            // Full-width equal-weight timeframe filter buttons: Today | 7 Days | All Time
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 LimitHitRangeFilter.entries.forEach { range ->
-                    FilterChip(
-                        selected = selectedRange == range,
+                    val isSelected = selectedRange == range
+                    Surface(
                         onClick = { onSelectRange(range) },
-                        label = {
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.25.dp else 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .testTag("admin_limits_range_${range.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
                             Text(
                                 text = range.label,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
                             )
-                        },
-                        modifier = Modifier.testTag("admin_limits_range_${range.name.lowercase()}")
-                    )
+                        }
+                    }
                 }
             }
         }

@@ -1,35 +1,52 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 /**
  * Replaces any currently visible popup message immediately so rapid actions
@@ -44,9 +61,9 @@ suspend fun SnackbarHostState.showTopMessage(
 }
 
 /**
- * Floating top-of-screen notification banner backed by [SnackbarHostState].
- * Always sits cleanly below the status bar so bottom controls (mic, chat composer,
- * navigation bar) are never obstructed.
+ * Floating top-of-screen in-app notification pill backed by [SnackbarHostState].
+ * Styled with soft rounded corners and colors drawn directly from the active app theme
+ * ([MaterialTheme.colorScheme]) so it blends seamlessly with any chosen theme.
  */
 @Composable
 fun TopSnackbarOverlay(
@@ -57,19 +74,67 @@ fun TopSnackbarOverlay(
         hostState = hostState,
         modifier = modifier
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .widthIn(max = 560.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .widthIn(max = 520.dp)
             .fillMaxWidth()
     ) { snackbarData ->
+        val rawMessage = snackbarData.visuals.message
+        val lower = rawMessage.lowercase()
+        val isAlertTone = lower.contains("failed") ||
+            lower.contains("error") ||
+            lower.contains("unable") ||
+            lower.contains("suspended") ||
+            lower.contains("warning") ||
+            lower.contains("blocked") ||
+            lower.contains("muted")
+        val isSuccessTone = !isAlertTone && (
+            lower.contains("saved") ||
+                lower.contains("sent") ||
+                lower.contains("updated") ||
+                lower.contains("enabled") ||
+                lower.contains("connected") ||
+                lower.contains("accepted") ||
+                lower.contains("added") ||
+                lower.contains("posted")
+            )
+        val isVoiceTone = !isAlertTone && (
+            lower.contains("ptt") ||
+                lower.contains("mic") ||
+                lower.contains("voice") ||
+                lower.contains("talk")
+            )
+
+        val scheme = MaterialTheme.colorScheme
+        val badgeColor = if (isAlertTone) scheme.error else scheme.primary
+        val badgeIconTint = if (isAlertTone) scheme.onError else scheme.onPrimary
+        val cardStart = if (isAlertTone) {
+            scheme.errorContainer
+        } else {
+            scheme.primaryContainer
+        }
+        val cardEnd = scheme.surfaceContainerHigh
+        val contentColor = if (isAlertTone) {
+            scheme.onErrorContainer
+        } else {
+            scheme.onPrimaryContainer
+        }
+        val borderColor = if (isAlertTone) {
+            scheme.error.copy(alpha = 0.55f)
+        } else {
+            scheme.primary.copy(alpha = 0.55f)
+        }
+        val leadingIcon: ImageVector = when {
+            isAlertTone -> Icons.Rounded.Warning
+            isVoiceTone -> Icons.Rounded.Mic
+            isSuccessTone -> Icons.Rounded.CheckCircle
+            else -> Icons.Rounded.NotificationsActive
+        }
+
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.inverseSurface,
-            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            shadowElevation = 8.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            ),
+            shape = RoundedCornerShape(28.dp),
+            color = Color.Transparent,
+            shadowElevation = 10.dp,
+            border = BorderStroke(width = 1.5.dp, color = borderColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("top_snackbar_banner")
@@ -77,48 +142,236 @@ fun TopSnackbarOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(cardStart, cardEnd)
+                        ),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.inversePrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = badgeColor,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            tint = badgeIconTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = snackbarData.visuals.message,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    text = rawMessage,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = contentColor,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 2.dp)
                 )
                 snackbarData.visuals.actionLabel?.let { actionLabel ->
-                    TextButton(onClick = { snackbarData.performAction() }) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = { snackbarData.performAction() },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = badgeColor,
+                            contentColor = badgeIconTint
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
                         Text(
                             text = actionLabel,
-                            color = MaterialTheme.colorScheme.inversePrimary,
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
                 }
-                IconButton(
-                    onClick = { snackbarData.dismiss() },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("top_snackbar_dismiss_button")
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.surface.copy(alpha = 0.45f),
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss notification",
-                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
-                        modifier = Modifier.size(18.dp)
+                    IconButton(
+                        onClick = { snackbarData.dismiss() },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("top_snackbar_dismiss_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss notification",
+                            tint = contentColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Polished, rounded, app-theme-matched in-app notification modal used for
+ * incoming DM alerts, buzzes, account notices, and official broadcasts.
+ */
+@Composable
+fun ThemedInAppNotificationDialog(
+    title: String,
+    message: String,
+    icon: ImageVector = Icons.Rounded.NotificationsActive,
+    subtitle: String? = null,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    onAccentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    primaryButtonLabel: String,
+    onPrimaryClick: () -> Unit,
+    primaryButtonTestTag: String? = null,
+    secondaryButtonLabel: String? = null,
+    onSecondaryClick: (() -> Unit)? = null,
+    secondaryButtonTestTag: String? = null,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = scheme.surfaceContainerHigh,
+            tonalElevation = 8.dp,
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.50f)),
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 360.dp)
+                .testTag("themed_in_app_notification_dialog")
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                // Theme-tinted header strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    scheme.primaryContainer,
+                                    scheme.secondaryContainer.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = onAccentColor,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = scheme.onPrimaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Body & Rounded Action Buttons
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurface
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (secondaryButtonLabel != null && onSecondaryClick != null) {
+                            OutlinedButton(
+                                onClick = onSecondaryClick,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .then(
+                                        if (secondaryButtonTestTag != null) {
+                                            Modifier.testTag(secondaryButtonTestTag)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            ) {
+                                Text(
+                                    text = secondaryButtonLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onPrimaryClick,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = onAccentColor
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .then(
+                                    if (primaryButtonTestTag != null) {
+                                        Modifier.testTag(primaryButtonTestTag)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = primaryButtonLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -100,6 +100,8 @@ class StaffUserQuickController(
     val liveRoomsProvider: () -> List<ChatRoom>,
     val businessUserIdsProvider: () -> Set<String>,
     val onObserveUserFileNotes: (targetUserId: String) -> Flow<List<UserFileNote>>,
+    val onAddStaffNoteToUserFile: (targetUserId: String, targetName: String, noteText: String, onSaved: () -> Unit) -> Unit = { _, _, _, _ -> },
+    val onUpdateUserFileNote: (targetUserId: String, targetName: String, noteId: String, updatedText: String, onSaved: () -> Unit) -> Unit = { _, _, _, _, _ -> },
     val onDeleteUserFileNote: (targetUserId: String, targetName: String, noteId: String) -> Unit,
     val onResolveInvestigation: (
         targetUserId: String,
@@ -427,6 +429,8 @@ fun rememberStaffUserQuickController(
     liveRooms: List<ChatRoom>,
     businessUserIds: Set<String>,
     onObserveUserFileNotes: (targetUserId: String) -> Flow<List<UserFileNote>>,
+    onAddStaffNoteToUserFile: (targetUserId: String, targetName: String, noteText: String, onSaved: () -> Unit) -> Unit = { _, _, _, _ -> },
+    onUpdateUserFileNote: (targetUserId: String, targetName: String, noteId: String, updatedText: String, onSaved: () -> Unit) -> Unit = { _, _, _, _, _ -> },
     onDeleteUserFileNote: (targetUserId: String, targetName: String, noteId: String) -> Unit,
     onResolveInvestigation: (
         targetUserId: String,
@@ -534,6 +538,8 @@ fun rememberStaffUserQuickController(
             liveRoomsProvider = { latestRooms.value },
             businessUserIdsProvider = { latestBusinessIds.value },
             onObserveUserFileNotes = onObserveUserFileNotes,
+            onAddStaffNoteToUserFile = onAddStaffNoteToUserFile,
+            onUpdateUserFileNote = onUpdateUserFileNote,
             onDeleteUserFileNote = onDeleteUserFileNote,
             onResolveInvestigation = onResolveInvestigation,
             onLoadUserProfile = onLoadUserProfile,
@@ -570,6 +576,23 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
             file = file,
             notesFlow = notesFlow,
             isAdmin = controller.isAdmin,
+            onAddNote = { noteText, onSaved ->
+                controller.onAddStaffNoteToUserFile(
+                    file.userId,
+                    file.targetName.ifBlank { "User" },
+                    noteText,
+                    onSaved
+                )
+            },
+            onEditNote = { note, updatedText, onSaved ->
+                controller.onUpdateUserFileNote(
+                    file.userId,
+                    file.targetName.ifBlank { "User" },
+                    note.id,
+                    updatedText,
+                    onSaved
+                )
+            },
             onDeleteNote = if (controller.isAdmin) {
                 { note ->
                     controller.onDeleteUserFileNote(

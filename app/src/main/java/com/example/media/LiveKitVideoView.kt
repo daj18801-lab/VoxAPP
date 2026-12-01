@@ -24,7 +24,8 @@ fun LiveKitVideoView(
     room: Room,
     videoTrack: VideoTrack?,
     modifier: Modifier = Modifier,
-    mirror: Boolean = false
+    mirror: Boolean = false,
+    scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT
 ) {
     val boundTrackHolder = remember { arrayOfNulls<VideoTrack>(1) }
     val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
@@ -46,7 +47,7 @@ fun LiveKitVideoView(
             TextureViewRenderer(context).apply {
                 runCatching {
                     room.initVideoRenderer(this)
-                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                    setScalingType(scalingType)
                     setEnableHardwareScaler(true)
                     setMirror(mirror)
                 }.onFailure { err ->
@@ -61,7 +62,10 @@ fun LiveKitVideoView(
             }
         },
         update = { view ->
-            runCatching { view.setMirror(mirror) }
+            runCatching {
+                view.setScalingType(scalingType)
+                view.setMirror(mirror)
+            }
             val prev = boundTrackHolder[0]
             if (prev !== videoTrack) {
                 if (prev != null) {

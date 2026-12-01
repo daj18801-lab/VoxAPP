@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -135,7 +136,11 @@ import com.example.ui.components.RequestSuspensionDialog
 import com.example.ui.components.RolePillBadge
 import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.SafetyTagChip
+import com.example.ui.components.ChatTimeBreakDivider
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.formatSmartTimeDividerLabel
+import com.example.ui.components.shouldGroupConsecutiveMessages
+import com.example.ui.components.shouldShowTimeDivider
 import com.example.ui.components.StaffSendWarningDialog
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserReportsDialog
@@ -832,6 +837,7 @@ fun RoomScreen(
                                         room = activeRoom,
                                         messages = visibleMessages,
                                         currentUserId = viewModel.currentUserId,
+                                        directoryEntries = directoryEntries,
                                         onTapMessage = { msg ->
                                             val p = participants.firstOrNull { it.userId == msg.senderId }
                                             actionTarget = ActionTarget(
@@ -884,6 +890,7 @@ fun RoomScreen(
                                         room = activeRoom,
                                         messages = visibleMessages,
                                         currentUserId = viewModel.currentUserId,
+                                        directoryEntries = directoryEntries,
                                         onTapMessage = { msg ->
                                             val p = participants.firstOrNull { it.userId == msg.senderId }
                                             actionTarget = ActionTarget(
@@ -2141,12 +2148,14 @@ private fun ChatTimelineSection(
     room: ChatRoom,
     messages: List<ChatMessage>,
     currentUserId: String,
+    directoryEntries: List<DirectoryEntry> = emptyList(),
     onTapMessage: (ChatMessage) -> Unit,
     onToggleReaction: (ChatMessage, String) -> Unit,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val directoryByUid = remember(directoryEntries) { directoryEntries.associateBy { it.userId } }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -2192,23 +2201,69 @@ private fun ChatTimelineSection(
                     .weight(1f)
                     .fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                items(messages, key = { it.id }) { msg ->
+                itemsIndexed(messages, key = { _, it -> it.id }) { idx, msg ->
+                    val prevMsg = messages.getOrNull(idx - 1)
+                    val nextMsg = messages.getOrNull(idx + 1)
+                    val msgType = msg.messageTypeEnum()
+                    val prevType = prevMsg?.messageTypeEnum()
+                    val nextType = nextMsg?.messageTypeEnum()
+                    val msgGroupable = msgType != MessageType.MOD_NOTICE && msgType != MessageType.JOIN_LEAVE
+                    val prevGroupable = prevMsg != null && prevType != MessageType.MOD_NOTICE && prevType != MessageType.JOIN_LEAVE
+                    val nextGroupable = nextMsg != null && nextType != MessageType.MOD_NOTICE && nextType != MessageType.JOIN_LEAVE
+                    val currMs = msg.createdAt?.toDate()?.time ?: 0L
+                    val prevMs = prevMsg?.createdAt?.toDate()?.time ?: 0L
+                    val nextMs = nextMsg?.createdAt?.toDate()?.time ?: 0L
+
+                    val isGroupedWithPrev = msgGroupable && prevGroupable && prevMsg != null &&
+                        shouldGroupConsecutiveMessages(
+                            prevSenderId = prevMsg.senderId,
+                            prevSenderName = prevMsg.senderName,
+                            prevMillis = prevMs,
+                            currSenderId = msg.senderId,
+                            currSenderName = msg.senderName,
+                            currMillis = currMs
+                        )
+                    val isGroupedWithNext = msgGroupable && nextGroupable && nextMsg != null &&
+                        shouldGroupConsecutiveMessages(
+                            prevSenderId = msg.senderId,
+                            prevSenderName = msg.senderName,
+                            prevMillis = currMs,
+                            currSenderId = nextMsg.senderId,
+                            currSenderName = nextMsg.senderName,
+                            currMillis = nextMs
+                        )
+                    val showTimeBreak = idx > 0 && shouldShowTimeDivider(prevMs, currMs)
                     val msgRole = ParticipantRole.fromRaw(msg.senderRole)
                     val isSenderRoomLeader = msgRole == ParticipantRole.HOST ||
                         msgRole == ParticipantRole.MODERATOR ||
                         msg.senderId == room.hostId ||
                         room.moderatorIds.contains(msg.senderId)
-                    ChatMessageBubble(
-                        message = msg,
-                        currentUserId = currentUserId,
-                        isMine = msg.senderId == currentUserId,
-                        isSenderRoomLeader = isSenderRoomLeader,
-                        onClick = { onTapMessage(msg) },
-                        onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
-                        onLongPressReaction = onLongPressReaction
-                    )
+                    val senderDir = directoryByUid[msg.senderId]
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (idx == 0 || isGroupedWithPrev || showTimeBreak) 0.dp else 8.dp)
+                    ) {
+                        if (showTimeBreak) {
+                            ChatTimeBreakDivider(label = formatSmartTimeDividerLabel(currMs))
+                        }
+                        ChatMessageBubble(
+                            message = msg,
+                            currentUserId = currentUserId,
+                            isMine = msg.senderId == currentUserId,
+                            isSenderRoomLeader = isSenderRoomLeader,
+                            isGroupedWithPrev = isGroupedWithPrev && !showTimeBreak,
+                            isGroupedWithNext = isGroupedWithNext,
+                            senderPhotoBase64 = senderDir?.photoBase64.orEmpty(),
+                            senderAvatarColorHex = senderDir?.avatarColorHex ?: "#0088FF",
+                            onClick = { onTapMessage(msg) },
+                            onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                            onLongPressReaction = onLongPressReaction
+                        )
+                    }
                 }
             }
         }
@@ -2222,6 +2277,10 @@ private fun ChatMessageBubble(
     currentUserId: String,
     isMine: Boolean,
     isSenderRoomLeader: Boolean = false,
+    isGroupedWithPrev: Boolean = false,
+    isGroupedWithNext: Boolean = false,
+    senderPhotoBase64: String = "",
+    senderAvatarColorHex: String = "#0088FF",
     onClick: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> }
@@ -2340,8 +2399,15 @@ private fun ChatMessageBubble(
     var showReactionPicker by remember(message.id) { mutableStateOf(false) }
     val activeReactions = remember(message.reactionsByEmoji) { message.nonEmptyReactions() }
 
+    val bubbleShape = RoundedCornerShape(
+        topStart = if (isGroupedWithPrev) 6.dp else 16.dp,
+        topEnd = if (isGroupedWithPrev) 6.dp else 16.dp,
+        bottomStart = if (isGroupedWithNext) 6.dp else 16.dp,
+        bottomEnd = if (isGroupedWithNext) 6.dp else 16.dp
+    )
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = bubbleShape,
         color = if (isMine) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
         } else {
@@ -2357,75 +2423,129 @@ private fun ChatMessageBubble(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(
+                horizontal = 12.dp,
+                vertical = if (isGroupedWithPrev) 7.dp else 9.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 4.dp else 5.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (!isGroupedWithPrev) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (isMine) "${message.senderName} (You)" else message.senderName,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.openReportUsernameBorder(message.senderId)
-                    )
-                    StaffTierBadge(tier = senderTier)
-                    if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
-                        RolePillBadge(role = role)
-                    }
-                    if (message.flaggedByAutoMod) {
-                        Text(
-                            text = "FILTERED",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ModAmber
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        SpeakingAvatarCircle(
+                            displayName = message.senderName.ifBlank { "Member" },
+                            colorHex = senderAvatarColorHex,
+                            speakingLevel = 0f,
+                            micActive = false,
+                            size = 20.dp,
+                            photoBase64 = senderPhotoBase64,
+                            userId = message.senderId
                         )
+                        Text(
+                            text = if (isMine) "${message.senderName} (You)" else message.senderName,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.openReportUsernameBorder(message.senderId)
+                        )
+                        StaffTierBadge(tier = senderTier)
+                        if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
+                            RolePillBadge(role = role)
+                        }
+                        if (message.flaggedByAutoMod) {
+                            Text(
+                                text = "FILTERED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ModAmber
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = formatTimestampShort(message.createdAt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!message.deletedByMod) {
+                            IconButton(
+                                onClick = { showReactionPicker = !showReactionPicker },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("react_msg_${message.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddReaction,
+                                    contentDescription = "React to message with emoji",
+                                    tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
+
+                Text(
+                    text = message.text,
+                    style = if (type == MessageType.REACTION) MaterialTheme.typography.headlineSmall
+                    else MaterialTheme.typography.bodyMedium,
+                    fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
+                    color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface
+                )
+            } else {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = formatTimestampShort(message.createdAt),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (message.flaggedByAutoMod) {
+                            Text(
+                                text = "FILTERED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ModAmber
+                            )
+                        }
+                        Text(
+                            text = message.text,
+                            style = if (type == MessageType.REACTION) MaterialTheme.typography.headlineSmall
+                            else MaterialTheme.typography.bodyMedium,
+                            fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
+                            color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     if (!message.deletedByMod) {
                         IconButton(
                             onClick = { showReactionPicker = !showReactionPicker },
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(30.dp)
                                 .testTag("react_msg_${message.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AddReaction,
                                 contentDescription = "React to message with emoji",
                                 tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
             }
-
-            Text(
-                text = message.text,
-                style = if (type == MessageType.REACTION) MaterialTheme.typography.headlineSmall
-                else MaterialTheme.typography.bodyMedium,
-                fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
-                color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
-                else MaterialTheme.colorScheme.onSurface
-            )
 
             // Expandable Quick Emoji Picker Strip
             if (showReactionPicker && !message.deletedByMod) {

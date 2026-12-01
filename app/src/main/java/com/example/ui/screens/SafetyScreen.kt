@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,15 +92,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.R
@@ -257,6 +264,19 @@ fun SafetyScreen(
     onBack: (() -> Unit)? = null,
     moderationFiles: List<UserModerationFile> = emptyList(),
     onObserveUserFileNotes: (String) -> Flow<List<UserFileNote>> = { flowOf(emptyList()) },
+    onAddStaffNoteToUserFile: (
+        targetUserId: String,
+        targetName: String,
+        noteText: String,
+        onSaved: () -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onUpdateUserFileNote: (
+        targetUserId: String,
+        targetName: String,
+        noteId: String,
+        updatedText: String,
+        onSaved: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
     onDeleteUserFileNote: (targetUserId: String, targetName: String, noteId: String) -> Unit = { _, _, _ -> },
     onResolveInvestigation: (
         targetUserId: String,
@@ -431,6 +451,7 @@ fun SafetyScreen(
     }
     var voxChatPinError by remember { mutableStateOf<String?>(null) }
 
+    var userControlsPopupTarget by remember { mutableStateOf<UserProfile?>(null) }
     var userBeingEdited by remember { mutableStateOf<UserProfile?>(null) }
     var userBeingSuspended by remember { mutableStateOf<UserProfile?>(null) }
     var userReceivingAlert by remember { mutableStateOf<UserProfile?>(null) }
@@ -1275,100 +1296,90 @@ fun SafetyScreen(
                             )
                         }
 
-                        items(filteredUsers, key = { "user_${it.userId}" }) { user ->
-                            val userTier = if (user.userId == currentUserId) {
-                                StaffTier.ADMIN
-                            } else {
-                                staffTierByUid[user.userId] ?: StaffTier.USER
-                            }
-                            val isOwnerTarget = staffRoles.any {
-                                it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
-                            }
-                            val protectOwnerFromCaller = isOwnerTarget && !isAppOwner && user.userId != currentUserId
-                            val existingModFile = moderationFiles.firstOrNull { it.userId == user.userId }
-                            AdminUserDirectoryCard(
-                                profile = user,
-                                directoryEntry = directoryByUid[user.userId],
-                                nowMillis = nowMillis,
-                                tier = userTier,
-                                isBusinessAccount = false,
-                                isSelf = user.userId == currentUserId,
-                                isPrimaryOwner = isOwnerTarget,
-                                staffPerkGrants = if (userTier == StaffTier.SUPPORT) perkGrants else emptyList(),
-                                fileReportCount = existingModFile?.reportCount ?: 0,
-                                onOpenUserFileNotes = {
-                                    inspectingModerationFile = existingModFile ?: UserModerationFile(
-                                        id = user.userId,
-                                        userId = user.userId,
-                                        targetName = user.displayName.ifBlank { user.handle.ifBlank { "User" } }
-                                    )
-                                },
-                                onEdit = {
-                                    if (protectOwnerFromCaller) {
-                                        onReportOwnerTamperAttempt(user.userId, "edit the App Owner's account")
-                                    } else {
-                                        userBeingEdited = user
-                                    }
-                                },
-                                onSuspend = {
-                                    if (protectOwnerFromCaller) {
-                                        onReportOwnerTamperAttempt(user.userId, "suspend the App Owner")
-                                    } else {
-                                        userBeingSuspended = user
-                                    }
-                                },
-                                onOpenFeatureRestrictions = {
-                                    if (protectOwnerFromCaller) {
-                                        onReportOwnerTamperAttempt(user.userId, "edit the App Owner's feature restrictions")
-                                    } else {
-                                        featureRestrictionsTarget = user.userId to user.displayName
-                                    }
-                                },
-                                onAlert = { userReceivingAlert = user },
-                                onSendToRoom = { userBeingTransferred = user },
-                                onSendToSupport = { userBeingSentToSupport = user },
-                                onToggleMessagingDisabled = {
-                                    if (protectOwnerFromCaller) {
-                                        onReportOwnerTamperAttempt(user.userId, "disable or edit the App Owner's messaging")
-                                    } else {
-                                        onToggleUserMessagingDisabled(
-                                            user.userId,
-                                            user.displayName,
-                                            !user.disableMessaging
+                        item(key = "admin_users_scrollable_container") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Users (${filteredUsers.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Hold user for controls · Tap Notes",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                },
-                                onRevokeBusiness = {
-                                    if (protectOwnerFromCaller) {
-                                        onReportOwnerTamperAttempt(user.userId, "revoke the App Owner's Business Account")
-                                    } else {
-                                        adminConfirmRevokeBusinessTarget = directoryByUid[user.userId] ?: DirectoryEntry(
-                                            id = user.userId,
-                                            userId = user.userId,
-                                            displayName = user.displayName,
-                                            handle = user.handle,
-                                            proTier = ProTier.BUSINESS.name
+
+                                    if (filteredUsers.isEmpty()) {
+                                        Text(
+                                            text = "No matching users found.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(vertical = 12.dp)
                                         )
-                                    }
-                                },
-                                onSetStaffTier = { nextTier ->
-                                    if (protectOwnerFromCaller) {
-                                        val actionText = when (nextTier) {
-                                            StaffTier.USER -> "remove the App Owner as Admin"
-                                            StaffTier.SUPPORT -> "demote the App Owner to Support Staff"
-                                            StaffTier.ADMIN -> "modify the App Owner's Admin role"
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 220.dp, max = 460.dp)
+                                                .testTag("admin_users_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(filteredUsers, key = { "user_${it.userId}" }) { user ->
+                                                val userTier = if (user.userId == currentUserId) {
+                                                    StaffTier.ADMIN
+                                                } else {
+                                                    staffTierByUid[user.userId] ?: StaffTier.USER
+                                                }
+                                                val isOwnerTarget = staffRoles.any {
+                                                    it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
+                                                }
+                                                val existingModFile = moderationFiles.firstOrNull { it.userId == user.userId }
+                                                val isBiz = directoryByUid[user.userId]?.isBusinessAccount(nowMillis) == true ||
+                                                    user.isBusinessAccount(userTier, nowMillis)
+                                                AdminUserDirectoryCard(
+                                                    profile = user,
+                                                    directoryEntry = directoryByUid[user.userId],
+                                                    nowMillis = nowMillis,
+                                                    tier = userTier,
+                                                    isBusinessAccount = isBiz,
+                                                    isSelf = user.userId == currentUserId,
+                                                    isPrimaryOwner = isOwnerTarget,
+                                                    fileReportCount = existingModFile?.reportCount ?: 0,
+                                                    onLongPressControls = {
+                                                        if (user.userId != currentUserId) {
+                                                            userControlsPopupTarget = user
+                                                        }
+                                                    },
+                                                    onOpenUserFileNotes = {
+                                                        inspectingModerationFile = existingModFile ?: UserModerationFile(
+                                                            id = user.userId,
+                                                            userId = user.userId,
+                                                            targetName = user.displayName.ifBlank { user.handle.ifBlank { "User" } }
+                                                        )
+                                                    }
+                                                )
+                                            }
                                         }
-                                        onReportOwnerTamperAttempt(user.userId, actionText)
-                                    } else {
-                                        onSetUserStaffTier(
-                                            user.userId,
-                                            user.displayName,
-                                            nextTier,
-                                            nextTier == StaffTier.ADMIN
-                                        )
                                     }
                                 }
-                            )
+                            }
                         }
 
                         item(key = "admin_users_messaging_controls_section") {
@@ -3594,12 +3605,149 @@ fun SafetyScreen(
         }
     }
 
+    userControlsPopupTarget?.let { selectedUser ->
+        val freshUser = profileByUid[selectedUser.userId] ?: selectedUser
+        val userTier = if (freshUser.userId == currentUserId) {
+            StaffTier.ADMIN
+        } else {
+            staffTierByUid[freshUser.userId] ?: StaffTier.USER
+        }
+        val isOwnerTarget = staffRoles.any {
+            it.userId == freshUser.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
+        }
+        val protectOwnerFromCaller = isOwnerTarget && !isAppOwner && freshUser.userId != currentUserId
+        val existingModFile = moderationFiles.firstOrNull { it.userId == freshUser.userId }
+        val isBiz = directoryByUid[freshUser.userId]?.isBusinessAccount(nowMillis) == true ||
+            freshUser.isBusinessAccount(userTier, nowMillis)
+
+        AdminUserStaffControlsDialog(
+            profile = freshUser,
+            directoryEntry = directoryByUid[freshUser.userId],
+            nowMillis = nowMillis,
+            tier = userTier,
+            isBusinessAccount = isBiz,
+            isPrimaryOwner = isOwnerTarget,
+            staffPerkGrants = if (userTier == StaffTier.SUPPORT) perkGrants else emptyList(),
+            fileReportCount = existingModFile?.reportCount ?: 0,
+            onDismiss = { userControlsPopupTarget = null },
+            onOpenUserFileNotes = {
+                userControlsPopupTarget = null
+                inspectingModerationFile = existingModFile ?: UserModerationFile(
+                    id = freshUser.userId,
+                    userId = freshUser.userId,
+                    targetName = freshUser.displayName.ifBlank { freshUser.handle.ifBlank { "User" } }
+                )
+            },
+            onEdit = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "edit the App Owner's account")
+                } else {
+                    userBeingEdited = freshUser
+                }
+            },
+            onSuspend = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "suspend the App Owner")
+                } else {
+                    userBeingSuspended = freshUser
+                }
+            },
+            onOpenFeatureRestrictions = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "edit the App Owner's feature restrictions")
+                } else {
+                    featureRestrictionsTarget = freshUser.userId to freshUser.displayName
+                }
+            },
+            onAlert = {
+                userControlsPopupTarget = null
+                userReceivingAlert = freshUser
+            },
+            onSendToRoom = {
+                userControlsPopupTarget = null
+                userBeingTransferred = freshUser
+            },
+            onSendToSupport = {
+                userControlsPopupTarget = null
+                userBeingSentToSupport = freshUser
+            },
+            onToggleMessagingDisabled = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "disable or edit the App Owner's messaging")
+                } else {
+                    onToggleUserMessagingDisabled(
+                        freshUser.userId,
+                        freshUser.displayName,
+                        !freshUser.disableMessaging
+                    )
+                }
+            },
+            onRevokeBusiness = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "revoke the App Owner's Business Account")
+                } else {
+                    adminConfirmRevokeBusinessTarget = directoryByUid[freshUser.userId] ?: DirectoryEntry(
+                        id = freshUser.userId,
+                        userId = freshUser.userId,
+                        displayName = freshUser.displayName,
+                        handle = freshUser.handle,
+                        proTier = ProTier.BUSINESS.name
+                    )
+                }
+            },
+            onSetStaffTier = { nextTier ->
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    val actionText = when (nextTier) {
+                        StaffTier.USER -> "remove the App Owner as Admin"
+                        StaffTier.SUPPORT -> "demote the App Owner to Support Staff"
+                        StaffTier.ADMIN -> "modify the App Owner's Admin role"
+                    }
+                    onReportOwnerTamperAttempt(freshUser.userId, actionText)
+                } else {
+                    onSetUserStaffTier(
+                        freshUser.userId,
+                        freshUser.displayName,
+                        nextTier,
+                        nextTier == StaffTier.ADMIN
+                    )
+                }
+            }
+        )
+    }
+
     inspectingModerationFile?.let { file ->
         val notesFlow = remember(file.userId) { onObserveUserFileNotes(file.userId) }
         UserFileNotesDialog(
             file = file,
             notesFlow = notesFlow,
             isAdmin = staffCapabilities.isAdmin,
+            onAddNote = if (staffCapabilities.isStaff) {
+                { noteText, onSaved ->
+                    onAddStaffNoteToUserFile(
+                        file.userId,
+                        file.targetName.ifBlank { "User" },
+                        noteText,
+                        onSaved
+                    )
+                }
+            } else null,
+            onEditNote = if (staffCapabilities.isStaff) {
+                { note, updatedText, onSaved ->
+                    onUpdateUserFileNote(
+                        file.userId,
+                        file.targetName.ifBlank { "User" },
+                        note.id,
+                        updatedText,
+                        onSaved
+                    )
+                }
+            } else null,
             onDeleteNote = if (staffCapabilities.isAdmin) {
                 { note ->
                     onDeleteUserFileNote(file.userId, file.targetName.ifBlank { "User" }, note.id)
@@ -4536,6 +4684,7 @@ fun SafetyScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AdminUserDirectoryCard(
     profile: UserProfile,
@@ -4545,19 +4694,11 @@ private fun AdminUserDirectoryCard(
     isBusinessAccount: Boolean = false,
     isSelf: Boolean,
     isPrimaryOwner: Boolean = false,
-    staffPerkGrants: List<PerkGrant> = emptyList(),
     fileReportCount: Int = 0,
-    onOpenUserFileNotes: () -> Unit = {},
-    onEdit: () -> Unit,
-    onSuspend: () -> Unit,
-    onOpenFeatureRestrictions: () -> Unit = {},
-    onAlert: () -> Unit,
-    onSendToRoom: () -> Unit,
-    onSendToSupport: () -> Unit,
-    onToggleMessagingDisabled: () -> Unit = {},
-    onRevokeBusiness: () -> Unit = {},
-    onSetStaffTier: (StaffTier) -> Unit
+    onLongPressControls: () -> Unit = {},
+    onOpenUserFileNotes: () -> Unit = {}
 ) {
+    val haptic = LocalHapticFeedback.current
     val badges = buildList {
         if (profile.globallyBanned) add("BANNED" to LiveCoral)
         if (profile.currentlySuspended()) add("SUSPENDED ${profile.remainingSuspensionLabel()}" to ModAmber)
@@ -4571,65 +4712,118 @@ private fun AdminUserDirectoryCard(
         }
     }.distinctBy { it.first }
     val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
+    val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
+    val appearingStatus = profile.appearanceStatusEnum()
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (isBusinessAccount) 1.3.dp else 1.dp,
             color = if (isBusinessAccount) bizGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = {
+                    if (!isSelf) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressControls()
+                    }
+                }
+            )
+            .testTag("admin_user_row_${profile.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
-            val appearingStatus = profile.appearanceStatusEnum()
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PresenceStatusDot(
-                    status = if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
-                )
-                Text(
-                    text = if (isSelf) "${profile.displayName} (You)" else profile.displayName,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (isBusinessAccount) FontWeight.ExtraBold else FontWeight.SemiBold
-                    ),
-                    color = usernameColor(tier = tier, isBusiness = isBusinessAccount)
-                )
-                if (!tier.isStaff() && isBusinessAccount) {
-                    BusinessAccountBadge(tier = tier)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PresenceStatusDot(
+                            status = if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+                        )
+                        Text(
+                            text = if (isSelf) "${profile.displayName} (You)" else profile.displayName,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (isBusinessAccount) FontWeight.ExtraBold else FontWeight.SemiBold
+                            ),
+                            color = usernameColor(tier = tier, isBusiness = isBusinessAccount),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!tier.isStaff() && isBusinessAccount) {
+                            BusinessAccountBadge(tier = tier)
+                        }
+                        StaffTierBadge(tier = tier)
+                    }
+                    Text(
+                        text = buildString {
+                            if (tier != StaffTier.ADMIN) {
+                                append("@${profile.handle} · ")
+                            }
+                            append(if (trueOnline) "Online" else "Offline")
+                            if (trueOnline && appearingStatus != PresenceStatus.ONLINE) {
+                                append(" (${appearingStatus.label})")
+                            }
+                            append(" · ${profile.formattedTimeSpent()}")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (trueOnline) PresenceOnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isSelf) {
+                        Text(
+                            text = if (isPrimaryOwner) "Owner · Long-press for controls" else "Long-press for Staff & Admin controls",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
+                    }
                 }
-                StaffTierBadge(tier = tier)
+
+                if (!isSelf) {
+                    OutlinedButton(
+                        onClick = onOpenUserFileNotes,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_user_notes_${profile.userId}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Folder,
+                            contentDescription = "Open notes for ${profile.displayName}",
+                            tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
-            Text(
-                text = buildString {
-                    if (tier != StaffTier.ADMIN) {
-                        append("@${profile.handle} · ")
-                    }
-                    append("App Time: ${profile.formattedTimeSpent()} · ")
-                    append(if (trueOnline) "True: Online" else "True: Offline")
-                    if (trueOnline && appearingStatus != PresenceStatus.ONLINE) {
-                        append(" (Appearing ${appearingStatus.label})")
-                    }
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = if (trueOnline) PresenceOnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = profile.bio.ifBlank { if (tier == StaffTier.ADMIN) "Administrator" else "No bio" },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
             if (badges.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     badges.forEach { (label, tint) ->
                         Surface(
@@ -4638,148 +4832,157 @@ private fun AdminUserDirectoryCard(
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = tint,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            if (!isSelf) {
+@Composable
+private fun AdminUserStaffControlsDialog(
+    profile: UserProfile,
+    directoryEntry: DirectoryEntry?,
+    nowMillis: Long,
+    tier: StaffTier,
+    isBusinessAccount: Boolean,
+    isPrimaryOwner: Boolean,
+    staffPerkGrants: List<PerkGrant>,
+    fileReportCount: Int,
+    onDismiss: () -> Unit,
+    onOpenUserFileNotes: () -> Unit,
+    onEdit: () -> Unit,
+    onSuspend: () -> Unit,
+    onOpenFeatureRestrictions: () -> Unit,
+    onAlert: () -> Unit,
+    onSendToRoom: () -> Unit,
+    onSendToSupport: () -> Unit,
+    onToggleMessagingDisabled: () -> Unit,
+    onRevokeBusiness: () -> Unit,
+    onSetStaffTier: (StaffTier) -> Unit
+) {
+    val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
+    val actions = buildList<Triple<String, Pair<ImageVector, Color>, () -> Unit>> {
+        add(
+            Triple(
+                if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
+                Icons.Rounded.Folder to (if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary),
+                onOpenUserFileNotes
+            )
+        )
+        add(Triple("Rename / Edit", Icons.Rounded.Edit to MaterialTheme.colorScheme.onSurface, onEdit))
+        add(Triple("Alert User", Icons.Rounded.NotificationsActive to ModAmber, onAlert))
+        add(Triple("Send to Room", Icons.Rounded.SwapHoriz to VoiceCyan, onSendToRoom))
+        add(Triple("Send to Support", Icons.Rounded.SupportAgent to SafetyEmerald, onSendToSupport))
+        if (!isPrimaryOwner) {
+            add(Triple("Suspend", Icons.Rounded.Timer to LiveCoral, onSuspend))
+            add(Triple("Features / Timers", Icons.Rounded.Tune to ModAmber, onOpenFeatureRestrictions))
+            add(
+                Triple(
+                    if (profile.disableMessaging) "Enable Msg" else "Disable Msg",
+                    Icons.Rounded.Block to (if (profile.disableMessaging) SafetyEmerald else LiveCoral),
+                    onToggleMessagingDisabled
+                )
+            )
+        }
+        add(
+            Triple(
+                if (tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
+                Icons.Rounded.AdminPanelSettings to usernameColor(StaffTier.ADMIN),
+                { onSetStaffTier(if (tier == StaffTier.ADMIN) StaffTier.USER else StaffTier.ADMIN) }
+            )
+        )
+        add(
+            Triple(
+                if (tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
+                Icons.Rounded.SupportAgent to usernameColor(StaffTier.SUPPORT),
+                { onSetStaffTier(if (tier == StaffTier.SUPPORT) StaffTier.USER else StaffTier.SUPPORT) }
+            )
+        )
+        if (isBusinessAccount) {
+            add(Triple("Remove Business", Icons.Rounded.Business to LiveCoral, onRevokeBusiness))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onOpenUserFileNotes,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("admin_user_notes_${profile.userId}")
+                    PresenceStatusDot(
+                        status = if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+                    )
+                    Text(
+                        text = profile.displayName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = usernameColor(tier = tier, isBusiness = isBusinessAccount),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    StaffTierBadge(tier = tier)
+                }
+                Text(
+                    text = buildString {
+                        if (tier != StaffTier.ADMIN) append("@${profile.handle} · ")
+                        append(if (trueOnline) "Online" else "Offline")
+                        append(" · App Time: ${profile.formattedTimeSpent()}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .testTag("admin_user_staff_controls_dialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                actions.chunked(2).forEach { rowActions ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Folder,
-                            contentDescription = "View user file and notes",
-                            tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    OutlinedButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Rename / Edit", style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (isBusinessAccount) {
-                        OutlinedButton(
-                            onClick = onRevokeBusiness,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("admin_revoke_biz_${profile.userId}")
-                        ) {
-                            Icon(Icons.Rounded.Business, contentDescription = null, tint = LiveCoral, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Remove Business", style = MaterialTheme.typography.labelSmall, color = LiveCoral)
+                        rowActions.forEach { (label, iconTint, onClick) ->
+                            val (icon, tint) = iconTint
+                            OutlinedButton(
+                                onClick = onClick,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = tint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onSetStaffTier(if (tier == StaffTier.ADMIN) StaffTier.USER else StaffTier.ADMIN)
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = usernameColor(StaffTier.ADMIN),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            if (tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = usernameColor(StaffTier.ADMIN)
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onSetStaffTier(if (tier == StaffTier.SUPPORT) StaffTier.USER else StaffTier.SUPPORT)
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.SupportAgent,
-                            contentDescription = null,
-                            tint = usernameColor(StaffTier.SUPPORT),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            if (tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = usernameColor(StaffTier.SUPPORT)
-                        )
-                    }
-                    if (!isPrimaryOwner) {
-                        OutlinedButton(onClick = onSuspend, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                            Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Suspend", style = MaterialTheme.typography.labelSmall)
+                        if (rowActions.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
-                        OutlinedButton(
-                            onClick = onOpenFeatureRestrictions,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("admin_feature_restrictions_${profile.userId}")
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, tint = ModAmber, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Features / Timers", style = MaterialTheme.typography.labelSmall, color = ModAmber)
-                        }
-                        OutlinedButton(
-                            onClick = onToggleMessagingDisabled,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("admin_toggle_msg_${profile.userId}")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Block,
-                                contentDescription = null,
-                                tint = if (profile.disableMessaging) SafetyEmerald else LiveCoral,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (profile.disableMessaging) "Enable Msg" else "Disable Msg",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (profile.disableMessaging) SafetyEmerald else LiveCoral
-                            )
-                        }
-                    }
-                    OutlinedButton(onClick = onAlert, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Alert", style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(
-                        onClick = onSendToRoom,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("admin_send_room_${profile.userId}")
-                    ) {
-                        Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = VoiceCyan, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Send to Room", style = MaterialTheme.typography.labelSmall, color = VoiceCyan)
-                    }
-                    OutlinedButton(
-                        onClick = onSendToSupport,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("admin_send_support_${profile.userId}")
-                    ) {
-                        Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = SafetyEmerald, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Send to Support", style = MaterialTheme.typography.labelSmall, color = SafetyEmerald)
                     }
                 }
                 if (tier == StaffTier.SUPPORT) {
@@ -4792,8 +4995,13 @@ private fun AdminUserDirectoryCard(
                     )
                 }
             }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
         }
-    }
+    )
 }
 
 @Composable
