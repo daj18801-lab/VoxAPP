@@ -141,7 +141,6 @@ import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.RemoveUserFromDirectThreadDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
-import com.example.ui.components.StoriesTrayRow
 import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberStoryRingBrush
 import com.example.ui.components.TalkStreakBadge
@@ -1897,23 +1896,6 @@ fun ChatsHomeScreen(
                         }
                     }
                 } else {
-                    if (!isSubAccount) {
-                        item(key = "chats_stories_tray") {
-                            StoriesTrayRow(
-                                currentUserId = currentUserId,
-                                userProfile = userProfile,
-                                storyGroups = groupedStories,
-                                onAddStoryClick = {
-                                    quickCreateInitialMode = QuickCreateMode.STORY
-                                    showQuickCreateSheet = true
-                                },
-                                onOpenStoryGroup = { idx ->
-                                    viewingStoryGroupIndex = idx
-                                }
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
                     when (directThreadsState) {
                     is UiState.Loading -> {
                         item(key = "chats_loading") {
