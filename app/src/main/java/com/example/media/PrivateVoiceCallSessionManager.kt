@@ -362,9 +362,30 @@ object PrivateVoiceCallSessionManager {
         if (_activeThreadId.value != threadId && !enabled) return true
         val ok = roomManager.setCameraEnabled(enabled)
         if (_activeThreadId.value == threadId) {
-            _isCamActive.value = enabled && (ok || roomManager.localVideoTrack.value != null)
+            val liveTrack = if (enabled) {
+                roomManager.refreshLocalVideoTrack() ?: roomManager.localVideoTrack.value
+            } else {
+                null
+            }
+            _localVideoTrack.value = liveTrack
+            _isCamActive.value = enabled && liveTrack != null
         }
-        return ok
+        return ok && (!enabled || _localVideoTrack.value != null)
+    }
+
+    fun refreshLocalVideoTrack(context: Context, threadId: String): LocalVideoTrack? {
+        if (_activeThreadId.value != threadId) return null
+        val roomManager = manager ?: return null
+        val resolved = roomManager.refreshLocalVideoTrack()
+        _localVideoTrack.value = resolved
+        if (resolved != null) {
+            _isCamActive.value = true
+        }
+        return resolved
+    }
+
+    fun currentLocalVideoTrackFor(threadId: String): LocalVideoTrack? {
+        return if (_activeThreadId.value == threadId) _localVideoTrack.value else null
     }
 
     fun lastCameraError(): String? = manager?.lastCameraError

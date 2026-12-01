@@ -1118,8 +1118,7 @@ fun DirectChatScreen(
     ) {
         val entries = mutableListOf<RoomVideoStreamEntry>()
         val addedIds = mutableSetOf<String>()
-        val selfMarkedBroadcaster = thread?.videoBroadcasterIds?.contains(viewModel.currentUserId) == true
-        if (isCamActive || localVideoTrack != null || selfMarkedBroadcaster) {
+        if (isCamActive || localVideoTrack != null) {
             entries += RoomVideoStreamEntry(
                 userId = viewModel.currentUserId,
                 displayName = myEffectiveName.ifBlank { userProfile.handle.ifBlank { "You" } },
@@ -1365,6 +1364,22 @@ fun DirectChatScreen(
         dmFloatingCameraUserId = uid
         dmMiniPreviewUserId = null
         dmStageExpanded = true
+    }
+
+    LaunchedEffect(thread?.videoBroadcasterIds, isCamActive, isConnectingCall, localVideoTrack) {
+        if (!isCamActive && !isConnectingCall && localVideoTrack == null &&
+            thread?.videoBroadcasterIds?.contains(viewModel.currentUserId) == true
+        ) {
+            viewModel.clearStaleSelfVideoBroadcasterIfNeeded()
+        }
+    }
+
+    LaunchedEffect(dmMiniPreviewUserId, dmFloatingCameraUserId, isCamActive, localVideoTrack) {
+        val viewingSelf = dmMiniPreviewUserId == viewModel.currentUserId ||
+            dmFloatingCameraUserId == viewModel.currentUserId
+        if (viewingSelf && isCamActive && localVideoTrack == null) {
+            viewModel.ensureLocalVideoTrackReady()
+        }
     }
 
     LaunchedEffect(isCamActive, localVideoTrack) {

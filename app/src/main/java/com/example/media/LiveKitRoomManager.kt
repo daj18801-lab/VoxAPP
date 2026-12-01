@@ -459,7 +459,12 @@ class LiveKitRoomManager(
                         if (event.participant == room.localParticipant &&
                             event.publication.source == Track.Source.CAMERA
                         ) {
-                            _localVideoTrack.value = null
+                            val activeNow = resolveLocalCameraTrack()
+                            if (activeNow != null) {
+                                _localVideoTrack.value = activeNow
+                            } else if (event.publication.track == null || event.publication.track === _localVideoTrack.value) {
+                                _localVideoTrack.value = null
+                            }
                         } else if (event.participant != room.localParticipant) {
                             syncRemoteVideoTracksFromRoom()
                         }
@@ -498,6 +503,7 @@ class LiveKitRoomManager(
                         _isConnected.value = true
                         applyRemoteAudioMuteState()
                         syncRemoteVideoTracksFromRoom()
+                        resolveLocalCameraTrack()?.let { _localVideoTrack.value = it }
                     }
                     is RoomEvent.ActiveSpeakersChanged -> {
                         val localId = room.localParticipant.identity?.value
@@ -565,7 +571,7 @@ class LiveKitRoomManager(
 
     suspend fun setMicEnabled(enabled: Boolean) {
         runCatching {
-            if (enabled) applyMediaQualityPriority()
+            if (enabled && _localVideoTrack.value == null) applyMediaQualityPriority()
             room.localParticipant.setMicrophoneEnabled(enabled)
             if (forceLoudspeaker) {
                 applyCurrentAudioOutputRoute()
@@ -660,6 +666,7 @@ class LiveKitRoomManager(
             runCatching { room.localParticipant.setCameraEnabled(false) }
             delay(200L)
             for (position in listOf(CameraPosition.FRONT, CameraPosition.BACK)) {
+                var candidate: LocalVideoTrack? = null
                 val published = runCatching {
                     val manualTrack = room.localParticipant.createVideoTrack(
                         options = LocalVideoTrackOptions(
@@ -667,6 +674,7 @@ class LiveKitRoomManager(
                             captureParams = captureParams
                         )
                     )
+                    candidate = manualTrack
                     manualTrack.startCapture()
                     val ok = room.localParticipant.publishVideoTrack(manualTrack, publishOptions)
                     if (ok) manualTrack else null
@@ -677,6 +685,9 @@ class LiveKitRoomManager(
                 if (published != null) {
                     track = published
                     break
+                } else {
+                    runCatching { candidate?.stopCapture() }
+                    runCatching { candidate?.stop() }
                 }
             }
         }
@@ -699,12 +710,24 @@ class LiveKitRoomManager(
         return false
     }
 
+    fun refreshLocalVideoTrack(): LocalVideoTrack? {
+        val resolved = resolveLocalCameraTrack()
+        if (resolved != null) {
+            runCatching { resolved.enabled = true }
+            _localVideoTrack.value = resolved
+        } else if (!room.localParticipant.isCameraEnabled) {
+            _localVideoTrack.value = null
+        }
+        return _localVideoTrack.value
+    }
+
     private fun resolveLocalCameraTrack(): LocalVideoTrack? {
         val fromSource = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
         if (fromSource != null) return fromSource
         return room.localParticipant.videoTrackPublications
-            .firstOrNull { it.second is LocalVideoTrack }
-            ?.second as? LocalVideoTrack
+            .firstNotNullOfOrNull { (pub, track) ->
+                (track as? LocalVideoTrack) ?: (pub.track as? LocalVideoTrack)
+            }
     }
 
     fun flipCamera(useFront: Boolean) {

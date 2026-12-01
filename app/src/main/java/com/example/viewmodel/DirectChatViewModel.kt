@@ -1348,7 +1348,7 @@ class DirectChatViewModel(
                 threadId = threadId,
                 enabled = wantActive
             )
-            if (wantActive && !ok && localVideoTrack.value == null) {
+            if (wantActive && !ok && PrivateVoiceCallSessionManager.currentLocalVideoTrackFor(threadId) == null) {
                 val hasCamPerm = androidx.core.content.ContextCompat.checkSelfPermission(
                     appContext,
                     android.Manifest.permission.CAMERA
@@ -1372,7 +1372,9 @@ class DirectChatViewModel(
                 }
             }
             if (wantActive) {
-                if (!ok && localVideoTrack.value == null) {
+                val hasTrackNow = PrivateVoiceCallSessionManager.currentLocalVideoTrackFor(threadId) != null ||
+                    PrivateVoiceCallSessionManager.refreshLocalVideoTrack(appContext, threadId) != null
+                if (!ok && !hasTrackNow) {
                     disconnectLiveKitIfIdle()
                     val hasCamPerm = androidx.core.content.ContextCompat.checkSelfPermission(
                         appContext,
@@ -1613,6 +1615,38 @@ class DirectChatViewModel(
         val nextFront = !_useFrontCamera.value
         _useFrontCamera.value = nextFront
         PrivateVoiceCallSessionManager.flipCamera(appContext, nextFront)
+    }
+
+    fun clearStaleSelfVideoBroadcasterIfNeeded() {
+        if (isCamActive.value || isConnectingCall.value || localVideoTrack.value != null || isLocallyMarkedBroadcastingVideo) {
+            return
+        }
+        val activeThread = (threadState.value as? UiState.Success)?.data ?: return
+        if (activeThread.isBroadcastingVideo(currentUserId)) {
+            viewModelScope.launch {
+                runCatching { repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = false) }
+            }
+        }
+    }
+
+    fun ensureLocalVideoTrackReady() {
+        if (!isCamActive.value || isConnectingCall.value) return
+        val existing = PrivateVoiceCallSessionManager.refreshLocalVideoTrack(appContext, threadId)
+        if (existing != null) return
+        viewModelScope.launch {
+            val ok = PrivateVoiceCallSessionManager.setCameraEnabled(
+                context = appContext,
+                threadId = threadId,
+                enabled = true
+            )
+            if (!ok && PrivateVoiceCallSessionManager.currentLocalVideoTrackFor(threadId) == null) {
+                clearVideoBroadcastingNow(useExternalScope = false)
+                _snackbarEvents.tryEmit(
+                    PrivateVoiceCallSessionManager.lastCameraError()
+                        ?: "Camera stream disconnected — tap Video to restart."
+                )
+            }
+        }
     }
 
     fun endCall(endedByName: String = "") {
