@@ -584,8 +584,13 @@ class LiveKitRoomManager(
     suspend fun setCameraEnabled(enabled: Boolean): Boolean {
         if (!enabled) {
             lastCameraError = null
+            val prevTrack = _localVideoTrack.value
             runCatching { room.localParticipant.setCameraEnabled(false) }
                 .onFailure { Log.w(TAG, "Failed to disable camera: ${it.message}") }
+            if (prevTrack != null) {
+                runCatching { room.localParticipant.unpublishTrack(prevTrack) }
+                runCatching { prevTrack.stopCapture() }
+            }
             _localVideoTrack.value = null
             return true
         }
@@ -620,7 +625,7 @@ class LiveKitRoomManager(
             return false
         }
 
-        suspend fun pollForLocalCameraTrack(maxAttempts: Int = 10): LocalVideoTrack? {
+        suspend fun pollForLocalCameraTrack(maxAttempts: Int = 12): LocalVideoTrack? {
             var found = resolveLocalCameraTrack()
             var tries = 0
             while (found == null && tries < maxAttempts) {
@@ -633,8 +638,11 @@ class LiveKitRoomManager(
 
         var lastException: Throwable? = null
         applyMediaQualityPriority()
-        val captureParams = currentVideoCaptureParams()
-        val publishOptions = VideoTrackPublishOptions(videoEncoding = currentVideoEncoding())
+        val publishOptions = VideoTrackPublishOptions(
+            source = Track.Source.CAMERA,
+            videoEncoding = currentVideoEncoding(),
+            simulcast = false
+        )
 
         // Attempt 1: Standard LiveKit camera enable (uses room.videoTrackCaptureDefaults & publishDefaults)
         val firstResult = runCatching {
@@ -644,20 +652,27 @@ class LiveKitRoomManager(
             Log.w(TAG, "Primary setCameraEnabled(true) failed: ${err.message}", err)
         }.getOrDefault(false)
 
-        var track = pollForLocalCameraTrack(maxAttempts = if (firstResult) 10 else 4)
+        var track = pollForLocalCameraTrack(maxAttempts = if (firstResult) 12 else 4)
 
-        // Attempt 2: Reset camera track and retry standard setCameraEnabled(true)
-        if (track == null) {
+        // Attempt 2: Reset to safe LiveKit SDK default capture/publish options and retry setCameraEnabled(true)
+        if (track == null && room.state == Room.State.CONNECTED) {
             runCatching { room.localParticipant.setCameraEnabled(false) }
+            runCatching {
+                room.videoTrackCaptureDefaults = LocalVideoTrackOptions()
+                room.videoTrackPublishDefaults = VideoTrackPublishDefaults(
+                    videoEncoding = currentVideoEncoding(),
+                    simulcast = false
+                )
+            }
             delay(250L)
             if (room.state == Room.State.CONNECTED) {
-                runCatching {
+                val retryResult = runCatching {
                     room.localParticipant.setCameraEnabled(true)
                 }.onFailure { err ->
                     lastException = err
-                    Log.w(TAG, "Retry setCameraEnabled(true) failed: ${err.message}", err)
-                }
-                track = pollForLocalCameraTrack(maxAttempts = 8)
+                    Log.w(TAG, "Retry setCameraEnabled(true) with default options failed: ${err.message}", err)
+                }.getOrDefault(false)
+                track = pollForLocalCameraTrack(maxAttempts = if (retryResult) 12 else 6)
             }
         }
 
@@ -669,10 +684,7 @@ class LiveKitRoomManager(
                 var candidate: LocalVideoTrack? = null
                 val published = runCatching {
                     val manualTrack = room.localParticipant.createVideoTrack(
-                        options = LocalVideoTrackOptions(
-                            position = position,
-                            captureParams = captureParams
-                        )
+                        options = LocalVideoTrackOptions(position = position)
                     )
                     candidate = manualTrack
                     manualTrack.startCapture()
@@ -715,7 +727,14 @@ class LiveKitRoomManager(
         if (resolved != null) {
             runCatching { resolved.enabled = true }
             _localVideoTrack.value = resolved
-        } else if (!room.localParticipant.isCameraEnabled) {
+            return resolved
+        }
+        val existing = _localVideoTrack.value
+        if (existing != null && room.state == Room.State.CONNECTED) {
+            runCatching { existing.enabled = true }
+            return existing
+        }
+        if (room.state != Room.State.CONNECTED) {
             _localVideoTrack.value = null
         }
         return _localVideoTrack.value

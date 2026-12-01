@@ -39,6 +39,9 @@ object PrivateVoiceCallSessionManager {
     private var pendingDisconnectJob: Job? = null
     private val sessionMutex = Mutex()
 
+    @Volatile
+    private var isTogglingCamera: Boolean = false
+
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
 
@@ -116,7 +119,7 @@ object PrivateVoiceCallSessionManager {
         scope.launch {
             roomManager.isConnected.collect { connected ->
                 _isConnected.value = connected
-                if (!connected && !_isConnecting.value && _activeThreadId.value != null) {
+                if (!connected && !_isConnecting.value && !isTogglingCamera && _activeThreadId.value != null) {
                     val prevThread = _activeThreadId.value
                     clearLocalCallFlags()
                     if (!prevThread.isNullOrBlank()) {
@@ -360,17 +363,36 @@ object PrivateVoiceCallSessionManager {
     ): Boolean {
         val roomManager = ensureManager(context)
         if (_activeThreadId.value != threadId && !enabled) return true
-        val ok = roomManager.setCameraEnabled(enabled)
-        if (_activeThreadId.value == threadId) {
-            val liveTrack = if (enabled) {
-                roomManager.refreshLocalVideoTrack() ?: roomManager.localVideoTrack.value
+        isTogglingCamera = true
+        return try {
+            val ok = roomManager.setCameraEnabled(enabled)
+            if (enabled) {
+                val liveTrack = roomManager.localVideoTrack.value ?: roomManager.refreshLocalVideoTrack()
+                if (ok && liveTrack != null) {
+                    if (_activeThreadId.value != threadId) {
+                        _activeThreadId.value = threadId
+                    }
+                    _isConnected.value = roomManager.isConnected.value
+                    _localVideoTrack.value = liveTrack
+                    _isCamActive.value = true
+                    true
+                } else {
+                    if (_activeThreadId.value == threadId) {
+                        _localVideoTrack.value = null
+                        _isCamActive.value = false
+                    }
+                    false
+                }
             } else {
-                null
+                if (_activeThreadId.value == threadId) {
+                    _localVideoTrack.value = null
+                    _isCamActive.value = false
+                }
+                ok
             }
-            _localVideoTrack.value = liveTrack
-            _isCamActive.value = enabled && liveTrack != null
+        } finally {
+            isTogglingCamera = false
         }
-        return ok && (!enabled || _localVideoTrack.value != null)
     }
 
     fun refreshLocalVideoTrack(context: Context, threadId: String): LocalVideoTrack? {

@@ -590,6 +590,12 @@ fun VoxStageRoot(
     val selectedSignedOutTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
 
     if (user == null) {
+        LaunchedEffect(Unit) {
+            com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
+            runCatching { CallRingtoneEngine.stopAll() }
+            runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(context) }
+            runCatching { LivePttSessionManager.disconnectAllForAppClose(context) }
+        }
         val activeSignedOutTheme = remember(selectedSignedOutTheme) {
             AppThemePreferences.resolveTheme(selectedSignedOutTheme, nightModeEnabled = false)
         }
@@ -639,6 +645,7 @@ fun VoxStageRoot(
                     pendingAdminRelogin = pendingAdminRelogin,
                     onAdminReloginHandled = { pendingAdminRelogin = false },
                     onAuthSuccess = {
+                        com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
                         trialNoticeMessage = null
                         activeTrialSession = null
                         pendingAdminRelogin = false
@@ -780,6 +787,14 @@ private fun AuthenticatedVoxStageApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    // Synchronously initiate login-time cleanup of all stale PTT, video, audio calls, and rooms
+    // before any auto-PTT or incoming-call observers run on cached Firestore state.
+    remember(currentUserId) {
+        com.example.media.AppConnectionShutdownManager.clearAllOnLoginIfNeeded(context, currentUserId)
+        true
+    }
+    val isClearingOnLogin by com.example.media.AppConnectionShutdownManager.isClearingOnLogin.collectAsStateWithLifecycle()
 
     val firestoreDatabaseId = remember(context) {
         context.getString(R.string.firestore_database_id)
@@ -1652,8 +1667,12 @@ private fun AuthenticatedVoxStageApp(
         currentUserId,
         pendingDisablePttThreadIds,
         isAllPttPausedForVoiceCall,
-        isAnyPrivateVoiceCallActive
+        isAnyPrivateVoiceCallActive,
+        isClearingOnLogin
     ) {
+        if (isClearingOnLogin) {
+            return@LaunchedEffect
+        }
         if (isSuspendedNow || isCompanySubAccountLockedOut) {
             LivePttSessionManager.disconnect(context)
             return@LaunchedEffect
@@ -1791,9 +1810,10 @@ private fun AuthenticatedVoxStageApp(
         currentUserId,
         nowClockMs,
         isSuspendedNow,
-        isCompanySubAccountLockedOut
+        isCompanySubAccountLockedOut,
+        isClearingOnLogin
     ) {
-        if (isSuspendedNow || isCompanySubAccountLockedOut) {
+        if (isClearingOnLogin || isSuspendedNow || isCompanySubAccountLockedOut) {
             null
         } else {
             allDirectThreads.firstOrNull { thread ->
@@ -2917,14 +2937,12 @@ private fun AuthenticatedVoxStageApp(
                                         onSaveBio = mainViewModel::updateBio,
                                         onChangeAppearanceStatus = mainViewModel::setAppearanceStatus,
                                         onSignOut = {
-                                            val activeTid = LivePttSessionManager.activeThreadId.value
-                                            if (!activeTid.isNullOrBlank()) {
-                                                LivePttSessionManager.endPttSessionAndDisableInThread(context, activeTid)
-                                            }
-                                            com.example.media.PrivateCallForegroundService.stop(context)
                                             signOutFromVoxStage(
                                                 credentialManager = credentialManager,
-                                                scope = scope
+                                                scope = scope,
+                                                onBeforeSignOut = {
+                                                    com.example.media.AppConnectionShutdownManager.disconnectAllBeforeSignOut(context)
+                                                }
                                             )
                                         },
                                         safetyBadgeCount = safetyBadgeCount,

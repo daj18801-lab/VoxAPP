@@ -1375,6 +1375,7 @@ class DirectChatViewModel(
                 val hasTrackNow = PrivateVoiceCallSessionManager.currentLocalVideoTrackFor(threadId) != null ||
                     PrivateVoiceCallSessionManager.refreshLocalVideoTrack(appContext, threadId) != null
                 if (!ok && !hasTrackNow) {
+                    val failureReason = PrivateVoiceCallSessionManager.lastCameraError()
                     disconnectLiveKitIfIdle()
                     val hasCamPerm = androidx.core.content.ContextCompat.checkSelfPermission(
                         appContext,
@@ -1383,7 +1384,7 @@ class DirectChatViewModel(
                     val errorMsg = if (!hasCamPerm) {
                         "Camera permission is required — please enable Camera access in App Settings."
                     } else {
-                        PrivateVoiceCallSessionManager.lastCameraError()
+                        failureReason
                             ?: "Camera could not start right now — please tap Camera again."
                     }
                     _snackbarEvents.tryEmit(errorMsg)

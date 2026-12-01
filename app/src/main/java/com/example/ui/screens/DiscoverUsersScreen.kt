@@ -217,7 +217,7 @@ fun DiscoverUsersScreen(
     val context = LocalContext.current
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(2) } // 2=Posts (default), 7=Stories, 0=People, 1=Photos, 3=Suggested, 4=Friends, 6=Top 10
+    var selectedTab by remember { mutableIntStateOf(2) } // 2=Posts (default), 7=Stories, 0=People, 3=Suggested, 4=Friends, 6=Top 10
     LaunchedEffect(resetToPostsToken) {
         if (resetToPostsToken > 0) {
             selectedTab = 2
@@ -674,17 +674,6 @@ fun DiscoverUsersScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_stories")
-                            )
-                            DiscoverChatStylePill(
-                                label = "Photos",
-                                selected = selectedTab == 1,
-                                icon = Icons.Rounded.PhotoLibrary,
-                                count = allRecentPhotoPosts.size,
-                                compact = true,
-                                onClick = { selectedTab = 1 },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("discover_tab_1")
                             )
                             DiscoverChatStylePill(
                                 label = "People",

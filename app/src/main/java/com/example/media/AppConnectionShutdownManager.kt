@@ -5,8 +5,10 @@ import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
 import com.example.R
+import com.example.data.ChatRoom
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
+import com.example.data.RoomStatus
 import com.example.data.StaffTier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -16,6 +18,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
@@ -35,9 +40,17 @@ object AppConnectionShutdownManager {
     private const val TAG = "AppConnectionShutdown"
     private const val SHUTDOWN_DEDUP_WINDOW_MS = 2_500L
     private const val TASK_REMOVED_CLOUD_TIMEOUT_MS = 1_800L
+    private const val LOGIN_CLEAR_CLOUD_TIMEOUT_MS = 8_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lastShutdownElapsedMs = AtomicLong(0L)
+
+    @Volatile
+    private var clearedLoginSessionUid: String? = null
+    private val loginClearLock = Any()
+
+    private val _isClearingOnLogin = MutableStateFlow(false)
+    val isClearingOnLogin: StateFlow<Boolean> = _isClearingOnLogin.asStateFlow()
 
     data class ActiveRoomHandle(
         val roomId: String,
@@ -72,6 +85,96 @@ object AppConnectionShutdownManager {
             appContext.startService(Intent(appContext, AppTaskRemovalService::class.java))
         }.onFailure { err ->
             Log.w(TAG, "Unable to arm AppTaskRemovalService", err)
+        }
+    }
+
+    /**
+     * Resets the per-login cleanup latch when the user signs out or returns to the login screen,
+     * so the next sign-in always clears all PTT, video, and audio call sessions fresh.
+     */
+    fun resetLoginSessionState() {
+        synchronized(loginClearLock) {
+            clearedLoginSessionUid = null
+        }
+        _isClearingOnLogin.value = false
+    }
+
+    /**
+     * Clears all local and cloud PTT, video broadcast, audio/voice call, and stale chat-room
+     * media sessions whenever a user freshly logs into the app (once per login/process session).
+     *
+     * Sets [isClearingOnLogin] synchronously to `true` before returning so auto-PTT and incoming
+     * call observers never trigger on stale Firestore flags while cleanup is in flight.
+     */
+    fun clearAllOnLoginIfNeeded(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        synchronized(loginClearLock) {
+            if (clearedLoginSessionUid == userId) return
+            clearedLoginSessionUid = userId
+            _isClearingOnLogin.value = true
+        }
+
+        val appContext = context.applicationContext
+        Log.i(TAG, "Clearing all stale PTT, video, and audio calls on login for uid=$userId")
+
+        // 1. Immediate synchronous local teardown of any lingering media/call/PTT sessions
+        val roomHandle = activeRoomHandle
+        activeRoomHandle = null
+        runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
+        runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
+        if (roomHandle != null) {
+            runCatching { roomHandle.onImmediateLocalDisconnect() }
+            runCatching { roomHandle.liveKitManager.disconnect() }
+        }
+        runCatching { PrivateCallForegroundService.stop(appContext) }
+        runCatching { LockScreenPttActivity.finishIfRunning() }
+
+        // 2. Clear all stale Firestore PTT, video broadcast, voice call, and room participant records
+        scope.launch {
+            try {
+                withTimeoutOrNull(LOGIN_CLEAR_CLOUD_TIMEOUT_MS) {
+                    performCloudLoginMediaCleanup(appContext, userId, roomHandle)
+                }
+            } catch (err: Exception) {
+                Log.w(TAG, "Cloud login media cleanup failed for uid=$userId", err)
+            } finally {
+                _isClearingOnLogin.value = false
+            }
+        }
+    }
+
+    /**
+     * Suspends briefly during explicit Sign-Out (before Firebase Auth clears `currentUser`)
+     * so all active PTT, video, audio call, and room connections are torn down cleanly.
+     */
+    suspend fun disconnectAllBeforeSignOut(context: Context) {
+        val appContext = context.applicationContext
+        val uid = Firebase.auth.currentUser?.uid
+        val roomHandle = activeRoomHandle
+        activeRoomHandle = null
+
+        runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
+        runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
+        if (roomHandle != null) {
+            runCatching { roomHandle.onImmediateLocalDisconnect() }
+            runCatching { roomHandle.liveKitManager.disconnect() }
+        }
+        runCatching { PrivateCallForegroundService.stop(appContext) }
+        runCatching { com.example.notifications.KeepAliveNotificationService.stop(appContext) }
+        runCatching { LockScreenPttActivity.finishIfRunning() }
+        runCatching { UsageQuotaManager.flushNow() }
+        resetLoginSessionState()
+
+        if (!uid.isNullOrBlank()) {
+            runCatching {
+                withTimeoutOrNull(3_000L) {
+                    performCloudDisconnectAll(appContext, roomHandle)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Cloud cleanup before sign-out failed", err)
+            }
         }
     }
 
@@ -182,151 +285,320 @@ object AppConnectionShutdownManager {
 
         // C. Disconnect all DM thread connections (PTT Live, Listen-Only, Video Broadcast, Group Admin Mic, Voice Calls)
         launch {
-            runCatching {
-                val threadsSnap = db.collection("directThreads")
-                    .whereArrayContains("participantIds", uid)
-                    .get()
-                    .await()
-                threadsSnap.documents.forEach { doc ->
-                    val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
-                        ?: return@forEach
-                    if (thread.id.isBlank() || thread.hasAnyBlock() || thread.isUserKicked(uid)) {
-                        return@forEach
-                    }
-                    val threadRef = db.collection("directThreads").document(thread.id)
+            clearUserDirectThreadMediaAndCalls(
+                db = db,
+                uid = uid,
+                postCallEndedNotice = true,
+                declineIncomingRinging = false
+            )
+        }
+    }
 
-                    // 1. Disable PTT Live (separate per-field update per Firestore security rules)
-                    if (thread.pttEnabledUserIds.contains(uid)) {
-                        launch {
-                            runCatching {
-                                threadRef.update(
-                                    mapOf(
-                                        "pttEnabledUserIds" to thread.pttEnabledUserIds.filter { it != uid },
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                ).await()
-                            }.onFailure { err ->
-                                Log.w(TAG, "Failed clearing pttEnabledUserIds for ${thread.id}", err)
-                            }
-                        }
-                    }
+    private suspend fun performCloudLoginMediaCleanup(
+        appContext: Context,
+        uid: String,
+        roomHandle: ActiveRoomHandle?
+    ) = coroutineScope {
+        val databaseId = runCatching { appContext.getString(R.string.firestore_database_id) }.getOrNull()
+        val db = if (!databaseId.isNullOrBlank()) {
+            runCatching { FirebaseFirestore.getInstance(databaseId) }.getOrNull()
+        } else {
+            null
+        }
 
-                    // 2. Disable PTT Listen-Only
-                    if (thread.pttListenOnlyUserIds.contains(uid)) {
-                        launch {
-                            runCatching {
-                                threadRef.update(
-                                    mapOf(
-                                        "pttListenOnlyUserIds" to thread.pttListenOnlyUserIds.filter { it != uid },
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                ).await()
-                            }.onFailure { err ->
-                                Log.w(TAG, "Failed clearing pttListenOnlyUserIds for ${thread.id}", err)
-                            }
-                        }
-                    }
+        if (roomHandle != null) {
+            launch {
+                runCatching { roomHandle.onLeaveRoomFirestore() }
+                    .onFailure { err -> Log.w(TAG, "Failed leaving stale active room ${roomHandle.roomId} on login", err) }
+            }
+        }
 
-                    // 3. Stop DM Video Broadcast flag
-                    if (thread.videoBroadcasterIds.contains(uid)) {
-                        launch {
-                            runCatching {
-                                threadRef.update(
-                                    mapOf(
-                                        "videoBroadcasterIds" to thread.videoBroadcasterIds.filter { it != uid },
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                ).await()
-                            }.onFailure { err ->
-                                Log.w(TAG, "Failed clearing videoBroadcasterIds for ${thread.id}", err)
-                            }
-                        }
-                    }
+        if (db == null) return@coroutineScope
 
-                    // 4. Release Group Admin priority talking flag if held by this user
-                    if (thread.isGroup && thread.groupAdminTalking && thread.isGroupAdmin(uid)) {
-                        launch {
-                            runCatching {
-                                threadRef.update(
-                                    mapOf(
-                                        "groupAdminTalking" to false,
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                ).await()
-                            }.onFailure { err ->
-                                Log.w(TAG, "Failed clearing groupAdminTalking for ${thread.id}", err)
-                            }
-                        }
-                    }
+        // A. Clear all stale DM / Group DM PTT, video broadcast, and audio call flags for this user
+        launch {
+            clearUserDirectThreadMediaAndCalls(
+                db = db,
+                uid = uid,
+                postCallEndedNotice = false,
+                declineIncomingRinging = true
+            )
+        }
 
-                    // 5. End any active or outgoing-ringing DM voice call so the other user hangs up cleanly
-                    val isRingingByMe = thread.voiceCallState == DirectThread.VOICE_CALL_RINGING &&
-                        thread.voiceCallCallerId == uid
-                    val isInActiveCall = thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE &&
-                        thread.voiceCallAcceptedByIds.contains(uid)
-                    if (!thread.voxOfficial && (isRingingByMe || isInActiveCall)) {
-                        launch {
-                            runCatching {
-                                val remainingAccepted = thread.voiceCallAcceptedByIds.filter { it != uid }
-                                val shouldEndWholeCall = !thread.isGroup || isRingingByMe || remainingAccepted.size <= 1
-                                val updates = mutableMapOf<String, Any>(
-                                    "voiceCallAcceptedByIds" to if (shouldEndWholeCall) emptyList<String>() else remainingAccepted,
+        // B. Clear any stale Chat Room audio/video participant docs left over from prior sessions
+        launch {
+            clearStaleUserRoomParticipants(db = db, uid = uid)
+        }
+    }
+
+    private suspend fun clearUserDirectThreadMediaAndCalls(
+        db: FirebaseFirestore,
+        uid: String,
+        postCallEndedNotice: Boolean,
+        declineIncomingRinging: Boolean
+    ) = coroutineScope {
+        runCatching {
+            val threadsSnap = db.collection("directThreads")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .await()
+            threadsSnap.documents.forEach { doc ->
+                val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
+                    ?: return@forEach
+                if (thread.id.isBlank() || thread.hasAnyBlock() || thread.isUserKicked(uid)) {
+                    return@forEach
+                }
+                val threadRef = db.collection("directThreads").document(thread.id)
+
+                // 1. Disable PTT Live (separate per-field update per Firestore security rules)
+                if (thread.pttEnabledUserIds.contains(uid)) {
+                    launch {
+                        runCatching {
+                            threadRef.update(
+                                mapOf(
+                                    "pttEnabledUserIds" to thread.pttEnabledUserIds.filter { it != uid },
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
-                                if (shouldEndWholeCall) {
-                                    updates["voiceCallState"] = DirectThread.VOICE_CALL_ENDED
-                                }
-                                threadRef.update(updates).await()
-
-                                // Post call-ended notice for active 1-on-1 voice calls (deterministic ID avoids duplicates)
-                                if (!thread.isGroup && isInActiveCall) {
-                                    val callToken = thread.voiceCallId
-                                        .ifBlank { "${uid}_${System.currentTimeMillis()}" }
-                                        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                        .take(90)
-                                    val msgId = "call_ended_$callToken".take(120)
-                                    val safeSenderName = when (uid) {
-                                        thread.userAId -> thread.userAName
-                                        thread.userBId -> thread.userBName
-                                        else -> thread.participantNamesById[uid].orEmpty()
-                                    }.ifBlank { "Member" }.take(40)
-                                    val callEndedText = "📞 Voice call ended"
-                                    val msgPayload = mutableMapOf<String, Any>(
-                                        "threadId" to thread.id,
-                                        "participantIds" to thread.participantIds,
-                                        "senderId" to uid,
-                                        "senderName" to safeSenderName,
-                                        "senderTier" to StaffTier.USER.name,
-                                        "text" to callEndedText,
-                                        "messageType" to DirectMessage.TYPE_TEXT,
-                                        "createdAt" to FieldValue.serverTimestamp()
-                                    )
-                                    if (thread.companyOwnerId.isNotBlank()) {
-                                        msgPayload["companyOwnerId"] = thread.companyOwnerId
-                                    }
-                                    val unreadRecipients = thread.participantIds.filter { it != uid }
-                                    val msgRef = threadRef.collection("messages").document(msgId)
-                                    val batch = db.batch()
-                                    batch.set(msgRef, msgPayload)
-                                    batch.update(
-                                        threadRef,
-                                        mapOf(
-                                            "lastMessageText" to callEndedText,
-                                            "lastMessageSenderId" to uid,
-                                            "unreadByUserIds" to unreadRecipients,
-                                            "updatedAt" to FieldValue.serverTimestamp()
-                                        )
-                                    )
-                                    batch.commit().await()
-                                }
-                            }.onFailure { err ->
-                                Log.w(TAG, "Failed ending DM voice call for ${thread.id}", err)
-                            }
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing pttEnabledUserIds for ${thread.id}", err)
                         }
                     }
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Failed querying directThreads during app-close disconnect", err)
+
+                // 2. Disable PTT Listen-Only
+                if (thread.pttListenOnlyUserIds.contains(uid)) {
+                    launch {
+                        runCatching {
+                            threadRef.update(
+                                mapOf(
+                                    "pttListenOnlyUserIds" to thread.pttListenOnlyUserIds.filter { it != uid },
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing pttListenOnlyUserIds for ${thread.id}", err)
+                        }
+                    }
+                }
+
+                // 3. Stop DM Video Broadcast flag
+                if (thread.videoBroadcasterIds.contains(uid)) {
+                    launch {
+                        runCatching {
+                            threadRef.update(
+                                mapOf(
+                                    "videoBroadcasterIds" to thread.videoBroadcasterIds.filter { it != uid },
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing videoBroadcasterIds for ${thread.id}", err)
+                        }
+                    }
+                }
+
+                // 4. Release Group Admin priority talking flag if held by this user
+                if (thread.isGroup && thread.groupAdminTalking && thread.isGroupAdmin(uid)) {
+                    launch {
+                        runCatching {
+                            threadRef.update(
+                                mapOf(
+                                    "groupAdminTalking" to false,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing groupAdminTalking for ${thread.id}", err)
+                        }
+                    }
+                }
+
+                // 5. End any active or ringing DM voice call so stale audio calls never persist
+                val isRingingByMe = thread.voiceCallState == DirectThread.VOICE_CALL_RINGING &&
+                    thread.voiceCallCallerId == uid
+                val isInActiveCall = thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE &&
+                    (thread.voiceCallAcceptedByIds.contains(uid) || !thread.isGroup)
+                val isIncomingRingingToMe = declineIncomingRinging &&
+                    thread.voiceCallState == DirectThread.VOICE_CALL_RINGING &&
+                    thread.voiceCallCallerId.isNotBlank() &&
+                    thread.voiceCallCallerId != uid &&
+                    !thread.voiceCallDeclinedByIds.contains(uid)
+
+                if (!thread.voxOfficial && (isRingingByMe || isInActiveCall)) {
+                    launch {
+                        runCatching {
+                            val remainingAccepted = thread.voiceCallAcceptedByIds.filter { it != uid }
+                            val shouldEndWholeCall = !thread.isGroup || isRingingByMe || remainingAccepted.size <= 1
+                            val updates = mutableMapOf<String, Any>(
+                                "voiceCallAcceptedByIds" to if (shouldEndWholeCall) emptyList<String>() else remainingAccepted,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            if (shouldEndWholeCall) {
+                                updates["voiceCallState"] = DirectThread.VOICE_CALL_ENDED
+                            }
+                            threadRef.update(updates).await()
+
+                            // Post call-ended notice for active 1-on-1 voice calls on app close (not on silent login cleanup)
+                            if (postCallEndedNotice && !thread.isGroup && isInActiveCall && thread.voiceCallAcceptedByIds.contains(uid)) {
+                                val callToken = thread.voiceCallId
+                                    .ifBlank { "${uid}_${System.currentTimeMillis()}" }
+                                    .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                    .take(90)
+                                val msgId = "call_ended_$callToken".take(120)
+                                val safeSenderName = when (uid) {
+                                    thread.userAId -> thread.userAName
+                                    thread.userBId -> thread.userBName
+                                    else -> thread.participantNamesById[uid].orEmpty()
+                                }.ifBlank { "Member" }.take(40)
+                                val callEndedText = "📞 Voice call ended"
+                                val msgPayload = mutableMapOf<String, Any>(
+                                    "threadId" to thread.id,
+                                    "participantIds" to thread.participantIds,
+                                    "senderId" to uid,
+                                    "senderName" to safeSenderName,
+                                    "senderTier" to StaffTier.USER.name,
+                                    "text" to callEndedText,
+                                    "messageType" to DirectMessage.TYPE_TEXT,
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                                if (thread.companyOwnerId.isNotBlank()) {
+                                    msgPayload["companyOwnerId"] = thread.companyOwnerId
+                                }
+                                val unreadRecipients = thread.participantIds.filter { it != uid }
+                                val msgRef = threadRef.collection("messages").document(msgId)
+                                val batch = db.batch()
+                                batch.set(msgRef, msgPayload)
+                                batch.update(
+                                    threadRef,
+                                    mapOf(
+                                        "lastMessageText" to callEndedText,
+                                        "lastMessageSenderId" to uid,
+                                        "unreadByUserIds" to unreadRecipients,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                                batch.commit().await()
+                            }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed ending DM voice call for ${thread.id}", err)
+                        }
+                    }
+                } else if (!thread.voxOfficial && isIncomingRingingToMe) {
+                    launch {
+                        runCatching {
+                            val updatedDeclined = (thread.voiceCallDeclinedByIds + uid).distinct().take(51)
+                            val nonCallerParticipants = thread.participantIds.filter {
+                                it.isNotBlank() && it != thread.voiceCallCallerId && !thread.isUserKicked(it)
+                            }
+                            val everyoneDeclined = nonCallerParticipants.isEmpty() ||
+                                nonCallerParticipants.all { it in updatedDeclined }
+                            val updates = mutableMapOf<String, Any>(
+                                "voiceCallDeclinedByIds" to updatedDeclined,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            if (everyoneDeclined) {
+                                updates["voiceCallState"] = DirectThread.VOICE_CALL_REJECTED
+                            }
+                            threadRef.update(updates).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing stale incoming ringing call for ${thread.id}", err)
+                        }
+                    }
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed querying directThreads during media cleanup", err)
+        }
+    }
+
+    private suspend fun clearStaleUserRoomParticipants(
+        db: FirebaseFirestore,
+        uid: String
+    ) = coroutineScope {
+        val candidateRoomIds = LinkedHashSet<String>()
+        candidateRoomIds += ChatRoom.VOX_CHAT_ROOM_ID
+
+        runCatching {
+            val publicRooms = db.collection("rooms")
+                .whereEqualTo("visibility", "PUBLIC")
+                .get()
+                .await()
+            publicRooms.documents.forEach { doc ->
+                if (doc.getString("status") == RoomStatus.LIVE.name) {
+                    candidateRoomIds += doc.id
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed listing public rooms during login cleanup", err)
+        }
+
+        runCatching {
+            val hostedRooms = db.collection("rooms")
+                .whereEqualTo("hostId", uid)
+                .get()
+                .await()
+            hostedRooms.documents.forEach { doc ->
+                if (doc.getString("status") == RoomStatus.LIVE.name) {
+                    candidateRoomIds += doc.id
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed listing hosted rooms during login cleanup", err)
+        }
+
+        candidateRoomIds.forEach { roomId ->
+            launch {
+                runCatching {
+                    val roomRef = db.collection("rooms").document(roomId)
+                    val participantRef = roomRef.collection("participants").document(uid)
+                    val pSnap = participantRef.get().await()
+                    if (!pSnap.exists()) return@runCatching
+
+                    val wasInvisible = pSnap.getBoolean("invisible") == true
+                    participantRef.delete().await()
+
+                    val roomSnap = runCatching { roomRef.get().await() }.getOrNull() ?: return@runCatching
+                    if (!roomSnap.exists()) return@runCatching
+                    val isOfficial = roomId == ChatRoom.VOX_CHAT_ROOM_ID ||
+                        roomSnap.getBoolean("officialVoxChat") == true
+                    val liveCount = roomSnap.getLong("participantCount") ?: 0L
+
+                    if (isOfficial) {
+                        if (!wasInvisible && liveCount > 0L) {
+                            roomRef.update(
+                                mapOf(
+                                    "participantCount" to FieldValue.increment(-1L),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    } else if (!wasInvisible) {
+                        if (liveCount <= 1L) {
+                            val deleted = runCatching { roomRef.delete().await() }.isSuccess
+                            if (!deleted) {
+                                runCatching {
+                                    roomRef.update(
+                                        mapOf(
+                                            "status" to RoomStatus.CLOSED.name,
+                                            "participantCount" to 0L,
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    ).await()
+                                }
+                            }
+                        } else {
+                            roomRef.update(
+                                mapOf(
+                                    "participantCount" to FieldValue.increment(-1L),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed clearing stale room participant in $roomId on login", err)
+                }
             }
         }
     }
