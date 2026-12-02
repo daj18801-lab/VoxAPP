@@ -627,11 +627,21 @@ fun PriorityChirpPinnedInboxCard(
     val isUrgent = thread.lastPriorityChirpPoints >= 2
     val accent = if (isUrgent) LiveCoral else ModAmber
 
+    val baseSurface = MaterialTheme.colorScheme.surface
+    val cardColor = (if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.12f) else accent.copy(alpha = 0.14f))
+        .let { androidx.compose.ui.graphics.Color(
+            red = it.red * it.alpha + baseSurface.red * (1f - it.alpha),
+            green = it.green * it.alpha + baseSurface.green * (1f - it.alpha),
+            blue = it.blue * it.alpha + baseSurface.blue * (1f - it.alpha),
+            alpha = 1f
+        ) }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.12f) else accent.copy(alpha = 0.16f),
+        color = cardColor,
+        tonalElevation = 0.dp,
         border = if (isActiveVoiceOrPtt) BorderStroke(2.5.dp, SafetyEmerald) else BorderStroke(1.5.dp, accent),
-        shadowElevation = 3.dp,
+        shadowElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)

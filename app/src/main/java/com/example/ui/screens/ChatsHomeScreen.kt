@@ -87,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -2935,27 +2936,30 @@ private fun SnapChatFeedRow(
     val isUnread = thread.isUnreadFor(currentUserId)
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
 
+    val baseSurface = MaterialTheme.colorScheme.surface
+    val cardColor = when {
+        isVoxOfficial -> LiveCoral.copy(alpha = 0.09f).compositeOver(baseSurface)
+        isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.11f).compositeOver(baseSurface)
+        isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f).compositeOver(baseSurface)
+        else -> baseSurface
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = when {
-            isVoxOfficial -> LiveCoral.copy(alpha = 0.08f)
-            isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.10f)
-            isUnread -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-            else -> MaterialTheme.colorScheme.surface
-        },
-        tonalElevation = if (isUnread || isActiveVoiceOrPtt) 2.dp else 0.dp,
+        color = cardColor,
+        tonalElevation = 0.dp,
         shadowElevation = if (isActiveVoiceOrPtt || isVoxOfficial) 2.dp else 1.dp,
         border = BorderStroke(
             width = when {
                 isVoxOfficial -> 1.8.dp
                 isActiveVoiceOrPtt -> 2.dp
-                isUnread -> 1.2.dp
+                isUnread -> 1.4.dp
                 else -> 0.8.dp
             },
             color = when {
                 isVoxOfficial -> LiveCoral
                 isActiveVoiceOrPtt -> SafetyEmerald
-                isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
             }
         ),
