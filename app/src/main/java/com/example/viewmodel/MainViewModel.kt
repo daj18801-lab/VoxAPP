@@ -4909,12 +4909,17 @@ class MainViewModel(
         }
     }
 
-    fun endVoiceCallSignal(thread: DirectThread, expectedCallId: String? = null) {
+    fun endVoiceCallSignal(
+        thread: DirectThread,
+        expectedCallId: String? = null,
+        forceEndSession: Boolean = false
+    ) {
         viewModelScope.launch {
             repository.endDirectThreadVoiceCall(
                 thread = thread,
                 expectedCallId = expectedCallId,
-                endedByName = currentActorName()
+                endedByName = currentActorName(),
+                forceEndSession = forceEndSession
             )
         }
     }

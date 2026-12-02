@@ -55,6 +55,10 @@ object PrivateVoiceCallSessionManager {
     private val _activeVoiceCallId = MutableStateFlow<String?>(null)
     val activeVoiceCallId: StateFlow<String?> = _activeVoiceCallId.asStateFlow()
 
+    /** Epoch millis when the current DM voice/video session connected (used for 1-on-1 remote hangup sync). */
+    private val _sessionStartedAtMillis = MutableStateFlow(0L)
+    val sessionStartedAtMillis: StateFlow<Long> = _sessionStartedAtMillis.asStateFlow()
+
     fun setActiveVoiceCallId(callId: String?) {
         _activeVoiceCallId.value = callId?.takeIf { it.isNotBlank() }
     }
@@ -309,6 +313,9 @@ object PrivateVoiceCallSessionManager {
             onSuccess = {
                 _activeThreadId.value = threadId
                 activeParticipantIdentity = effectiveIdentity
+                if (_sessionStartedAtMillis.value <= 0L) {
+                    _sessionStartedAtMillis.value = System.currentTimeMillis()
+                }
                 _activePeerName.value = safePeer
                 if (markAsVoiceCall) {
                     _isVoiceCallActive.value = true
@@ -551,6 +558,7 @@ object PrivateVoiceCallSessionManager {
         activeParticipantIdentity = null
         _activePeerName.value = ""
         _activeVoiceCallId.value = null
+        _sessionStartedAtMillis.value = 0L
         _isVoiceCallActive.value = false
         _isExplicitVoiceCall.value = false
         _isListenOnlyVoiceCall.value = false

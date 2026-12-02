@@ -1772,13 +1772,18 @@ private fun AuthenticatedVoxStageApp(
         com.example.media.UsageQuotaManager.startMetering(context)
         PrivateVoiceCallSessionManager.onCallEndedExternally = { endedThreadId ->
             CallRingtoneEngine.stopAll()
+            GlobalFloatingVideoManager.clearFloatingStateOnly(endedThreadId)
             val matchedThread = latestAllDirectThreads.firstOrNull { it.id == endedThreadId }
             if (matchedThread != null && !matchedThread.voxOfficial && (
-                    matchedThread.voiceCallState == DirectThread.VOICE_CALL_RINGING ||
+                    !matchedThread.isGroup ||
+                        matchedThread.voiceCallState == DirectThread.VOICE_CALL_RINGING ||
                         matchedThread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
                     )
             ) {
-                mainViewModel.endVoiceCallSignal(matchedThread)
+                mainViewModel.endVoiceCallSignal(
+                    thread = matchedThread,
+                    forceEndSession = !matchedThread.isGroup
+                )
             }
         }
         onDispose {
@@ -1791,29 +1796,45 @@ private fun AuthenticatedVoxStageApp(
     }
 
     // Remote hangup sync across the whole app (even when user navigated away from the DM screen).
-    // Only end calls that belong to an actively signaled Firestore voiceCallId — never kill
-    // DM video broadcasts or listen-only sessions due to a stale ENDED/REJECTED call on the thread.
+    // Ends both traditional signaled voice calls and 1-on-1 video/voice call sessions when the peer taps Hang Up.
+    val activeSessionStartedAtMillis by PrivateVoiceCallSessionManager.sessionStartedAtMillis.collectAsStateWithLifecycle()
+    val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
+    val isAnyPrivateSessionConnected by PrivateVoiceCallSessionManager.isConnected.collectAsStateWithLifecycle()
     LaunchedEffect(
         allDirectThreads,
         isAnyPrivateVoiceCallActive,
+        isAnyPrivateCamActive,
+        isAnyPrivateSessionConnected,
         activePrivateCallThreadId,
-        activeSignaledVoiceCallId
+        activeSignaledVoiceCallId,
+        activeSessionStartedAtMillis
     ) {
         val activeTid = activePrivateCallThreadId ?: return@LaunchedEffect
-        val activeCid = activeSignaledVoiceCallId
-        if (!isAnyPrivateVoiceCallActive || activeCid.isNullOrBlank()) return@LaunchedEffect
+        val hasLiveSession = isAnyPrivateVoiceCallActive || isAnyPrivateCamActive || isAnyPrivateSessionConnected
+        if (!hasLiveSession) return@LaunchedEffect
         val activeThread = allDirectThreads.firstOrNull { it.id == activeTid } ?: return@LaunchedEffect
-        val callMatches = activeThread.voiceCallId == activeCid
-        if (!activeThread.isGroup &&
-            callMatches &&
-            (activeThread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
-                activeThread.voiceCallState == DirectThread.VOICE_CALL_REJECTED)
-        ) {
+        if (activeThread.isGroup) return@LaunchedEffect
+        val activeCid = activeSignaledVoiceCallId
+        val matchesCallId = !activeCid.isNullOrBlank() && activeThread.voiceCallId == activeCid
+        val matchesRemoteHangup = activeThread.voiceCallState == DirectThread.VOICE_CALL_ENDED &&
+            activeThread.voiceCallCallerId.isNotBlank() &&
+            activeThread.voiceCallCallerId != currentUserId &&
+            activeThread.voiceCallStartedAtMillis > 0L &&
+            activeSessionStartedAtMillis > 0L &&
+            activeThread.voiceCallStartedAtMillis >= activeSessionStartedAtMillis - 3_000L
+        val isEndedOrRejected = activeThread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
+            activeThread.voiceCallState == DirectThread.VOICE_CALL_REJECTED
+        if ((matchesCallId && isEndedOrRejected) || matchesRemoteHangup) {
             CallRingtoneEngine.stopAll()
+            GlobalFloatingVideoManager.clearFloatingStateOnly(activeTid)
+            if (activeThread.isBroadcastingVideo(currentUserId)) {
+                val hangupRepo = VoxStageRepository(FirebaseFirestore.getInstance(firestoreDatabaseId))
+                runCatching { hangupRepo.setDirectThreadVideoBroadcasting(activeTid, broadcasting = false) }
+            }
             val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(context, activeTid)
             snackbarHostState.showTopMessage(
-                if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
-                else "Voice call ended."
+                if (restoredPtt) "Call ended — Push-to-Talk connections restored."
+                else "Call ended."
             )
         }
     }
@@ -3836,8 +3857,10 @@ private fun AuthenticatedVoxStageApp(
                     }
                     val emptyLocalTrackFlow = remember { MutableStateFlow<io.livekit.android.room.track.LocalVideoTrack?>(null) }
                     val emptyRemoteTrackMapFlow = remember { MutableStateFlow<Map<String, io.livekit.android.room.track.RemoteVideoTrack>>(emptyMap()) }
+                    val emptyRemoteStreamsFlow = remember { MutableStateFlow<List<com.example.media.RemoteVideoStream>>(emptyList()) }
                     val roomLocalVideoTrack by (heldRoomMgr?.localVideoTrack ?: emptyLocalTrackFlow).collectAsStateWithLifecycle()
                     val roomRemoteVideoTracks by (heldRoomMgr?.remoteVideoTracks ?: emptyRemoteTrackMapFlow).collectAsStateWithLifecycle()
+                    val roomRemoteVideoStreams by (heldRoomMgr?.remoteVideoStreams ?: emptyRemoteStreamsFlow).collectAsStateWithLifecycle()
 
                     val liveKitRoom = remember(activeFloatingVideo.sourceType, activeFloatingVideo.sourceId, heldRoomMgr) {
                         GlobalFloatingVideoManager.resolveLiveKitRoom(context, activeFloatingVideo)
@@ -3847,11 +3870,16 @@ private fun AuthenticatedVoxStageApp(
                         FloatingVideoSourceType.ROOM -> roomLocalVideoTrack
                     }
                     val currentRemoteTrack = when (activeFloatingVideo.sourceType) {
-                        FloatingVideoSourceType.DM -> {
-                            dmRemoteVideoTracks[activeFloatingVideo.targetUserId]
-                                ?: dmRemoteVideoStreams.firstOrNull { it.identity == activeFloatingVideo.targetUserId }?.track
-                        }
-                        FloatingVideoSourceType.ROOM -> roomRemoteVideoTracks[activeFloatingVideo.targetUserId]
+                        FloatingVideoSourceType.DM -> GlobalFloatingVideoManager.matchRemoteVideoTrack(
+                            session = activeFloatingVideo,
+                            remoteTracks = dmRemoteVideoTracks,
+                            remoteStreams = dmRemoteVideoStreams
+                        )
+                        FloatingVideoSourceType.ROOM -> GlobalFloatingVideoManager.matchRemoteVideoTrack(
+                            session = activeFloatingVideo,
+                            remoteTracks = roomRemoteVideoTracks,
+                            remoteStreams = roomRemoteVideoStreams
+                        )
                     }
 
                     if (liveKitRoom != null) {

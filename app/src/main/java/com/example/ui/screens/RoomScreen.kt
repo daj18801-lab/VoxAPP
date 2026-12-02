@@ -583,6 +583,9 @@ fun RoomScreen(
 
     fun popOutRoomFloatingVideoNow(uid: String) {
         val targetEntry = videoStreamEntries.firstOrNull { it.userId == uid }
+        val matchedStreamId = targetEntry?.remoteTrack?.let { targetTrack ->
+            remoteVideoStreams.firstOrNull { it.track === targetTrack }?.identity
+        }.orEmpty()
         val activeRoom = room
         com.example.media.GlobalFloatingVideoManager.startFloatingFromRoom(
             session = com.example.media.FloatingVideoSession(
@@ -590,6 +593,7 @@ fun RoomScreen(
                 sourceId = viewModel.roomId,
                 sourceTitle = activeRoom?.title?.ifBlank { "Live Room" } ?: "Live Room",
                 targetUserId = uid,
+                matchedStreamIdentity = matchedStreamId,
                 displayName = targetEntry?.displayName ?: "Member",
                 avatarColorHex = targetEntry?.avatarColorHex ?: "#0088FF",
                 staffTier = targetEntry?.staffTier ?: StaffTier.USER,

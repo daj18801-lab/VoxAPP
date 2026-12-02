@@ -36,7 +36,8 @@ data class FloatingVideoSession(
     val viewerDisplayedTier: StaffTier = StaffTier.USER,
     val roomWasInvisible: Boolean = false,
     val roomParticipantCount: Long = 0L,
-    val useFrontCamera: Boolean = true
+    val useFrontCamera: Boolean = true,
+    val matchedStreamIdentity: String = ""
 )
 
 /**
@@ -134,17 +135,77 @@ object GlobalFloatingVideoManager {
         }
     }
 
+    fun matchRemoteVideoTrack(
+        session: FloatingVideoSession,
+        remoteTracks: Map<String, RemoteVideoTrack>,
+        remoteStreams: List<RemoteVideoStream>
+    ): RemoteVideoTrack? {
+        val viewerId = session.viewerUserId
+        val viewerCompanionId = if (viewerId.isNotBlank()) "${viewerId}_vid" else ""
+        val filteredStreams = remoteStreams.filter {
+            it.identity != viewerId && (viewerCompanionId.isBlank() || it.identity != viewerCompanionId)
+        }
+        val filteredTracks = remoteTracks.filterKeys {
+            it != viewerId && (viewerCompanionId.isBlank() || it != viewerCompanionId)
+        }
+
+        // 1. Exact stream identity captured from the live stage / chatbox view before floating
+        if (session.matchedStreamIdentity.isNotBlank()) {
+            filteredStreams.firstOrNull { it.identity == session.matchedStreamIdentity }?.track?.let { return it }
+            filteredTracks[session.matchedStreamIdentity]?.let { return it }
+        }
+
+        // 2. Exact Firebase UID or companion _vid identity
+        filteredTracks[session.targetUserId]?.let { return it }
+        filteredTracks["${session.targetUserId}_vid"]?.let { return it }
+        filteredStreams.firstOrNull {
+            it.identity == session.targetUserId || it.identity.removeSuffix("_vid") == session.targetUserId
+        }?.track?.let { return it }
+
+        // 3. Match by LiveKit participantName / identity matching displayName
+        val cleanName = session.displayName.trim()
+        if (cleanName.isNotEmpty() &&
+            !cleanName.equals("Member", ignoreCase = true) &&
+            !cleanName.equals("Speaker", ignoreCase = true)
+        ) {
+            filteredStreams.firstOrNull {
+                it.participantName.equals(cleanName, ignoreCase = true) ||
+                    it.identity.equals(cleanName, ignoreCase = true)
+            }?.track?.let { return it }
+        }
+
+        // 4. Fallback for LiveKit sandbox random participant identities:
+        // If there is only 1 remote broadcaster streaming (or in a DM), bind directly to it.
+        if (filteredStreams.size == 1) {
+            return filteredStreams.first().track
+        }
+        if (filteredTracks.size == 1) {
+            return filteredTracks.values.first()
+        }
+        if (session.sourceType == FloatingVideoSourceType.DM) {
+            filteredStreams.firstOrNull()?.track?.let { return it }
+            filteredTracks.values.firstOrNull()?.let { return it }
+        }
+        return null
+    }
+
     fun resolveRemoteVideoTrack(session: FloatingVideoSession): RemoteVideoTrack? {
         return when (session.sourceType) {
             FloatingVideoSourceType.DM -> {
-                PrivateVoiceCallSessionManager.remoteVideoTracks.value[session.targetUserId]
-                    ?: PrivateVoiceCallSessionManager.remoteVideoStreams.value
-                        .firstOrNull { it.identity == session.targetUserId }
-                        ?.track
+                matchRemoteVideoTrack(
+                    session = session,
+                    remoteTracks = PrivateVoiceCallSessionManager.remoteVideoTracks.value,
+                    remoteStreams = PrivateVoiceCallSessionManager.remoteVideoStreams.value
+                )
             }
             FloatingVideoSourceType.ROOM -> {
-                if (heldRoomId == session.sourceId) {
-                    heldRoomManager?.remoteVideoTracks?.value?.get(session.targetUserId)
+                val mgr = if (heldRoomId == session.sourceId) heldRoomManager else null
+                if (mgr != null) {
+                    matchRemoteVideoTrack(
+                        session = session,
+                        remoteTracks = mgr.remoteVideoTracks.value,
+                        remoteStreams = mgr.remoteVideoStreams.value
+                    )
                 } else null
             }
         }

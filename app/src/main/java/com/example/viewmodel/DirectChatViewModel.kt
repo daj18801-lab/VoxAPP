@@ -385,24 +385,33 @@ class DirectChatViewModel(
                 }
             }
         } else if (
-            PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId) &&
-            !thread.isGroup
+            !thread.isGroup && (
+                PrivateVoiceCallSessionManager.isActiveOnThread(threadId) ||
+                    isCamActive.value ||
+                    _watchingVideoUserId.value != null
+                )
         ) {
             val activeCid = PrivateVoiceCallSessionManager.activeVoiceCallId.value
+            val sessionStartedAt = PrivateVoiceCallSessionManager.sessionStartedAtMillis.value
             val callMatches = !activeCid.isNullOrBlank() && thread.voiceCallId == activeCid
-            if (callMatches &&
-                (thread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
-                    thread.voiceCallState == DirectThread.VOICE_CALL_REJECTED)
-            ) {
+            val matchesRemoteHangup = thread.voiceCallState == DirectThread.VOICE_CALL_ENDED &&
+                thread.voiceCallCallerId.isNotBlank() &&
+                thread.voiceCallCallerId != currentUserId &&
+                thread.voiceCallStartedAtMillis > 0L &&
+                (sessionStartedAt <= 0L || thread.voiceCallStartedAtMillis >= sessionStartedAt - 3_000L)
+            val isEndedOrRejected = thread.voiceCallState == DirectThread.VOICE_CALL_ENDED ||
+                thread.voiceCallState == DirectThread.VOICE_CALL_REJECTED
+            if ((callMatches && isEndedOrRejected) || matchesRemoteHangup) {
                 CallRingtoneEngine.stopAll()
+                com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(threadId)
                 clearVideoBroadcastingNow(useExternalScope = false)
                 _watchingVideoUserId.value = null
                 _pendingVideoAudioConsent.value = null
                 lastPromptedVideoBroadcasterUid = null
                 val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
                 _snackbarEvents.tryEmit(
-                    if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
-                    else "Voice call ended."
+                    if (restoredPtt) "Call ended — Push-to-Talk connections restored."
+                    else "Call ended."
                 )
             }
         }
@@ -1405,7 +1414,8 @@ class DirectChatViewModel(
             if (wantActive && !keepPttActive) {
                 val hadAnyPtt = LivePttSessionManager.activeThreadId.value != null ||
                     LivePttSessionManager.isConnected.value ||
-                    LivePttSessionManager.isConnecting.value
+                    LivePttSessionManager.isConnecting.value ||
+                    LivePttSessionManager.pendingDisablePttThreadIds.value.contains(threadId)
                 // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video stream
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
                 if (hadAnyPtt) {
@@ -1795,19 +1805,22 @@ class DirectChatViewModel(
             ?: PrivateVoiceCallSessionManager.activeVoiceCallId.value
         val actorName = endedByName.ifBlank { outgoingCallerDisplayName }
         clearLocalOutgoingRingState(stopTone = true)
+        com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(threadId)
         viewModelScope.launch {
             if (isGroupAdminHere && thread?.groupAdminTalking == true) {
                 repository.setGroupDmAdminTalking(threadId, false)
             }
             if (thread != null && !thread.voxOfficial && (
-                    thread.voiceCallState == DirectThread.VOICE_CALL_RINGING ||
+                    !thread.isGroup ||
+                        thread.voiceCallState == DirectThread.VOICE_CALL_RINGING ||
                         thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
                     )
             ) {
                 repository.endDirectThreadVoiceCall(
                     thread = thread,
                     expectedCallId = activeSignalCallId,
-                    endedByName = actorName
+                    endedByName = actorName,
+                    forceEndSession = !thread.isGroup
                 )
             }
             clearVideoBroadcastingNow(useExternalScope = false)
@@ -1816,8 +1829,8 @@ class DirectChatViewModel(
             lastPromptedVideoBroadcasterUid = null
             val restoredPtt = PrivateVoiceCallSessionManager.endCallForThread(appContext, threadId)
             _snackbarEvents.tryEmit(
-                if (restoredPtt) "Voice call ended — Push-to-Talk connections restored."
-                else "Voice call ended."
+                if (restoredPtt) "Call ended — Push-to-Talk connections restored."
+                else "Call ended."
             )
         }
     }

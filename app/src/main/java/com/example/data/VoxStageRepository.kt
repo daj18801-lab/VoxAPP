@@ -8889,12 +8889,14 @@ class VoxStageRepository(
     suspend fun endDirectThreadVoiceCall(
         thread: DirectThread,
         expectedCallId: String? = null,
-        endedByName: String = ""
+        endedByName: String = "",
+        forceEndSession: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         if (thread.id.isBlank()) return Result.success(Unit)
-        if (!expectedCallId.isNullOrBlank() &&
+        if (!forceEndSession &&
+            !expectedCallId.isNullOrBlank() &&
             thread.voiceCallId.isNotBlank() &&
             thread.voiceCallId != expectedCallId
         ) {
@@ -8902,6 +8904,7 @@ class VoxStageRepository(
         }
         val path = "directThreads/${thread.id}"
         return try {
+            val nowMs = System.currentTimeMillis()
             val wasActiveOneOnOne = !thread.isGroup &&
                 !thread.voxOfficial &&
                 thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
@@ -8909,22 +8912,40 @@ class VoxStageRepository(
             val shouldEndWholeCall = !thread.isGroup ||
                 (thread.voiceCallState == DirectThread.VOICE_CALL_RINGING && thread.voiceCallCallerId == uid) ||
                 remainingAccepted.size <= 1
+            val effectiveCallId = when {
+                !forceEndSession -> thread.voiceCallId.ifBlank { expectedCallId.orEmpty() }
+                (thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE ||
+                    thread.voiceCallState == DirectThread.VOICE_CALL_RINGING) &&
+                    thread.voiceCallId.isNotBlank() -> thread.voiceCallId
+                else -> "end_${nowMs}_${uid.take(8)}"
+            }
             val updates = mutableMapOf<String, Any>(
                 "voiceCallAcceptedByIds" to if (shouldEndWholeCall) emptyList<String>() else remainingAccepted,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (shouldEndWholeCall) {
                 updates["voiceCallState"] = DirectThread.VOICE_CALL_ENDED
+                if (effectiveCallId.isNotBlank()) {
+                    updates["voiceCallId"] = effectiveCallId
+                }
+                if (forceEndSession && !thread.isGroup) {
+                    updates["voiceCallCallerId"] = uid
+                    updates["voiceCallStartedAtMillis"] = nowMs
+                }
             }
             db.collection("directThreads").document(thread.id).update(updates).await()
 
-            // For a 1-on-1 DM phone voice call, post a call-ended chat notice so BOTH parties
+            // For a 1-on-1 DM voice/video call, post a call-ended chat notice so BOTH parties
             // see right in the DM chat that the call has ended. Deterministic ID prevents duplicates
             // if both participants tap Hang Up at the same moment.
-            if (wasActiveOneOnOne && !thread.hasAnyBlock() && !thread.isUserKicked(uid)) {
+            if ((wasActiveOneOnOne || (forceEndSession && !thread.isGroup && !thread.voxOfficial)) &&
+                !thread.hasAnyBlock() &&
+                !thread.isUserKicked(uid)
+            ) {
                 runCatching {
-                    val callToken = (expectedCallId ?: thread.voiceCallId)
-                        .ifBlank { "${uid}_${System.currentTimeMillis()}" }
+                    val callToken = effectiveCallId
+                        .ifBlank { expectedCallId ?: thread.voiceCallId }
+                        .ifBlank { "${uid}_$nowMs" }
                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                         .take(90)
                     val msgId = "call_ended_$callToken".take(120)

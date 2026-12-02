@@ -920,6 +920,25 @@ fun DirectChatScreen(
             }
             return
         }
+        val activeThreadNow = (threadState as? UiState.Success)?.data
+        val isPttLiveWithThisDm = (pttActiveThreadIdGlobal == viewModel.threadId && (pttIsConnectedGlobal || pttIsConnectingGlobal)) ||
+            isThisThreadLivePttConnected ||
+            isThisThreadLivePttConnecting ||
+            (activeThreadNow?.isPttEnabledFor(viewModel.currentUserId) == true &&
+                activeThreadNow.hasAnyLiveAudioListenerOtherThan(viewModel.currentUserId))
+        if (isPttLiveWithThisDm) {
+            LivePttSessionManager.endPttSessionAndDisableInThread(
+                context = context,
+                threadId = viewModel.threadId,
+                disconnectAllDmThreads = false,
+                notifyDmUsers = true,
+                senderDisplayNameOverride = myEffectiveName,
+                senderTierOverride = myDisplayedStaffTier
+            )
+            viewModel.setPttEnabled(false, isAdmin = myStaffTier == StaffTier.ADMIN)
+            startDmVideoBroadcastNow(keepPttVideoOnly = false)
+            return
+        }
         if (isAnyPttLiveActive) {
             showDmPttBroadcastVideoDialog = true
             return
@@ -1395,12 +1414,16 @@ fun DirectChatScreen(
             viewModel.stopWatchingVideo()
         }
         val targetEntry = dmVideoStreamEntries.firstOrNull { it.userId == uid }
+        val matchedStreamId = targetEntry?.remoteTrack?.let { targetTrack ->
+            remoteVideoStreams.firstOrNull { it.track === targetTrack }?.identity
+        }.orEmpty()
         com.example.media.GlobalFloatingVideoManager.startFloatingFromDm(
             com.example.media.FloatingVideoSession(
                 sourceType = com.example.media.FloatingVideoSourceType.DM,
                 sourceId = viewModel.threadId,
                 sourceTitle = otherName,
                 targetUserId = uid,
+                matchedStreamIdentity = matchedStreamId,
                 displayName = targetEntry?.displayName ?: displayName,
                 avatarColorHex = targetEntry?.avatarColorHex ?: "#0088FF",
                 staffTier = targetEntry?.staffTier ?: StaffTier.USER,
@@ -4769,8 +4792,9 @@ fun DirectChatScreen(
 
                                 IconButton(
                                     onClick = {
-                                        closeDmVideoWindow()
-                                        viewModel.endCall()
+                                        dmMiniPreviewUserId = null
+                                        com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId)
+                                        viewModel.endCall(endedByName = myEffectiveName)
                                     },
                                     modifier = Modifier
                                         .size(48.dp)
