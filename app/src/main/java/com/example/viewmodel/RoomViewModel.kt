@@ -387,6 +387,7 @@ class RoomViewModel(
             )
             if (result.isSuccess) {
                 liveKitManager.setRemoteAudioMuted(_isRoomAudioMutedForPtt.value)
+                liveKitManager.setAudioOutputRoute(com.example.media.AudioOutputRouteManager.currentRoute.value)
                 return
             }
             lastError = result.exceptionOrNull()
@@ -412,6 +413,7 @@ class RoomViewModel(
                 participantName = displayName
             ).onSuccess {
                 liveKitManager.setRemoteAudioMuted(_isRoomAudioMutedForPtt.value)
+                liveKitManager.setAudioOutputRoute(com.example.media.AudioOutputRouteManager.currentRoute.value)
             }
         }
     }

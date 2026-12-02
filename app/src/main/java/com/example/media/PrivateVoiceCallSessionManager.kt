@@ -307,6 +307,8 @@ object PrivateVoiceCallSessionManager {
                     }
                     _isListenOnlyVoiceCall.value = isListenOnly && !_isMicActive.value
                 }
+                AudioOutputRouteManager.ensureInitialized(appContext)
+                roomManager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
                 if (startForegroundService) {
                     startForegroundIfPermitted(appContext, threadId, safePeer)
                 }
@@ -354,6 +356,16 @@ object PrivateVoiceCallSessionManager {
 
     fun setRemoteAudioMuted(context: Context, muted: Boolean) {
         ensureManager(context).setRemoteAudioMuted(muted)
+    }
+
+    /**
+     * Switches audio output for an active private voice/video call.
+     * Returns true if a live call manager is currently connected and applied the route.
+     */
+    fun setAudioOutputRoute(context: Context, route: AudioOutputRoute): Boolean {
+        val activeManager = manager ?: return false
+        activeManager.setAudioOutputRoute(route)
+        return _isConnected.value || _isVoiceCallActive.value || _isConnecting.value
     }
 
     suspend fun setCameraEnabled(

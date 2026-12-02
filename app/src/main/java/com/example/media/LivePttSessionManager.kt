@@ -770,7 +770,13 @@ object LivePttSessionManager {
         val lockDndEnabled = DirectMessageNotificationPrefs.isLockScreenDndEnabled(appContext)
         val lockScreenPttEnabled = DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)
         val volumeDownPttEnabled = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(appContext)
-        _isLoudspeakerEnabled.value = speaker
+        AudioOutputRouteManager.ensureInitialized(appContext)
+        val activeRoute = AudioOutputRouteManager.currentRoute.value
+        _isLoudspeakerEnabled.value = if (activeRoute == AudioOutputRoute.BLUETOOTH) {
+            speaker
+        } else {
+            activeRoute == AudioOutputRoute.SPEAKER
+        }
         _isPttSilentMode.value = silent
         _isBeepSilenced.value = beepSilent
         _isFloatingPttEnabled.value = floatingEnabled
@@ -778,7 +784,7 @@ object LivePttSessionManager {
         _isLockScreenDndEnabled.value = lockDndEnabled
         _isLockScreenPttEnabled.value = lockScreenPttEnabled
         _isVolumeDownPttEnabled.value = volumeDownPttEnabled
-        liveKitManager?.setAudioOutputLoudspeaker(speaker)
+        liveKitManager?.setAudioOutputRoute(activeRoute)
         recomputeRemoteAudioMute()
     }
 
@@ -2375,8 +2381,26 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isLoudspeakerEnabled.value = enabled
         DirectMessageNotificationPrefs.setPttLoudspeakerEnabled(appContext, enabled)
-        liveKitManager?.setAudioOutputLoudspeaker(enabled)
+        val route = if (enabled) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE
+        AudioOutputRouteManager.syncRouteFromLoudspeakerPref(enabled)
+        liveKitManager?.setAudioOutputRoute(route)
         triggerPttHaptic(appContext)
+    }
+
+    fun setAudioOutputRoute(context: Context, route: AudioOutputRoute): Boolean {
+        val appContext = context.applicationContext
+        if (route != AudioOutputRoute.BLUETOOTH) {
+            _isLoudspeakerEnabled.value = (route == AudioOutputRoute.SPEAKER)
+            DirectMessageNotificationPrefs.setPttLoudspeakerEnabled(
+                appContext,
+                route == AudioOutputRoute.SPEAKER
+            )
+        } else {
+            _isLoudspeakerEnabled.value = false
+        }
+        val manager = liveKitManager ?: return false
+        manager.setAudioOutputRoute(route)
+        return _isConnected.value || _isConnecting.value
     }
 
     fun toggleLoudspeaker(context: Context) {
@@ -3119,7 +3143,7 @@ object LivePttSessionManager {
 
             syncAudioPrefs(appContext)
             val manager = LiveKitRoomManager(appContext, forceLoudspeaker = true)
-            manager.setAudioOutputLoudspeaker(_isLoudspeakerEnabled.value)
+            manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
             manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
             liveKitManager = manager
@@ -3152,7 +3176,7 @@ object LivePttSessionManager {
                     _isConnected.value = true
                     _isTransmitting.value = false
                     _isListenOnlyMode.value = listenOnly
-                    manager.setAudioOutputLoudspeaker(_isLoudspeakerEnabled.value)
+                    manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
                     recomputeRemoteAudioMute()
                     manager.setMicEnabled(false) // Standby listen mode until PTT pressed
                     // Align Lock-Screen Voice-to-Text state with this thread's own DM VTT policy

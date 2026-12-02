@@ -619,32 +619,31 @@ fun RoomScreen(
         Scaffold(
             modifier = Modifier.pointerInput(canSwipeOpenParticipants) {
                 if (!canSwipeOpenParticipants) return@pointerInput
-                val edgeGuardPx = 24.dp.toPx()
                 val triggerThresholdPx = 56.dp.toPx()
-                var dragStartedValid = false
                 var cumulativeDx = 0f
+                var triggered = false
                 detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        dragStartedValid = startOffset.x > edgeGuardPx
+                    onDragStart = {
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onDragCancel = {
-                        dragStartedValid = false
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onDragEnd = {
-                        if (dragStartedValid && cumulativeDx >= triggerThresholdPx) {
+                        if (!triggered && cumulativeDx <= -triggerThresholdPx) {
                             showParticipants = true
                         }
-                        dragStartedValid = false
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onHorizontalDrag = { _, dragAmount ->
-                        if (!dragStartedValid) return@detectHorizontalDragGestures
+                        if (triggered) return@detectHorizontalDragGestures
                         cumulativeDx += dragAmount
-                        if (cumulativeDx >= triggerThresholdPx) {
+                        if (cumulativeDx <= -triggerThresholdPx) {
                             showParticipants = true
-                            dragStartedValid = false
+                            triggered = true
                             cumulativeDx = 0f
                         }
                     }
@@ -712,6 +711,12 @@ fun RoomScreen(
                                 isRoomAudioMutedForPtt || isPttActive -> ModAmber
                                 isCurrentlyInvisible -> invisibleTint
                                 else -> null
+                            },
+                            activeRoomManager = viewModel.liveKitManager,
+                            onAudioRouteSwitched = { route ->
+                                scope.launch {
+                                    snackbarHostState.showTopMessage("Audio output: ${route.label}")
+                                }
                             },
                             onToggleStatusDropdown = { showRoomStatusDropdown = !showRoomStatusDropdown },
                             onBack = { viewModel.leaveRoomAndExit(onExitRoom) },
@@ -2092,6 +2097,8 @@ private fun RoomTopBar(
     hasStatusDropdown: Boolean,
     isStatusDropdownExpanded: Boolean,
     statusIndicatorColor: Color?,
+    activeRoomManager: com.example.media.LiveKitRoomManager?,
+    onAudioRouteSwitched: (com.example.media.AudioOutputRoute) -> Unit,
     onToggleStatusDropdown: () -> Unit,
     onBack: () -> Unit,
     onEditRoomName: () -> Unit,
@@ -2241,6 +2248,16 @@ private fun RoomTopBar(
                     }
                 }
             }
+
+            com.example.ui.components.AudioOutputSwitcherButton(
+                testTag = "room_topbar_audio_output_button",
+                isAudioSessionActive = true,
+                circleSize = 32.dp,
+                touchWidth = 38.dp,
+                iconSize = 18.dp,
+                activeRoomManager = activeRoomManager,
+                onRouteSwitched = onAudioRouteSwitched
+            )
 
             Surface(
                 shape = RoundedCornerShape(12.dp),

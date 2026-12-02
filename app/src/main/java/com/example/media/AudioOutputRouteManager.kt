@@ -1,0 +1,307 @@
+package com.example.media
+
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.example.notifications.DirectMessageNotificationPrefs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Unified 1-tap audio output routes shared across DM voice/video calls,
+ * Live PTT sessions, and Live Chat Rooms.
+ */
+enum class AudioOutputRoute(
+    val label: String,
+    val shortLabel: String
+) {
+    SPEAKER("Loudspeaker", "Speaker"),
+    EARPIECE("Earpiece", "Earpiece"),
+    BLUETOOTH("Bluetooth", "Bluetooth")
+}
+
+/**
+ * Coordinates real Android AudioManager + LiveKit AudioSwitchHandler output routing
+ * across active DMs, private calls, Live PTT, and chat rooms with 1-tap switching.
+ */
+object AudioOutputRouteManager {
+    private const val TAG = "AudioOutputRouteManager"
+
+    private val initialized = AtomicBoolean(false)
+    private val callbackRegistered = AtomicBoolean(false)
+
+    private val _currentRoute = MutableStateFlow(AudioOutputRoute.SPEAKER)
+    val currentRoute: StateFlow<AudioOutputRoute> = _currentRoute.asStateFlow()
+
+    private val _isBluetoothAvailable = MutableStateFlow(false)
+    val isBluetoothAvailable: StateFlow<Boolean> = _isBluetoothAvailable.asStateFlow()
+
+    @Volatile
+    private var appContextRef: Context? = null
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            val ctx = appContextRef ?: return
+            refreshAvailableDevices(ctx)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val ctx = appContextRef ?: return
+            val btStillAvailable = refreshAvailableDevices(ctx)
+            if (!btStillAvailable && _currentRoute.value == AudioOutputRoute.BLUETOOTH) {
+                val fallback = if (DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(ctx)) {
+                    AudioOutputRoute.SPEAKER
+                } else {
+                    AudioOutputRoute.EARPIECE
+                }
+                setRoute(ctx, fallback)
+            }
+        }
+    }
+
+    fun ensureInitialized(context: Context) {
+        val appContext = context.applicationContext
+        appContextRef = appContext
+        if (initialized.compareAndSet(false, true)) {
+            val savedLoudspeaker = runCatching {
+                DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(appContext)
+            }.getOrDefault(true)
+            _currentRoute.value = if (savedLoudspeaker) {
+                AudioOutputRoute.SPEAKER
+            } else {
+                AudioOutputRoute.EARPIECE
+            }
+        }
+        registerAudioDeviceCallbackIfNeeded(appContext)
+        refreshAvailableDevices(appContext)
+    }
+
+    private fun registerAudioDeviceCallbackIfNeeded(appContext: Context) {
+        if (!callbackRegistered.compareAndSet(false, true)) return
+        runCatching {
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            audioManager?.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                Handler(Looper.getMainLooper())
+            )
+        }.onFailure { err ->
+            callbackRegistered.set(false)
+            Log.w(TAG, "Failed to register AudioDeviceCallback: ${err.message}")
+        }
+    }
+
+    /**
+     * Checks whether a Bluetooth communication/audio headset is currently connected
+     * using AudioManager APIs (requires no dangerous runtime Bluetooth permissions).
+     */
+    fun refreshAvailableDevices(context: Context): Boolean {
+        val appContext = context.applicationContext
+        appContextRef = appContext
+        val hasBluetooth = runCatching {
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching false
+
+            val hasCommBluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.availableCommunicationDevices.any { device ->
+                    isBluetoothCommunicationDeviceType(device.type)
+                }
+            } else {
+                false
+            }
+
+            val hasOutputBluetooth = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+                isBluetoothOutputDeviceType(device.type)
+            }
+
+            hasCommBluetooth || hasOutputBluetooth
+        }.getOrDefault(false)
+
+        _isBluetoothAvailable.value = hasBluetooth
+        return hasBluetooth
+    }
+
+    /**
+     * Cycles to the next audio output route in a single tap:
+     * - Without Bluetooth connected: Loudspeaker <-> Earpiece
+     * - With Bluetooth connected: Loudspeaker -> Earpiece -> Bluetooth -> Loudspeaker
+     */
+    fun cycleRoute(
+        context: Context,
+        activeRoomManager: LiveKitRoomManager? = null
+    ): AudioOutputRoute {
+        val appContext = context.applicationContext
+        ensureInitialized(appContext)
+        val hasBluetooth = refreshAvailableDevices(appContext)
+        val next = when (_currentRoute.value) {
+            AudioOutputRoute.SPEAKER -> AudioOutputRoute.EARPIECE
+            AudioOutputRoute.EARPIECE -> if (hasBluetooth) AudioOutputRoute.BLUETOOTH else AudioOutputRoute.SPEAKER
+            AudioOutputRoute.BLUETOOTH -> AudioOutputRoute.SPEAKER
+        }
+        return setRoute(appContext, next, activeRoomManager)
+    }
+
+    /**
+     * Applies an explicit audio output route across Private Voice/Video Calls,
+     * Live PTT, any supplied Room LiveKitRoomManager, and the system AudioManager.
+     */
+    fun setRoute(
+        context: Context,
+        route: AudioOutputRoute,
+        activeRoomManager: LiveKitRoomManager? = null
+    ): AudioOutputRoute {
+        val appContext = context.applicationContext
+        ensureInitialized(appContext)
+        val btAvailable = refreshAvailableDevices(appContext)
+        val resolvedRoute = if (route == AudioOutputRoute.BLUETOOTH && !btAvailable) {
+            AudioOutputRoute.SPEAKER
+        } else {
+            route
+        }
+
+        _currentRoute.value = resolvedRoute
+
+        if (resolvedRoute != AudioOutputRoute.BLUETOOTH) {
+            runCatching {
+                DirectMessageNotificationPrefs.setPttLoudspeakerEnabled(
+                    appContext,
+                    resolvedRoute == AudioOutputRoute.SPEAKER
+                )
+            }
+        }
+
+        var routedViaLiveKit = false
+        if (PrivateVoiceCallSessionManager.setAudioOutputRoute(appContext, resolvedRoute)) {
+            routedViaLiveKit = true
+        }
+        if (LivePttSessionManager.setAudioOutputRoute(appContext, resolvedRoute)) {
+            routedViaLiveKit = true
+        }
+        if (activeRoomManager != null) {
+            activeRoomManager.setAudioOutputRoute(resolvedRoute)
+            routedViaLiveKit = true
+        }
+
+        // Also apply directly on AudioManager when no active LiveKit room manager handled it
+        // (e.g., while ringing or switching output right before audio connects).
+        if (!routedViaLiveKit) {
+            applyRouteToAudioManager(
+                context = appContext,
+                route = resolvedRoute,
+                forceInCommunicationMode = false
+            )
+        }
+
+        return resolvedRoute
+    }
+
+    /**
+     * Keeps this manager in sync when legacy loudspeaker-only toggles (such as lock-screen PTT)
+     * switch between loudspeaker and earpiece.
+     */
+    fun syncRouteFromLoudspeakerPref(loudspeaker: Boolean) {
+        val next = if (loudspeaker) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE
+        if (_currentRoute.value != next) {
+            _currentRoute.value = next
+        }
+    }
+
+    /**
+     * Applies the requested route directly on Android's AudioManager.
+     */
+    fun applyRouteToAudioManager(
+        context: Context,
+        route: AudioOutputRoute,
+        forceInCommunicationMode: Boolean = true
+    ) {
+        runCatching {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching
+            if (forceInCommunicationMode) {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = audioManager.availableCommunicationDevices
+                when (route) {
+                    AudioOutputRoute.SPEAKER -> {
+                        val speaker = devices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+                        if (speaker != null) {
+                            audioManager.setCommunicationDevice(speaker)
+                        }
+                    }
+                    AudioOutputRoute.EARPIECE -> {
+                        val earpiece = devices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                        }
+                        if (earpiece != null) {
+                            audioManager.setCommunicationDevice(earpiece)
+                        } else {
+                            audioManager.clearCommunicationDevice()
+                        }
+                    }
+                    AudioOutputRoute.BLUETOOTH -> {
+                        val btDevice = devices.firstOrNull {
+                            isBluetoothCommunicationDeviceType(it.type)
+                        }
+                        if (btDevice != null) {
+                            audioManager.setCommunicationDevice(btDevice)
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                when (route) {
+                    AudioOutputRoute.SPEAKER -> {
+                        if (audioManager.isBluetoothScoOn) {
+                            audioManager.isBluetoothScoOn = false
+                            audioManager.stopBluetoothSco()
+                        }
+                        audioManager.isSpeakerphoneOn = true
+                    }
+                    AudioOutputRoute.EARPIECE -> {
+                        if (audioManager.isBluetoothScoOn) {
+                            audioManager.isBluetoothScoOn = false
+                            audioManager.stopBluetoothSco()
+                        }
+                        audioManager.isSpeakerphoneOn = false
+                    }
+                    AudioOutputRoute.BLUETOOTH -> {
+                        audioManager.isSpeakerphoneOn = false
+                        audioManager.startBluetoothSco()
+                        audioManager.isBluetoothScoOn = true
+                    }
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "AudioManager route apply failed for $route: ${err.message}")
+        }
+    }
+
+    private fun isBluetoothCommunicationDeviceType(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isBluetoothOutputDeviceType(type: Int): Boolean {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+            return true
+        }
+        return isBluetoothCommunicationDeviceType(type)
+    }
+}

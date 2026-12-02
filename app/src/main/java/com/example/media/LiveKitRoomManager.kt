@@ -102,7 +102,14 @@ class LiveKitRoomManager(
     val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
 
     @Volatile
-    private var useLoudspeakerRoute: Boolean = forceLoudspeaker
+    private var audioOutputRoute: AudioOutputRoute = if (forceLoudspeaker) {
+        AudioOutputRoute.SPEAKER
+    } else {
+        AudioOutputRouteManager.currentRoute.value
+    }
+
+    @Volatile
+    private var hasExplicitRouteOverride: Boolean = forceLoudspeaker
 
     @Volatile
     private var remoteAudioMuted: Boolean = false
@@ -151,7 +158,8 @@ class LiveKitRoomManager(
             lastParticipantName = participantName
 
             if (_isConnected.value && room.state == Room.State.CONNECTED && connectedRoomName == roomName) {
-                if (forceLoudspeaker) applyCurrentAudioOutputRoute()
+                syncDefaultRouteIfNeeded()
+                applyCurrentAudioOutputRoute()
                 applyRemoteAudioMuteState()
                 syncRemoteVideoTracksFromRoom()
                 return@runCatching
@@ -191,17 +199,16 @@ class LiveKitRoomManager(
 
             connectedRoomName = roomName
             _isConnected.value = true
+            syncDefaultRouteIfNeeded()
             applyRemoteAudioMuteState()
             syncRemoteVideoTracksFromRoom()
-            if (forceLoudspeaker) {
-                applyCurrentAudioOutputRoute()
-            }
+            applyCurrentAudioOutputRoute()
             // Re-sync shortly after connect so any already-published remote video tracks
             // and WebRTC audio routes are guaranteed to be attached.
             scope.launch {
                 delay(400L)
                 if (_isConnected.value) {
-                    if (forceLoudspeaker) applyCurrentAudioOutputRoute()
+                    applyCurrentAudioOutputRoute()
                     applyRemoteAudioMuteState()
                     syncRemoteVideoTracksFromRoom()
                 }
@@ -213,27 +220,53 @@ class LiveKitRoomManager(
         }
     }
 
-    /**
-     * Switches audio output between built-in loudspeaker (true) and regular phone speaker / earpiece (false).
-     */
-    fun setAudioOutputLoudspeaker(useLoudspeaker: Boolean) {
-        useLoudspeakerRoute = useLoudspeaker
-        audioHandler.preferredDeviceList = if (useLoudspeaker) {
-            listOf(
+    private fun syncDefaultRouteIfNeeded() {
+        if (!hasExplicitRouteOverride) {
+            audioOutputRoute = AudioOutputRouteManager.currentRoute.value
+            updatePreferredDeviceListFor(audioOutputRoute)
+        }
+    }
+
+    private fun updatePreferredDeviceListFor(route: AudioOutputRoute) {
+        audioHandler.preferredDeviceList = when (route) {
+            AudioOutputRoute.SPEAKER -> listOf(
                 AudioDevice.Speakerphone::class.java,
                 AudioDevice.WiredHeadset::class.java,
                 AudioDevice.BluetoothHeadset::class.java,
                 AudioDevice.Earpiece::class.java
             )
-        } else {
-            listOf(
+            AudioOutputRoute.EARPIECE -> listOf(
                 AudioDevice.Earpiece::class.java,
                 AudioDevice.WiredHeadset::class.java,
                 AudioDevice.BluetoothHeadset::class.java,
                 AudioDevice.Speakerphone::class.java
             )
+            AudioOutputRoute.BLUETOOTH -> listOf(
+                AudioDevice.BluetoothHeadset::class.java,
+                AudioDevice.WiredHeadset::class.java,
+                AudioDevice.Speakerphone::class.java,
+                AudioDevice.Earpiece::class.java
+            )
         }
+    }
+
+    /**
+     * Switches audio output between Loudspeaker, Earpiece, and Bluetooth headset.
+     */
+    fun setAudioOutputRoute(route: AudioOutputRoute) {
+        audioOutputRoute = route
+        hasExplicitRouteOverride = true
+        updatePreferredDeviceListFor(route)
         applyCurrentAudioOutputRoute()
+    }
+
+    /**
+     * Switches audio output between built-in loudspeaker (true) and regular phone speaker / earpiece (false).
+     */
+    fun setAudioOutputLoudspeaker(useLoudspeaker: Boolean) {
+        setAudioOutputRoute(
+            if (useLoudspeaker) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE
+        )
     }
 
     /**
@@ -255,7 +288,7 @@ class LiveKitRoomManager(
     }
 
     /**
-     * Re-enforces the currently selected speakerphone or earpiece route on AudioManager.
+     * Re-enforces the currently selected speakerphone, earpiece, or Bluetooth route on AudioManager.
      */
     fun reapplyCurrentAudioOutputRoute() {
         applyCurrentAudioOutputRoute()
@@ -282,11 +315,30 @@ class LiveKitRoomManager(
 
     private fun applyCurrentAudioOutputRoute() {
         if (audioPausedForSpeech) return
-        if (useLoudspeakerRoute) {
-            enforceLoudspeakerRoute()
-        } else {
-            enforceEarpieceRoute()
+        when (audioOutputRoute) {
+            AudioOutputRoute.SPEAKER -> enforceLoudspeakerRoute()
+            AudioOutputRoute.EARPIECE -> enforceEarpieceRoute()
+            AudioOutputRoute.BLUETOOTH -> enforceBluetoothRoute()
         }
+    }
+
+    private fun enforceBluetoothRoute() {
+        runCatching {
+            val btDevice = audioHandler.availableAudioDevices.firstOrNull {
+                it is AudioDevice.BluetoothHeadset
+            }
+            if (btDevice != null) {
+                audioHandler.selectDevice(btDevice)
+            }
+        }.onFailure {
+            Log.w(TAG, "AudioSwitchHandler Bluetooth selection failed: ${it.message}")
+        }
+
+        AudioOutputRouteManager.applyRouteToAudioManager(
+            context = appContext,
+            route = AudioOutputRoute.BLUETOOTH,
+            forceInCommunicationMode = true
+        )
     }
 
     private fun enforceEarpieceRoute() {
@@ -301,26 +353,11 @@ class LiveKitRoomManager(
             Log.w(TAG, "AudioSwitchHandler earpiece selection failed: ${it.message}")
         }
 
-        runCatching {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return@runCatching
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val builtinEarpiece = audioManager.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                }
-                if (builtinEarpiece != null) {
-                    audioManager.setCommunicationDevice(builtinEarpiece)
-                } else {
-                    audioManager.clearCommunicationDevice()
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = false
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioManager earpiece route failed: ${it.message}")
-        }
+        AudioOutputRouteManager.applyRouteToAudioManager(
+            context = appContext,
+            route = AudioOutputRoute.EARPIECE,
+            forceInCommunicationMode = true
+        )
     }
 
     /**
@@ -339,24 +376,11 @@ class LiveKitRoomManager(
             Log.w(TAG, "AudioSwitchHandler speaker selection failed: ${it.message}")
         }
 
-        runCatching {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return@runCatching
-            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val builtinSpeaker = audioManager.availableCommunicationDevices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                }
-                if (builtinSpeaker != null) {
-                    audioManager.setCommunicationDevice(builtinSpeaker)
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = true
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioManager loudspeaker route failed: ${it.message}")
-        }
+        AudioOutputRouteManager.applyRouteToAudioManager(
+            context = appContext,
+            route = AudioOutputRoute.SPEAKER,
+            forceInCommunicationMode = true
+        )
     }
 
     private fun releaseLoudspeakerRoute() {
@@ -366,6 +390,11 @@ class LiveKitRoomManager(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 audioManager.clearCommunicationDevice()
             } else {
+                @Suppress("DEPRECATION")
+                if (audioManager.isBluetoothScoOn) {
+                    audioManager.isBluetoothScoOn = false
+                    audioManager.stopBluetoothSco()
+                }
                 @Suppress("DEPRECATION")
                 audioManager.isSpeakerphoneOn = false
             }
@@ -800,7 +829,12 @@ class LiveKitRoomManager(
         eventJob = null
         connectedRoomName = null
         runCatching { room.disconnect() }
-        if (forceLoudspeaker) releaseLoudspeakerRoute()
+        if ((forceLoudspeaker || hasExplicitRouteOverride) &&
+            !LivePttSessionManager.isConnected.value &&
+            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+        ) {
+            releaseLoudspeakerRoute()
+        }
         _isConnected.value = false
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()

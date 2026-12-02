@@ -244,9 +244,9 @@ fun UserListLongPressMenuDialog(
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             ),
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .widthIn(max = 304.dp)
-                .heightIn(max = 460.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 400.dp)
+                .padding(vertical = 12.dp)
                 .testTag("user_list_long_press_popup")
         ) {
             Column(
@@ -381,7 +381,7 @@ fun UserListLongPressMenuDialog(
                     )
                 }
 
-                // 4. Admin, Staff & Room Admin Controls
+                // 4. Admin, Staff & Room Admin Controls (2-column grid so all options fit without scrolling)
                 if (hasModControls) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Text(
@@ -392,88 +392,116 @@ fun UserListLongPressMenuDialog(
                         modifier = Modifier.padding(top = 1.dp, start = 2.dp)
                     )
 
-                    if (onViewReport != null) {
-                        UserListPopupActionRow(
-                            icon = Icons.Rounded.Flag,
-                            label = if (openReportCount > 0) "View Report ($openReportCount Open)" else "View Report",
-                            tint = if (openReportCount > 0) LiveCoral else ModAmber,
-                            enabled = true,
-                            testTag = "user_list_popup_view_report",
-                            onClick = {
-                                onDismiss()
-                                onViewReport()
+                    val modActions = buildList<@Composable (Modifier) -> Unit> {
+                        if (onViewReport != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = Icons.Rounded.Flag,
+                                    label = if (openReportCount > 0) "Reports ($openReportCount)" else "View Report",
+                                    tint = if (openReportCount > 0) LiveCoral else ModAmber,
+                                    enabled = true,
+                                    testTag = "user_list_popup_view_report",
+                                    modifier = mod,
+                                    onClick = {
+                                        onDismiss()
+                                        onViewReport()
+                                    }
+                                )
                             }
-                        )
+                        }
+                        if (onSendWarning != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = Icons.Rounded.Warning,
+                                    label = "Send Warning",
+                                    tint = ModAmber,
+                                    enabled = true,
+                                    testTag = "user_list_popup_send_warning",
+                                    modifier = mod,
+                                    onClick = {
+                                        onDismiss()
+                                        onSendWarning()
+                                    }
+                                )
+                            }
+                        }
+                        if (onMuteToggle != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = if (isTargetMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
+                                    label = if (isTargetMuted) "Unmute User" else "Mute User",
+                                    tint = ModAmber,
+                                    enabled = true,
+                                    testTag = "user_list_popup_mute",
+                                    modifier = mod,
+                                    onClick = {
+                                        onMuteToggle(!isTargetMuted)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                        if (onBounce != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = Icons.Rounded.Eject,
+                                    label = "Bounce (24h)",
+                                    tint = ModAmber,
+                                    enabled = true,
+                                    testTag = "user_list_popup_bounce",
+                                    modifier = mod,
+                                    onClick = {
+                                        onBounce()
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                        if (onBan != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = Icons.Rounded.Gavel,
+                                    label = banActionLabel,
+                                    tint = LiveCoral,
+                                    enabled = true,
+                                    testTag = "user_list_popup_ban",
+                                    modifier = mod,
+                                    onClick = {
+                                        onBan()
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                        if (onToggleRoomAdmin != null) {
+                            add { mod ->
+                                UserListPopupActionRow(
+                                    icon = Icons.Rounded.VerifiedUser,
+                                    label = if (isTargetRoomAdmin) removeRoomAdminLabel else makeRoomAdminLabel,
+                                    tint = SafetyEmerald,
+                                    enabled = true,
+                                    testTag = "user_list_popup_make_room_admin",
+                                    modifier = mod,
+                                    onClick = {
+                                        onToggleRoomAdmin()
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
                     }
 
-                    if (onSendWarning != null) {
-                        UserListPopupActionRow(
-                            icon = Icons.Rounded.Warning,
-                            label = "Send Warning",
-                            tint = ModAmber,
-                            enabled = true,
-                            testTag = "user_list_popup_send_warning",
-                            onClick = {
-                                onDismiss()
-                                onSendWarning()
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        modActions.chunked(2).forEach { rowActions ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowActions.forEach { renderAction ->
+                                    renderAction(Modifier.weight(1f))
+                                }
                             }
-                        )
-                    }
-
-                    if (onMuteToggle != null) {
-                        UserListPopupActionRow(
-                            icon = if (isTargetMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
-                            label = if (isTargetMuted) "Unmute User" else "Mute User",
-                            tint = ModAmber,
-                            enabled = true,
-                            testTag = "user_list_popup_mute",
-                            onClick = {
-                                onMuteToggle(!isTargetMuted)
-                                onDismiss()
-                            }
-                        )
-                    }
-
-                    if (onBounce != null) {
-                        UserListPopupActionRow(
-                            icon = Icons.Rounded.Eject,
-                            label = "Bounce (24h Lockout)",
-                            tint = ModAmber,
-                            enabled = true,
-                            testTag = "user_list_popup_bounce",
-                            onClick = {
-                                onBounce()
-                                onDismiss()
-                            }
-                        )
-                    }
-
-                    if (onBan != null) {
-                        UserListPopupActionRow(
-                            icon = Icons.Rounded.Gavel,
-                            label = banActionLabel,
-                            tint = LiveCoral,
-                            enabled = true,
-                            testTag = "user_list_popup_ban",
-                            onClick = {
-                                onBan()
-                                onDismiss()
-                            }
-                        )
-                    }
-
-                    if (onToggleRoomAdmin != null) {
-                        UserListPopupActionRow(
-                            icon = Icons.Rounded.VerifiedUser,
-                            label = if (isTargetRoomAdmin) removeRoomAdminLabel else makeRoomAdminLabel,
-                            tint = SafetyEmerald,
-                            enabled = true,
-                            testTag = "user_list_popup_make_room_admin",
-                            onClick = {
-                                onToggleRoomAdmin()
-                                onDismiss()
-                            }
-                        )
+                        }
                     }
                 }
 
@@ -1171,6 +1199,7 @@ private fun UserListPopupActionRow(
     tint: Color,
     enabled: Boolean,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1178,7 +1207,7 @@ private fun UserListPopupActionRow(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(
             alpha = if (enabled) 0.48f else 0.22f
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 38.dp)
             .clip(RoundedCornerShape(11.dp))
@@ -1188,19 +1217,19 @@ private fun UserListPopupActionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(9.dp))
+            Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface

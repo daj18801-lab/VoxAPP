@@ -188,6 +188,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ui.components.AudioOutputSwitcherButton
 import com.example.ui.components.ReactionUsersDialog
 import com.example.ui.components.resolveReactionReactors
 import com.example.data.CompanySubAccount
@@ -1836,32 +1837,31 @@ fun DirectChatScreen(
         Scaffold(
             modifier = Modifier.pointerInput(canShowDmUserList, showUserListDrawer) {
                 if (!canShowDmUserList || showUserListDrawer) return@pointerInput
-                val edgeGuardPx = 24.dp.toPx()
                 val triggerThresholdPx = 56.dp.toPx()
-                var dragStartedValid = false
                 var cumulativeDx = 0f
+                var triggered = false
                 detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        dragStartedValid = startOffset.x > edgeGuardPx
+                    onDragStart = {
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onDragCancel = {
-                        dragStartedValid = false
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onDragEnd = {
-                        if (dragStartedValid && cumulativeDx >= triggerThresholdPx) {
+                        if (!triggered && cumulativeDx <= -triggerThresholdPx) {
                             showUserListDrawer = true
                         }
-                        dragStartedValid = false
                         cumulativeDx = 0f
+                        triggered = false
                     },
                     onHorizontalDrag = { _, dragAmount ->
-                        if (!dragStartedValid) return@detectHorizontalDragGestures
+                        if (triggered) return@detectHorizontalDragGestures
                         cumulativeDx += dragAmount
-                        if (cumulativeDx >= triggerThresholdPx) {
+                        if (cumulativeDx <= -triggerThresholdPx) {
                             showUserListDrawer = true
-                            dragStartedValid = false
+                            triggered = true
                             cumulativeDx = 0f
                         }
                     }
@@ -2064,10 +2064,10 @@ fun DirectChatScreen(
                                 }
                             }
 
-                            // Compact right-side action cluster: Voice Call, Video Call, Join PTT, User List, Chevron
+                            // Compact right-side action cluster: Voice Call, Video Call, Join PTT, Audio Output, User List, Chevron
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 if (!isVoxOfficial && !amIKicked && !isBlockedThread && thread != null) {
                                     val isRingingOutgoingNow = isOutgoingRinging ||
@@ -2133,6 +2133,20 @@ fun DirectChatScreen(
                                         borderColor = if (isOtherPttEnabled && !isMyPttEnabled) ModAmber.copy(alpha = 0.65f) else null,
                                         testTag = "dm_toggle_ptt_button",
                                         onClick = ::toggleDmPtt
+                                    )
+
+                                    // 4. 1-Tap Audio Output Switcher (Speaker / Earpiece / Bluetooth)
+                                    AudioOutputSwitcherButton(
+                                        testTag = "dm_topbar_audio_output_button",
+                                        isAudioSessionActive = isInCall || isListenOnlyVoiceCall || isMutualPttActive || isRingingOutgoingNow,
+                                        circleSize = 31.dp,
+                                        touchWidth = 33.dp,
+                                        iconSize = 17.dp,
+                                        onRouteSwitched = { route ->
+                                            scope.launch {
+                                                snackbarHostState.showTopMessage("Audio output: ${route.label}")
+                                            }
+                                        }
                                     )
                                 }
 
@@ -2517,7 +2531,21 @@ fun DirectChatScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    AudioOutputSwitcherButton(
+                                        testTag = "dm_ringing_audio_output_button",
+                                        isAudioSessionActive = true,
+                                        onDarkSurface = true,
+                                        circleSize = 38.dp,
+                                        touchWidth = 44.dp,
+                                        iconSize = 19.dp,
+                                        onRouteSwitched = { route ->
+                                            scope.launch {
+                                                snackbarHostState.showTopMessage("Audio output: ${route.label}")
+                                            }
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Button(
                                         onClick = { viewModel.cancelOutgoingVoiceCall(timedOut = false) },
                                         colors = ButtonDefaults.buttonColors(
@@ -4637,8 +4665,22 @@ fun DirectChatScreen(
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                AudioOutputSwitcherButton(
+                                    testTag = "dm_stage_audio_output_toggle",
+                                    isAudioSessionActive = true,
+                                    onDarkSurface = true,
+                                    circleSize = 38.dp,
+                                    touchWidth = 44.dp,
+                                    iconSize = 19.dp,
+                                    onRouteSwitched = { route ->
+                                        scope.launch {
+                                            snackbarHostState.showTopMessage("Audio output: ${route.label}")
+                                        }
+                                    }
+                                )
+
                                 IconButton(
                                     onClick = ::requestMicCallToggle,
                                     modifier = Modifier
