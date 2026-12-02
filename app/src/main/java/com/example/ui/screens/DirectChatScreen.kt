@@ -110,6 +110,7 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PhoneMissed
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
@@ -329,6 +330,7 @@ fun DirectChatScreen(
     var showKickPaidMemberDialog by remember { mutableStateOf(false) }
     var showBlockContactDialog by remember { mutableStateOf(false) }
     var showChatPrivacyDialog by remember { mutableStateOf(false) }
+    var showFriendCustomizationDialog by remember { mutableStateOf(false) }
     var showDmBannerDialog by remember { mutableStateOf(false) }
     var isEditingOwnDmBanner by remember { mutableStateOf(false) }
     var showDmBannerAuthorMenu by remember { mutableStateOf(false) }
@@ -610,6 +612,23 @@ fun DirectChatScreen(
                 runCatching { speechFallbackLauncher.launch(intent) }.onFailure {
                     snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
                 }
+            }
+        }
+    }
+
+    fun launchOneTapVoiceToText() {
+        val langTag = java.util.Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Voice-to-Text reply")
+        }
+        runCatching { speechFallbackLauncher.launch(intent) }.onFailure {
+            scope.launch {
+                snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
             }
         }
     }
@@ -1060,7 +1079,13 @@ fun DirectChatScreen(
     val otherDirectoryEntry = remember(directoryEntries, otherUid) {
         directoryEntries.firstOrNull { it.userId == otherUid }
     }
-    val otherName = when {
+    LaunchedEffect(Unit) {
+        com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)
+    }
+    val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+    val friendCallRingtones by com.example.notifications.FriendCustomizationPrefs.callRingtones.collectAsStateWithLifecycle()
+    val friendAlertChimes by com.example.notifications.FriendCustomizationPrefs.alertChimes.collectAsStateWithLifecycle()
+    val baseOtherName = when {
         isVoxOfficial -> "VOX"
         isCompanyOwnerMonitor && thread != null ->
             "${thread.userAName.ifBlank { "Employee 1" }} & ${thread.userBName.ifBlank { "Employee 2" }}"
@@ -1068,6 +1093,20 @@ fun DirectChatScreen(
             otherDirectoryEntry.effectiveDisplayName()
         else -> thread?.displayTitle(viewModel.currentUserId) ?: "Private Chat"
     }
+    val otherName = if (!isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank()) {
+        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+            nicknamesMap = friendNicknames,
+            friendUserId = otherUid,
+            fallbackName = baseOtherName
+        )
+    } else {
+        baseOtherName
+    }
+    val hasFriendCustomization = !isGroup && otherUid.isNotBlank() && (
+        friendNicknames.containsKey(otherUid) ||
+            friendCallRingtones.containsKey(otherUid) ||
+            friendAlertChimes.containsKey(otherUid)
+        )
     val otherColorHex = thread?.otherColorHex(viewModel.currentUserId) ?: "#0088FF"
     val otherTier = when {
         isGroup || isCompanyOwnerMonitor || isVoxOfficial -> StaffTier.USER
@@ -2376,6 +2415,13 @@ fun DirectChatScreen(
                                     staffHelpRequested = activeThread.staffHelpRequested,
                                     canKickOtherPaidMember = canKickOtherPaidMember,
                                     canBlockContact = !isGroup && otherUid.isNotBlank() && !iBlockedOther,
+                                    hasFriendCustomization = hasFriendCustomization,
+                                    onOpenFriendCustomization = if (!isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank()) {
+                                        {
+                                            showTopActionsPanel = false
+                                            showFriendCustomizationDialog = true
+                                        }
+                                    } else null,
                                     onToggleFloatingPtt = { next ->
                                         LivePttSessionManager.setFloatingPttEnabled(context, next)
                                         scope.launch {
@@ -5172,7 +5218,13 @@ fun DirectChatScreen(
                                                             snackbarHostState.showTopMessage("$broadcasterName is no longer broadcasting live video.")
                                                         }
                                                     }
-                                                }
+                                                },
+                                                onMissedCallCallBack = if (!isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
+                                                    { requestMicCallToggle() }
+                                                } else null,
+                                                onMissedCallVoiceToText = if (!isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
+                                                    { launchOneTapVoiceToText() }
+                                                } else null
                                             )
                                             }
                                         }
@@ -6212,6 +6264,22 @@ fun DirectChatScreen(
                 }
             }
         }
+    }
+
+    if (showFriendCustomizationDialog && !isGroup && otherUid.isNotBlank()) {
+        com.example.ui.components.FriendCustomizationDialog(
+            friendUserId = otherUid,
+            originalName = baseOtherName,
+            onDismiss = { showFriendCustomizationDialog = false },
+            onSaved = { savedNick ->
+                scope.launch {
+                    snackbarHostState.showTopMessage(
+                        if (savedNick.isNotBlank()) "Saved custom nickname \"$savedNick\" & sound preferences."
+                        else "Updated sound & nickname preferences."
+                    )
+                }
+            }
+        )
     }
 
     if (showChatPrivacyDialog && thread != null) {
@@ -7384,7 +7452,9 @@ private fun SnapChatMessageBlock(
     onLongPressMessage: () -> Unit,
     onToggleReaction: (String) -> Unit,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
-    onTapVideoBroadcastNotice: ((broadcasterUid: String, broadcasterName: String) -> Unit)? = null
+    onTapVideoBroadcastNotice: ((broadcasterUid: String, broadcasterName: String) -> Unit)? = null,
+    onMissedCallCallBack: (() -> Unit)? = null,
+    onMissedCallVoiceToText: (() -> Unit)? = null
 ) {
     if (message.isPriorityChirp()) {
         com.example.ui.components.PriorityChirpMessageCard(message = message)
@@ -7396,10 +7466,11 @@ private fun SnapChatMessageBlock(
         return
     }
 
-    // Centered system banners for Screenshot alerts, Live Video notices, PTT disconnect, Enter/Exit presence, Group mod & Support handoffs
+    // Centered system banners for Screenshot alerts, Missed voice calls, Live Video notices, PTT disconnect, Enter/Exit presence, Group mod & Support handoffs
     if (message.isSystemNotice()) {
         val isScreenshot = message.isScreenshotNotice()
         val lowerText = message.text.lowercase()
+        val isMissedVoiceCall = lowerText.contains("missed voice call")
         val isVideoBroadcastNotice = lowerText.contains("broadcasting live video")
         val isVideoViewingNotice = lowerText.contains("is viewing") && lowerText.contains("live video")
         val isPttDisconnect = lowerText.contains("disconnected from push-to-talk")
@@ -7412,6 +7483,7 @@ private fun SnapChatMessageBlock(
             lowerText.contains("was unmuted") ||
             lowerText.contains("bounce was removed")
         val accent = when {
+            isMissedVoiceCall -> LiveCoral
             isScreenshot -> LiveCoral
             isVideoBroadcastNotice -> LiveCoral
             isVideoViewingNotice -> VoiceCyan
@@ -7422,6 +7494,7 @@ private fun SnapChatMessageBlock(
             else -> MaterialTheme.colorScheme.primary
         }
         val noticeIcon = when {
+            isMissedVoiceCall -> Icons.Rounded.PhoneMissed
             isScreenshot -> Icons.Rounded.Screenshot
             isVideoBroadcastNotice -> Icons.Rounded.Videocam
             isVideoViewingNotice -> Icons.Rounded.Visibility
@@ -7432,6 +7505,7 @@ private fun SnapChatMessageBlock(
             else -> Icons.Rounded.SupportAgent
         }
         val noticeDesc = when {
+            isMissedVoiceCall -> "Missed voice call"
             isScreenshot -> "Screenshot taken"
             isVideoBroadcastNotice -> "Live video broadcast started"
             isVideoViewingNotice -> "Live video viewer notification"
@@ -7448,11 +7522,11 @@ private fun SnapChatMessageBlock(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(if (isMissedVoiceCall) 18.dp else 999.dp),
                 color = accent.copy(alpha = 0.12f),
                 border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(if (isMissedVoiceCall) 18.dp else 999.dp))
                     .then(
                         if (isVideoBroadcastNotice && onTapVideoBroadcastNotice != null && message.senderId.isNotBlank()) {
                             Modifier.clickable {
@@ -7464,6 +7538,7 @@ private fun SnapChatMessageBlock(
                     )
                     .testTag(
                         when {
+                            isMissedVoiceCall -> "dm_missed_voice_call_notice_${message.id}"
                             isScreenshot -> "dm_screenshot_notice_${message.id}"
                             isVideoBroadcastNotice -> "dm_video_broadcast_notice_${message.id}"
                             isVideoViewingNotice -> "dm_video_viewing_notice_${message.id}"
@@ -7474,23 +7549,96 @@ private fun SnapChatMessageBlock(
                         }
                     )
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 14.dp,
+                        vertical = if (isMissedVoiceCall) 9.dp else 7.dp
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = noticeIcon,
-                        contentDescription = noticeDesc,
-                        tint = accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "${message.text} · ${formatTimestampShort(message.createdAt)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent,
-                        textAlign = TextAlign.Center
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = noticeIcon,
+                            contentDescription = noticeDesc,
+                            tint = accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${message.text} · ${formatTimestampShort(message.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (isMissedVoiceCall && (onMissedCallCallBack != null || onMissedCallVoiceToText != null)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onMissedCallCallBack != null) {
+                                Surface(
+                                    onClick = onMissedCallCallBack,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = SafetyEmerald.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 34.dp)
+                                        .testTag("dm_missed_call_callback_${message.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Call Back",
+                                            tint = SafetyEmerald,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Call Back",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = SafetyEmerald
+                                        )
+                                    }
+                                }
+                            }
+                            if (onMissedCallVoiceToText != null) {
+                                Surface(
+                                    onClick = onMissedCallVoiceToText,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = VoiceCyan.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 34.dp)
+                                        .testTag("dm_missed_call_vtt_${message.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
+                                            contentDescription = "Send Voice-to-Text",
+                                            tint = VoiceCyan,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Send Voice-to-Text",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = VoiceCyan
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

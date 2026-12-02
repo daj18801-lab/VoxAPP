@@ -101,6 +101,9 @@ class LiveKitRoomManager(
     private val _remoteActiveSpeakerName = MutableStateFlow<String?>(null)
     val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
 
+    private val _remoteActiveSpeakerId = MutableStateFlow<String?>(null)
+    val remoteActiveSpeakerId: StateFlow<String?> = _remoteActiveSpeakerId.asStateFlow()
+
     @Volatile
     private var audioOutputRoute: AudioOutputRoute = if (forceLoudspeaker) {
         AudioOutputRoute.SPEAKER
@@ -539,6 +542,7 @@ class LiveKitRoomManager(
                         val remoteSpeaker = event.speakers.firstOrNull { speaker ->
                             speaker.identity?.value != localId
                         }
+                        _remoteActiveSpeakerId.value = remoteSpeaker?.identity?.value
                         _remoteActiveSpeakerName.value = remoteSpeaker?.let { sp ->
                             sp.name?.takeIf { it.isNotBlank() } ?: sp.identity?.value ?: "Partner"
                         }
@@ -551,6 +555,7 @@ class LiveKitRoomManager(
                         _remoteVideoTracks.value = emptyMap()
                         _remoteVideoStreams.value = emptyList()
                         _remoteActiveSpeakerName.value = null
+                        _remoteActiveSpeakerId.value = null
                     }
                     else -> Unit
                 }
@@ -840,6 +845,7 @@ class LiveKitRoomManager(
         _remoteVideoTracks.value = emptyMap()
         _remoteVideoStreams.value = emptyList()
         _remoteActiveSpeakerName.value = null
+        _remoteActiveSpeakerId.value = null
     }
 
     private suspend fun fetchConnectionDetails(

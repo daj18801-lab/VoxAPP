@@ -1629,14 +1629,27 @@ object DirectMessageNotificationHelper {
 
         ensureChannel(context)
 
+        val senderUserId = thread.lastMessageSenderId
+        val customAlertChime = if (!thread.voxOfficial && senderUserId.isNotBlank()) {
+            FriendCustomizationPrefs.getAlertChime(context, senderUserId)
+        } else {
+            FriendAlertSound.DEFAULT
+        }
         val senderName = when {
             thread.voxOfficial -> "VOX • Official Update"
             thread.isGroup -> {
-                val who = thread.participantNamesById[thread.lastMessageSenderId].orEmpty()
+                val baseWho = thread.participantNamesById[senderUserId].orEmpty()
+                val who = if (baseWho.isNotBlank() && senderUserId.isNotBlank()) {
+                    FriendCustomizationPrefs.resolveDisplayName(context, senderUserId, baseWho)
+                } else baseWho
                 val groupTitle = thread.displayTitle(currentUserId)
                 if (who.isNotBlank()) "$who · $groupTitle" else groupTitle
             }
-            else -> thread.otherName(currentUserId).ifBlank { "New Private Message" }
+            else -> {
+                val peerUid = thread.otherUserId(currentUserId).ifBlank { senderUserId }
+                val baseName = thread.otherName(currentUserId).ifBlank { "New Private Message" }
+                FriendCustomizationPrefs.resolveDisplayName(context, peerUid, baseName)
+            }
         }
         val messagePreview = thread.lastMessageText.ifBlank { "Sent you a private message" }
         val messageTimestamp = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
@@ -1687,6 +1700,10 @@ object DirectMessageNotificationHelper {
         // Keep each DM notification un-grouped without bridgeTag/dismissalId so Wear OS,
         // Samsung Galaxy Watch, Pixel Watch, Garmin, and Fitbit companion bridges always
         // mirror and buzz on every new message.
+        val hasCustomFriendSound = customAlertChime != FriendAlertSound.DEFAULT
+        if (hasCustomFriendSound) {
+            com.example.media.PttChirpSoundEngine.playFriendAlertChime(customAlertChime)
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF0088FF.toInt())
@@ -1697,8 +1714,9 @@ object DirectMessageNotificationHelper {
             .setWhen(messageTimestamp)
             .setShowWhen(true)
             .setOnlyAlertOnce(false)
+            .setSilent(hasCustomFriendSound)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setDefaults(if (hasCustomFriendSound) NotificationCompat.DEFAULT_VIBRATE else NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(
                 if (smartwatchDmEnabled) NotificationCompat.VISIBILITY_PUBLIC

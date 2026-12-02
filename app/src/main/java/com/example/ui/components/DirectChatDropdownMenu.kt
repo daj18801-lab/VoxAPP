@@ -91,6 +91,8 @@ fun DirectChatExpandableMenuCard(
     staffHelpRequested: Boolean,
     canKickOtherPaidMember: Boolean,
     canBlockContact: Boolean,
+    hasFriendCustomization: Boolean = false,
+    onOpenFriendCustomization: (() -> Unit)? = null,
     onToggleFloatingPtt: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleLockScreenPtt: (Boolean) -> Unit,
@@ -371,6 +373,24 @@ fun DirectChatExpandableMenuCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            if (!isGroup && onOpenFriendCustomization != null) {
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    iconTint = if (hasFriendCustomization) SafetyEmerald else SnapBlue,
+                                    title = "Nickname & Sounds",
+                                    subtitle = if (hasFriendCustomization) {
+                                        "Custom nickname or ringtone active · Tap to edit"
+                                    } else {
+                                        "Set custom nickname, call ringtone & PTT chime"
+                                    },
+                                    badgeText = if (hasFriendCustomization) "Custom" else null,
+                                    badgeColor = SafetyEmerald,
+                                    testTag = "dm_friend_customization_button",
+                                    onClick = onOpenFriendCustomization
+                                )
+                                DmRowDivider()
+                            }
+
                             DmDropdownActionRow(
                                 icon = Icons.Rounded.Timer,
                                 iconTint = if (disappearingOn) ModAmber else MaterialTheme.colorScheme.primary,

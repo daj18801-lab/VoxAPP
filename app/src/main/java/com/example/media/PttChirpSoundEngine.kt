@@ -155,6 +155,120 @@ object PttChirpSoundEngine {
         playSegmentsAsync(segments, audioUsage = AudioAttributes.USAGE_NOTIFICATION)
     }
 
+    /**
+     * Plays a distinct, short per-friend alert chime for incoming DMs or PTT key-ups so users
+     * recognize who is messaging or keying up without looking at their screen.
+     */
+    fun playFriendAlertChime(sound: com.example.notifications.FriendAlertSound) {
+        if (sound == com.example.notifications.FriendAlertSound.DEFAULT) return
+        val segments = when (sound) {
+            com.example.notifications.FriendAlertSound.DEFAULT -> return
+            com.example.notifications.FriendAlertSound.WARM_HEARTBEAT -> listOf(
+                ToneSegment(startFreqHz = 523.25, durationMs = 95, volume = 0.36),
+                ToneSegment(startFreqHz = 0.0, durationMs = 25, volume = 0.0),
+                ToneSegment(startFreqHz = 659.25, durationMs = 95, volume = 0.38),
+                ToneSegment(startFreqHz = 783.99, durationMs = 160, volume = 0.40)
+            )
+            com.example.notifications.FriendAlertSound.PLAYFUL_MARIMBA -> listOf(
+                ToneSegment(startFreqHz = 587.33, durationMs = 70, volume = 0.38),
+                ToneSegment(startFreqHz = 0.0, durationMs = 22, volume = 0.0),
+                ToneSegment(startFreqHz = 880.00, durationMs = 70, volume = 0.40),
+                ToneSegment(startFreqHz = 0.0, durationMs = 22, volume = 0.0),
+                ToneSegment(startFreqHz = 1174.66, durationMs = 120, volume = 0.42)
+            )
+            com.example.notifications.FriendAlertSound.CRYSTAL_BELL -> listOf(
+                ToneSegment(startFreqHz = 1318.51, durationMs = 110, volume = 0.36),
+                ToneSegment(startFreqHz = 0.0, durationMs = 25, volume = 0.0),
+                ToneSegment(startFreqHz = 1760.0, durationMs = 190, volume = 0.38)
+            )
+            com.example.notifications.FriendAlertSound.VIP_FANFARE -> listOf(
+                ToneSegment(startFreqHz = 659.25, durationMs = 75, volume = 0.40),
+                ToneSegment(startFreqHz = 783.99, durationMs = 75, volume = 0.42),
+                ToneSegment(startFreqHz = 1046.50, durationMs = 170, volume = 0.45)
+            )
+            com.example.notifications.FriendAlertSound.RADIO_DOUBLE -> listOf(
+                ToneSegment(startFreqHz = 1180.0, durationMs = 55, volume = 0.38, noiseMix = 0.08),
+                ToneSegment(startFreqHz = 0.0, durationMs = 35, volume = 0.0),
+                ToneSegment(startFreqHz = 1580.0, durationMs = 75, volume = 0.42, noiseMix = 0.06)
+            )
+            com.example.notifications.FriendAlertSound.NEON_PULSE -> listOf(
+                ToneSegment(startFreqHz = 440.0, endFreqHz = 1320.0, durationMs = 140, volume = 0.38),
+                ToneSegment(startFreqHz = 1320.0, endFreqHz = 1760.0, durationMs = 120, volume = 0.36)
+            )
+            com.example.notifications.FriendAlertSound.PRIORITY_TRIPLE -> listOf(
+                ToneSegment(startFreqHz = 1396.91, durationMs = 60, volume = 0.42),
+                ToneSegment(startFreqHz = 0.0, durationMs = 35, volume = 0.0),
+                ToneSegment(startFreqHz = 1396.91, durationMs = 60, volume = 0.42),
+                ToneSegment(startFreqHz = 0.0, durationMs = 35, volume = 0.0),
+                ToneSegment(startFreqHz = 1760.0, durationMs = 110, volume = 0.46)
+            )
+        }
+        playSegmentsAsync(segments, audioUsage = AudioAttributes.USAGE_NOTIFICATION)
+    }
+
+    /**
+     * Plays a fuller melodic ringtone phrase for incoming calls from a customized friend.
+     */
+    fun playFriendRingtoneBurst(sound: com.example.notifications.FriendAlertSound) {
+        if (sound == com.example.notifications.FriendAlertSound.DEFAULT) return
+        val phrase = when (sound) {
+            com.example.notifications.FriendAlertSound.DEFAULT -> return
+            com.example.notifications.FriendAlertSound.WARM_HEARTBEAT -> listOf(
+                ToneSegment(startFreqHz = 523.25, durationMs = 140, volume = 0.44),
+                ToneSegment(startFreqHz = 659.25, durationMs = 140, volume = 0.46),
+                ToneSegment(startFreqHz = 783.99, durationMs = 180, volume = 0.48),
+                ToneSegment(startFreqHz = 0.0, durationMs = 90, volume = 0.0),
+                ToneSegment(startFreqHz = 659.25, durationMs = 120, volume = 0.44),
+                ToneSegment(startFreqHz = 1046.50, durationMs = 260, volume = 0.48)
+            )
+            com.example.notifications.FriendAlertSound.PLAYFUL_MARIMBA -> listOf(
+                ToneSegment(startFreqHz = 587.33, durationMs = 100, volume = 0.44),
+                ToneSegment(startFreqHz = 0.0, durationMs = 30, volume = 0.0),
+                ToneSegment(startFreqHz = 783.99, durationMs = 100, volume = 0.46),
+                ToneSegment(startFreqHz = 0.0, durationMs = 30, volume = 0.0),
+                ToneSegment(startFreqHz = 987.77, durationMs = 100, volume = 0.46),
+                ToneSegment(startFreqHz = 0.0, durationMs = 30, volume = 0.0),
+                ToneSegment(startFreqHz = 1174.66, durationMs = 200, volume = 0.48)
+            )
+            com.example.notifications.FriendAlertSound.CRYSTAL_BELL -> listOf(
+                ToneSegment(startFreqHz = 1046.50, durationMs = 140, volume = 0.42),
+                ToneSegment(startFreqHz = 1318.51, durationMs = 140, volume = 0.44),
+                ToneSegment(startFreqHz = 1567.98, durationMs = 200, volume = 0.46),
+                ToneSegment(startFreqHz = 0.0, durationMs = 80, volume = 0.0),
+                ToneSegment(startFreqHz = 2093.00, durationMs = 260, volume = 0.44)
+            )
+            com.example.notifications.FriendAlertSound.VIP_FANFARE -> listOf(
+                ToneSegment(startFreqHz = 523.25, durationMs = 95, volume = 0.46),
+                ToneSegment(startFreqHz = 659.25, durationMs = 95, volume = 0.46),
+                ToneSegment(startFreqHz = 783.99, durationMs = 120, volume = 0.48),
+                ToneSegment(startFreqHz = 0.0, durationMs = 50, volume = 0.0),
+                ToneSegment(startFreqHz = 783.99, durationMs = 90, volume = 0.46),
+                ToneSegment(startFreqHz = 1046.50, durationMs = 280, volume = 0.50)
+            )
+            com.example.notifications.FriendAlertSound.RADIO_DOUBLE -> listOf(
+                ToneSegment(startFreqHz = 1046.50, durationMs = 80, volume = 0.44, noiseMix = 0.05),
+                ToneSegment(startFreqHz = 1480.0, durationMs = 100, volume = 0.46, noiseMix = 0.05),
+                ToneSegment(startFreqHz = 0.0, durationMs = 130, volume = 0.0),
+                ToneSegment(startFreqHz = 1046.50, durationMs = 80, volume = 0.44, noiseMix = 0.05),
+                ToneSegment(startFreqHz = 1760.0, durationMs = 160, volume = 0.48, noiseMix = 0.04)
+            )
+            com.example.notifications.FriendAlertSound.NEON_PULSE -> listOf(
+                ToneSegment(startFreqHz = 440.0, endFreqHz = 1174.66, durationMs = 200, volume = 0.44),
+                ToneSegment(startFreqHz = 0.0, durationMs = 70, volume = 0.0),
+                ToneSegment(startFreqHz = 659.25, endFreqHz = 1567.98, durationMs = 240, volume = 0.46),
+                ToneSegment(startFreqHz = 1567.98, endFreqHz = 1318.51, durationMs = 160, volume = 0.40)
+            )
+            com.example.notifications.FriendAlertSound.PRIORITY_TRIPLE -> listOf(
+                ToneSegment(startFreqHz = 1318.51, durationMs = 90, volume = 0.46),
+                ToneSegment(startFreqHz = 0.0, durationMs = 45, volume = 0.0),
+                ToneSegment(startFreqHz = 1567.98, durationMs = 90, volume = 0.48),
+                ToneSegment(startFreqHz = 0.0, durationMs = 45, volume = 0.0),
+                ToneSegment(startFreqHz = 1975.53, durationMs = 180, volume = 0.50)
+            )
+        }
+        playSegmentsAsync(phrase, audioUsage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+    }
+
     private fun playSegmentsAsync(
         segments: List<ToneSegment>,
         audioUsage: Int = AudioAttributes.USAGE_ASSISTANCE_SONIFICATION

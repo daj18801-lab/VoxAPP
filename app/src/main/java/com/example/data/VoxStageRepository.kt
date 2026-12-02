@@ -8872,6 +8872,56 @@ class VoxStageRepository(
                 updates["voiceCallState"] = DirectThread.VOICE_CALL_REJECTED
             }
             db.collection("directThreads").document(thread.id).update(updates).await()
+
+            // Post a Missed voice call system notice in 1-on-1 DMs so both users see 1-tap Call Back / Voice-to-Text pills
+            if (!thread.isGroup &&
+                !thread.voxOfficial &&
+                thread.voiceCallState == DirectThread.VOICE_CALL_RINGING &&
+                !thread.hasAnyBlock() &&
+                !thread.isUserKicked(uid)
+            ) {
+                runCatching {
+                    val callToken = thread.voiceCallId
+                        .ifBlank { "${uid}_${System.currentTimeMillis()}" }
+                        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                        .take(90)
+                    val msgId = "call_missed_$callToken".take(120)
+                    val safeSenderName = when (uid) {
+                        thread.userAId -> thread.userAName
+                        thread.userBId -> thread.userBName
+                        else -> thread.participantNamesById[uid].orEmpty()
+                    }.ifBlank { "Member" }.take(40)
+                    val missedText = "📵 Missed voice call"
+                    val msgPayload = mutableMapOf<String, Any>(
+                        "threadId" to thread.id,
+                        "participantIds" to thread.participantIds,
+                        "senderId" to uid,
+                        "senderName" to safeSenderName,
+                        "senderTier" to StaffTier.USER.name,
+                        "text" to missedText,
+                        "messageType" to DirectMessage.TYPE_SUPPORT_HANDOFF,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    if (thread.companyOwnerId.isNotBlank()) {
+                        msgPayload["companyOwnerId"] = thread.companyOwnerId
+                    }
+                    val unreadRecipients = thread.participantIds.filter { it != uid }
+                    val msgRef = db.collection("directThreads").document(thread.id)
+                        .collection("messages").document(msgId)
+                    val batch = db.batch()
+                    batch.set(msgRef, msgPayload)
+                    batch.update(
+                        db.collection("directThreads").document(thread.id),
+                        mapOf(
+                            "lastMessageText" to missedText,
+                            "lastMessageSenderId" to uid,
+                            "unreadByUserIds" to unreadRecipients,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.commit().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -8890,7 +8940,8 @@ class VoxStageRepository(
         thread: DirectThread,
         expectedCallId: String? = null,
         endedByName: String = "",
-        forceEndSession: Boolean = false
+        forceEndSession: Boolean = false,
+        wasMissed: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -8908,6 +8959,10 @@ class VoxStageRepository(
             val wasActiveOneOnOne = !thread.isGroup &&
                 !thread.voxOfficial &&
                 thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
+            val wasMissedOneOnOne = !thread.isGroup &&
+                !thread.voxOfficial &&
+                !wasActiveOneOnOne &&
+                (wasMissed || thread.voiceCallState == DirectThread.VOICE_CALL_RINGING)
             val remainingAccepted = thread.voiceCallAcceptedByIds.filter { it != uid }
             val shouldEndWholeCall = !thread.isGroup ||
                 (thread.voiceCallState == DirectThread.VOICE_CALL_RINGING && thread.voiceCallCallerId == uid) ||
@@ -8935,10 +8990,9 @@ class VoxStageRepository(
             }
             db.collection("directThreads").document(thread.id).update(updates).await()
 
-            // For a 1-on-1 DM voice/video call, post a call-ended chat notice so BOTH parties
-            // see right in the DM chat that the call has ended. Deterministic ID prevents duplicates
-            // if both participants tap Hang Up at the same moment.
-            if ((wasActiveOneOnOne || (forceEndSession && !thread.isGroup && !thread.voxOfficial)) &&
+            // For a 1-on-1 DM voice/video call, post either a "Missed voice call" system notice
+            // (when unanswered) or a "Voice call ended" notice (when an active call hangs up).
+            if ((wasMissedOneOnOne || wasActiveOneOnOne || (forceEndSession && !thread.isGroup && !thread.voxOfficial)) &&
                 !thread.hasAnyBlock() &&
                 !thread.isUserKicked(uid)
             ) {
@@ -8948,7 +9002,11 @@ class VoxStageRepository(
                         .ifBlank { "${uid}_$nowMs" }
                         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                         .take(90)
-                    val msgId = "call_ended_$callToken".take(120)
+                    val msgId = if (wasMissedOneOnOne) {
+                        "call_missed_$callToken".take(120)
+                    } else {
+                        "call_ended_$callToken".take(120)
+                    }
                     val safeSenderName = endedByName.trim()
                         .ifBlank {
                             when (uid) {
@@ -8959,15 +9017,16 @@ class VoxStageRepository(
                         }
                         .ifBlank { "Member" }
                         .take(40)
-                    val callEndedText = "📞 Voice call ended"
+                    val noticeText = if (wasMissedOneOnOne) "📵 Missed voice call" else "📞 Voice call ended"
+                    val noticeType = if (wasMissedOneOnOne) DirectMessage.TYPE_SUPPORT_HANDOFF else DirectMessage.TYPE_TEXT
                     val msgPayload = mutableMapOf<String, Any>(
                         "threadId" to thread.id,
                         "participantIds" to thread.participantIds,
                         "senderId" to uid,
                         "senderName" to safeSenderName,
                         "senderTier" to StaffTier.USER.name,
-                        "text" to callEndedText,
-                        "messageType" to DirectMessage.TYPE_TEXT,
+                        "text" to noticeText,
+                        "messageType" to noticeType,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                     if (thread.companyOwnerId.isNotBlank()) {
@@ -8981,7 +9040,7 @@ class VoxStageRepository(
                     batch.update(
                         db.collection("directThreads").document(thread.id),
                         mapOf(
-                            "lastMessageText" to callEndedText,
+                            "lastMessageText" to noticeText,
                             "lastMessageSenderId" to uid,
                             "unreadByUserIds" to unreadRecipients,
                             "updatedAt" to FieldValue.serverTimestamp()

@@ -1859,8 +1859,9 @@ private fun AuthenticatedVoxStageApp(
 
     LaunchedEffect(incomingVoiceCallThread?.voiceCallId) {
         val callId = incomingVoiceCallThread?.voiceCallId
+        val callerId = incomingVoiceCallThread?.voiceCallCallerId.orEmpty()
         if (!callId.isNullOrBlank()) {
-            CallRingtoneEngine.startIncomingRing(context, callId)
+            CallRingtoneEngine.startIncomingRing(context, callId, callerUserId = callerId)
         } else {
             CallRingtoneEngine.stopIncomingRing()
         }
@@ -4003,9 +4004,20 @@ private fun AuthenticatedVoxStageApp(
                 // App-wide Incoming DM / Group DM Voice Call Ringing Overlay
                 val ringingThread = incomingVoiceCallThread
                 if (ringingThread != null) {
-                    val callerDisplay = ringingThread.voiceCallCallerName
+                    val callerUid = ringingThread.voiceCallCallerId
+                        .ifBlank { if (!ringingThread.isGroup) ringingThread.otherUserId(currentUserId) else "" }
+                    val baseCallerDisplay = ringingThread.voiceCallCallerName
                         .ifBlank { ringingThread.displayTitle(currentUserId) }
                         .ifBlank { "VOX User" }
+                    val callerDisplay = if (callerUid.isNotBlank()) {
+                        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                            context = context,
+                            friendUserId = callerUid,
+                            fallbackName = baseCallerDisplay
+                        )
+                    } else {
+                        baseCallerDisplay
+                    }
                     val callSubtitle = if (ringingThread.isGroup) {
                         "Incoming Group Voice Call · ${ringingThread.displayTitle(currentUserId)}"
                     } else {

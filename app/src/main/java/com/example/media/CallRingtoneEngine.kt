@@ -37,7 +37,7 @@ object CallRingtoneEngine {
     private var activeCallId: String? = null
     private var activeMode: String? = null // "INCOMING" or "OUTGOING"
 
-    fun startIncomingRing(context: Context, callId: String) {
+    fun startIncomingRing(context: Context, callId: String, callerUserId: String = "") {
         if (activeMode == "INCOMING" && activeCallId == callId && (activeRingtone != null || ringLoopJob?.isActive == true)) {
             return
         }
@@ -75,6 +75,22 @@ object CallRingtoneEngine {
         }
 
         if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+            return
+        }
+
+        // If user assigned a custom ringtone for this friend, loop that distinctive ringtone!
+        val customRing = if (callerUserId.isNotBlank()) {
+            com.example.notifications.FriendCustomizationPrefs.getCallRingtone(appContext, callerUserId)
+        } else {
+            com.example.notifications.FriendAlertSound.DEFAULT
+        }
+        if (customRing != com.example.notifications.FriendAlertSound.DEFAULT) {
+            ringLoopJob = scope.launch {
+                while (isActive && activeMode == "INCOMING" && activeCallId == callId) {
+                    PttChirpSoundEngine.playFriendRingtoneBurst(customRing)
+                    delay(2_100L)
+                }
+            }
             return
         }
 

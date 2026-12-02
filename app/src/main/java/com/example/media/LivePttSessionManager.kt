@@ -3150,8 +3150,45 @@ object LivePttSessionManager {
 
             speakerCollectorJob?.cancel()
             speakerCollectorJob = scope.launch {
+                var prevSpeakerKey: String? = null
+                var lastChimeAtMs = 0L
                 manager.remoteActiveSpeakerName.collect { speaker ->
-                    _remoteSpeakingName.value = speaker
+                    val speakerUidRaw = manager.remoteActiveSpeakerId.value
+                        ?.removeSuffix("_vid")
+                        ?.takeIf { it.isNotBlank() && it != myUserId }
+                    // Also infer 1-on-1 DM peer UID from threadId (formatted "uidA_uidB") if LiveKit identity is randomized
+                    val inferredPeerUid = speakerUidRaw ?: threadId.split("_")
+                        .takeIf { it.size == 2 }
+                        ?.firstOrNull { it.isNotBlank() && it != myUserId }
+                        .orEmpty()
+                    val resolvedSpeakerName = if (!speaker.isNullOrBlank() && inferredPeerUid.isNotBlank()) {
+                        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                            context = appContext,
+                            friendUserId = inferredPeerUid,
+                            fallbackName = speaker
+                        )
+                    } else {
+                        speaker
+                    }
+                    _remoteSpeakingName.value = resolvedSpeakerName
+                    val nowMs = System.currentTimeMillis()
+                    if (prevSpeakerKey.isNullOrBlank() && !speaker.isNullOrBlank() &&
+                        inferredPeerUid.isNotBlank() &&
+                        (nowMs - lastChimeAtMs) > 1_800L &&
+                        !_isPttSilentMode.value &&
+                        !_isLockScreenDndEnabled.value &&
+                        !_threadDndActiveForMe.value
+                    ) {
+                        val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
+                            appContext,
+                            inferredPeerUid
+                        )
+                        if (customChime != com.example.notifications.FriendAlertSound.DEFAULT) {
+                            lastChimeAtMs = nowMs
+                            PttChirpSoundEngine.playFriendAlertChime(customChime)
+                        }
+                    }
+                    prevSpeakerKey = speaker
                 }
             }
             connectedCollectorJob?.cancel()

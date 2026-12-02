@@ -25,8 +25,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -37,6 +39,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -103,6 +106,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,6 +122,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -142,6 +147,7 @@ import com.example.data.DirectoryEntry
 import com.example.data.StaffTier
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
+import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.StaffTierBadge
@@ -196,6 +202,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var showRecentDm by mutableStateOf(true)
     private var recentDms by mutableStateOf<List<LockScreenRecentDm>>(emptyList())
     private var selectedDmThreadId by mutableStateOf<String?>(null)
+    private var isUserPinnedDm by mutableStateOf(false)
     private var isDmReplySelected by mutableStateOf(false)
     private var typingReplyTargetDm by mutableStateOf<LockScreenRecentDm?>(null)
     private var newMsgWhileLockedThreadIds by mutableStateOf<Set<String>>(emptySet())
@@ -461,11 +468,11 @@ class LockScreenPttActivity : ComponentActivity() {
     }
 
     private fun isDmSelectionLocked(): Boolean =
-        isDmReplySelected || isDictating || typingReplyTargetDm != null
+        isUserPinnedDm || isDmReplySelected || isDictating || typingReplyTargetDm != null
 
     private fun ensureDmPinnedInList(dm: LockScreenRecentDm) {
         if (recentDms.none { it.threadId == dm.threadId }) {
-            recentDms = listOf(dm) + recentDms
+            recentDms = (listOf(dm) + recentDms).take(3)
         }
     }
 
@@ -484,6 +491,7 @@ class LockScreenPttActivity : ComponentActivity() {
         if (isDictating) cancelDictation()
         ensureDmPinnedInList(dm)
         selectedDmThreadId = dm.threadId
+        isUserPinnedDm = true
         newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds - dm.threadId
         liveTranscript = ""
         if (dm.voxOfficial) {
@@ -642,6 +650,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     matchedAppTheme = matchedAppTheme,
                     recentDms = recentDms,
                     selectedDmThreadId = selectedDmThreadId,
+                    isUserPinnedDm = isUserPinnedDm,
                     isDmReplySelected = isDmReplySelected,
                     typingReplyTargetDm = typingReplyTargetDm,
                     newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds,
@@ -656,6 +665,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, next)
                         if (!next) {
                             cancelDictation()
+                            isUserPinnedDm = false
                             isDmReplySelected = false
                             typingReplyTargetDm = null
                         }
@@ -675,6 +685,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         if (isDmReplySelected && dm != null) {
                             ensureDmPinnedInList(dm)
                             selectedDmThreadId = dm.threadId
+                            isUserPinnedDm = true
                             newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds - dm.threadId
                             LivePttSessionManager.triggerPttHaptic(this)
                         }
@@ -684,6 +695,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         if (target != null && !target.voxOfficial) {
                             ensureDmPinnedInList(target)
                             selectedDmThreadId = target.threadId
+                            isUserPinnedDm = true
                             isDmReplySelected = true
                             newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds - target.threadId
                         }
@@ -859,12 +871,12 @@ class LockScreenPttActivity : ComponentActivity() {
                     }
                     .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
 
-                val baseTopThreads = eligibleThreads.take(10)
+                val baseTopThreads = eligibleThreads.take(3)
                 val pinnedOutsideTop = pinnedThreadIdSnapshot?.takeIf { id ->
                     id.isNotBlank() && baseTopThreads.none { it.id == id }
                 }?.let { id -> eligibleThreads.firstOrNull { it.id == id } }
                 val topThreads = if (pinnedOutsideTop != null) {
-                    baseTopThreads + pinnedOutsideTop
+                    (baseTopThreads.take(2) + pinnedOutsideTop).distinctBy { it.id }
                 } else {
                     baseTopThreads
                 }
@@ -943,18 +955,28 @@ class LockScreenPttActivity : ComponentActivity() {
                             !thread.isGroup -> thread.otherTier(uid)
                             else -> StaffTier.USER
                         }
-                        val contactTitle = when {
+                        val rawContactTitle = when {
                             thread.voxOfficial -> "VOX"
                             thread.isGroup -> thread.displayTitle(uid).ifBlank { "Group DM" }
                             !resolvedPeerName.isNullOrBlank() -> resolvedPeerName
                             else -> thread.otherName(uid).ifBlank { "Private Message" }
                         }
-                        val displaySender = when {
+                        val contactTitle = if (!thread.voxOfficial && !thread.isGroup && peerUid.isNotBlank()) {
+                            FriendCustomizationPrefs.resolveDisplayName(appContext, peerUid, rawContactTitle)
+                        } else {
+                            rawContactTitle
+                        }
+                        val rawDisplaySender = when {
                             thread.voxOfficial -> "VOX"
                             thread.isGroup && thread.lastMessageSenderId.isNotBlank() && thread.lastMessageSenderId != uid ->
                                 resolvedPeerName
                                     ?: thread.participantNamesById[thread.lastMessageSenderId].orEmpty().ifBlank { contactTitle }
                             else -> contactTitle
+                        }
+                        val displaySender = if (!thread.voxOfficial && peerUid.isNotBlank()) {
+                            FriendCustomizationPrefs.resolveDisplayName(appContext, peerUid, rawDisplaySender)
+                        } else {
+                            rawDisplaySender
                         }
                         LockScreenRecentDm(
                             threadId = thread.id,
@@ -1053,14 +1075,25 @@ class LockScreenPttActivity : ComponentActivity() {
                             }
                         }
 
-                        val sortedMerged = mergedList.sortedByDescending { it.timestampMillis }
+                        val rawSorted = mergedList.sortedByDescending { it.timestampMillis }
+                        val sortedMerged = if (selectionLocked && !lockedThreadId.isNullOrBlank()) {
+                            val lockedItem = rawSorted.firstOrNull { it.threadId == lockedThreadId }
+                            val topThree = rawSorted.take(3)
+                            if (lockedItem != null && topThree.none { it.threadId == lockedThreadId }) {
+                                topThree.take(2) + lockedItem
+                            } else {
+                                topThree
+                            }
+                        } else {
+                            rawSorted.take(3)
+                        }
                         if (sortedMerged.isNotEmpty()) {
                             if (sortedMerged != recentDms) {
                                 recentDms = sortedMerged
                             }
                             if (selectionLocked && !lockedThreadId.isNullOrBlank()) {
-                                // Keep user strictly pinned on their selected DM so VTT / keyboard replies
-                                // can never be sent to a newly arriving sender by mistake.
+                                // Keep user strictly pinned on their selected DM so incoming messages
+                                // never hijack the screen or redirect VTT / keyboard replies.
                                 selectedDmThreadId = lockedThreadId
                             } else {
                                 val currentId = selectedDmThreadId
@@ -1795,6 +1828,7 @@ private fun LockScreenPttContent(
     matchedAppTheme: AppThemeOption,
     recentDms: List<LockScreenRecentDm>,
     selectedDmThreadId: String?,
+    isUserPinnedDm: Boolean,
     isDmReplySelected: Boolean,
     typingReplyTargetDm: LockScreenRecentDm?,
     newMsgWhileLockedThreadIds: Set<String>,
@@ -1856,16 +1890,24 @@ private fun LockScreenPttContent(
     val beepLimitVersion by LivePttSessionManager.beepLimitVersion.collectAsStateWithLifecycle()
     val cachedRecentDm by DirectMessageNotificationHelper.recentDmForLockScreen.collectAsStateWithLifecycle()
 
-    val effectiveDmList = remember(recentDms, cachedRecentDm, typingReplyTargetDm) {
+    val effectiveDmList = remember(recentDms, cachedRecentDm, typingReplyTargetDm, selectedDmThreadId) {
         val base = if (recentDms.isNotEmpty()) {
             recentDms
         } else {
             listOfNotNull(cachedRecentDm)
         }
-        if (typingReplyTargetDm != null && base.none { it.threadId == typingReplyTargetDm.threadId }) {
+        val withTyping = if (typingReplyTargetDm != null && base.none { it.threadId == typingReplyTargetDm.threadId }) {
             listOf(typingReplyTargetDm) + base
         } else {
             base
+        }
+        val topThree = withTyping.take(3)
+        val pinnedId = selectedDmThreadId ?: typingReplyTargetDm?.threadId
+        if (!pinnedId.isNullOrBlank() && topThree.none { it.threadId == pinnedId }) {
+            val pinned = withTyping.firstOrNull { it.threadId == pinnedId }
+            if (pinned != null) topThree.take(2) + pinned else topThree
+        } else {
+            topThree
         }
     }
     val recentDm = remember(effectiveDmList, selectedDmThreadId, typingReplyTargetDm) {
@@ -2188,6 +2230,7 @@ private fun LockScreenPttContent(
                 recentDms = effectiveDmList,
                 recentDm = recentDm,
                 isSelected = isDmReplySelected && recentDm != null,
+                isPinned = (isUserPinnedDm || isDmReplySelected) && recentDm != null,
                 isReactionPickerOpen = isReactionPickerOpen,
                 isReactingToDm = isReactingToDm,
                 newMsgThreadIds = newMsgWhileLockedThreadIds,
@@ -3424,6 +3467,7 @@ private fun LockScreenRecentDmCard(
     recentDms: List<LockScreenRecentDm>,
     recentDm: LockScreenRecentDm?,
     isSelected: Boolean,
+    isPinned: Boolean,
     isReactionPickerOpen: Boolean,
     isReactingToDm: Boolean,
     newMsgThreadIds: Set<String>,
@@ -3469,12 +3513,43 @@ private fun LockScreenRecentDmCard(
     }
     val myReactionEmoji = latestReactions[currentUserId]
 
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = dragOffsetPx,
+        animationSpec = spring(stiffness = 650f, dampingRatio = 0.8f),
+        label = "lock_screen_dm_swipe_offset"
+    )
+    val latestCanSwipe by rememberUpdatedState(recentDms.size > 1)
+    val latestOnCycleDm by rememberUpdatedState(onCycleDm)
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = containerColor,
         border = BorderStroke(if (isHighlighted) 2.dp else 1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer { translationX = animatedOffsetX * 0.42f }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (latestCanSwipe) {
+                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(-96f, 96f)
+                        }
+                    },
+                    onDragEnd = {
+                        if (latestCanSwipe) {
+                            when {
+                                dragOffsetPx <= -42f -> latestOnCycleDm(1)
+                                dragOffsetPx >= 42f -> latestOnCycleDm(-1)
+                            }
+                        }
+                        dragOffsetPx = 0f
+                    },
+                    onDragCancel = {
+                        dragOffsetPx = 0f
+                    }
+                )
+            }
             .then(
                 if (recentDm != null) {
                     Modifier.combinedClickable(
@@ -3513,13 +3588,15 @@ private fun LockScreenRecentDmCard(
                     Text(
                         text = when {
                             isReactionPickerOpen -> "REACT TO MESSAGE"
-                            isSelected -> "QUICK DM REPLY ACTIVE"
+                            isSelected -> "QUICK DM REPLY · PINNED"
+                            isPinned -> "RECENT DM · PINNED"
+                            recentDms.size > 1 -> "SWIPE ↔ RECENT DMS"
                             else -> "RECENT DMS"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isHighlighted) accentBlue else Color.White.copy(alpha = 0.78f),
-                        letterSpacing = 0.6.sp,
+                        letterSpacing = 0.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3527,14 +3604,14 @@ private fun LockScreenRecentDmCard(
                 if (recentDms.size > 1) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Surface(
                             onClick = { onCycleDm(-1) },
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(30.dp)
                                 .testTag("lock_screen_dm_prev_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -3546,18 +3623,35 @@ private fun LockScreenRecentDmCard(
                                 )
                             }
                         }
-                        Text(
-                            text = "${currentIndex + 1}/${recentDms.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.testTag("lock_screen_dm_page_dots")
+                        ) {
+                            recentDms.forEachIndexed { idx, dmItem ->
+                                val isCurrentDot = idx == currentIndex
+                                val hasUnreadDot = !isCurrentDot && dmItem.threadId in newMsgThreadIds
+                                Box(
+                                    modifier = Modifier
+                                        .height(6.dp)
+                                        .width(if (isCurrentDot) 16.dp else 6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isCurrentDot -> accentBlue
+                                                hasUnreadDot -> Color(0xFF34D399)
+                                                else -> Color.White.copy(alpha = 0.32f)
+                                            }
+                                        )
+                                )
+                            }
+                        }
                         Surface(
                             onClick = { onCycleDm(1) },
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(30.dp)
                                 .testTag("lock_screen_dm_next_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {

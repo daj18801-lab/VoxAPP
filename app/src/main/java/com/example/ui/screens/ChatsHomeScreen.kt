@@ -576,24 +576,16 @@ fun ChatsHomeScreen(
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        if (isSubAccount) {
                             Text(
-                                text = if (isSubAccount) {
-                                    userProfile?.companyName?.ifBlank { "Company DM" } ?: "Company DM"
-                                } else {
-                                    "Chat"
-                                },
+                                text = userProfile?.companyName?.ifBlank { "Company DM" } ?: "Company DM",
                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!isSubAccount) {
-                                StaffTierBadge(tier = staffCapabilities.tier)
-                            }
+                        } else if (staffCapabilities.tier.isStaff()) {
+                            StaffTierBadge(tier = staffCapabilities.tier)
                         }
 
                         Row(
@@ -2922,10 +2914,24 @@ private fun SnapChatFeedRow(
     val isGroup = thread.isGroup
     val isVoxOfficial = thread.voxOfficial
     val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall)
-    val title = if (!isGroup && !isVoxOfficial && otherDirectoryEntry != null && otherDirectoryEntry.effectiveDisplayName().isNotBlank()) {
+    val rowContext = LocalContext.current
+    LaunchedEffect(Unit) {
+        com.example.notifications.FriendCustomizationPrefs.ensureLoaded(rowContext)
+    }
+    val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+    val baseTitle = if (!isGroup && !isVoxOfficial && otherDirectoryEntry != null && otherDirectoryEntry.effectiveDisplayName().isNotBlank()) {
         otherDirectoryEntry.effectiveDisplayName()
     } else {
         thread.displayTitle(currentUserId)
+    }
+    val title = if (!isGroup && !isVoxOfficial) {
+        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+            nicknamesMap = friendNicknames,
+            friendUserId = thread.otherUserId(currentUserId),
+            fallbackName = baseTitle
+        )
+    } else {
+        baseTitle
     }
     val otherColorHex = thread.otherColorHex(currentUserId)
     val otherTier = when {

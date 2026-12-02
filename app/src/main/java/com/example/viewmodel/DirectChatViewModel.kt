@@ -525,7 +525,12 @@ class DirectChatViewModel(
         clearLocalOutgoingRingState(stopTone = true)
         if (thread != null && !callId.isNullOrBlank()) {
             viewModelScope.launch {
-                repository.endDirectThreadVoiceCall(thread, expectedCallId = callId)
+                repository.endDirectThreadVoiceCall(
+                    thread = thread,
+                    expectedCallId = callId,
+                    endedByName = outgoingCallerDisplayName,
+                    wasMissed = !thread.isGroup
+                )
             }
         }
         _snackbarEvents.tryEmit(

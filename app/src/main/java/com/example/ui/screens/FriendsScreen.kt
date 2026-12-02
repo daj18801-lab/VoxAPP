@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
@@ -43,10 +44,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -309,6 +312,14 @@ fun FriendsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showAddByHandleDialog by remember { mutableStateOf(false) }
     var exactHandleInput by remember { mutableStateOf("") }
+    var customizingFriendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)
+    }
+    val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+    val friendCallRingtones by com.example.notifications.FriendCustomizationPrefs.callRingtones.collectAsStateWithLifecycle()
+    val friendAlertChimes by com.example.notifications.FriendCustomizationPrefs.alertChimes.collectAsStateWithLifecycle()
     val directoryPhotoByUid = remember(directoryEntries) {
         directoryEntries.associate { it.userId to it.photoBase64 }
     }
@@ -607,7 +618,10 @@ fun FriendsScreen(
             } else {
                 items(acceptedFriends, key = { "fr_${it.id}" }) { friend ->
                     val otherId = friend.otherUserId(currentUserId)
-                    val name = friend.otherName(currentUserId)
+                    val baseName = friend.otherName(currentUserId)
+                    val customNick = friendNicknames[otherId].orEmpty()
+                    val name = customNick.ifBlank { baseName }
+                    val hasCustomSound = friendCallRingtones.containsKey(otherId) || friendAlertChimes.containsKey(otherId)
                     val handle = friend.otherHandle(currentUserId)
                     val color = friend.otherColorHex(currentUserId)
                     val tier = friend.otherTier(currentUserId)
@@ -657,17 +671,41 @@ fun FriendsScreen(
                                     StaffTierBadge(tier = tier)
                                 }
                                 Text(
-                                    text = if (tier == StaffTier.ADMIN) {
-                                        presenceStatus.label
-                                    } else {
-                                        "@$handle · ${presenceStatus.label}"
+                                    text = buildString {
+                                        if (customNick.isNotBlank()) {
+                                            append(baseName)
+                                            append(" · ")
+                                        }
+                                        if (tier != StaffTier.ADMIN) {
+                                            append("@$handle · ")
+                                        }
+                                        append(presenceStatus.label)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = when (presenceStatus) {
                                         PresenceStatus.ONLINE -> PresenceOnlineGreen
                                         PresenceStatus.IDLE -> ModAmber
                                         PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { customizingFriendTarget = otherId to baseName },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("friend_customize_sound_$otherId")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = "Customize nickname and sounds for $name",
+                                    tint = if (customNick.isNotBlank() || hasCustomSound) {
+                                        PresenceOnlineGreen
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Button(
@@ -978,6 +1016,14 @@ fun FriendsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    customizingFriendTarget?.let { (targetUid, targetOriginalName) ->
+        com.example.ui.components.FriendCustomizationDialog(
+            friendUserId = targetUid,
+            originalName = targetOriginalName,
+            onDismiss = { customizingFriendTarget = null }
         )
     }
 }

@@ -107,14 +107,25 @@ import com.example.data.StaffTier
 import com.example.data.StoryBackgroundStyle
 import com.example.data.UsageLimitType
 import com.example.data.UserProfile
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.media.DraftStoragePrefs
 import com.example.media.PreparedReelVideo
 import com.example.media.ReelVideoHelper
+import com.example.media.SavedPostDraft
+import com.example.media.SavedStoryDraft
 import com.example.media.UsageQuotaManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -153,24 +164,47 @@ fun QuickCreatePostSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val initialPostDraft = remember { DraftStoragePrefs.loadPostDraft(context) }
+    val initialStoryDraft = remember { DraftStoragePrefs.loadStoryDraft(context) }
+
     var createMode by remember(initialMode) { mutableStateOf(initialMode) }
-    var postText by remember { mutableStateOf("") }
-    var selectedPostBgHex by remember { mutableStateOf("") }
-    var selectedPostTextHex by remember { mutableStateOf("") }
-    var draftPhotoBase64 by remember { mutableStateOf("") }
+    var postText by remember {
+        mutableStateOf(
+            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.caption else initialPostDraft.text
+        )
+    }
+    var selectedPostBgHex by remember { mutableStateOf(initialPostDraft.bgColorHex) }
+    var selectedPostTextHex by remember { mutableStateOf(initialPostDraft.textColorHex) }
+    var draftPhotoBase64 by remember {
+        mutableStateOf(
+            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.photoBase64 else initialPostDraft.photoBase64
+        )
+    }
     var draftPreparedVideo by remember { mutableStateOf<PreparedReelVideo?>(null) }
-    var selectedStoryBg by remember { mutableStateOf(StoryBackgroundStyle.SUNSET) }
-    var boostToTop by remember { mutableStateOf(false) }
+    var selectedStoryBg by remember {
+        mutableStateOf(
+            StoryBackgroundStyle.entries.firstOrNull {
+                it.id.equals(initialStoryDraft.backgroundStyleId, ignoreCase = true)
+            } ?: StoryBackgroundStyle.SUNSET
+        )
+    }
+    var boostToTop by remember { mutableStateOf(initialPostDraft.boostToTop) }
     var isEncodingMedia by remember { mutableStateOf(false) }
     var encodingLabel by remember { mutableStateOf("Preparing photo…") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var wasDraftRestored by remember {
+        mutableStateOf(
+            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.hasContent() else initialPostDraft.hasContent()
+        )
+    }
+    var justPublishedMode by remember { mutableStateOf<QuickCreateMode?>(null) }
 
     // Story Snap interactive text overlay state (drag to move, resize, change color & backdrop)
-    var overlayXFraction by remember { mutableFloatStateOf(0.5f) }
-    var overlayYFraction by remember { mutableFloatStateOf(0.5f) }
-    var overlayTextSizeSp by remember { mutableFloatStateOf(22f) }
-    var overlayTextColorIndex by remember { mutableIntStateOf(0) }
-    var overlayBackdropMode by remember { mutableIntStateOf(1) } // 0=Shadow only, 1=Dark Pill, 2=Light Pill
+    var overlayXFraction by remember { mutableFloatStateOf(initialStoryDraft.overlayXFraction) }
+    var overlayYFraction by remember { mutableFloatStateOf(initialStoryDraft.overlayYFraction) }
+    var overlayTextSizeSp by remember { mutableFloatStateOf(initialStoryDraft.overlayTextSizeSp) }
+    var overlayTextColorIndex by remember { mutableIntStateOf(initialStoryDraft.overlayTextColorIndex) }
+    var overlayBackdropMode by remember { mutableIntStateOf(initialStoryDraft.overlayBackdropMode) } // 0=Shadow only, 1=Dark Pill, 2=Light Pill
     var snapCanvasSize by remember { mutableStateOf(IntSize.Zero) }
     var overlayTextBoxSize by remember { mutableStateOf(IntSize.Zero) }
     val overlayColorPalette = remember {
@@ -188,6 +222,101 @@ fun QuickCreatePostSheet(
     }
     val overlayTextColor = overlayColorPalette[overlayTextColorIndex.coerceIn(0, overlayColorPalette.lastIndex)]
     val density = LocalDensity.current
+
+    fun flushActiveDraftNow() {
+        if (justPublishedMode == createMode) return
+        if (createMode == QuickCreateMode.STORY) {
+            DraftStoragePrefs.saveStoryDraft(
+                context,
+                SavedStoryDraft(
+                    caption = postText,
+                    backgroundStyleId = selectedStoryBg.id,
+                    overlayXFraction = overlayXFraction,
+                    overlayYFraction = overlayYFraction,
+                    overlayTextSizeSp = overlayTextSizeSp,
+                    overlayTextColorIndex = overlayTextColorIndex,
+                    overlayBackdropMode = overlayBackdropMode,
+                    photoBase64 = draftPhotoBase64
+                )
+            )
+        } else {
+            DraftStoragePrefs.savePostDraft(
+                context,
+                SavedPostDraft(
+                    text = postText,
+                    bgColorHex = selectedPostBgHex,
+                    textColorHex = selectedPostTextHex,
+                    boostToTop = boostToTop,
+                    photoBase64 = draftPhotoBase64
+                )
+            )
+        }
+    }
+
+    fun switchCreateMode(nextMode: QuickCreateMode) {
+        if (nextMode == createMode) return
+        flushActiveDraftNow()
+        justPublishedMode = null
+        createMode = nextMode
+        statusNotice = null
+        if (nextMode == QuickCreateMode.STORY) {
+            val saved = DraftStoragePrefs.loadStoryDraft(context)
+            postText = saved.caption
+            draftPhotoBase64 = saved.photoBase64
+            selectedStoryBg = StoryBackgroundStyle.entries.firstOrNull {
+                it.id.equals(saved.backgroundStyleId, ignoreCase = true)
+            } ?: StoryBackgroundStyle.SUNSET
+            overlayXFraction = saved.overlayXFraction
+            overlayYFraction = saved.overlayYFraction
+            overlayTextSizeSp = saved.overlayTextSizeSp
+            overlayTextColorIndex = saved.overlayTextColorIndex
+            overlayBackdropMode = saved.overlayBackdropMode
+            wasDraftRestored = saved.hasContent()
+        } else {
+            val saved = DraftStoragePrefs.loadPostDraft(context)
+            draftPreparedVideo = null
+            postText = saved.text
+            draftPhotoBase64 = saved.photoBase64
+            selectedPostBgHex = saved.bgColorHex
+            selectedPostTextHex = saved.textColorHex
+            boostToTop = saved.boostToTop
+            wasDraftRestored = saved.hasContent()
+        }
+    }
+
+    // Debounced auto-save whenever any post or story draft field changes
+    LaunchedEffect(
+        createMode,
+        postText,
+        selectedPostBgHex,
+        selectedPostTextHex,
+        boostToTop,
+        draftPhotoBase64,
+        selectedStoryBg,
+        overlayXFraction,
+        overlayYFraction,
+        overlayTextSizeSp,
+        overlayTextColorIndex,
+        overlayBackdropMode
+    ) {
+        delay(280L)
+        flushActiveDraftNow()
+    }
+
+    // Immediately flush draft if interrupted by an incoming call, app switch, or sheet dismissal
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                flushActiveDraftNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            flushActiveDraftNow()
+        }
+    }
 
     val effectivePreviewBase64 = draftPreparedVideo?.thumbnailBase64 ?: draftPhotoBase64
     val draftBitmap = rememberBase64ImageBitmap(effectivePreviewBase64)
@@ -352,11 +481,7 @@ fun QuickCreatePostSheet(
                     label = "Add Post",
                     selected = !isStoryMode,
                     accentColor = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        createMode = QuickCreateMode.POST
-                        draftPreparedVideo = null
-                        statusNotice = null
-                    },
+                    onClick = { switchCreateMode(QuickCreateMode.POST) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("quick_create_mode_post")
@@ -366,14 +491,103 @@ fun QuickCreatePostSheet(
                     label = "Add Story (24h)",
                     selected = isStoryMode,
                     accentColor = LiveCoral,
-                    onClick = {
-                        createMode = QuickCreateMode.STORY
-                        statusNotice = null
-                    },
+                    onClick = { switchCreateMode(QuickCreateMode.STORY) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("quick_create_mode_story")
                 )
+            }
+        }
+
+        // Auto-saved Draft Status Pill with 1-tap Discard
+        val hasCurrentDraftContent = postText.isNotBlank() || draftPhotoBase64.isNotBlank() || draftPreparedVideo != null
+        if (hasCurrentDraftContent) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SafetyEmerald.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.34f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_create_draft_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Save,
+                            contentDescription = "Draft auto-saved",
+                            tint = SafetyEmerald,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (wasDraftRestored) {
+                                "Draft restored · auto-saved if interrupted"
+                            } else {
+                                "Draft auto-saved"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = SafetyEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            postText = ""
+                            draftPhotoBase64 = ""
+                            draftPreparedVideo = null
+                            wasDraftRestored = false
+                            if (isStoryMode) {
+                                selectedStoryBg = StoryBackgroundStyle.SUNSET
+                                overlayXFraction = 0.5f
+                                overlayYFraction = 0.5f
+                                overlayTextSizeSp = 22f
+                                overlayTextColorIndex = 0
+                                overlayBackdropMode = 1
+                                DraftStoragePrefs.clearStoryDraft(context)
+                            } else {
+                                selectedPostBgHex = ""
+                                selectedPostTextHex = ""
+                                boostToTop = false
+                                DraftStoragePrefs.clearPostDraft(context)
+                            }
+                            statusNotice = "Draft discarded."
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = LiveCoral.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.38f)),
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .testTag("quick_create_discard_draft_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Discard draft",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Discard",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = LiveCoral
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1103,6 +1317,8 @@ fun QuickCreatePostSheet(
                                     selectedStoryBg.id,
                                     null
                                 ) {
+                                    justPublishedMode = QuickCreateMode.STORY
+                                    DraftStoragePrefs.clearStoryDraft(context)
                                     onDismiss()
                                 }
                             } else {
@@ -1112,6 +1328,8 @@ fun QuickCreatePostSheet(
                                     selectedStoryBg.id,
                                     null
                                 ) {
+                                    justPublishedMode = QuickCreateMode.STORY
+                                    DraftStoragePrefs.clearStoryDraft(context)
                                     onDismiss()
                                 }
                             }
@@ -1123,6 +1341,8 @@ fun QuickCreatePostSheet(
                             selectedStoryBg.id,
                             draftPreparedVideo
                         ) {
+                            justPublishedMode = QuickCreateMode.STORY
+                            DraftStoragePrefs.clearStoryDraft(context)
                             onDismiss()
                         }
                     }
@@ -1137,10 +1357,13 @@ fun QuickCreatePostSheet(
                         false,
                         boostToTop,
                         {
+                            flushActiveDraftNow()
                             onDismiss()
                             onInsufficientPointsForBoost()
                         },
                         {
+                            justPublishedMode = QuickCreateMode.POST
+                            DraftStoragePrefs.clearPostDraft(context)
                             onDismiss()
                         }
                     )
