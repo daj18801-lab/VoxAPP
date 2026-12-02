@@ -243,6 +243,9 @@ fun RoomScreen(
 
     var showPttConflictDialog by remember { mutableStateOf(false) }
     var handledPttConflictForRoomId by remember { mutableStateOf<String?>(null) }
+    var showPttBroadcastVideoDialog by remember { mutableStateOf(false) }
+    var pendingCameraKeepPttVideoOnly by remember { mutableStateOf(false) }
+    var pendingPttViewVideoTarget by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     var showModCenter by remember { mutableStateOf(false) }
     var showParticipants by remember { mutableStateOf(false) }
     var showEditRoomDialog by remember { mutableStateOf(false) }
@@ -294,8 +297,18 @@ fun RoomScreen(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val keepPttVideoOnly = pendingCameraKeepPttVideoOnly
+        pendingCameraKeepPttVideoOnly = false
         if (granted) {
+            if (keepPttVideoOnly && isMicActive) {
+                viewModel.setMicLive(false)
+            }
             viewModel.setCameraLive(true)
+            if (keepPttVideoOnly) {
+                scope.launch {
+                    snackbarHostState.showTopMessage("Broadcasting video only — PTT Live stays active.")
+                }
+            }
         }
     }
 
@@ -307,22 +320,46 @@ fun RoomScreen(
         }
     }
 
+    fun startRoomCameraNow(keepPttVideoOnly: Boolean) {
+        if (keepPttVideoOnly && isMicActive) {
+            viewModel.setMicLive(false)
+        }
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            viewModel.setCameraLive(true)
+            if (keepPttVideoOnly) {
+                scope.launch {
+                    snackbarHostState.showTopMessage("Broadcasting video only — PTT Live stays active.")
+                }
+            }
+        } else {
+            pendingCameraKeepPttVideoOnly = keepPttVideoOnly
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     fun requestOrToggleCamera() {
         if (isCamActive) {
             viewModel.setCameraLive(false)
+        } else if (isPttActive) {
+            showPttBroadcastVideoDialog = true
         } else {
-            val hasPerm = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasPerm) viewModel.setCameraLive(true)
-            else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            startRoomCameraNow(keepPttVideoOnly = false)
         }
     }
 
     fun requestOrSetMic(live: Boolean) {
         if (!live) {
             viewModel.setMicLive(false)
+            return
+        }
+        if (isPttActive && isCamActive) {
+            scope.launch {
+                snackbarHostState.showTopMessage("End PTT Live to enable audio in your video stream.")
+            }
             return
         }
         val hasPerm = ContextCompat.checkSelfPermission(
@@ -537,27 +574,14 @@ fun RoomScreen(
         }
     }
 
-    val onToggleMiniVideoUser: (String) -> Unit = { uid ->
-        when {
-            floatingCameraUserId == uid -> {
-                com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
-                miniPreviewUserId = uid
-                dismissedVideoUserIds = dismissedVideoUserIds - uid
-            }
-            miniPreviewUserId == uid -> {
-                miniPreviewUserId = null
-                dismissedVideoUserIds = dismissedVideoUserIds + uid
-            }
-            else -> {
-                com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
-                miniPreviewUserId = uid
-                dismissedVideoUserIds = dismissedVideoUserIds - uid
-                stageExpanded = true
-            }
-        }
+    fun openRoomMiniVideoNow(uid: String) {
+        com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
+        miniPreviewUserId = uid
+        dismissedVideoUserIds = dismissedVideoUserIds - uid
+        stageExpanded = true
     }
 
-    val onPopOutFloatingVideo: (String) -> Unit = { uid ->
+    fun popOutRoomFloatingVideoNow(uid: String) {
         val targetEntry = videoStreamEntries.firstOrNull { it.userId == uid }
         val activeRoom = room
         com.example.media.GlobalFloatingVideoManager.startFloatingFromRoom(
@@ -582,6 +606,37 @@ fun RoomScreen(
         )
         miniPreviewUserId = null
         dismissedVideoUserIds = dismissedVideoUserIds - uid
+    }
+
+    val onToggleMiniVideoUser: (String) -> Unit = { uid ->
+        when {
+            floatingCameraUserId == uid -> {
+                openRoomMiniVideoNow(uid)
+            }
+            miniPreviewUserId == uid -> {
+                miniPreviewUserId = null
+                dismissedVideoUserIds = dismissedVideoUserIds + uid
+            }
+            uid != viewModel.currentUserId && isPttActive -> {
+                val targetName = videoStreamEntries.firstOrNull { it.userId == uid }?.displayName
+                    ?.ifBlank { "this user" } ?: "this user"
+                pendingPttViewVideoTarget = Triple(uid, targetName, false)
+            }
+            else -> {
+                openRoomMiniVideoNow(uid)
+            }
+        }
+    }
+
+    val onPopOutFloatingVideo: (String) -> Unit = { uid ->
+        val alreadyViewing = miniPreviewUserId == uid || floatingCameraUserId == uid
+        if (uid != viewModel.currentUserId && isPttActive && !alreadyViewing) {
+            val targetName = videoStreamEntries.firstOrNull { it.userId == uid }?.displayName
+                ?.ifBlank { "this user" } ?: "this user"
+            pendingPttViewVideoTarget = Triple(uid, targetName, true)
+        } else {
+            popOutRoomFloatingVideoNow(uid)
+        }
     }
 
     val onCloseChatBoxVideo: () -> Unit = {
@@ -1679,6 +1734,133 @@ fun RoomScreen(
                         text = "No, Keep PTT",
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        )
+    }
+
+    if (showPttBroadcastVideoDialog) {
+        AlertDialog(
+            onDismissRequest = { showPttBroadcastVideoDialog = false },
+            modifier = Modifier.testTag("room_ptt_video_broadcast_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Broadcast video while PTT Live is active",
+                    tint = ModAmber
+                )
+            },
+            title = {
+                Text(
+                    text = "End PTT Live to Broadcast?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You're currently on PTT Live (${pttPeerName.ifBlank { "Private Chat" }}). " +
+                        "End PTT Live to broadcast video with room audio, or keep PTT Live active and broadcast your video without audio in your video stream."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPttBroadcastVideoDialog = false
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = context,
+                            threadId = pttActiveThreadId,
+                            disconnectAllDmThreads = true,
+                            notifyDmUsers = true,
+                            senderDisplayNameOverride = userProfile.effectiveDisplayName(),
+                            senderTierOverride = userProfile.displayedStaffTier(staffCapabilities.tier)
+                        )
+                        viewModel.setRoomAudioMutedForPtt(false)
+                        startRoomCameraNow(keepPttVideoOnly = false)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("room_ptt_broadcast_end_ptt_button")
+                ) {
+                    Text("End PTT & Broadcast", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPttBroadcastVideoDialog = false
+                        startRoomCameraNow(keepPttVideoOnly = true)
+                    },
+                    modifier = Modifier.testTag("room_ptt_broadcast_keep_ptt_button")
+                ) {
+                    Text("Keep PTT (Video Only)", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    pendingPttViewVideoTarget?.let { (targetUid, targetName, popOutFloating) ->
+        AlertDialog(
+            onDismissRequest = { pendingPttViewVideoTarget = null },
+            modifier = Modifier.testTag("room_ptt_view_video_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Watch video while PTT Live is active",
+                    tint = ModAmber
+                )
+            },
+            title = {
+                Text(
+                    text = "End PTT Live to Watch Video?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You're currently on PTT Live (${pttPeerName.ifBlank { "Private Chat" }}). " +
+                        "Would you like to end PTT Live, or keep PTT Live active while watching $targetName's video? " +
+                        "If you keep PTT active, you will still hear $targetName's video audio."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPttViewVideoTarget = null
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = context,
+                            threadId = pttActiveThreadId,
+                            disconnectAllDmThreads = true,
+                            notifyDmUsers = true,
+                            senderDisplayNameOverride = userProfile.effectiveDisplayName(),
+                            senderTierOverride = userProfile.displayedStaffTier(staffCapabilities.tier)
+                        )
+                        viewModel.setRoomAudioMutedForPtt(false)
+                        if (popOutFloating) popOutRoomFloatingVideoNow(targetUid) else openRoomMiniVideoNow(targetUid)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("room_ptt_view_end_ptt_button")
+                ) {
+                    Text("End PTT", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingPttViewVideoTarget = null
+                        viewModel.setRoomAudioMutedForPtt(false)
+                        if (popOutFloating) popOutRoomFloatingVideoNow(targetUid) else openRoomMiniVideoNow(targetUid)
+                        scope.launch {
+                            snackbarHostState.showTopMessage("PTT Live stays active — you can also hear $targetName's video audio.")
+                        }
+                    },
+                    modifier = Modifier.testTag("room_ptt_view_keep_ptt_button")
+                ) {
+                    Text("Keep PTT & Watch", fontWeight = FontWeight.SemiBold)
                 }
             }
         )

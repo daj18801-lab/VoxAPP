@@ -298,11 +298,18 @@ fun DirectChatScreen(
     val isAllPttPausedForVoiceCall by LivePttSessionManager.isAllPttPausedForVoiceCall.collectAsStateWithLifecycle()
     val isAnyAppVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
     val isPttPausedForCall = isAllPttPausedForVoiceCall || isAnyAppVoiceCallActive
+    val pttActiveThreadIdGlobal by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
+    val pttIsConnectedGlobal by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
+    val pttIsConnectingGlobal by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val pttActivePeerNameGlobal by LivePttSessionManager.activePeerName.collectAsStateWithLifecycle()
+    val isAnyPttLiveActive = !pttActiveThreadIdGlobal.isNullOrBlank() && (pttIsConnectedGlobal || pttIsConnectingGlobal)
     val isCamActive by viewModel.isCamActive.collectAsStateWithLifecycle()
     val useFrontCamera by viewModel.useFrontCamera.collectAsStateWithLifecycle()
     val localVideoTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
     val remoteVideoTracks by viewModel.remoteVideoTracks.collectAsStateWithLifecycle()
     val pendingVideoAudioConsent by viewModel.pendingVideoAudioConsent.collectAsStateWithLifecycle()
+    var showDmPttBroadcastVideoDialog by remember { mutableStateOf(false) }
+    var pendingDmPttViewVideoTarget by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
 
     LaunchedEffect(viewModel.threadId, initialInvisibleOwnerMode) {
         viewModel.initOwnerMonitorMode(initialInvisibleOwnerMode)
@@ -724,18 +731,21 @@ fun DirectChatScreen(
     }
 
     var pendingVideoAutoConnectVoice by remember { mutableStateOf(false) }
+    var pendingVideoKeepPttActive by remember { mutableStateOf(false) }
 
     val videoCallPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val wantAutoVoice = pendingVideoAutoConnectVoice
+        val keepPtt = pendingVideoKeepPttActive
         pendingVideoAutoConnectVoice = false
+        pendingVideoKeepPttActive = false
         val camGranted = results[Manifest.permission.CAMERA] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (camGranted) {
-            if (wantAutoVoice && !micGranted) {
+            if (wantAutoVoice && !keepPtt && !micGranted) {
                 scope.launch {
                     snackbarHostState.showTopMessage("Microphone permission denied — starting video without live voice audio.")
                 }
@@ -744,7 +754,8 @@ fun DirectChatScreen(
                 myName = myEffectiveName,
                 myTier = myStaffTier,
                 displayedTier = myDisplayedStaffTier,
-                autoConnectVoiceAudio = wantAutoVoice && micGranted
+                autoConnectVoiceAudio = !keepPtt && wantAutoVoice && micGranted,
+                keepPttActive = keepPtt
             )
         } else {
             scope.launch { snackbarHostState.showTopMessage("Camera permission is required for video calls.") }
@@ -856,6 +867,34 @@ fun DirectChatScreen(
         }
     }
 
+    fun startDmVideoBroadcastNow(keepPttVideoOnly: Boolean) {
+        val canUseMicForVideo = !subMicDisabled && !(!myStaffTier.isAdmin() && userProfile.disableMic)
+        val shouldAutoConnectVoice = !keepPttVideoOnly && !isMicActive && canUseMicForVideo
+
+        val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+        if (camGranted && (!shouldAutoConnectVoice || micGranted)) {
+            viewModel.toggleCallVideo(
+                myName = myEffectiveName,
+                myTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                autoConnectVoiceAudio = !keepPttVideoOnly && shouldAutoConnectVoice && micGranted,
+                keepPttActive = keepPttVideoOnly
+            )
+        } else {
+            val missing = buildList {
+                if (!camGranted) add(Manifest.permission.CAMERA)
+                if (shouldAutoConnectVoice && !micGranted) add(Manifest.permission.RECORD_AUDIO)
+            }
+            pendingVideoAutoConnectVoice = shouldAutoConnectVoice
+            pendingVideoKeepPttActive = keepPttVideoOnly
+            videoCallPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     fun requestVideoCallToggle() {
         if (subVideoDisabled) {
             scope.launch { snackbarHostState.showTopMessage("Video / camera access has been disabled on your sub-account by your company owner.") }
@@ -881,35 +920,11 @@ fun DirectChatScreen(
             }
             return
         }
-        val activeThread = (threadState as? UiState.Success)?.data
-        val isAlreadyInPttLiveHere = isThisThreadLivePttConnected ||
-            (activeThread != null &&
-                activeThread.isPttEnabledFor(viewModel.currentUserId) &&
-                (activeThread.hasAnyLiveAudioListenerOtherThan(viewModel.currentUserId) ||
-                    activeThread.isGroupAdmin(viewModel.currentUserId)))
-        val canUseMicForVideo = !subMicDisabled && !(!myStaffTier.isAdmin() && userProfile.disableMic)
-        val shouldAutoConnectVoice = !isMicActive && !isAlreadyInPttLiveHere && canUseMicForVideo
-
-        val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
-        if (camGranted && (!shouldAutoConnectVoice || micGranted)) {
-            viewModel.toggleCallVideo(
-                myName = myEffectiveName,
-                myTier = myStaffTier,
-                displayedTier = myDisplayedStaffTier,
-                autoConnectVoiceAudio = shouldAutoConnectVoice && micGranted
-            )
-        } else {
-            val missing = buildList {
-                if (!camGranted) add(Manifest.permission.CAMERA)
-                if (shouldAutoConnectVoice && !micGranted) add(Manifest.permission.RECORD_AUDIO)
-            }
-            pendingVideoAutoConnectVoice = shouldAutoConnectVoice
-            videoCallPermissionsLauncher.launch(missing.toTypedArray())
+        if (isAnyPttLiveActive) {
+            showDmPttBroadcastVideoDialog = true
+            return
         }
+        startDmVideoBroadcastNow(keepPttVideoOnly = false)
     }
 
     fun requestCameraSnap() {
@@ -1159,12 +1174,17 @@ fun DirectChatScreen(
             addedIds += viewModel.currentUserId
         }
 
+        val myCompanionVidIdentity = "${viewModel.currentUserId}_vid"
         val availableStreams = if (remoteVideoStreams.isNotEmpty()) {
-            remoteVideoStreams.toMutableList()
+            remoteVideoStreams
+                .filter { it.identity != viewModel.currentUserId && it.identity != myCompanionVidIdentity }
+                .toMutableList()
         } else {
-            remoteVideoTracks.map { (id, track) ->
-                com.example.media.RemoteVideoStream(identity = id, participantName = "", track = track)
-            }.toMutableList()
+            remoteVideoTracks
+                .filterKeys { it != viewModel.currentUserId && it != myCompanionVidIdentity }
+                .map { (id, track) ->
+                    com.example.media.RemoteVideoStream(identity = id, participantName = "", track = track)
+                }.toMutableList()
         }
 
         fun resolvePeerMeta(uid: String): Triple<String, String, StaffTier> {
@@ -1192,8 +1212,10 @@ fun DirectChatScreen(
         }
 
         fun consumeBestStreamFor(uid: String, displayName: String): com.example.media.RemoteVideoStream? {
-            // 1. Exact Firebase UID identity match
-            val byIdentity = availableStreams.indexOfFirst { it.identity == uid }
+            // 1. Exact Firebase UID identity match (or companion _vid identity used during PTT coexistence)
+            val byIdentity = availableStreams.indexOfFirst {
+                it.identity == uid || it.identity.removeSuffix("_vid") == uid
+            }
             if (byIdentity >= 0) return availableStreams.removeAt(byIdentity)
             // 2. Match by LiveKit participantName / sandbox identity matching displayName
             val cleanName = displayName.trim()
@@ -1339,6 +1361,61 @@ fun DirectChatScreen(
         }
     }
 
+    fun openDmMiniVideoNow(uid: String, displayName: String, keepPttActive: Boolean) {
+        com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId)
+        dmMiniPreviewUserId = uid
+        dmStageExpanded = true
+        if (uid != viewModel.currentUserId) {
+            viewModel.startWatchingVideo(
+                broadcasterUid = uid,
+                broadcasterName = displayName,
+                viewerName = myEffectiveName,
+                viewerTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                isAlreadyInPttLive = keepPttActive,
+                keepPttActive = keepPttActive
+            )
+        } else if (watchingVideoUserId != null) {
+            viewModel.stopWatchingVideo()
+        }
+    }
+
+    fun popOutDmFloatingVideoNow(uid: String, displayName: String, keepPttActive: Boolean) {
+        if (uid != viewModel.currentUserId && watchingVideoUserId != uid) {
+            viewModel.startWatchingVideo(
+                broadcasterUid = uid,
+                broadcasterName = displayName,
+                viewerName = myEffectiveName,
+                viewerTier = myStaffTier,
+                displayedTier = myDisplayedStaffTier,
+                isAlreadyInPttLive = keepPttActive,
+                keepPttActive = keepPttActive
+            )
+        } else if (uid == viewModel.currentUserId && watchingVideoUserId != null) {
+            viewModel.stopWatchingVideo()
+        }
+        val targetEntry = dmVideoStreamEntries.firstOrNull { it.userId == uid }
+        com.example.media.GlobalFloatingVideoManager.startFloatingFromDm(
+            com.example.media.FloatingVideoSession(
+                sourceType = com.example.media.FloatingVideoSourceType.DM,
+                sourceId = viewModel.threadId,
+                sourceTitle = otherName,
+                targetUserId = uid,
+                displayName = targetEntry?.displayName ?: displayName,
+                avatarColorHex = targetEntry?.avatarColorHex ?: "#0088FF",
+                staffTier = targetEntry?.staffTier ?: StaffTier.USER,
+                isSelf = uid == viewModel.currentUserId,
+                viewerUserId = viewModel.currentUserId,
+                viewerDisplayName = myEffectiveName,
+                viewerStaffTier = myStaffTier,
+                viewerDisplayedTier = myDisplayedStaffTier,
+                useFrontCamera = useFrontCamera
+            )
+        )
+        dmMiniPreviewUserId = null
+        dmStageExpanded = true
+    }
+
     fun toggleDmVideoForUser(uid: String, displayName: String, fromUserList: Boolean = false) {
         val isMiniOpen = dmMiniPreviewUserId == uid
         val isFloating = dmFloatingCameraUserId == uid
@@ -1370,22 +1447,12 @@ fun DirectChatScreen(
                         }
                         return
                     }
+                    if (isAnyPttLiveActive && watchingVideoUserId != uid) {
+                        pendingDmPttViewVideoTarget = Triple(uid, displayName, false)
+                        return
+                    }
                 }
-                com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId)
-                dmMiniPreviewUserId = uid
-                dmStageExpanded = true
-                if (uid != viewModel.currentUserId) {
-                    viewModel.startWatchingVideo(
-                        broadcasterUid = uid,
-                        broadcasterName = displayName,
-                        viewerName = myEffectiveName,
-                        viewerTier = myStaffTier,
-                        displayedTier = myDisplayedStaffTier,
-                        isAlreadyInPttLive = isMutualPttActive || isThisThreadLivePttConnected
-                    )
-                } else if (watchingVideoUserId != null) {
-                    viewModel.stopWatchingVideo()
-                }
+                openDmMiniVideoNow(uid = uid, displayName = displayName, keepPttActive = false)
             }
         }
     }
@@ -1399,37 +1466,12 @@ fun DirectChatScreen(
                 }
                 return
             }
-            viewModel.startWatchingVideo(
-                broadcasterUid = uid,
-                broadcasterName = displayName,
-                viewerName = myEffectiveName,
-                viewerTier = myStaffTier,
-                displayedTier = myDisplayedStaffTier,
-                isAlreadyInPttLive = isMutualPttActive || isThisThreadLivePttConnected
-            )
-        } else if (uid == viewModel.currentUserId && watchingVideoUserId != null) {
-            viewModel.stopWatchingVideo()
+            if (isAnyPttLiveActive) {
+                pendingDmPttViewVideoTarget = Triple(uid, displayName, true)
+                return
+            }
         }
-        val targetEntry = dmVideoStreamEntries.firstOrNull { it.userId == uid }
-        com.example.media.GlobalFloatingVideoManager.startFloatingFromDm(
-            com.example.media.FloatingVideoSession(
-                sourceType = com.example.media.FloatingVideoSourceType.DM,
-                sourceId = viewModel.threadId,
-                sourceTitle = otherName,
-                targetUserId = uid,
-                displayName = targetEntry?.displayName ?: displayName,
-                avatarColorHex = targetEntry?.avatarColorHex ?: "#0088FF",
-                staffTier = targetEntry?.staffTier ?: StaffTier.USER,
-                isSelf = uid == viewModel.currentUserId,
-                viewerUserId = viewModel.currentUserId,
-                viewerDisplayName = myEffectiveName,
-                viewerStaffTier = myStaffTier,
-                viewerDisplayedTier = myDisplayedStaffTier,
-                useFrontCamera = useFrontCamera
-            )
-        )
-        dmMiniPreviewUserId = null
-        dmStageExpanded = true
+        popOutDmFloatingVideoNow(uid = uid, displayName = displayName, keepPttActive = false)
     }
 
     LaunchedEffect(thread?.videoBroadcasterIds, isCamActive, isConnectingCall, localVideoTrack) {
@@ -5550,6 +5592,161 @@ fun DirectChatScreen(
             photoBase64 = photo,
             contentDescription = "Snapped photo",
             onDismiss = { fullScreenPhotoBase64 = null }
+        )
+    }
+
+    if (showDmPttBroadcastVideoDialog) {
+        AlertDialog(
+            onDismissRequest = { showDmPttBroadcastVideoDialog = false },
+            modifier = Modifier.testTag("dm_ptt_video_broadcast_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Broadcast video while PTT Live is active",
+                    tint = ModAmber,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "End PTT Live to Broadcast?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Text(
+                    text = "You're currently on PTT Live (${pttActivePeerNameGlobal.ifBlank { otherName }}). " +
+                        "End PTT Live to broadcast video with voice audio, or keep PTT Live active and broadcast your video without audio in your video stream.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDmPttBroadcastVideoDialog = false
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = context,
+                            threadId = pttActiveThreadIdGlobal,
+                            disconnectAllDmThreads = true,
+                            notifyDmUsers = true,
+                            senderDisplayNameOverride = myEffectiveName,
+                            senderTierOverride = myDisplayedStaffTier
+                        )
+                        startDmVideoBroadcastNow(keepPttVideoOnly = false)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_ptt_broadcast_end_ptt_button")
+                ) {
+                    Text(
+                        text = "End PTT & Broadcast",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDmPttBroadcastVideoDialog = false
+                        startDmVideoBroadcastNow(keepPttVideoOnly = true)
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_ptt_broadcast_keep_ptt_button")
+                ) {
+                    Text(
+                        text = "Keep PTT (Video Only)",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        )
+    }
+
+    pendingDmPttViewVideoTarget?.let { (targetUid, targetName, popOutFloating) ->
+        AlertDialog(
+            onDismissRequest = { pendingDmPttViewVideoTarget = null },
+            modifier = Modifier.testTag("dm_ptt_view_video_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Watch video while PTT Live is active",
+                    tint = ModAmber,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "End PTT Live to Watch Video?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Text(
+                    text = "You're currently on PTT Live (${pttActivePeerNameGlobal.ifBlank { otherName }}). " +
+                        "Would you like to end PTT Live, or keep PTT Live active while watching $targetName's video? " +
+                        "If you keep PTT active, you will still hear $targetName's video audio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDmPttViewVideoTarget = null
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = context,
+                            threadId = pttActiveThreadIdGlobal,
+                            disconnectAllDmThreads = true,
+                            notifyDmUsers = true,
+                            senderDisplayNameOverride = myEffectiveName,
+                            senderTierOverride = myDisplayedStaffTier
+                        )
+                        if (popOutFloating) {
+                            popOutDmFloatingVideoNow(uid = targetUid, displayName = targetName, keepPttActive = false)
+                        } else {
+                            openDmMiniVideoNow(uid = targetUid, displayName = targetName, keepPttActive = false)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafetyEmerald,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_ptt_view_end_ptt_button")
+                ) {
+                    Text(
+                        text = "End PTT",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingDmPttViewVideoTarget = null
+                        if (popOutFloating) {
+                            popOutDmFloatingVideoNow(uid = targetUid, displayName = targetName, keepPttActive = true)
+                        } else {
+                            openDmMiniVideoNow(uid = targetUid, displayName = targetName, keepPttActive = true)
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_ptt_view_keep_ptt_button")
+                ) {
+                    Text(
+                        text = "Keep PTT & Watch",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         )
     }
 

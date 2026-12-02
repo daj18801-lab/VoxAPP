@@ -45,6 +45,9 @@ object PrivateVoiceCallSessionManager {
     private val _activeThreadId = MutableStateFlow<String?>(null)
     val activeThreadId: StateFlow<String?> = _activeThreadId.asStateFlow()
 
+    @Volatile
+    private var activeParticipantIdentity: String? = null
+
     private val _activePeerName = MutableStateFlow("")
     val activePeerName: StateFlow<String> = _activePeerName.asStateFlow()
 
@@ -207,10 +210,12 @@ object PrivateVoiceCallSessionManager {
         markAsVoiceCall: Boolean,
         isExplicitVoiceCall: Boolean,
         isListenOnly: Boolean,
-        startForegroundService: Boolean
+        startForegroundService: Boolean,
+        participantIdentityOverride: String? = null
     ): Result<Unit> = sessionMutex.withLock {
         val appContext = context.applicationContext
         val roomManager = ensureManager(appContext)
+        val effectiveIdentity = participantIdentityOverride?.takeIf { it.isNotBlank() } ?: userId
 
         // Wait for any previous async disconnect to finish so it never tears down this new connection.
         pendingDisconnectJob?.let { job ->
@@ -240,6 +245,7 @@ object PrivateVoiceCallSessionManager {
         // connection on another thread (or a dying room) for an active connection on this thread.
         val prevThread = _activeThreadId.value
         val alreadyConnectedToSameThread = prevThread == threadId &&
+            activeParticipantIdentity == effectiveIdentity &&
             roomManager.isConnected.value &&
             roomManager.room.state == Room.State.CONNECTED
 
@@ -271,15 +277,18 @@ object PrivateVoiceCallSessionManager {
             }
         }
 
-        // If switching away from an older non-voice/video-only connection on a different thread,
-        // wait for full teardown before connecting to the new LiveKit room.
-        if (!prevThread.isNullOrBlank() && prevThread != threadId) {
+        // If switching away from an older connection (or switching identity on the same thread),
+        // wait for full teardown before connecting to the LiveKit room.
+        val needsReconnectTeardown = (!prevThread.isNullOrBlank() && prevThread != threadId) ||
+            (prevThread == threadId && !activeParticipantIdentity.isNullOrBlank() && activeParticipantIdentity != effectiveIdentity)
+        if (needsReconnectTeardown) {
             clearLocalCallFlags()
             runCatching { roomManager.disconnectSuspend() }
-            if (!markAsVoiceCall) {
+            if (!markAsVoiceCall && !prevThread.isNullOrBlank() && prevThread != threadId) {
                 LivePttSessionManager.clearPrivateCallSuppression(prevThread, appContext)
             }
-            if (!PrivateCallForegroundService.isPttMode &&
+            if (!prevThread.isNullOrBlank() &&
+                !PrivateCallForegroundService.isPttMode &&
                 PrivateCallForegroundService.activeThreadId == prevThread
             ) {
                 PrivateCallForegroundService.stop(appContext)
@@ -291,7 +300,7 @@ object PrivateVoiceCallSessionManager {
         _isConnecting.value = true
         val res = roomManager.connectToRoom(
             roomName = "dm_$threadId",
-            participantIdentity = userId,
+            participantIdentity = effectiveIdentity,
             participantName = displayName.ifBlank { "Member" }
         )
         _isConnecting.value = false
@@ -299,6 +308,7 @@ object PrivateVoiceCallSessionManager {
         res.fold(
             onSuccess = {
                 _activeThreadId.value = threadId
+                activeParticipantIdentity = effectiveIdentity
                 _activePeerName.value = safePeer
                 if (markAsVoiceCall) {
                     _isVoiceCallActive.value = true
@@ -538,6 +548,7 @@ object PrivateVoiceCallSessionManager {
 
     private fun clearLocalCallFlags() {
         _activeThreadId.value = null
+        activeParticipantIdentity = null
         _activePeerName.value = ""
         _activeVoiceCallId.value = null
         _isVoiceCallActive.value = false

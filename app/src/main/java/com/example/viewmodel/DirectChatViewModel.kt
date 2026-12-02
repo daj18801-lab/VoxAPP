@@ -987,7 +987,8 @@ class DirectChatViewModel(
         markAsVoiceCall: Boolean = true,
         isExplicitVoiceCall: Boolean = true,
         isListenOnly: Boolean = false,
-        startForegroundService: Boolean = true
+        startForegroundService: Boolean = true,
+        participantIdentityOverride: String? = null
     ): Boolean {
         val res = PrivateVoiceCallSessionManager.connectForThread(
             context = appContext,
@@ -998,7 +999,8 @@ class DirectChatViewModel(
             markAsVoiceCall = markAsVoiceCall,
             isExplicitVoiceCall = isExplicitVoiceCall,
             isListenOnly = isListenOnly,
-            startForegroundService = startForegroundService
+            startForegroundService = startForegroundService,
+            participantIdentityOverride = participantIdentityOverride
         )
         return res.fold(
             onSuccess = { true },
@@ -1367,7 +1369,8 @@ class DirectChatViewModel(
         myName: String,
         myTier: StaffTier = StaffTier.USER,
         displayedTier: StaffTier = myTier,
-        autoConnectVoiceAudio: Boolean = false
+        autoConnectVoiceAudio: Boolean = false,
+        keepPttActive: Boolean = false
     ) {
         if (isConnectingCall.value) return
         val wantActive = !isCamActive.value
@@ -1385,7 +1388,7 @@ class DirectChatViewModel(
                 _snackbarEvents.tryEmit(videoQuotaMsg ?: "Video call limit reached.")
                 return
             }
-            if (autoConnectVoiceAudio) {
+            if (autoConnectVoiceAudio && !keepPttActive) {
                 val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
                 if (!voiceQuotaOk) {
                     _snackbarEvents.tryEmit(voiceQuotaMsg ?: "Voice call limit reached.")
@@ -1394,7 +1397,12 @@ class DirectChatViewModel(
             }
         }
         viewModelScope.launch {
-            if (wantActive) {
+            val sameThreadPttLive = keepPttActive &&
+                LivePttSessionManager.activeThreadId.value == threadId &&
+                (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value)
+            val companionIdentity = if (sameThreadPttLive) "${currentUserId}_vid" else null
+
+            if (wantActive && !keepPttActive) {
                 val hadAnyPtt = LivePttSessionManager.activeThreadId.value != null ||
                     LivePttSessionManager.isConnected.value ||
                     LivePttSessionManager.isConnecting.value
@@ -1405,15 +1413,17 @@ class DirectChatViewModel(
                 }
             }
             val shouldStartVoiceWithVideo = wantActive &&
+                !keepPttActive &&
                 autoConnectVoiceAudio &&
                 !isMicActive.value &&
                 !(activeThread?.isBlockedByGroupAdminTalking(currentUserId) == true)
             if (wantActive && !ensureCallConnected(
                     myName = safeMyName,
-                    markAsVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
-                    isExplicitVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                    markAsVoiceCall = !keepPttActive && (shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId)),
+                    isExplicitVoiceCall = !keepPttActive && (shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value),
                     isListenOnly = false,
-                    startForegroundService = true
+                    startForegroundService = !keepPttActive,
+                    participantIdentityOverride = companionIdentity
                 )
             ) return@launch
             var ok = PrivateVoiceCallSessionManager.setCameraEnabled(
@@ -1430,10 +1440,11 @@ class DirectChatViewModel(
                     delay(350L)
                     val reconnected = ensureCallConnected(
                         myName = safeMyName,
-                        markAsVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
-                        isExplicitVoiceCall = shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                        markAsVoiceCall = !keepPttActive && (shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId)),
+                        isExplicitVoiceCall = !keepPttActive && (shouldStartVoiceWithVideo || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value),
                         isListenOnly = false,
-                        startForegroundService = true
+                        startForegroundService = !keepPttActive,
+                        participantIdentityOverride = companionIdentity
                     )
                     if (reconnected) {
                         ok = PrivateVoiceCallSessionManager.setCameraEnabled(
@@ -1463,7 +1474,19 @@ class DirectChatViewModel(
                     _snackbarEvents.tryEmit(errorMsg)
                 } else {
                     isLocallyMarkedBroadcastingVideo = true
-                    if (shouldStartVoiceWithVideo) {
+                    if (keepPttActive) {
+                        // Video-only stream: ensure mic on the video connection stays off and avoid double audio on same-thread PTT
+                        if (isMicActive.value) {
+                            PrivateVoiceCallSessionManager.setMicEnabled(
+                                context = appContext,
+                                threadId = threadId,
+                                peerName = currentPeerTitle(),
+                                enabled = false,
+                                markExplicitVoiceCall = false
+                            )
+                        }
+                        PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, sameThreadPttLive)
+                    } else if (shouldStartVoiceWithVideo) {
                         PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
                         PrivateVoiceCallSessionManager.setMicEnabled(
                             context = appContext,
@@ -1492,10 +1515,10 @@ class DirectChatViewModel(
                         }
                     }
                     _snackbarEvents.tryEmit(
-                        if (shouldStartVoiceWithVideo) {
-                            "Video & live voice audio are ON — viewers will hear you when they watch."
-                        } else {
-                            "Your video is LIVE — tap Live Stage or User List to show/hide your preview."
+                        when {
+                            keepPttActive -> "Your video is LIVE (no video stream audio) — PTT Live stays active."
+                            shouldStartVoiceWithVideo -> "Video & live voice audio are ON — viewers will hear you when they watch."
+                            else -> "Your video is LIVE — tap Live Stage or User List to show/hide your preview."
                         }
                     )
                 }
@@ -1519,7 +1542,8 @@ class DirectChatViewModel(
         viewerName: String,
         viewerTier: StaffTier = StaffTier.USER,
         displayedTier: StaffTier = viewerTier,
-        isAlreadyInPttLive: Boolean = false
+        isAlreadyInPttLive: Boolean = false,
+        keepPttActive: Boolean = false
     ) {
         if (broadcasterUid.isBlank() || broadcasterUid == currentUserId) return
         val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(threadId)
@@ -1538,16 +1562,24 @@ class DirectChatViewModel(
         val safeBroadcasterName = broadcasterName.trim().ifBlank { "Member" }
         val alreadyInTwoWayVoiceHere = PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId) &&
             isMicActive.value
-        val shouldConnectVoiceAndPrompt = !alreadyInTwoWayVoiceHere && !isAlreadyInPttLive
+        val shouldConnectVoiceAndPrompt = !keepPttActive && !alreadyInTwoWayVoiceHere && !isAlreadyInPttLive
 
         viewModelScope.launch {
-            LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
+            val sameThreadPttLive = keepPttActive &&
+                LivePttSessionManager.activeThreadId.value == threadId &&
+                (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value)
+            val companionIdentity = if (sameThreadPttLive) "${currentUserId}_vid" else null
+
+            if (!keepPttActive) {
+                LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
+            }
             val connected = ensureCallConnected(
                 myName = safeViewerName,
-                markAsVoiceCall = shouldConnectVoiceAndPrompt || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId),
-                isExplicitVoiceCall = alreadyInTwoWayVoiceHere || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value,
+                markAsVoiceCall = !keepPttActive && (shouldConnectVoiceAndPrompt || PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId)),
+                isExplicitVoiceCall = !keepPttActive && (alreadyInTwoWayVoiceHere || PrivateVoiceCallSessionManager.isExplicitVoiceCall.value),
                 isListenOnly = shouldConnectVoiceAndPrompt,
-                startForegroundService = shouldConnectVoiceAndPrompt || isMicActive.value || isCamActive.value
+                startForegroundService = !keepPttActive && (shouldConnectVoiceAndPrompt || isMicActive.value || isCamActive.value),
+                participantIdentityOverride = companionIdentity
             )
             if (!connected) {
                 if (_watchingVideoUserId.value == broadcasterUid) {
@@ -1556,7 +1588,14 @@ class DirectChatViewModel(
                 disconnectLiveKitIfIdle()
                 return@launch
             }
-            if (shouldConnectVoiceAndPrompt) {
+            if (keepPttActive) {
+                // Keep PTT Live running AND let the user hear the video broadcaster's audio:
+                // - If PTT is on a different DM, unmute this video connection's remote audio.
+                // - If PTT is on this exact DM, LivePttSessionManager already plays this room's audio
+                //   so mute duplicate audio on the video connection to avoid echo.
+                PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, sameThreadPttLive)
+                _snackbarEvents.tryEmit("PTT Live stays active — you can also hear $safeBroadcasterName's video audio.")
+            } else if (shouldConnectVoiceAndPrompt) {
                 PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
                 PrivateVoiceCallSessionManager.setMicEnabled(
                     context = appContext,
