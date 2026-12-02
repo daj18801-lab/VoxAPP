@@ -118,7 +118,7 @@ internal fun DiscoverChatStylePill(
     } else {
         BorderStroke(
             width = 1.dp,
-            color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+            color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
         )
     }
     val contentColor = when {
@@ -132,8 +132,9 @@ internal fun DiscoverChatStylePill(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
+        shadowElevation = if (selected) 2.dp else 0.dp,
         border = borderStroke,
-        modifier = modifier.heightIn(min = if (compact) 34.dp else 36.dp)
+        modifier = modifier.heightIn(min = if (compact) 36.dp else 38.dp)
     ) {
         Row(
             modifier = Modifier

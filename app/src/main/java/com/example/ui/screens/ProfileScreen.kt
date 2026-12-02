@@ -52,12 +52,18 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -176,6 +182,8 @@ import com.example.ui.components.UserConnectionRowCard
 import com.example.ui.components.UserConnectionsListDialog
 import com.example.ui.components.VipProUsernameColorCard
 import com.example.ui.components.VipProfileBadge
+import com.example.ui.components.VoxProfileCoverBanner
+import com.example.ui.components.VoxWelcomeGuideDialog
 import com.example.ui.components.encodeImageUriToBase64Jpeg
 import com.example.ui.components.parseHexColor
 import com.example.ui.components.rememberBase64ImageBitmap
@@ -364,7 +372,10 @@ fun ProfileScreen(
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var settingsSubTab by remember { mutableIntStateOf(0) } // 0=Profile, 1=VIP & Points, 2=PTT & Alerts, 3=Privacy & Team
     var vipSectionTab by remember { mutableIntStateOf(0) } // 0=Membership, 1=Wallet & Shop, 2=Rewards
+    var walletShopSubTab by remember { mutableIntStateOf(0) } // 0=Buy Points, 1=Shop & Boost, 2=Gift Pro, 3=Activity
     var pttAlertsSectionTab by remember { mutableIntStateOf(0) } // 0=PTT Controls, 1=Alerts, 2=Themes & Sounds
+    var expandLockScreenBgSection by remember { mutableStateOf(false) }
+    var expandKeepAwakeSection by remember { mutableStateOf(false) }
 
     var dmNotificationsEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isDmNotificationsEnabled(context))
@@ -437,6 +448,8 @@ fun ProfileScreen(
 
     // Post composer state
     var postText by remember { mutableStateOf("") }
+    var postBgColorHex by remember { mutableStateOf("") }
+    var postTextColorHex by remember { mutableStateOf("") }
     var draftPostPhotoBase64 by remember { mutableStateOf("") }
     var boostPostOnCreate by remember { mutableStateOf(false) }
     var isEncodingPostPhoto by remember { mutableStateOf(false) }
@@ -582,6 +595,7 @@ fun ProfileScreen(
         ?: userProfile?.appearanceStatusEnum()
         ?: PresenceStatus.ONLINE
     var showQuickStatusMenu by remember { mutableStateOf(false) }
+    var showWelcomeGuide by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -684,6 +698,24 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Surface(
+                            onClick = { showWelcomeGuide = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("profile_top_help_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.HelpOutline,
+                                    contentDescription = "Open VOX Quick Tour",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                         Surface(
                             onClick = {
                                 selectedTab = 1
@@ -813,112 +845,140 @@ fun ProfileScreen(
             if (selectedTab == 0) {
             item(key = "profile_hero") {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 1.dp,
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            VoxProfileCoverBanner(
+                                accentHex = avatarColorHex,
+                                height = 72.dp
+                            )
+                            Row(
                                 modifier = Modifier
-                                    .size(84.dp)
-                                    .clickable {
-                                        if (currentPhotoBase64.isNotBlank()) {
-                                            showFullAvatar = true
-                                        } else {
-                                            profilePhotoPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                    }
-                                    .testTag("profile_avatar_box")
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, top = 28.dp),
+                                verticalAlignment = Alignment.Top
                             ) {
-                                SpeakingAvatarCircle(
-                                    displayName = displayName.ifBlank { "Host" },
-                                    colorHex = avatarColorHex,
-                                    speakingLevel = 0.35f,
-                                    micActive = false,
-                                    size = 80.dp,
-                                    photoBase64 = currentPhotoBase64,
-                                    userId = currentUserId
-                                )
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(32.dp)
-                                        .clickable(enabled = !isUpdatingPhoto) {
-                                            profilePhotoPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                        .testTag("change_profile_photo_fab")
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier.size(90.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        if (isUpdatingPhoto) {
-                                            CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(16.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(84.dp)
+                                                .clickable {
+                                                    if (currentPhotoBase64.isNotBlank()) {
+                                                        showFullAvatar = true
+                                                    } else {
+                                                        profilePhotoPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                }
+                                                .testTag("profile_avatar_box")
+                                        ) {
+                                            SpeakingAvatarCircle(
+                                                displayName = displayName.ifBlank { "Host" },
+                                                colorHex = avatarColorHex,
+                                                speakingLevel = 0.35f,
+                                                micActive = false,
+                                                size = 80.dp,
+                                                photoBase64 = currentPhotoBase64,
+                                                userId = currentUserId
                                             )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CameraAlt,
-                                                contentDescription = "Change profile picture",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .size(32.dp)
+                                                    .clickable(enabled = !isUpdatingPhoto) {
+                                                        profilePhotoPicker.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                    .testTag("change_profile_photo_fab")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    if (isUpdatingPhoto) {
+                                                        CircularProgressIndicator(
+                                                            color = Color.White,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.CameraAlt,
+                                                            contentDescription = "Change profile picture",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            Spacer(modifier = Modifier.width(14.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(top = 48.dp)
                                 ) {
-                                    val isMyPro = userProfile?.isProSubscriberOnly() == true
-                                    Text(
-                                        text = displayName.ifBlank { "Studio Host" },
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = usernameColor(
-                                            tier = staffCapabilities.tier,
-                                            isPro = isMyPro,
-                                            userId = currentUserId
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val isMyPro = userProfile?.isProSubscriberOnly() == true
+                                        Text(
+                                            text = displayName.ifBlank { "Studio Host" },
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = usernameColor(
+                                                tier = staffCapabilities.tier,
+                                                isPro = isMyPro,
+                                                userId = currentUserId
+                                            )
                                         )
-                                    )
-                                    StaffTierBadge(tier = staffCapabilities.tier)
-                                    if (userProfile?.hasVipProfileBadge(staffCapabilities.tier) == true) {
-                                        VipProfileBadge(tier = staffCapabilities.tier)
-                                    } else if (!staffCapabilities.isStaff && isMyPro) {
-                                        ProMemberBadge(tier = staffCapabilities.tier)
+                                        StaffTierBadge(tier = staffCapabilities.tier)
+                                        if (userProfile?.hasVipProfileBadge(staffCapabilities.tier) == true) {
+                                            VipProfileBadge(tier = staffCapabilities.tier)
+                                        } else if (!staffCapabilities.isStaff && isMyPro) {
+                                            ProMemberBadge(tier = staffCapabilities.tier)
+                                        }
                                     }
-                                }
-                                if (!staffCapabilities.isAdmin) {
-                                    Text(
-                                        text = "@${handle.ifBlank { "studio" }}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (userEmail.isNotBlank() && !staffCapabilities.isAdmin) {
-                                    Text(
-                                        text = userEmail,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    if (!staffCapabilities.isAdmin) {
+                                        Text(
+                                            text = "@${handle.ifBlank { "studio" }}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (userEmail.isNotBlank() && !staffCapabilities.isAdmin) {
+                                        Text(
+                                            text = userEmail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        Column(
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
 
                         // Dedicated Bio Section with Inline Edit Bio Button
                         Surface(
@@ -1328,6 +1388,7 @@ fun ProfileScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -1353,226 +1414,6 @@ fun ProfileScreen(
             }
 
             if (selectedTab == 0) {
-                // CREATE POST COMPOSER CARD
-                item(key = "create_post_composer") {
-                    val draftBitmap = rememberBase64ImageBitmap(draftPostPhotoBase64)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Post an Update",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-
-                            OutlinedTextField(
-                                value = postText,
-                                onValueChange = { postText = it.take(1000) },
-                                placeholder = { Text(stringResource(R.string.hint_post_update)) },
-                                minLines = 2,
-                                maxLines = 5,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = Color.Transparent
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("post_composer_input")
-                            )
-
-                            if (isEncodingPostPhoto) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Preparing photo…",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } else if (draftBitmap != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 140.dp, max = 260.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                ) {
-                                    Image(
-                                        bitmap = draftBitmap,
-                                        contentDescription = "Selected post photo preview",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(8.dp)
-                                            .size(36.dp)
-                                    ) {
-                                        IconButton(
-                                            onClick = {
-                                                draftPostPhotoBase64 = ""
-                                            },
-                                            modifier = Modifier.testTag("remove_draft_post_photo")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Remove attached photo",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Boost to Top of Discovery Toggle (5 pts / $5)
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (boostPostOnCreate) {
-                                    ModAmber.copy(alpha = 0.14f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (boostPostOnCreate) ModAmber.copy(alpha = 0.55f)
-                                    else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { boostPostOnCreate = !boostPostOnCreate }
-                                    .testTag("boost_post_toggle_row")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.RocketLaunch,
-                                        contentDescription = "Boost to top of Discovery",
-                                        tint = if (boostPostOnCreate) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (staffCapabilities.isStaff) {
-                                                "Boost to Top of Discovery (FREE · Staff Perk)"
-                                            } else {
-                                                "Boost to Top of Discovery (5 pts / \$5)"
-                                            },
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = if (boostPostOnCreate) ModAmber else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Pin this post at the top of Discovery for 24h so more people notice you",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = boostPostOnCreate,
-                                        onCheckedChange = { boostPostOnCreate = it },
-                                        modifier = Modifier.testTag("boost_post_switch")
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        postPhotoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    enabled = !isPublishingPost && !isEncodingPostPhoto,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.testTag("attach_post_photo_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AddPhotoAlternate,
-                                        contentDescription = "Add picture to post",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (draftPostPhotoBase64.isBlank()) "Add Picture" else "Change Picture")
-                                }
-
-                                Button(
-                                    onClick = {
-                                        onCreatePost(
-                                            postText,
-                                            draftPostPhotoBase64,
-                                            false,
-                                            boostPostOnCreate,
-                                            { showNeedPointsForBoostDialog = true },
-                                            {
-                                                postText = ""
-                                                draftPostPhotoBase64 = ""
-                                                boostPostOnCreate = false
-                                            }
-                                        )
-                                    },
-                                    enabled = !isPublishingPost && !isEncodingPostPhoto &&
-                                        (postText.isNotBlank() || draftPostPhotoBase64.isNotBlank()),
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier.testTag("publish_post_button")
-                                ) {
-                                    if (isPublishingPost) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        when {
-                                            boostPostOnCreate && staffCapabilities.isStaff -> "Post & Boost (FREE)"
-                                            boostPostOnCreate -> "Post & Boost (5 pts)"
-                                            else -> "Post"
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // MY POSTS FEED
                 when (myPostsState) {
                     is UiState.Loading -> {
@@ -2570,54 +2411,155 @@ fun ProfileScreen(
                                 }
                             }
                             1 -> {
-                                item(key = "points_wallet_card") {
-                                    PointsWalletSettingsCard(
-                                        currentUserId = currentUserId,
+                                item(key = "wallet_shop_summary_header") {
+                                    WalletShopSummaryHeaderCard(
                                         userProfile = userProfile,
                                         isAdmin = staffCapabilities.isAdmin,
-                                        isStaffFreePerks = staffCapabilities.isStaff,
-                                        activeSubscriptions = mySubscriptions.filter { it.isCurrentlyActive() },
-                                        recentTransactions = myTransactions.take(6),
                                         appOwnerRevenueCents = allTransactionsForAdmin.sumOf { it.platformShareCents },
-                                        isProcessingWallet = isProcessingWallet,
-                                        playBillingManager = playBillingManager,
-                                        onBuyPoints = onBuyPoints,
-                                        onBoostMyProfile = {
-                                            onBoostMyProfile { showNeedPointsForBoostDialog = true }
-                                        }
+                                        playBillingManager = playBillingManager
                                     )
                                 }
-                                item(key = "gifted_pro_pass_store_card") {
-                                    GiftedProPassStoreCard(
-                                        currentUserId = currentUserId,
-                                        userProfile = userProfile,
-                                        directoryEntries = directoryEntries,
-                                        acceptedFriendIds = acceptedFriendIds,
-                                        liveRoomHostIds = liveRoomHostIds,
-                                        isProcessingWallet = isProcessingWallet,
-                                        onGiftProPass = { targetUserId, targetName, giftNote, onFinished ->
-                                            onGiftProPass(
-                                                targetUserId,
-                                                targetName,
-                                                giftNote,
-                                                {
-                                                    onFinished()
-                                                    showNeedPointsForBoostDialog = true
+                                item(key = "wallet_shop_sub_tabs") {
+                                    val walletSections = listOf(
+                                        Triple(0, "Buy Points", Icons.Rounded.AccountBalanceWallet),
+                                        Triple(1, "Boost & Frames", Icons.Rounded.ShoppingBag),
+                                        Triple(2, "Gift Pro", Icons.Rounded.CardGiftcard),
+                                        Triple(3, "Activity", Icons.Rounded.History)
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("wallet_shop_sub_tabs")
+                                    ) {
+                                        items(walletSections, key = { it.first }) { (idx, label, icon) ->
+                                            val selected = walletShopSubTab == idx
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { walletShopSubTab = idx },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
                                                 },
-                                                onFinished
+                                                label = {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                        ),
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("wallet_shop_sub_tab_$idx")
                                             )
                                         }
-                                    )
+                                    }
                                 }
-                                item(key = "spotlight_frame_shop_card") {
-                                    SpotlightFrameShopCard(
-                                        userProfile = userProfile,
-                                        isProcessingWallet = isProcessingWallet,
-                                        isStaffFreePerks = staffCapabilities.isStaff,
-                                        onBuySpotlightFrame = { color ->
-                                            onBuySpotlightFrame(color) { showNeedPointsForBoostDialog = true }
+                                when (walletShopSubTab) {
+                                    0 -> {
+                                        item(key = "points_wallet_card") {
+                                            PointsWalletSettingsCard(
+                                                currentUserId = currentUserId,
+                                                userProfile = userProfile,
+                                                isAdmin = staffCapabilities.isAdmin,
+                                                isStaffFreePerks = staffCapabilities.isStaff,
+                                                activeSubscriptions = mySubscriptions.filter { it.isCurrentlyActive() },
+                                                recentTransactions = myTransactions.take(6),
+                                                appOwnerRevenueCents = allTransactionsForAdmin.sumOf { it.platformShareCents },
+                                                isProcessingWallet = isProcessingWallet,
+                                                playBillingManager = playBillingManager,
+                                                sectionMode = 0,
+                                                onBuyPoints = onBuyPoints,
+                                                onBoostMyProfile = {
+                                                    onBoostMyProfile { showNeedPointsForBoostDialog = true }
+                                                }
+                                            )
                                         }
-                                    )
+                                    }
+                                    1 -> {
+                                        item(key = "points_wallet_promote_card") {
+                                            PointsWalletSettingsCard(
+                                                currentUserId = currentUserId,
+                                                userProfile = userProfile,
+                                                isAdmin = staffCapabilities.isAdmin,
+                                                isStaffFreePerks = staffCapabilities.isStaff,
+                                                activeSubscriptions = emptyList(),
+                                                recentTransactions = emptyList(),
+                                                appOwnerRevenueCents = 0L,
+                                                isProcessingWallet = isProcessingWallet,
+                                                playBillingManager = playBillingManager,
+                                                sectionMode = 1,
+                                                onBuyPoints = onBuyPoints,
+                                                onBoostMyProfile = {
+                                                    onBoostMyProfile { showNeedPointsForBoostDialog = true }
+                                                }
+                                            )
+                                        }
+                                        item(key = "spotlight_frame_shop_card") {
+                                            SpotlightFrameShopCard(
+                                                userProfile = userProfile,
+                                                isProcessingWallet = isProcessingWallet,
+                                                isStaffFreePerks = staffCapabilities.isStaff,
+                                                onBuySpotlightFrame = { color ->
+                                                    onBuySpotlightFrame(color) { showNeedPointsForBoostDialog = true }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    2 -> {
+                                        item(key = "gifted_pro_pass_store_card") {
+                                            GiftedProPassStoreCard(
+                                                currentUserId = currentUserId,
+                                                userProfile = userProfile,
+                                                directoryEntries = directoryEntries,
+                                                acceptedFriendIds = acceptedFriendIds,
+                                                liveRoomHostIds = liveRoomHostIds,
+                                                isProcessingWallet = isProcessingWallet,
+                                                onGiftProPass = { targetUserId, targetName, giftNote, onFinished ->
+                                                    onGiftProPass(
+                                                        targetUserId,
+                                                        targetName,
+                                                        giftNote,
+                                                        {
+                                                            onFinished()
+                                                            showNeedPointsForBoostDialog = true
+                                                        },
+                                                        onFinished
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        item(key = "points_wallet_activity_card") {
+                                            PointsWalletSettingsCard(
+                                                currentUserId = currentUserId,
+                                                userProfile = userProfile,
+                                                isAdmin = staffCapabilities.isAdmin,
+                                                isStaffFreePerks = staffCapabilities.isStaff,
+                                                activeSubscriptions = mySubscriptions.filter { it.isCurrentlyActive() },
+                                                recentTransactions = myTransactions.take(10),
+                                                appOwnerRevenueCents = allTransactionsForAdmin.sumOf { it.platformShareCents },
+                                                isProcessingWallet = isProcessingWallet,
+                                                playBillingManager = playBillingManager,
+                                                sectionMode = 3,
+                                                onBuyPoints = onBuyPoints,
+                                                onBoostMyProfile = {
+                                                    onBoostMyProfile { showNeedPointsForBoostDialog = true }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             else -> {
@@ -2662,9 +2604,10 @@ fun ProfileScreen(
 
                         when (pttAlertsSectionTab) {
                             0 -> {
+                                // 1. Compact Quick Toggles Card (Hardware + Lock Screen)
                                 item(key = "user_ptt_volume_key_settings_card") {
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier
@@ -2672,62 +2615,42 @@ fun ProfileScreen(
                                             .testTag("user_ptt_hardware_settings_card")
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.VolumeUp,
-                                                        contentDescription = "Hardware and Audio Controls",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "Hardware & Audio",
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Text(
-                                                        text = "Volume key PTT & incoming beep preferences",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VolumeUp,
+                                                    contentDescription = "Quick PTT Controls",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Text(
+                                                    text = "Radio & Lock-Screen Toggles",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
                                             }
 
                                             Box(modifier = Modifier.testTag("toggle_volume_down_ptt")) {
                                                 ToggleSettingRow(
-                                                    title = "Use Volume Key for Push-to-Talk",
-                                                    subtitle = if (volumeDownPttEnabled) {
-                                                        "On: Hold Volume Down to talk when PTT is active (works minimized too)."
-                                                    } else {
-                                                        "Off: Volume buttons adjust sound normally."
-                                                    },
+                                                    title = "Volume Key Push-to-Talk",
+                                                    subtitle = if (volumeDownPttEnabled) "Hold Volume Down to talk" else "Volume keys control audio normally",
                                                     checked = volumeDownPttEnabled,
                                                     onCheckedChange = { enable ->
                                                         LivePttSessionManager.setVolumeDownPttEnabled(context, enable)
                                                     }
                                                 )
                                             }
-
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                                             Box(modifier = Modifier.testTag("toggle_silence_ptt_beep")) {
                                                 ToggleSettingRow(
-                                                    title = "Silence PTT Beep Noise",
-                                                    subtitle = "Mute incoming Push-to-Talk beep pings (by default beeps still come through in PTT Silent Mode)",
+                                                    title = "Silence PTT Beep",
+                                                    subtitle = "Mute incoming walkie-talkie beep pings",
                                                     checked = pttBeepSilenced,
                                                     onCheckedChange = { silence ->
                                                         pttBeepSilenced = silence
@@ -2735,70 +2658,24 @@ fun ProfileScreen(
                                                     }
                                                 )
                                             }
-                                        }
-                                    }
-                                }
-
-                                item(key = "user_ptt_lock_screen_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("user_ptt_lock_screen_card")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Lock,
-                                                        contentDescription = "Lock Screen and Widget",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = "Lock Screen & Home Widget",
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Text(
-                                                        text = "Quick radio access without unlocking",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                                             Box(modifier = Modifier.testTag("toggle_lock_screen_ptt")) {
                                                 ToggleSettingRow(
                                                     title = "Lock-Screen Push-to-Talk",
-                                                    subtitle = "Automatically show VOX over your lock screen (uncheck to turn off)",
+                                                    subtitle = "Show VOX radio over your lock screen",
                                                     checked = lockScreenPttEnabled,
                                                     onCheckedChange = { enable ->
                                                         LivePttSessionManager.setLockScreenPttEnabled(context, enable)
                                                     }
                                                 )
                                             }
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                                             Box(modifier = Modifier.testTag("toggle_lock_screen_recent_dm")) {
                                                 ToggleSettingRow(
-                                                    title = "Show Recent DM on Lock Screen",
-                                                    subtitle = "Tap your last incoming DM on the lock screen and hold PTT for a voice-to-text reply",
+                                                    title = "Recent DM on Lock Screen",
+                                                    subtitle = "Tap last DM & hold PTT to voice-reply",
                                                     checked = lockScreenRecentDmEnabled,
                                                     onCheckedChange = { enable ->
                                                         lockScreenRecentDmEnabled = enable
@@ -2807,341 +2684,387 @@ fun ProfileScreen(
                                                 )
                                             }
 
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                                            // Lock Screen Background Customization (VOX Pro+)
-                                            val isProForLockBg = userProfile?.isProActive(staffCapabilities.tier) == true
-                                            val activeLockBgPreset = LockScreenBackgroundPreset.fromId(lockScreenBgPresetId)
-                                            val lockBgPreviewBitmap = rememberBase64ImageBitmap(lockScreenBgPhotoBase64)
-
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("lock_screen_bg_customization_section")
+                                            // Compact 2-up Quick Actions Row
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Palette,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Text(
-                                                            text = "Lock Screen Background",
-                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                    }
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (isProForLockBg) {
-                                                            Color(0xFF0088FF).copy(alpha = 0.14f)
-                                                        } else {
-                                                            MaterialTheme.colorScheme.secondaryContainer
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            text = if (isProForLockBg) "VOX Pro Unlocked" else "VOX Pro Required",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = if (isProForLockBg) {
-                                                                Color(0xFF0088FF)
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSecondaryContainer
-                                                            },
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                        )
-                                                    }
-                                                }
-
-                                                Text(
-                                                    text = if (isProForLockBg) {
-                                                        "Choose a gradient theme or pick any photo from your gallery for your lock screen."
-                                                    } else {
-                                                        "Upgrade to VOX Pro to unlock custom gradient themes and your own photo backgrounds on the lock screen."
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
                                                     },
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-
-                                                val gradientPresets = remember {
-                                                    LockScreenBackgroundPreset.entries.filter {
-                                                        it != LockScreenBackgroundPreset.CUSTOM_PHOTO
-                                                    }
-                                                }
-                                                LazyRow(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                     modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("lock_screen_bg_preset_row")
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("profile_preview_lock_screen_ptt_button")
                                                 ) {
-                                                    items(gradientPresets, key = { it.id }) { preset ->
-                                                        val isSelected = activeLockBgPreset == preset
-                                                        val locked = preset.requiresPro && !isProForLockBg
-                                                        Surface(
-                                                            onClick = {
-                                                                if (locked) {
-                                                                    Toast.makeText(
-                                                                        context,
-                                                                        "VOX Pro membership is required to customize your lock screen background.",
-                                                                        Toast.LENGTH_SHORT
-                                                                    ).show()
-                                                                } else {
-                                                                    lockScreenBgPresetId = preset.id
-                                                                    DirectMessageNotificationPrefs.setLockScreenBgPresetId(context, preset.id)
-                                                                    Toast.makeText(
-                                                                        context,
-                                                                        "Lock screen set to ${preset.label}",
-                                                                        Toast.LENGTH_SHORT
-                                                                    ).show()
-                                                                }
-                                                            },
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            border = BorderStroke(
-                                                                width = if (isSelected) 2.5.dp else 1.dp,
-                                                                color = if (isSelected) {
-                                                                    MaterialTheme.colorScheme.primary
-                                                                } else {
-                                                                    MaterialTheme.colorScheme.outlineVariant
-                                                                }
-                                                            ),
-                                                            modifier = Modifier
-                                                                .width(78.dp)
-                                                                .height(64.dp)
-                                                                .testTag("lock_screen_bg_preset_${preset.id.lowercase()}")
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(
-                                                                        Brush.verticalGradient(
-                                                                            colors = listOf(
-                                                                                parseHexColor(preset.topHex, Color(0xFF060B18)),
-                                                                                parseHexColor(preset.midHex, Color(0xFF0B162C)),
-                                                                                parseHexColor(preset.bottomHex, Color(0xFF050A14))
-                                                                            )
-                                                                        )
-                                                                    )
-                                                                    .padding(6.dp)
-                                                            ) {
-                                                                if (locked) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.Lock,
-                                                                        contentDescription = "Requires VOX Pro",
-                                                                        tint = Color.White.copy(alpha = 0.85f),
-                                                                        modifier = Modifier
-                                                                            .size(14.dp)
-                                                                            .align(Alignment.TopEnd)
-                                                                    )
-                                                                } else if (isSelected) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.CheckCircle,
-                                                                        contentDescription = "Selected",
-                                                                        tint = Color(0xFF38BDF8),
-                                                                        modifier = Modifier
-                                                                            .size(16.dp)
-                                                                            .align(Alignment.TopEnd)
-                                                                    )
-                                                                }
-                                                                Text(
-                                                                    text = preset.label,
-                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                                    color = Color.White,
-                                                                    maxLines = 2,
-                                                                    overflow = TextOverflow.Ellipsis,
-                                                                    modifier = Modifier.align(Alignment.BottomStart)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "Open Lock-Screen PTT",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Lock Screen",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
 
-                                                if (activeLockBgPreset == LockScreenBackgroundPreset.CUSTOM_PHOTO && lockBgPreviewBitmap != null && isProForLockBg) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .height(78.dp)
-                                                            .testTag("lock_screen_bg_custom_preview")
-                                                    ) {
-                                                        Box(modifier = Modifier.fillMaxSize()) {
-                                                            Image(
-                                                                bitmap = lockBgPreviewBitmap,
-                                                                contentDescription = "Selected custom lock screen background",
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            )
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(Color.Black.copy(alpha = 0.35f))
-                                                            )
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomStart)
-                                                                    .padding(8.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.CheckCircle,
-                                                                    contentDescription = null,
-                                                                    tint = Color(0xFF34D399),
-                                                                    modifier = Modifier.size(16.dp)
-                                                                )
-                                                                Text(
-                                                                    text = "Custom Photo Active",
-                                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                                    color = Color.White
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val msg = VoxPttWidgetHelper.requestPinPttWidget(context)
+                                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("profile_add_ptt_widget_button")
                                                 ) {
-                                                    OutlinedButton(
-                                                        onClick = {
-                                                            if (!isProForLockBg) {
-                                                                Toast.makeText(
-                                                                    context,
-                                                                    "VOX Pro membership is required to set a custom lock screen photo.",
-                                                                    Toast.LENGTH_SHORT
-                                                                ).show()
-                                                            } else {
-                                                                lockScreenBgPhotoPicker.launch(
-                                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                                )
-                                                            }
-                                                        },
-                                                        enabled = !isEncodingLockScreenBg,
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(48.dp)
-                                                            .testTag("profile_choose_lock_screen_bg_photo_button")
-                                                    ) {
-                                                        if (isEncodingLockScreenBg) {
-                                                            CircularProgressIndicator(
-                                                                strokeWidth = 2.dp,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text("Saving…")
-                                                        } else {
-                                                            Icon(
-                                                                imageVector = if (isProForLockBg) Icons.Rounded.AddPhotoAlternate else Icons.Rounded.Lock,
-                                                                contentDescription = "Choose custom lock screen background photo",
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                            Spacer(Modifier.width(6.dp))
-                                                            Text(
-                                                                text = if (isProForLockBg) "Custom Photo" else "Custom Photo (Pro)",
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-
-                                                    if (activeLockBgPreset != LockScreenBackgroundPreset.MIDNIGHT_NAVY) {
-                                                        OutlinedButton(
-                                                            onClick = {
-                                                                lockScreenBgPresetId = LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
-                                                                DirectMessageNotificationPrefs.setLockScreenBgPresetId(
-                                                                    context,
-                                                                    LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
-                                                                )
-                                                                Toast.makeText(context, "Reset lock screen to default", Toast.LENGTH_SHORT).show()
-                                                            },
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            modifier = Modifier
-                                                                .height(48.dp)
-                                                                .testTag("profile_reset_lock_screen_bg_button")
-                                                        ) {
-                                                            Text("Reset")
-                                                        }
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Mic,
+                                                        contentDescription = "Add Home Screen PTT Widget",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Home Widget",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
-                                            }
-
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-                                            OutlinedButton(
-                                                onClick = {
-                                                    context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
-                                                },
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(48.dp)
-                                                    .testTag("profile_preview_lock_screen_ptt_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Lock,
-                                                    contentDescription = "Open Lock-Screen PTT and Recent DM",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Open Lock-Screen PTT & Recent DM")
-                                            }
-
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val msg = VoxPttWidgetHelper.requestPinPttWidget(context)
-                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                                },
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(48.dp)
-                                                    .testTag("profile_add_ptt_widget_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Mic,
-                                                    contentDescription = "Add Home Screen PTT Widget",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Add Home Screen PTT Widget")
                                             }
                                         }
                                     }
                                 }
 
+                                // 2. Collapsible Lock Screen Background Card
+                                item(key = "user_ptt_lock_screen_card") {
+                                    val isProForLockBg = userProfile?.isProActive(staffCapabilities.tier) == true
+                                    val activeLockBgPreset = LockScreenBackgroundPreset.fromId(lockScreenBgPresetId)
+                                    val lockBgPreviewBitmap = rememberBase64ImageBitmap(lockScreenBgPhotoBase64)
+
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("user_ptt_lock_screen_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("lock_screen_bg_customization_section")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { expandLockScreenBgSection = !expandLockScreenBgSection }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                                    .testTag("toggle_expand_lock_screen_bg"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Palette,
+                                                        contentDescription = "Lock Screen Background",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Lock Screen Background",
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Theme: ${activeLockBgPreset.label}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isProForLockBg) {
+                                                        Color(0xFF0A58CA).copy(alpha = 0.14f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isProForLockBg) "Pro ✓" else "Pro",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isProForLockBg) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = if (expandLockScreenBgSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = if (expandLockScreenBgSection) "Collapse background options" else "Expand background options",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            AnimatedVisibility(visible = expandLockScreenBgSection) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                                    val gradientPresets = remember {
+                                                        LockScreenBackgroundPreset.entries.filter {
+                                                            it != LockScreenBackgroundPreset.CUSTOM_PHOTO
+                                                        }
+                                                    }
+                                                    LazyRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("lock_screen_bg_preset_row")
+                                                    ) {
+                                                        items(gradientPresets, key = { it.id }) { preset ->
+                                                            val isSelected = activeLockBgPreset == preset
+                                                            val locked = preset.requiresPro && !isProForLockBg
+                                                            Surface(
+                                                                onClick = {
+                                                                    if (locked) {
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            "VOX Pro membership is required to customize your lock screen background.",
+                                                                            Toast.LENGTH_SHORT
+                                                                        ).show()
+                                                                    } else {
+                                                                        lockScreenBgPresetId = preset.id
+                                                                        DirectMessageNotificationPrefs.setLockScreenBgPresetId(context, preset.id)
+                                                                        Toast.makeText(
+                                                                            context,
+                                                                            "Lock screen set to ${preset.label}",
+                                                                            Toast.LENGTH_SHORT
+                                                                        ).show()
+                                                                    }
+                                                                },
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                border = BorderStroke(
+                                                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                                                    color = if (isSelected) {
+                                                                        MaterialTheme.colorScheme.primary
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.outlineVariant
+                                                                    }
+                                                                ),
+                                                                modifier = Modifier
+                                                                    .width(74.dp)
+                                                                    .height(58.dp)
+                                                                    .testTag("lock_screen_bg_preset_${preset.id.lowercase()}")
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxSize()
+                                                                        .background(
+                                                                            Brush.verticalGradient(
+                                                                                colors = listOf(
+                                                                                    parseHexColor(preset.topHex, Color(0xFF060B18)),
+                                                                                    parseHexColor(preset.midHex, Color(0xFF0B162C)),
+                                                                                    parseHexColor(preset.bottomHex, Color(0xFF050A14))
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                        .padding(6.dp)
+                                                                ) {
+                                                                    if (locked) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Lock,
+                                                                            contentDescription = "Requires VOX Pro",
+                                                                            tint = Color.White.copy(alpha = 0.85f),
+                                                                            modifier = Modifier
+                                                                                .size(13.dp)
+                                                                                .align(Alignment.TopEnd)
+                                                                        )
+                                                                    } else if (isSelected) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                                            contentDescription = "Selected",
+                                                                            tint = Color(0xFF38BDF8),
+                                                                            modifier = Modifier
+                                                                                .size(15.dp)
+                                                                                .align(Alignment.TopEnd)
+                                                                        )
+                                                                    }
+                                                                    Text(
+                                                                        text = preset.label,
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                        color = Color.White,
+                                                                        maxLines = 2,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                        modifier = Modifier.align(Alignment.BottomStart)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if (activeLockBgPreset == LockScreenBackgroundPreset.CUSTOM_PHOTO && lockBgPreviewBitmap != null && isProForLockBg) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(70.dp)
+                                                                .testTag("lock_screen_bg_custom_preview")
+                                                        ) {
+                                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                                Image(
+                                                                    bitmap = lockBgPreviewBitmap,
+                                                                    contentDescription = "Selected custom lock screen background",
+                                                                    contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier.fillMaxSize()
+                                                                )
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxSize()
+                                                                        .background(Color.Black.copy(alpha = 0.35f))
+                                                                )
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .align(Alignment.BottomStart)
+                                                                        .padding(8.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                                        contentDescription = null,
+                                                                        tint = Color(0xFF34D399),
+                                                                        modifier = Modifier.size(16.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "Custom Photo Active",
+                                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                        color = Color.White
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                if (!isProForLockBg) {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "VOX Pro membership is required to set a custom lock screen photo.",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                } else {
+                                                                    lockScreenBgPhotoPicker.launch(
+                                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                                    )
+                                                                }
+                                                            },
+                                                            enabled = !isEncodingLockScreenBg,
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .height(48.dp)
+                                                                .testTag("profile_choose_lock_screen_bg_photo_button")
+                                                        ) {
+                                                            if (isEncodingLockScreenBg) {
+                                                                CircularProgressIndicator(
+                                                                    strokeWidth = 2.dp,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text("Saving…")
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = if (isProForLockBg) Icons.Rounded.AddPhotoAlternate else Icons.Rounded.Lock,
+                                                                    contentDescription = "Choose custom lock screen background photo",
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                                Spacer(Modifier.width(6.dp))
+                                                                Text(
+                                                                    text = if (isProForLockBg) "Custom Photo" else "Custom Photo (Pro)",
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+
+                                                        if (activeLockBgPreset != LockScreenBackgroundPreset.MIDNIGHT_NAVY) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    lockScreenBgPresetId = LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+                                                                    DirectMessageNotificationPrefs.setLockScreenBgPresetId(
+                                                                        context,
+                                                                        LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+                                                                    )
+                                                                    Toast.makeText(context, "Reset lock screen to default", Toast.LENGTH_SHORT).show()
+                                                                },
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                modifier = Modifier
+                                                                    .height(48.dp)
+                                                                    .testTag("profile_reset_lock_screen_bg_button")
+                                                            ) {
+                                                                Text("Reset")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 3. Collapsible Keep App Awake & Battery Card
                                 item(key = "user_keep_app_awake_card") {
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("user_keep_app_awake_card")
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
                                             Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { expandKeepAwakeSection = !expandKeepAwakeSection }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                                    .testTag("toggle_expand_keep_awake"),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                modifier = Modifier.fillMaxWidth()
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(38.dp)
+                                                        .size(34.dp)
                                                         .clip(CircleShape)
                                                         .background(
                                                             if (isBatteryUnrestricted) {
@@ -3154,20 +3077,20 @@ fun ProfileScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Schedule,
-                                                        contentDescription = "Prevent phone sleep",
+                                                        contentDescription = "Keep App Awake",
                                                         tint = if (isBatteryUnrestricted) SafetyEmerald else ModAmber,
-                                                        modifier = Modifier.size(20.dp)
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = "Keep App Awake (Screen Off)",
-                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                        text = "Background & Sleep Shield",
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                         color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                     Text(
-                                                        text = "Stop Android from sleeping VOX during long screen-off periods",
-                                                        style = MaterialTheme.typography.bodySmall,
+                                                        text = if (keepCpuAwakeEnabled) "Wake shield active" else "Standard power mode",
+                                                        style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
@@ -3183,90 +3106,94 @@ fun ProfileScreen(
                                                         text = if (isBatteryUnrestricted) "Unrestricted ✓" else "May Sleep",
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                         color = if (isBatteryUnrestricted) SafetyEmerald else ModAmber,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                     )
                                                 }
-                                            }
-
-                                            Box(modifier = Modifier.testTag("toggle_keep_cpu_awake")) {
-                                                ToggleSettingRow(
-                                                    title = "Keep App Awake (Never Sleep)",
-                                                    subtitle = "Keeps a silent connection shield with CPU & Wi-Fi wake lock active so notifications, messages, and Live PTT never stop arriving when the screen is off",
-                                                    checked = keepCpuAwakeEnabled,
-                                                    onCheckedChange = { enable ->
-                                                        keepCpuAwakeEnabled = enable
-                                                        DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(context, enable)
-                                                        PrivateCallForegroundService.refreshWakeLock(context)
-                                                        com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
-                                                    }
+                                                Icon(
+                                                    imageVector = if (expandKeepAwakeSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = if (expandKeepAwakeSection) "Collapse sleep shield" else "Expand sleep shield",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
 
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                            AnimatedVisibility(visible = expandKeepAwakeSection) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                                            Text(
-                                                text = if (isBatteryUnrestricted) {
-                                                    "VOX is set to Unrestricted battery usage, so Android won't put it to sleep when your screen is off."
-                                                } else {
-                                                    "Android may still pause background apps after the screen is off for a while. Tap below, open Battery, and choose Unrestricted for VOX."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                                    Box(modifier = Modifier.testTag("toggle_keep_cpu_awake")) {
+                                                        ToggleSettingRow(
+                                                            title = "Keep App Awake (Never Sleep)",
+                                                            subtitle = "Keeps CPU & Wi-Fi active so PTT & alerts never pause with screen off",
+                                                            checked = keepCpuAwakeEnabled,
+                                                            onCheckedChange = { enable ->
+                                                                keepCpuAwakeEnabled = enable
+                                                                DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(context, enable)
+                                                                PrivateCallForegroundService.refreshWakeLock(context)
+                                                                com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
+                                                            }
+                                                        )
+                                                    }
 
-                                            Button(
-                                                onClick = {
-                                                    val openedAppDetails = runCatching {
-                                                        val detailsIntent = Intent(
-                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                            Uri.parse("package:${context.packageName}")
-                                                        ).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                        context.startActivity(detailsIntent)
-                                                        true
-                                                    }.getOrDefault(false)
-                                                    if (!openedAppDetails) {
-                                                        runCatching {
-                                                            context.startActivity(
-                                                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                                    Button(
+                                                        onClick = {
+                                                            val openedAppDetails = runCatching {
+                                                                val detailsIntent = Intent(
+                                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                                    Uri.parse("package:${context.packageName}")
+                                                                ).apply {
                                                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                                 }
-                                                            )
-                                                        }
+                                                                context.startActivity(detailsIntent)
+                                                                true
+                                                            }.getOrDefault(false)
+                                                            if (!openedAppDetails) {
+                                                                runCatching {
+                                                                    context.startActivity(
+                                                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                        }
+                                                                    )
+                                                                }
+                                                            }
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Open Battery → select Unrestricted to keep VOX awake.",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = if (isBatteryUnrestricted) {
+                                                                MaterialTheme.colorScheme.secondaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.primary
+                                                            },
+                                                            contentColor = if (isBatteryUnrestricted) {
+                                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onPrimary
+                                                            }
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(48.dp)
+                                                            .testTag("profile_open_battery_unrestricted_button")
+                                                    ) {
+                                                        Text(
+                                                            text = if (isBatteryUnrestricted) {
+                                                                "Battery Settings (Unrestricted ✓)"
+                                                            } else {
+                                                                "Set Battery to Unrestricted"
+                                                            },
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                                        )
                                                     }
-                                                    Toast.makeText(
-                                                        context,
-                                                        "Open Battery → select Unrestricted to keep VOX awake.",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                },
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = if (isBatteryUnrestricted) {
-                                                        MaterialTheme.colorScheme.secondaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.primary
-                                                    },
-                                                    contentColor = if (isBatteryUnrestricted) {
-                                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                                    } else {
-                                                        Color.White
-                                                    }
-                                                ),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(48.dp)
-                                                    .testTag("profile_open_battery_unrestricted_button")
-                                            ) {
-                                                Text(
-                                                    text = if (isBatteryUnrestricted) {
-                                                        "Battery Settings (Unrestricted ✓)"
-                                                    } else {
-                                                        "Set Battery to Unrestricted"
-                                                    },
-                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                                )
+                                                }
                                             }
                                         }
                                     }
@@ -3836,6 +3763,12 @@ fun ProfileScreen(
         )
     }
 
+    if (showWelcomeGuide) {
+        VoxWelcomeGuideDialog(
+            onDismiss = { showWelcomeGuide = false }
+        )
+    }
+
 }
 
 @Composable
@@ -4195,31 +4128,48 @@ private fun ProMembershipCard(
             }
 
             // Tier 1: VOX Pro ($7.99/mo or 10 pts)
+            val proButtonBg = Color(0xFF0A58CA)
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = proBlue.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, proBlue.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, proBlue.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vox_pro_plan_box")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "VOX Pro",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = proBlue,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = proPrice,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = proBlue
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VOX Pro",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "or ${UserProfile.PRO_REDEEM_POINTS} pts / 30 days",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = proButtonBg,
+                            modifier = Modifier.testTag("vox_pro_cost_pill")
+                        ) {
+                            Text(
+                                text = proPrice,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                     val proRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 50 users"
                     Text(
@@ -4231,44 +4181,56 @@ private fun ProMembershipCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = onUpgradeToProPlay,
                             enabled = canClick,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = proBlue,
+                                containerColor = proButtonBg,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("pro_subscribe_play_button")
                         ) {
                             Text(
-                                text = if (activeTier == ProTier.PRO) "Renew Pro · $proPrice" else "Go Pro · $proPrice",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                text = if (activeTier == ProTier.PRO) "Renew VOX Pro · $proPrice" else "Get VOX Pro · $proPrice",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
 
+                        val hasEnoughProPoints = pointsBalance >= UserProfile.PRO_REDEEM_POINTS
                         OutlinedButton(
                             onClick = onActivateProWithPoints,
-                            enabled = canClick && pointsBalance >= UserProfile.PRO_REDEEM_POINTS,
+                            enabled = canClick && hasEnoughProPoints,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, proBlue.copy(alpha = 0.6f)),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (hasEnoughProPoints) proBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
-                                .height(48.dp)
+                                .fillMaxWidth()
+                                .height(46.dp)
                                 .testTag("pro_activate_with_points_button")
                         ) {
                             Text(
-                                text = "Use ${UserProfile.PRO_REDEEM_POINTS} pts",
+                                text = if (hasEnoughProPoints) {
+                                    "Activate with ${UserProfile.PRO_REDEEM_POINTS} pts (You have $pointsBalance pts)"
+                                } else {
+                                    "Use ${UserProfile.PRO_REDEEM_POINTS} pts ($pointsBalance/${UserProfile.PRO_REDEEM_POINTS} pts)"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (pointsBalance >= UserProfile.PRO_REDEEM_POINTS) proBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (hasEnoughProPoints) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -4277,30 +4239,40 @@ private fun ProMembershipCard(
 
             // Tier 2: VIP Pro ($15.99/mo)
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = vipAccent.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, vipAccent.copy(alpha = 0.40f)),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, vipAccent.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vip_pro_plan_box")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "VIP Pro",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = vipAccent,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = vipProPrice,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = vipAccent
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = vipAccent,
+                            modifier = Modifier.testTag("vip_pro_cost_pill")
+                        ) {
+                            Text(
+                                text = vipProPrice,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                     val vipRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 75 users"
                     Text(
@@ -4317,7 +4289,7 @@ private fun ProMembershipCard(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = vipAccent,
-                            contentColor = Color.White
+                            contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4326,7 +4298,7 @@ private fun ProMembershipCard(
                     ) {
                         Text(
                             text = if (activeTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -4380,44 +4352,28 @@ private fun UsageQuotaProgressRow(
 }
 
 @Composable
-private fun PointsWalletSettingsCard(
-    currentUserId: String,
+private fun WalletShopSummaryHeaderCard(
     userProfile: UserProfile?,
     isAdmin: Boolean,
-    isStaffFreePerks: Boolean = false,
-    activeSubscriptions: List<CreatorSubscription>,
-    recentTransactions: List<PointTransaction>,
     appOwnerRevenueCents: Long,
-    isProcessingWallet: Boolean,
-    playBillingManager: com.example.billing.PlayBillingManager? = null,
-    onBuyPoints: (Long) -> Unit,
-    onBoostMyProfile: () -> Unit = {}
+    playBillingManager: com.example.billing.PlayBillingManager? = null
 ) {
-    val pointsBalance = userProfile?.pointsBalance ?: 0L
     val creatorEarnedPoints = userProfile?.creatorEarnedPoints ?: 0L
     val billingState = playBillingManager?.connectionState?.collectAsStateWithLifecycle()?.value
         ?: com.example.billing.PlayBillingConnectionState.DISCONNECTED
     val billingBanner = playBillingManager?.statusBanner?.collectAsStateWithLifecycle()?.value
-    val isPlayInFlight = playBillingManager?.isPurchaseInFlight?.collectAsStateWithLifecycle()?.value ?: false
-    val playProducts = playBillingManager?.productDetailsByPoints?.collectAsStateWithLifecycle()?.value.orEmpty()
-    val buyEnabled = !isProcessingWallet && !isPlayInFlight
-    fun priceLabelFor(points: Long): String {
-        return playProducts[points]?.oneTimePurchaseOfferDetails?.formattedPrice
-            ?: playBillingManager?.formattedPriceFor(points)
-            ?: formatUsdCents(points * 100L)
-    }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("points_wallet_settings_card")
+            .testTag("wallet_shop_summary_header_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -4428,11 +4384,11 @@ private fun PointsWalletSettingsCard(
                     imageVector = Icons.Rounded.AccountBalanceWallet,
                     contentDescription = "Points wallet",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Points & Creator Wallet",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    text = "Wallet & Shop",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
@@ -4446,8 +4402,8 @@ private fun PointsWalletSettingsCard(
                 ) {
                     Text(
                         text = when (billingState) {
-                            com.example.billing.PlayBillingConnectionState.CONNECTED -> "Google Play Ready"
-                            com.example.billing.PlayBillingConnectionState.CONNECTING -> "Connecting Play…"
+                            com.example.billing.PlayBillingConnectionState.CONNECTED -> "Play Ready"
+                            com.example.billing.PlayBillingConnectionState.CONNECTING -> "Connecting…"
                             com.example.billing.PlayBillingConnectionState.UNAVAILABLE -> "Play Unavailable"
                             com.example.billing.PlayBillingConnectionState.DISCONNECTED -> "Play Offline"
                         },
@@ -4457,40 +4413,23 @@ private fun PointsWalletSettingsCard(
                             com.example.billing.PlayBillingConnectionState.CONNECTING -> ModAmber
                             else -> LiveCoral
                         },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
 
-            if (!billingBanner.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ModAmber.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = billingBanner,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
-            // Balance + Creator Earnings + (Admin) App Owner Revenue Summary
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
                             text = "Points Balance",
@@ -4499,28 +4438,28 @@ private fun PointsWalletSettingsCard(
                         )
                         Text(
                             text = userProfile?.formattedPointsBalance() ?: "0 pts",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = SafetyEmerald.copy(alpha = 0.14f),
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
-                            text = "Creator Points Earned",
+                            text = "Creator Earned",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "$creatorEarnedPoints pts",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = SafetyEmerald
                         )
                     }
@@ -4529,7 +4468,7 @@ private fun PointsWalletSettingsCard(
 
             if (isAdmin) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = ModAmber.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
                     modifier = Modifier
@@ -4537,78 +4476,188 @@ private fun PointsWalletSettingsCard(
                         .testTag("admin_app_owner_revenue_card")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "App Owner Revenue (100%)",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ModAmber
-                            )
-                            Text(
-                                text = "All payments go to the app owner · Creators earn usable in-app points",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "App Owner Revenue",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ModAmber
+                        )
                         Text(
                             text = formatUsdCents(appOwnerRevenueCents),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = ModAmber
                         )
                     }
                 }
             }
 
-            Text(
-                text = "Earn usable in-app points (added directly to your Points Balance, never cash) from paid DMs (+1 pt per \$5 paid DM) and login streaks. Spend points on Pro Membership (10 pts), promoting posts, videos, or your profile (5 pts), Spotlight Frames, and Custom PTT Themes!",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (!billingBanner.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ModAmber.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = billingBanner,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
-            // Promote Profile to Top of Discovery (5 pts / 24h — FREE for Staff)
-            val isProfileBoosted = userProfile?.isProfileBoosted() == true
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (isProfileBoosted) SafetyEmerald.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.12f),
-                border = BorderStroke(
-                    1.dp,
-                    if (isProfileBoosted) SafetyEmerald.copy(alpha = 0.55f) else ModAmber.copy(alpha = 0.45f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("promote_profile_card")
-            ) {
+@Composable
+private fun PointsWalletSettingsCard(
+    currentUserId: String,
+    userProfile: UserProfile?,
+    isAdmin: Boolean,
+    isStaffFreePerks: Boolean = false,
+    activeSubscriptions: List<CreatorSubscription>,
+    recentTransactions: List<PointTransaction>,
+    appOwnerRevenueCents: Long,
+    isProcessingWallet: Boolean,
+    playBillingManager: com.example.billing.PlayBillingManager? = null,
+    sectionMode: Int = 0, // 0=Buy Points, 1=Promote Profile, 3=Activity
+    onBuyPoints: (Long) -> Unit,
+    onBoostMyProfile: () -> Unit = {}
+) {
+    val isPlayInFlight = playBillingManager?.isPurchaseInFlight?.collectAsStateWithLifecycle()?.value ?: false
+    val playProducts = playBillingManager?.productDetailsByPoints?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val buyEnabled = !isProcessingWallet && !isPlayInFlight
+    fun priceLabelFor(points: Long): String {
+        return playProducts[points]?.oneTimePurchaseOfferDetails?.formattedPrice
+            ?: playBillingManager?.formattedPriceFor(points)
+            ?: formatUsdCents(points * 100L)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("points_wallet_settings_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (sectionMode == 0) {
+                Text(
+                    text = "Buy Points",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Spend points on VOX Pro (10 pts), profile boosts, Spotlight Frames & PTT themes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Buy Points Packages via Google Play Store Billing
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BuyPointsPackageButton(
+                        points = 2L,
+                        priceLabel = priceLabelFor(2L),
+                        enabled = buyEnabled,
+                        onClick = { onBuyPoints(2L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("buy_points_2")
+                    )
+                    BuyPointsPackageButton(
+                        points = 5L,
+                        priceLabel = priceLabelFor(5L),
+                        enabled = buyEnabled,
+                        onClick = { onBuyPoints(5L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("buy_points_5")
+                    )
+                    BuyPointsPackageButton(
+                        points = 10L,
+                        priceLabel = priceLabelFor(10L),
+                        enabled = buyEnabled,
+                        onClick = { onBuyPoints(10L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("buy_points_10")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BuyPointsPackageButton(
+                        points = 20L,
+                        priceLabel = priceLabelFor(20L),
+                        enabled = buyEnabled,
+                        onClick = { onBuyPoints(20L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("buy_points_20")
+                    )
+                    BuyPointsPackageButton(
+                        points = 50L,
+                        priceLabel = priceLabelFor(50L),
+                        enabled = buyEnabled,
+                        onClick = { onBuyPoints(50L) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("buy_points_50")
+                    )
+                }
+            }
+
+            if (sectionMode == 1) {
+                // Promote Profile to Top of Discovery (5 pts / 24h — FREE for Staff)
+                val isProfileBoosted = userProfile?.isProfileBoosted() == true
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .testTag("promote_profile_card"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RocketLaunch,
-                        contentDescription = "Promote profile to top of Discovery",
-                        tint = if (isProfileBoosted) SafetyEmerald else ModAmber,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (isProfileBoosted) SafetyEmerald.copy(alpha = 0.16f) else ModAmber.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RocketLaunch,
+                            contentDescription = "Promote profile to top of Discovery",
+                            tint = if (isProfileBoosted) SafetyEmerald else ModAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isProfileBoosted) {
-                                "Profile Promoted · ${userProfile?.profileBoostRemainingLabel()}"
+                                "Profile Boosted · ${userProfile?.profileBoostRemainingLabel()}"
                             } else {
-                                "Promote Your Profile to Top"
+                                "Boost Profile to Top (24h)"
                             },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = if (isProfileBoosted) SafetyEmerald else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (isStaffFreePerks) {
-                                "Pin your profile at the top of Discover → People for 24 hours (FREE Staff Perk)"
+                                "Pin at top of Discover · FREE Staff Perk"
                             } else {
-                                "Pin your profile at the top of Discover → People for 24 hours (5 pts)"
+                                "Pin at top of Discover → People (5 pts)"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -4624,124 +4673,73 @@ private fun PointsWalletSettingsCard(
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .height(38.dp)
+                            .height(40.dp)
                             .testTag("promote_profile_button")
                     ) {
                         Text(
                             text = when {
                                 isStaffFreePerks && isProfileBoosted -> "Extend · FREE"
-                                isStaffFreePerks -> "FREE (Staff)"
+                                isStaffFreePerks -> "FREE"
                                 isProfileBoosted -> "Extend · 5 pts"
                                 else -> "5 pts"
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold)
                         )
                     }
                 }
             }
 
-            // Buy Points Packages via Google Play Store Billing
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BuyPointsPackageButton(
-                    points = 2L,
-                    priceLabel = priceLabelFor(2L),
-                    enabled = buyEnabled,
-                    onClick = { onBuyPoints(2L) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("buy_points_2")
-                )
-                BuyPointsPackageButton(
-                    points = 5L,
-                    priceLabel = priceLabelFor(5L),
-                    enabled = buyEnabled,
-                    onClick = { onBuyPoints(5L) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("buy_points_5")
-                )
-                BuyPointsPackageButton(
-                    points = 10L,
-                    priceLabel = priceLabelFor(10L),
-                    enabled = buyEnabled,
-                    onClick = { onBuyPoints(10L) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("buy_points_10")
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BuyPointsPackageButton(
-                    points = 20L,
-                    priceLabel = priceLabelFor(20L),
-                    enabled = buyEnabled,
-                    onClick = { onBuyPoints(20L) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("buy_points_20")
-                )
-                BuyPointsPackageButton(
-                    points = 50L,
-                    priceLabel = priceLabelFor(50L),
-                    enabled = buyEnabled,
-                    onClick = { onBuyPoints(50L) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("buy_points_50")
-                )
-            }
-
-            // Active $15/mo Subscriptions
-            if (activeSubscriptions.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = "Active Creator Subscriptions (\$15/mo)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-                activeSubscriptions.forEach { sub ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            if (sectionMode == 3) {
+                // Active $15/mo Subscriptions
+                if (activeSubscriptions.isNotEmpty()) {
+                    Text(
+                        text = "Active Creator Subscriptions (\$15/mo)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+                    )
+                    activeSubscriptions.forEach { sub ->
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CardMembership,
-                                contentDescription = null,
-                                tint = SafetyEmerald,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CardMembership,
+                                    contentDescription = null,
+                                    tint = SafetyEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = sub.creatorName,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
                             Text(
-                                text = sub.creatorName,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                text = "${sub.daysRemaining()}d left",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SafetyEmerald
                             )
                         }
-                        Text(
-                            text = "${sub.daysRemaining()}d left",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SafetyEmerald
-                        )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-            }
 
-            // Recent Points & Earnings Activity
-            if (recentTransactions.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // Recent Points & Earnings Activity
                 Text(
                     text = "Recent Points Activity",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
                 )
-                recentTransactions.forEach { tx ->
+                if (recentTransactions.isEmpty()) {
+                    Text(
+                        text = "No points transactions yet. Buy points, keep your daily streak, or earn points from paid DMs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    recentTransactions.forEach { tx ->
                     val isCreatorCredit = tx.creatorId == currentUserId
                     val summary = when (tx.typeEnum()) {
                         PointTransactionType.BUY_POINTS ->
@@ -4836,6 +4834,7 @@ private fun PointsWalletSettingsCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
                     }
                 }
             }
@@ -5146,6 +5145,7 @@ private fun ProfileNavPill(
         } else {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
         },
+        shadowElevation = if (selected) 2.dp else 0.dp,
         border = if (selected) {
             null
         } else {
@@ -5224,6 +5224,7 @@ private fun ProfileCompactSegmentedBar(
                     onClick = { onSelect(idx) },
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) selectedContainerColor else Color.Transparent,
+                    shadowElevation = if (selected) 2.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
                         .height(38.dp)

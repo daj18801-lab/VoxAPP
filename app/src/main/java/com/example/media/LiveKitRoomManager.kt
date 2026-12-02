@@ -569,16 +569,41 @@ class LiveKitRoomManager(
         }
     }
 
-    suspend fun setMicEnabled(enabled: Boolean) {
-        runCatching {
-            if (enabled && _localVideoTrack.value == null) applyMediaQualityPriority()
-            room.localParticipant.setMicrophoneEnabled(enabled)
+    suspend fun setMicEnabled(enabled: Boolean): Boolean {
+        if (!enabled) {
+            return runCatching {
+                room.localParticipant.setMicrophoneEnabled(false)
+                true
+            }.onFailure {
+                Log.w(TAG, "Failed to mute mic: ${it.message}")
+            }.getOrDefault(false)
+        }
+        awaitRoomConnectedOrSettled(maxAttempts = 20)
+        if (room.state != Room.State.CONNECTED) {
+            val cachedRoom = lastRoomName
+            val cachedIdentity = lastParticipantIdentity
+            val cachedName = lastParticipantName ?: "Member"
+            if (!cachedRoom.isNullOrBlank() && !cachedIdentity.isNullOrBlank()) {
+                Log.w(TAG, "Room state was ${room.state} before enabling mic; auto-reconnecting to $cachedRoom")
+                delay(200L)
+                connectToRoom(cachedRoom, cachedIdentity, cachedName)
+                awaitRoomConnectedOrSettled(maxAttempts = 20)
+            }
+        }
+        if (room.state != Room.State.CONNECTED) {
+            Log.w(TAG, "Cannot enable mic while LiveKit room is not connected (state=${room.state})")
+            return false
+        }
+        return runCatching {
+            if (_localVideoTrack.value == null) applyMediaQualityPriority()
+            room.localParticipant.setMicrophoneEnabled(true)
             if (forceLoudspeaker) {
                 applyCurrentAudioOutputRoute()
             }
+            true
         }.onFailure {
-            Log.w(TAG, "Failed to toggle mic: ${it.message}")
-        }
+            Log.w(TAG, "Failed to enable mic: ${it.message}")
+        }.getOrDefault(false)
     }
 
     suspend fun setCameraEnabled(enabled: Boolean): Boolean {

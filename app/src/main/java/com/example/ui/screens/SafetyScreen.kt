@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.MarkEmailRead
@@ -57,7 +58,9 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhonelinkErase
 import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -125,6 +128,9 @@ import com.example.data.CreatorSubscription
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
+import com.example.data.GlobalChatNotice
+import com.example.data.GlobalNoticeCategory
+import com.example.data.GlobalNoticeTarget
 import com.example.data.PerkGrant
 import com.example.data.PointTransaction
 import com.example.data.PresenceStatus
@@ -134,6 +140,7 @@ import com.example.data.RefundType
 import com.example.data.ReportStatus
 import com.example.data.RoomStatus
 import com.example.data.SafetyReport
+import com.example.data.StaffActionLog
 import com.example.data.StaffCapabilities
 import com.example.data.StaffInvite
 import com.example.data.StaffRole
@@ -151,6 +158,7 @@ import com.example.ui.components.AdminNotificationsCard
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
 import com.example.ui.components.AdminSandboxControlCard
 import com.example.ui.components.AppPerkGrantsSection
+import com.example.ui.components.BroadcastRoomsNoticeComposerCard
 import com.example.ui.components.BusinessAccountBadge
 import com.example.ui.components.DeletedAccountsReportsCard
 import com.example.ui.components.FeatureRestrictionsDialog
@@ -163,6 +171,7 @@ import com.example.ui.components.RefundsManagementSection
 import com.example.ui.components.RequestBusinessActionApprovalDialog
 import com.example.ui.components.RequestSuspensionDialog
 import com.example.ui.components.ResolveInvestigationDialog
+import com.example.ui.components.StaffActionAuditLogSection
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.SupportRequestSuspensionCard
 import com.example.ui.components.SupportStaffPerkAuditSection
@@ -386,6 +395,17 @@ fun SafetyScreen(
     onStaffLiftDeviceSuspension: (deviceHash: String, targetUserId: String, targetName: String) -> Unit = { _, _, _ -> },
     usageLimitHits: List<UsageLimitHit> = emptyList(),
     onDeleteUsageLimitHit: (String) -> Unit = {},
+    staffActionLogs: List<StaffActionLog> = emptyList(),
+    globalChatNotice: GlobalChatNotice? = null,
+    onPublishGlobalChatNotice: (
+        category: GlobalNoticeCategory,
+        targetScope: GlobalNoticeTarget,
+        title: String,
+        message: String,
+        durationMinutes: Long,
+        onDone: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, _, _, onDone -> onDone(false) },
+    onClearGlobalChatNotice: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {}
 ) {
     val reports = (reportsState as? UiState.Success)?.data.orEmpty()
@@ -645,6 +665,7 @@ fun SafetyScreen(
                     Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to 0),
                     Triple(3, "Alerts", "admin_tab_alerts") to (Icons.Rounded.NotificationsActive to alertsTabBadge),
                     Triple(4, "Billing", "admin_tab_billing") to (Icons.Rounded.Verified to 0),
+                    Triple(9, "Log", "admin_tab_audit_log") to (Icons.Rounded.History to 0),
                     Triple(6, "App", "admin_tab_app_config") to (Icons.Rounded.Tune to 0)
                 )
                 item(key = "admin_console_header") {
@@ -828,8 +849,8 @@ fun SafetyScreen(
                                 }
                             }
 
-                            // Compact 2-row grid so all 7 Admin tabs are immediately tappable with no horizontal scrolling
-                            val tabRows = listOf(adminTabs.take(4), adminTabs.drop(4))
+                            // Balanced 3x3 grid so all 9 Admin tabs are immediately tappable with no horizontal scrolling
+                            val tabRows = adminTabs.chunked(3)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 tabRows.forEach { rowTabs ->
                                     Row(
@@ -1467,6 +1488,13 @@ fun SafetyScreen(
                     }
 
                     3 -> {
+                        item(key = "admin_broadcast_all_rooms_notice") {
+                            BroadcastRoomsNoticeComposerCard(
+                                activeNotice = globalChatNotice,
+                                onPublishNotice = onPublishGlobalChatNotice,
+                                onClearNotice = onClearGlobalChatNotice
+                            )
+                        }
                         if (unreadPersonalAlerts.isNotEmpty()) {
                             item(key = "admin_personal_unread_alerts_section") {
                                 Surface(
@@ -1544,6 +1572,153 @@ fun SafetyScreen(
                                 notifications = adminNotifications,
                                 onMarkRead = onMarkAdminNotificationRead
                             )
+                        }
+                        item(key = "admin_alerts_users_scrollable_card") {
+                            var alertUserSearch by remember { mutableStateOf("") }
+                            val alertableUsers = remember(directoryEntries, alertUserSearch, nowMillis) {
+                                val q = alertUserSearch.trim().lowercase()
+                                directoryEntries
+                                    .filter {
+                                        q.isEmpty() ||
+                                            it.displayName.lowercase().contains(q) ||
+                                            it.handle.lowercase().contains(q)
+                                    }
+                                    .sortedWith(
+                                        compareByDescending<DirectoryEntry> { it.isCurrentlyOnline(nowMillis) }
+                                            .thenBy { it.displayName.lowercase() }
+                                    )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_alerts_users_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Users (${alertableUsers.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Scroll box · Tap to alert",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = alertUserSearch,
+                                        onValueChange = { alertUserSearch = it.take(40) },
+                                        placeholder = { Text("Search user or @handle…", fontSize = 13.sp) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = "Search users to alert",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_alerts_users_search_input")
+                                    )
+                                    if (alertableUsers.isEmpty()) {
+                                        Text(
+                                            text = "No matching users found.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        LazyColumn(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 110.dp, max = 210.dp)
+                                                .testTag("admin_alerts_users_scrollable_list"),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            items(alertableUsers, key = { "alert_user_${it.userId}" }) { entry ->
+                                                val isOnline = entry.isCurrentlyOnline(nowMillis)
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
+                                                                userId = entry.userId,
+                                                                displayName = entry.displayName,
+                                                                handle = entry.handle
+                                                            )
+                                                        }
+                                                        .testTag("admin_alerts_user_row_${entry.userId}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (isOnline) SafetyEmerald
+                                                                    else MaterialTheme.colorScheme.outlineVariant
+                                                                )
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = entry.displayName,
+                                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = usernameColor(entry.tierEnum(), userId = entry.userId),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = "@${entry.handle}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
+                                                                    userId = entry.userId,
+                                                                    displayName = entry.displayName,
+                                                                    handle = entry.handle
+                                                                )
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                            modifier = Modifier
+                                                                .height(30.dp)
+                                                                .testTag("admin_alerts_send_to_${entry.userId}")
+                                                        ) {
+                                                            Text("Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         item(key = "admin_send_app_broadcast_card") {
                             Surface(
@@ -1943,7 +2118,7 @@ fun SafetyScreen(
                                         LazyColumn(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 110.dp, max = 320.dp)
+                                                .heightIn(min = 110.dp, max = 230.dp)
                                                 .testTag("admin_direct_alerts_scrollable_list"),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -2770,6 +2945,15 @@ fun SafetyScreen(
                             }
                         }
                     }
+
+                    9 -> {
+                        item(key = "admin_staff_action_audit_log") {
+                            StaffActionAuditLogSection(
+                                actionLogs = staffActionLogs,
+                                perkGrants = perkGrants
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2876,48 +3060,101 @@ fun SafetyScreen(
                 item(key = "support_console_tabs") {
                     val supportAccent = usernameColor(StaffTier.SUPPORT)
                     val supportTabs = listOf(
-                        Triple(0, "Reports (${openCount + businessHelpThreads.size})", Icons.Rounded.Flag),
-                        Triple(1, "Suspensions ($adminActiveSuspensionsCount)", Icons.Rounded.Gavel),
-                        Triple(2, "Users & Files ($adminActiveModFilesCount)", Icons.Rounded.Folder),
-                        Triple(3, "Devices ($adminFlaggedDevicesCount)", Icons.Rounded.PhonelinkErase),
-                        Triple(4, "Perks & Refunds", Icons.Rounded.CardGiftcard),
-                        Triple(5, "My Safety", Icons.Rounded.Shield)
+                        Triple(0, "Reports", Icons.Rounded.Flag) to (openCount + businessHelpThreads.size),
+                        Triple(1, "Suspends", Icons.Rounded.Gavel) to adminActiveSuspensionsCount,
+                        Triple(2, "Files", Icons.Rounded.Folder) to adminActiveModFilesCount,
+                        Triple(3, "Devices", Icons.Rounded.PhonelinkErase) to adminFlaggedDevicesCount,
+                        Triple(4, "Perks", Icons.Rounded.CardGiftcard) to 0,
+                        Triple(6, "Log", Icons.Rounded.History) to 0,
+                        Triple(7, "Notice", Icons.Rounded.Campaign) to 0,
+                        Triple(5, "My Safety", Icons.Rounded.Shield) to 0
                     )
-                    Row(
+                    // Balanced 4x2 grid so all 8 Support Staff Console tabs fit with zero horizontal scrolling
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .testTag("support_console_tabs_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        supportTabs.forEach { (idx, label, icon) ->
-                            val selected = supportConsoleTab == idx
-                            FilterChip(
-                                selected = selected,
-                                onClick = { supportConsoleTab = idx },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = supportAccent,
-                                    selectedLabelColor = Color.White,
-                                    selectedLeadingIconColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("support_console_tab_$idx")
-                            )
+                        supportTabs.chunked(4).forEach { rowTabs ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowTabs.forEach { (tabMeta, badgeCount) ->
+                                    val (idx, label, icon) = tabMeta
+                                    val selected = supportConsoleTab == idx
+                                    val hasAlertBadge = badgeCount > 0 && (idx == 0 || idx == 1 || idx == 3)
+                                    Surface(
+                                        onClick = { supportConsoleTab = idx },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = when {
+                                            selected -> supportAccent
+                                            hasAlertBadge -> LiveCoral.copy(alpha = 0.12f)
+                                            else -> MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            width = if (selected || hasAlertBadge) 1.25.dp else 1.dp,
+                                            color = when {
+                                                selected -> supportAccent
+                                                hasAlertBadge -> LiveCoral.copy(alpha = 0.65f)
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("support_console_tab_$idx")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = when {
+                                                        selected -> Color.White
+                                                        hasAlertBadge -> LiveCoral
+                                                        else -> supportAccent
+                                                    },
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                if (badgeCount > 0) {
+                                                    Text(
+                                                        text = "$badgeCount",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = when {
+                                                            selected -> Color.White
+                                                            hasAlertBadge -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.primary
+                                                        },
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (selected || hasAlertBadge) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = when {
+                                                    selected -> Color.White
+                                                    hasAlertBadge -> LiveCoral
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3106,6 +3343,27 @@ fun SafetyScreen(
                         AppPerkGrantsSection(
                             perkGrants = perkGrants,
                             onOpenGrantPerk = { showGrantPerkDialog = true }
+                        )
+                    }
+                }
+
+                // Tab 6: Staff Action & Perk Accountability Log
+                if (supportConsoleTab == 6) {
+                    item(key = "support_staff_action_audit_log") {
+                        StaffActionAuditLogSection(
+                            actionLogs = staffActionLogs,
+                            perkGrants = perkGrants
+                        )
+                    }
+                }
+
+                // Tab 7: Broadcast "All Rooms" / DM Notice Banner
+                if (supportConsoleTab == 7) {
+                    item(key = "support_broadcast_all_rooms_notice") {
+                        BroadcastRoomsNoticeComposerCard(
+                            activeNotice = globalChatNotice,
+                            onPublishNotice = onPublishGlobalChatNotice,
+                            onClearNotice = onClearGlobalChatNotice
                         )
                     }
                 }
@@ -5188,7 +5446,40 @@ private fun AdminUserStaffControlsDialog(
     onSetStaffTier: (StaffTier) -> Unit
 ) {
     val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
+    val staffQuickActions = com.example.ui.components.LocalStaffUserQuickActions.current
+    val quickSnapshot = remember(profile, tier, staffQuickActions) {
+        staffQuickActions?.resolveSnapshot(
+            targetUserId = profile.userId,
+            fallbackName = profile.displayName,
+            fallbackTier = tier,
+            liveProfileOverride = profile
+        )
+    }
     val actions = buildList<Triple<String, Pair<ImageVector, Color>, () -> Unit>> {
+        if (staffQuickActions != null && quickSnapshot != null) {
+            add(
+                Triple(
+                    "Activity Peek",
+                    Icons.Rounded.VisibilityOff to VoiceCyan,
+                    {
+                        onDismiss()
+                        staffQuickActions.openActivityLimitPeek(quickSnapshot)
+                    }
+                )
+            )
+        }
+        if (staffQuickActions != null && quickSnapshot != null && staffQuickActions.isAdmin) {
+            add(
+                Triple(
+                    "History Lookup",
+                    Icons.Rounded.History to usernameColor(StaffTier.ADMIN),
+                    {
+                        onDismiss()
+                        staffQuickActions.openAdminHistoryLookup(quickSnapshot)
+                    }
+                )
+            )
+        }
         add(
             Triple(
                 if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
@@ -5196,6 +5487,18 @@ private fun AdminUserStaffControlsDialog(
                 onOpenUserFileNotes
             )
         )
+        if (!isPrimaryOwner && staffQuickActions != null && quickSnapshot != null) {
+            add(
+                Triple(
+                    "Reset Session",
+                    Icons.Rounded.PowerSettingsNew to LiveCoral,
+                    {
+                        onDismiss()
+                        staffQuickActions.openForceDisconnectSession(quickSnapshot)
+                    }
+                )
+            )
+        }
         add(Triple("Rename / Edit", Icons.Rounded.Edit to MaterialTheme.colorScheme.onSurface, onEdit))
         add(Triple("Alert User", Icons.Rounded.NotificationsActive to ModAmber, onAlert))
         add(Triple("Send to Room", Icons.Rounded.SwapHoriz to VoiceCyan, onSendToRoom))
@@ -5687,11 +5990,11 @@ private fun StaffMessagingControlsCard(
                 }.thenBy { it.displayName.lowercase() }
             )
         val q = searchQuery.trim()
-        if (q.isEmpty()) base.take(8)
+        if (q.isEmpty()) base.take(80)
         else base.filter {
             it.displayName.contains(q, ignoreCase = true) ||
                 it.handle.contains(q, ignoreCase = true)
-        }.take(10)
+        }.take(80)
     }
 
     Card(
@@ -5757,70 +6060,78 @@ private fun StaffMessagingControlsCard(
                 )
             } else {
                 val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
-                candidates.forEach { entry ->
-                    val prof = profileByUid[entry.userId]
-                    val activeBadges = prof?.activeFeatureRestrictionBadges(nowMillis).orEmpty()
-                    val isDisabled = prof?.disableMessaging ?: entry.disableMessaging
-                    val isBiz = entry.isBusinessAccount()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = entry.displayName,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (isBiz) FontWeight.ExtraBold else FontWeight.SemiBold
-                                    ),
-                                    color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurface
-                                )
-                                if (isBiz) {
-                                    BusinessAccountBadge()
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 100.dp, max = 230.dp)
+                        .testTag("staff_messaging_users_scrollable_list"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(candidates, key = { "staff_restrict_user_${it.userId}" }) { entry ->
+                        val prof = profileByUid[entry.userId]
+                        val activeBadges = prof?.activeFeatureRestrictionBadges(nowMillis).orEmpty()
+                        val isDisabled = prof?.disableMessaging ?: entry.disableMessaging
+                        val isBiz = entry.isBusinessAccount()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = entry.displayName,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (isBiz) FontWeight.ExtraBold else FontWeight.SemiBold
+                                        ),
+                                        color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isBiz) {
+                                        BusinessAccountBadge()
+                                    }
                                 }
-                            }
-                            val statusSummary = when {
-                                activeBadges.isNotEmpty() -> activeBadges.take(3).joinToString(" · ") { it.first }
-                                isDisabled -> "Messaging DISABLED"
-                                else -> "All 9 features active"
-                            }
-                            Text(
-                                text = "@${entry.handle} · $statusSummary",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (activeBadges.isNotEmpty() || isDisabled) ModAmber else SafetyEmerald
-                            )
-                        }
-                        if (isBiz && !isAdmin) {
-                            OutlinedButton(
-                                onClick = { onRequestBusinessAdminApproval(entry) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("staff_biz_admin_only_${entry.userId}")
-                            ) {
+                                val statusSummary = when {
+                                    activeBadges.isNotEmpty() -> activeBadges.take(3).joinToString(" · ") { it.first }
+                                    isDisabled -> "Messaging DISABLED"
+                                    else -> "All 9 features active"
+                                }
                                 Text(
-                                    text = "Req. Admin",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = bizGold
+                                    text = "@${entry.handle} · $statusSummary",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (activeBadges.isNotEmpty() || isDisabled) ModAmber else SafetyEmerald
                                 )
                             }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    onOpenFeatureRestrictions(entry.userId, entry.displayName)
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("staff_feature_restrict_${entry.userId}")
-                            ) {
-                                Text(
-                                    text = if (isAdmin) "Restrict / Timer" else "Timed Suspend",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isAdmin) LiveCoral else ModAmber
-                                )
+                            if (isBiz && !isAdmin) {
+                                OutlinedButton(
+                                    onClick = { onRequestBusinessAdminApproval(entry) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("staff_biz_admin_only_${entry.userId}")
+                                ) {
+                                    Text(
+                                        text = "Req. Admin",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = bizGold
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        onOpenFeatureRestrictions(entry.userId, entry.displayName)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("staff_feature_restrict_${entry.userId}")
+                                ) {
+                                    Text(
+                                        text = if (isAdmin) "Restrict / Timer" else "Timed Suspend",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isAdmin) LiveCoral else ModAmber
+                                    )
+                                }
                             }
                         }
                     }

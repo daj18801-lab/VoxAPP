@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,12 +37,14 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CardMembership
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Share
@@ -51,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -87,6 +94,162 @@ fun formatPostDateTime(ts: Timestamp?): String {
     val date = (ts ?: Timestamp.now()).toDate()
     val formatter = SimpleDateFormat("MMM d · h:mm a", Locale.getDefault())
     return formatter.format(date)
+}
+
+fun parsePostStyleColorOrNull(hex: String): Color? {
+    val clean = hex.trim()
+    if (!clean.startsWith("#") || (clean.length != 7 && clean.length != 9)) return null
+    return runCatching { Color(android.graphics.Color.parseColor(clean)) }.getOrNull()
+}
+
+fun contrastTextColorForBg(bgColor: Color): Color {
+    return if (bgColor.luminance() > 0.55f) Color(0xFF111827) else Color.White
+}
+
+@Composable
+fun PostColorStylePicker(
+    selectedBgHex: String,
+    selectedTextHex: String,
+    onSelectBgHex: (String) -> Unit,
+    onSelectTextHex: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("post_color_style_picker")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Background Color Swatches
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.width(56.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "BG",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    itemsIndexed(ProfilePost.POST_BG_COLOR_PRESETS) { idx, (hex, label) ->
+                        val isSelected = selectedBgHex.equals(hex, ignoreCase = true)
+                        val swatchColor = parsePostStyleColorOrNull(hex)
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor ?: MaterialTheme.colorScheme.surface)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape
+                                )
+                                .clickable { onSelectBgHex(hex) }
+                                .testTag("post_bg_color_$idx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isSelected -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "$label background selected",
+                                        tint = swatchColor?.let { contrastTextColorForBg(it) }
+                                            ?: MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                swatchColor == null -> {
+                                    Text(
+                                        text = "×",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Text Color Swatches
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Text",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(56.dp)
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    itemsIndexed(ProfilePost.POST_TEXT_COLOR_PRESETS) { idx, (hex, label) ->
+                        val isSelected = selectedTextHex.equals(hex, ignoreCase = true)
+                        val swatchColor = parsePostStyleColorOrNull(hex)
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor ?: MaterialTheme.colorScheme.surface)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    shape = CircleShape
+                                )
+                                .clickable { onSelectTextHex(hex) }
+                                .testTag("post_text_color_$idx"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isSelected -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "$label text color selected",
+                                        tint = swatchColor?.let { contrastTextColorForBg(it) }
+                                            ?: MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                swatchColor == null -> {
+                                    Text(
+                                        text = "A",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -126,18 +289,20 @@ fun ProfilePostCard(
     val activeReactions = remember(post.reactionsByEmoji) { post.nonEmptyReactions() }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp,
         border = BorderStroke(
             width = if (isBoosted) 1.5.dp else 1.dp,
-            color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else MaterialTheme.colorScheme.outlineVariant
+            color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         ),
         modifier = modifier
             .fillMaxWidth()
             .testTag("profile_post_card_${post.id}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Boosted Top-of-Discovery Banner
@@ -274,13 +439,45 @@ fun ProfilePostCard(
                 }
             }
 
-            // Text Update Body
-            if (post.text.isNotBlank()) {
-                Text(
-                    text = post.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            // Text Update Body (supports custom background & text colors)
+            val postDisplayText = remember(post.text) { post.postDisplayText() }
+            val postBgColor = remember(post.text) { parsePostStyleColorOrNull(post.postBackgroundColorHex()) }
+            val postTextColor = remember(post.text) { parsePostStyleColorOrNull(post.postTextColorHex()) }
+            if (postDisplayText.isNotBlank()) {
+                if (postBgColor != null) {
+                    val resolvedTextColor = postTextColor ?: contrastTextColorForBg(postBgColor)
+                    val isFeatureTextCard = postImageBitmap == null && postDisplayText.length <= 240
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = postBgColor,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("styled_post_body_${post.id}")
+                    ) {
+                        Text(
+                            text = postDisplayText,
+                            style = if (isFeatureTextCard) {
+                                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            } else {
+                                MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                            },
+                            color = resolvedTextColor,
+                            textAlign = if (isFeatureTextCard) TextAlign.Center else TextAlign.Start,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = 16.dp,
+                                    vertical = if (isFeatureTextCard) 22.dp else 14.dp
+                                )
+                        )
+                    }
+                } else {
+                    Text(
+                        text = postDisplayText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = postTextColor ?: MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
 
             // Public Photo Attachment (youth-friendly: no locked photo paywall)
@@ -590,7 +787,9 @@ fun EditProfilePostDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var draftText by remember(post.id) { mutableStateOf(post.text) }
+    var draftText by remember(post.id) { mutableStateOf(post.postDisplayText()) }
+    var draftBgHex by remember(post.id) { mutableStateOf(post.postBackgroundColorHex()) }
+    var draftTextHex by remember(post.id) { mutableStateOf(post.postTextColorHex()) }
     var draftImageBase64 by remember(post.id) { mutableStateOf(post.imageBase64) }
     var imageChanged by remember(post.id) { mutableStateOf(false) }
     var isEncodingPhoto by remember(post.id) { mutableStateOf(false) }
@@ -662,17 +861,46 @@ fun EditProfilePostDialog(
                     }
                 }
 
+                val editBgColor = remember(draftBgHex) { parsePostStyleColorOrNull(draftBgHex) }
+                val editTextColor = remember(draftTextHex, editBgColor) {
+                    parsePostStyleColorOrNull(draftTextHex)
+                        ?: editBgColor?.let { contrastTextColorForBg(it) }
+                }
+
                 OutlinedTextField(
                     value = draftText,
-                    onValueChange = { draftText = it.take(1000) },
-                    label = { Text(if (draftImageBase64.isNotBlank()) "Caption" else "Post text") },
-                    placeholder = { Text("Write an update or caption…") },
+                    onValueChange = { draftText = it.take(940) },
+                    label = if (editBgColor == null) {
+                        { Text(if (draftImageBase64.isNotBlank()) "Caption" else "Post text") }
+                    } else null,
+                    placeholder = {
+                        Text(
+                            text = "Write an update or caption…",
+                            color = (editTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.65f)
+                        )
+                    },
                     minLines = 3,
                     maxLines = 6,
                     shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = editBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        unfocusedContainerColor = editBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        focusedTextColor = editTextColor ?: MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = editTextColor ?: MaterialTheme.colorScheme.onSurface,
+                        cursorColor = editTextColor ?: MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = if (editBgColor != null) Color.Transparent else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("edit_post_text_input")
+                )
+
+                PostColorStylePicker(
+                    selectedBgHex = draftBgHex,
+                    selectedTextHex = draftTextHex,
+                    onSelectBgHex = { draftBgHex = it },
+                    onSelectTextHex = { draftTextHex = it }
                 )
 
                 if (previewBitmap != null) {
@@ -811,7 +1039,11 @@ fun EditProfilePostDialog(
                             Button(
                                 onClick = {
                                     onSave(
-                                        draftText.trim(),
+                                        ProfilePost.encodeStyledPostText(
+                                            bodyText = draftText,
+                                            bgColorHex = draftBgHex,
+                                            textColorHex = draftTextHex
+                                        ),
                                         if (imageChanged) draftImageBase64 else null
                                     )
                                 },

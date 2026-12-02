@@ -526,7 +526,9 @@ service cloud.firestore {
              data.keys().hasOnly(req.concat([
                'hostTier', 'adminMicPriorityActive', 'bannedNamesByUserId',
                'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-               'pinLocked', 'roomPinCode', 'officialVoxChat', 'hiddenFromLobby', 'maxPrivateUsers'
+               'pinLocked', 'roomPinCode', 'officialVoxChat', 'hiddenFromLobby', 'maxPrivateUsers',
+               'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+               'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis'
              ])) &&
              isStr(data.hostId, 1, 128) && isStr(data.hostName, 1, 40) &&
              data.get('hostTier', 'USER') in ['USER', 'SUPPORT', 'ADMIN'] &&
@@ -594,7 +596,7 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ];
       return data.keys().hasAll(req) &&
-             data.keys().hasOnly(req.concat(['senderTier', 'reactionsByEmoji'])) &&
+             data.keys().hasOnly(req.concat(['senderTier', 'reactionsByEmoji', 'audioBase64', 'audioDurationSec'])) &&
              isStr(data.roomId, 1, 128) && isStr(data.senderId, 1, 128) && isStr(data.senderName, 1, 40) &&
              data.senderRole in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER', 'SYSTEM'] &&
              (!('senderTier' in data) || data.senderTier in ['USER', 'SUPPORT', 'ADMIN']) &&
@@ -606,6 +608,9 @@ service cloud.firestore {
               (data.reactionsByEmoji is map &&
                data.reactionsByEmoji.size() <= 8 &&
                data.reactionsByEmoji.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']))) &&
+             isOptStr(data, 'audioBase64', 0, 360000) &&
+             isOptNonNeg(data, 'audioDurationSec') &&
+             data.get('audioDurationSec', 0) <= 60 &&
              isTs(data.createdAt) &&
              isTs(data.updatedAt);
     }
@@ -799,7 +804,8 @@ service cloud.firestore {
         'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId',
         'voxOfficial', 'lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'typingByUserId',
         'voiceCallState', 'voiceCallId', 'voiceCallCallerId', 'voiceCallCallerName',
-        'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds'
+        'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
+        'pttMicOverrideAtMillis', 'pttMicOverrideByName'
       ];
       return ks.hasAll(req) &&
              ks.hasOnly(req.concat(opt)) &&
@@ -1495,7 +1501,7 @@ service cloud.firestore {
       let wasGroup = isThreadGroup(oldData);
       let sameParticipants = newData.participantIds == oldData.participantIds;
       let stdOk = sameParticipants && !hasAnyThreadBlock(oldData) && !isKickedFromThread(oldData, request.auth.uid);
-      return (request.auth.uid in oldData.participantIds || (!wasGroup && isAdmin())) && (
+      return (request.auth.uid in oldData.participantIds || (!wasGroup && isAdmin()) || (wasGroup && isAdminOrSupport() && isGroupStaffAccessOpen(oldData))) && (
         ((('bannerText' in diffKeys) || ('bannerColorHex' in diffKeys)) && stdOk &&
          diffKeys.hasOnly(['bannerText', 'bannerAuthorId', 'bannerAuthorName', 'bannerColorHex', 'bannerExpiresAtMillis', 'updatedAt']) &&
          ((isStr(newData.bannerText, 1, 140) && newData.bannerAuthorId == request.auth.uid &&
@@ -1540,6 +1546,12 @@ service cloud.firestore {
          diffKeys.hasOnly(['lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'updatedAt']) &&
          newData.lastBeepSenderId == request.auth.uid && isStr(newData.lastBeepSenderName, 0, 40) &&
          newData.lastBeepAtMillis > 0 && newData.lastBeepAtMillis <= request.time.toMillis() + 60000) ||
+        (('pttMicOverrideAtMillis' in diffKeys) && sameParticipants && oldData.get('voxOfficial', false) != true &&
+         (isAdminOrSupport() || (wasGroup && isGroupDmAdmin(oldData))) &&
+         diffKeys.hasOnly(['pttMicOverrideAtMillis', 'pttMicOverrideByName', 'groupAdminTalking', 'updatedAt']) &&
+         isOptNonNeg(newData, 'pttMicOverrideAtMillis') &&
+         isOptStr(newData, 'pttMicOverrideByName', 0, 40) &&
+         (!('groupAdminTalking' in diffKeys) || newData.groupAdminTalking == false)) ||
         (stdOk && canToggleDirectThreadSelfList(newData, oldData, diffKeys, wasGroup))
       );
     }
@@ -1673,7 +1685,10 @@ service cloud.firestore {
              (!('featureSuspensions' in diffKeys) || isOptMap(data, 'featureSuspensions', 12)) &&
              (!('pictureUploadTimestamps' in diffKeys) || isValidPictureTimestampList(data.pictureUploadTimestamps)) &&
              (!('discoveryPhotoTimestamps' in diffKeys) || isValidDiscoveryPhotoTimestampList(data.discoveryPhotoTimestamps)) &&
-             (!('unlimitedMediaPasses' in diffKeys) || isOptMap(data, 'unlimitedMediaPasses', 6));
+             (!('unlimitedMediaPasses' in diffKeys) || isOptMap(data, 'unlimitedMediaPasses', 6)) &&
+             (!('forceSessionResetAtMillis' in diffKeys) || isOptNonNeg(data, 'forceSessionResetAtMillis')) &&
+             (!('forceSessionResetByName' in diffKeys) || isOptStr(data, 'forceSessionResetByName', 0, 40)) &&
+             (!('forceSessionResetReason' in diffKeys) || isOptStr(data, 'forceSessionResetReason', 0, 200));
     }
 
     function isValidSubAccountUserClaim(d) {
@@ -1727,7 +1742,9 @@ service cloud.firestore {
                'ownedPttChirps', 'selectedPttChirp',
                'profileViewersUnlockedUntilMillis', 'profileBoostedUntilMillis',
                'unlimitedMediaPasses', 'appearanceStatus',
-               'suspendedUntilMillis', 'suspensionReason', 'updatedAt'
+               'suspendedUntilMillis', 'suspensionReason',
+               'forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason',
+               'updatedAt'
              ]);
     }
 
@@ -1752,6 +1769,8 @@ service cloud.firestore {
          ((('creatorEarnedPoints' in diffKeys) && isValidCreatorEarningsCredit(newData, oldData, diffKeys)) ||
           (('referralEarnedPoints' in diffKeys) && isValidInviterReferralCredit(userId, newData, oldData, diffKeys)) ||
           isValidProPassGiftUpdate(newData, oldData, diffKeys) ||
+          (isSupport() && !isTargetAppOwner(userId) && !isTargetAdmin(userId) &&
+           diffKeys.hasOnly(['forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason', 'updatedAt'])) ||
           (isSupport() && !isTargetAppOwner(userId) && !isBusinessProfile(oldData) && (
             (!isTargetAdmin(userId) &&
              diffKeys.hasOnly(['suspendedUntilMillis', 'suspensionReason', 'featureSuspensions', 'disableMessaging', 'disabledFeatures', 'updatedAt'])) ||
@@ -2000,7 +2019,15 @@ service cloud.firestore {
                (!('participantCount' in diffKeys) || (isNonNeg(newData.participantCount) && newData.participantCount <= 1000)) &&
                (!('pinLocked' in diffKeys) || !newData.pinLocked || newData.get('roomPinCode', '').size() == 4) &&
                (!('roomPinCode' in diffKeys) || newData.roomPinCode == '' || (newData.roomPinCode is string && newData.roomPinCode.matches('^[0-9]{4}$'))) &&
-               (!('moderatorIds' in diffKeys) || (isBoundedStringList(newData.moderatorIds, 20) && oldData.hostId in newData.moderatorIds)) && (
+               (!('moderatorIds' in diffKeys) || (isBoundedStringList(newData.moderatorIds, 20) && oldData.hostId in newData.moderatorIds)) &&
+               (!('micOverrideAtMillis' in diffKeys) || isOptNonNeg(newData, 'micOverrideAtMillis')) &&
+               (!('micOverrideByName' in diffKeys) || isOptStr(newData, 'micOverrideByName', 0, 40)) &&
+               (!('pinnedMessageId' in diffKeys) || isOptStr(newData, 'pinnedMessageId', 0, 128)) &&
+               (!('pinnedMessageText' in diffKeys) || isOptStr(newData, 'pinnedMessageText', 0, 300)) &&
+               (!('pinnedMessageSenderName' in diffKeys) || isOptStr(newData, 'pinnedMessageSenderName', 0, 40)) &&
+               (!('pinnedByUserId' in diffKeys) || isOptStr(newData, 'pinnedByUserId', 0, 128)) &&
+               (!('pinnedByName' in diffKeys) || isOptStr(newData, 'pinnedByName', 0, 40)) &&
+               (!('pinnedAtMillis' in diffKeys) || isOptNonNeg(newData, 'pinnedAtMillis')) && (
                  (canAdminEdit &&
                   (oldData.status == 'LIVE' || (isOfficial && isAdminCaller)) &&
                   (newData.status == 'LIVE' || isAdminCaller || isHost) &&
@@ -2009,7 +2036,10 @@ service cloud.firestore {
                     'status', 'hiddenFromLobby', 'title', 'topic', 'category', 'coverKey', 'visibility',
                     'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
                     'linksBlocked', 'roomLocked', 'pinLocked', 'roomPinCode', 'stageMicLocked',
-                    'adminMicPriorityActive', 'slowModeSeconds', 'maxSpeakers',
+                    'adminMicPriorityActive', 'micOverrideAtMillis', 'micOverrideByName',
+                    'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                    'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
+                    'slowModeSeconds', 'maxSpeakers',
                     'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
                     'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
                     'mutedUserIds', 'blockedWords', 'updatedAt'
@@ -2021,9 +2051,26 @@ service cloud.firestore {
                     diffKeys.hasOnly([
                       'topic', 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
                       'linksBlocked', 'roomLocked', 'stageMicLocked',
+                      'micOverrideAtMillis', 'micOverrideByName',
+                      'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                      'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
                       'slowModeSeconds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
                       'mutedUserIds', 'blockedWords', 'updatedAt'
                     ])) ||
+                   ((!(request.auth.uid in oldData.bannedUserIds) && !isBouncedFromRoom(oldData, request.auth.uid)) &&
+                    diffKeys.hasOnly([
+                      'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                      'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt'
+                    ]) &&
+                    ((newData.get('pinnedMessageId', '') == '' &&
+                      newData.get('pinnedMessageText', '') == '' &&
+                      newData.get('pinnedMessageSenderName', '') == '' &&
+                      newData.get('pinnedByUserId', '') == '' &&
+                      newData.get('pinnedByName', '') == '' &&
+                      newData.get('pinnedAtMillis', 0) == 0) ||
+                     (newData.get('pinnedMessageId', '').size() >= 1 &&
+                      newData.get('pinnedByUserId', '') == request.auth.uid &&
+                      newData.get('pinnedAtMillis', 0) > 0))) ||
                    (!isOfficial &&
                     ('participantCount' in diffKeys) &&
                     oldData.participantCount <= 1 &&
@@ -2123,7 +2170,7 @@ service cloud.firestore {
                        (!data.micActive || oldData.micActive == data.micActive) &&
                        dk.hasOnly([
                          'role', 'staffTier', 'micActive', 'camActive', 'handRaised',
-                         'mutedByMod', 'updatedAt'
+                         'mutedByMod', 'speakingLevel', 'updatedAt'
                        ]))
                     ))
                  );
@@ -3486,8 +3533,75 @@ service cloud.firestore {
     }
 
     match /usageLimitHits/{hitId} {
-      allow read, delete: if isAdmin();
+      allow read: if isAdminOrSupport();
+      allow delete: if isAdmin();
       allow create: if isSignedIn() && isValidUsageLimitHit(incoming(), hitId);
+    }
+
+    // --- 30. STAFF ACTION & PERK AUDIT LOGS (Immutable Accountability Trail for Admins & Staff) ---
+    function isValidStaffActionLogFields(d) {
+      return d.keys().hasOnly([
+               'category', 'actionType', 'actionLabel', 'actorId', 'actorName', 'actorTier',
+               'targetUserId', 'targetName', 'roomId', 'roomTitle', 'durationLabel',
+               'reason', 'createdAtMillis', 'createdAt'
+             ]) &&
+             d.actorId == request.auth.uid &&
+             d.category in ['MUTE', 'BAN', 'ROOM_EDIT', 'PERK_TIER', 'BROADCAST', 'SESSION', 'OTHER'] &&
+             isStr(d.actionType, 1, 48) &&
+             isStr(d.actionLabel, 1, 80) &&
+             isStr(d.actorName, 1, 40) &&
+             d.actorTier in ['ADMIN', 'SUPPORT', 'USER'] &&
+             isStr(d.targetUserId, 0, 128) &&
+             isStr(d.targetName, 0, 40) &&
+             isStr(d.roomId, 0, 260) &&
+             isStr(d.roomTitle, 0, 60) &&
+             isStr(d.durationLabel, 0, 40) &&
+             isStr(d.reason, 0, 300) &&
+             d.createdAtMillis is int && d.createdAtMillis > 0 &&
+             isTs(d.createdAt);
+    }
+
+    match /staffActionLogs/{logId} {
+      allow read: if isAdminOrSupport();
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidStaffActionLogFields(incoming()) &&
+                       (isAdminOrSupport() ||
+                        (incoming().actorTier == 'USER' &&
+                         incoming().roomId.size() >= 1 &&
+                         roomExists(incoming().roomId) &&
+                         (roomDoc(incoming().roomId).data.hostId == request.auth.uid ||
+                          request.auth.uid in roomDoc(incoming().roomId).data.moderatorIds)));
+      allow update, delete: if false;
+    }
+
+    // --- 31. GLOBAL ACTIVE ROOMS & DMS STATUS NOTICE BANNER ---
+    function isValidGlobalChatNotice(d) {
+      return d.keys().hasOnly([
+               'active', 'category', 'targetScope', 'title', 'message',
+               'senderId', 'senderName', 'senderTier',
+               'expiresAtMillis', 'publishedAtMillis', 'updatedAt'
+             ]) &&
+             d.active is bool &&
+             d.category in ['MAINTENANCE', 'UPDATE', 'EVENT', 'NOTICE'] &&
+             d.targetScope in ['ALL', 'ROOMS', 'DMS'] &&
+             isStr(d.title, 0, 50) &&
+             isStr(d.message, 0, 220) &&
+             (!d.active || d.message.size() >= 1) &&
+             d.senderId == request.auth.uid &&
+             isStr(d.senderName, 1, 40) &&
+             d.senderTier in ['ADMIN', 'SUPPORT'] &&
+             isNonNeg(d.expiresAtMillis) &&
+             isNonNeg(d.publishedAtMillis) &&
+             isTs(d.updatedAt);
+    }
+
+    match /globalChatNotices/{noticeId} {
+      allow get: if isSignedIn() && noticeId == 'active';
+      allow create, update: if isAdminOrSupport() &&
+                               noticeId == 'active' &&
+                               isValidGlobalChatNotice(incoming());
+      allow delete: if isAdminOrSupport() && noticeId == 'active';
     }
   }
 }

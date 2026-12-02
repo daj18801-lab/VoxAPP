@@ -324,11 +324,16 @@ fun TrialVoxStageApp(
                             }
                             if (unlockedPosts.isEmpty()) {
                                 item(key = "trial_no_posts") {
-                                    Text(
-                                        text = "No public posts yet. Sign in with Google to share posts and connect with friends!",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(vertical = 24.dp)
+                                    com.example.ui.components.VoxEmptyStateCard(
+                                        icon = Icons.Rounded.Explore,
+                                        title = "No public posts yet",
+                                        subtitle = "Sign in with Google to share posts, stories, and connect with friends.",
+                                        actionLabel = "Sign In with Google",
+                                        actionIcon = Icons.Rounded.Login,
+                                        onActionClick = {
+                                            TrialSessionManager.deactivateTrial(context)
+                                            onExitToGoogleSignIn(null)
+                                        }
                                     )
                                 }
                             } else {
@@ -348,11 +353,17 @@ fun TrialVoxStageApp(
                             }
                             if (publicRooms.isEmpty()) {
                                 item(key = "trial_no_rooms") {
-                                    Text(
-                                        text = "No public rooms are live right now. Sign in with Google to host your own live room!",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(vertical = 24.dp)
+                                    com.example.ui.components.VoxEmptyStateCard(
+                                        icon = Icons.Rounded.GraphicEq,
+                                        title = "No live rooms right now",
+                                        subtitle = "Sign in with Google to launch your own live voice & video stage.",
+                                        accentColor = SafetyEmerald,
+                                        actionLabel = "Sign In to Go Live",
+                                        actionIcon = Icons.Rounded.Login,
+                                        onActionClick = {
+                                            TrialSessionManager.deactivateTrial(context)
+                                            onExitToGoogleSignIn(null)
+                                        }
                                     )
                                 }
                             } else {

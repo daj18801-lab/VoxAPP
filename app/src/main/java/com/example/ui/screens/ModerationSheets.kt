@@ -1160,6 +1160,7 @@ fun UserModerationActionSheet(
     onRedactMessage: () -> Unit,
     onReport: () -> Unit,
     onBlockUser: () -> Unit,
+    onForceReleaseMic: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val isSelf = targetUserId == currentUserId
@@ -1220,6 +1221,18 @@ fun UserModerationActionSheet(
             (!targetTier.isStaff() || staffCapabilities.isAdmin) &&
             (!targetIsHost || staffCapabilities.isStaff)
         if (canModerateTarget) {
+            if (onForceReleaseMic != null) {
+                SheetActionRow(
+                    icon = Icons.Rounded.MicOff,
+                    label = if (targetParticipant?.micActive == true) {
+                        "Force-Release Mic & Reset Audio Focus"
+                    } else {
+                        "Reset User Mic Focus"
+                    },
+                    tint = LiveCoral,
+                    onClick = { onForceReleaseMic(); onDismiss() }
+                )
+            }
             SheetActionRow(
                 icon = if (targetIsMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
                 label = if (targetIsMuted) "Unmute User" else "Mute User (Voice & Chat)",

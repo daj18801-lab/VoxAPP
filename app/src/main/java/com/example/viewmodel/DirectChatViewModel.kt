@@ -772,6 +772,32 @@ class DirectChatViewModel(
         }
     }
 
+    fun deleteOwnMessage(message: DirectMessage) {
+        if (message.id.isBlank()) return
+        if (message.senderId != currentUserId) {
+            deleteMessageForMe(message)
+            return
+        }
+        val thread = (threadState.value as? UiState.Success)?.data
+        if (thread != null && thread.pinnedMessageId.isNotBlank() && thread.pinnedMessageId == message.id) {
+            _snackbarEvents.tryEmit("Unpin this message before deleting it.")
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteDirectMessage(
+                threadId = threadId,
+                messageId = message.id
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Your message was deleted.")
+            }.onFailure {
+                // Fallback to hiding locally if delete is restricted
+                repository.hideDirectMessageForSelf(threadId = threadId, messageId = message.id)
+                    .onSuccess { _snackbarEvents.tryEmit("Message deleted on your end.") }
+                    .onFailure { err -> _snackbarEvents.tryEmit(err.message ?: "Could not delete message") }
+            }
+        }
+    }
+
     fun sendVoxOfficialReply(
         text: String,
         senderName: String,
@@ -1082,13 +1108,23 @@ class DirectChatViewModel(
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (enabled) {
             LivePttSessionManager.clearPendingDisableForThread(threadId)
-            // Uncheck PTT Voice-to-Text on both the DM screen and lockscreen for this DM user
+            // Uncheck PTT Voice-to-Text and Do Not Disturb on both the DM screen and lockscreen
             // immediately when connecting PTT Live.
             LivePttSessionManager.setPttVoiceToTextForThread(
                 context = appContext,
                 threadId = threadId,
                 enabled = false
             )
+            if (LivePttSessionManager.isLockScreenDndEnabled.value ||
+                LivePttSessionManager.threadDndActiveForMe.value ||
+                thread.isPttDndEnabledFor(currentUserId)
+            ) {
+                LivePttSessionManager.setLockScreenDndEnabled(
+                    context = appContext,
+                    enabled = false,
+                    targetThreadId = threadId
+                )
+            }
         }
         val peerName = thread.displayTitle(currentUserId).ifBlank { "this chat" }
         val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
@@ -1102,11 +1138,15 @@ class DirectChatViewModel(
                     if (enabled) {
                         val updatedPtt = (thread.pttEnabledUserIds + currentUserId).distinct()
                         val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != currentUserId }
+                        val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != currentUserId }
+                        val updatedDnd = thread.pttDndUserIds.filter { it != currentUserId }
                         LivePttSessionManager.syncActiveThreadPttFlags(
                             context = appContext,
                             thread = thread.copy(
                                 pttEnabledUserIds = updatedPtt,
-                                pttVoiceToTextUserIds = updatedVtt
+                                pttVoiceToTextUserIds = updatedVtt,
+                                pttListenOnlyUserIds = updatedListenOnly,
+                                pttDndUserIds = updatedDnd
                             ),
                             currentUserId = currentUserId
                         )
@@ -1287,6 +1327,39 @@ class DirectChatViewModel(
                 markExplicitVoiceCall = false
             )
             _snackbarEvents.tryEmit("Muted — Group DM Admin took priority microphone.")
+        }
+    }
+
+    /**
+     * Force-releases a stuck or noisy PTT transmission in this DM / Group DM and resets
+     * audio focus cleanly for all participants.
+     */
+    fun forceReleaseDirectThreadMic(actorName: String, actorTier: StaffTier) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.forceReleaseDirectThreadMic(
+                thread = thread,
+                actorName = actorName,
+                actorTier = actorTier
+            ).onSuccess {
+                LivePttSessionManager.forceReleaseMicFocus(
+                    context = appContext,
+                    threadId = thread.id,
+                    actorName = actorName
+                )
+                if (isMicActive.value) {
+                    PrivateVoiceCallSessionManager.setMicEnabled(
+                        context = appContext,
+                        threadId = threadId,
+                        peerName = currentPeerTitle(),
+                        enabled = false,
+                        markExplicitVoiceCall = false
+                    )
+                }
+                _snackbarEvents.tryEmit("🎙️ Force-released PTT mic & reset audio focus.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not force-release PTT mic.")
+            }
         }
     }
 
@@ -1605,10 +1678,36 @@ class DirectChatViewModel(
      * Stops watching a peer's DM live video. If local mic/camera are off and the user did not
      * accept a full voice call, cleanly disconnects LiveKit and restores background PTT eligibility.
      */
-    fun stopWatchingVideo() {
+    fun stopWatchingVideo(
+        notifyStopped: Boolean = false,
+        viewerName: String = "",
+        viewerTier: StaffTier = StaffTier.USER,
+        displayedTier: StaffTier = viewerTier,
+        broadcasterName: String = ""
+    ) {
+        val prevWatchingUid = _watchingVideoUserId.value
         _watchingVideoUserId.value = null
         _pendingVideoAudioConsent.value = null
         lastPromptedVideoBroadcasterUid = null
+        if (notifyStopped && !prevWatchingUid.isNullOrBlank()) {
+            val activeThread = (threadState.value as? UiState.Success)?.data
+            val safeViewer = viewerName.trim().ifBlank { "Member" }
+            val safeBroadcaster = broadcasterName.trim().ifBlank { "Member" }
+            if (activeThread != null && !activeThread.voxOfficial && !_isInvisibleOwnerMode.value) {
+                viewModelScope.launch {
+                    runCatching {
+                        repository.sendDirectMessage(
+                            thread = activeThread,
+                            senderName = safeViewer,
+                            senderTier = viewerTier,
+                            text = "👁️ $safeViewer stopped viewing $safeBroadcaster's live video.",
+                            messageType = DirectMessage.TYPE_SUPPORT_HANDOFF,
+                            displayedSenderTier = displayedTier
+                        )
+                    }
+                }
+            }
+        }
         disconnectLiveKitIfIdle()
     }
 
@@ -2164,7 +2263,9 @@ class DirectChatViewModel(
             }
         }
         clearTypingNow(useExternalScope = true)
-        clearVideoBroadcastingNow(useExternalScope = true)
+        if (!com.example.media.GlobalFloatingVideoManager.isFloatingForDm(threadId)) {
+            clearVideoBroadcastingNow(useExternalScope = true)
+        }
         PrivateVoiceCallSessionManager.onDirectChatScreenClosed(appContext, threadId)
     }
 

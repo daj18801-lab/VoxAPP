@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdminNotification
 import com.example.data.AdminPreviewMode
+import com.example.data.AdminUserHistoryBundle
 import com.example.data.AlertSeverity
 import com.example.data.AppBroadcast
 import com.example.data.AppConfig
@@ -24,6 +25,9 @@ import com.example.data.EmployeeRequest
 import com.example.data.EmployeeRequestCategory
 import com.example.data.EmployeeRequestStatus
 import com.example.data.Friendship
+import com.example.data.GlobalChatNotice
+import com.example.data.GlobalNoticeCategory
+import com.example.data.GlobalNoticeTarget
 import com.example.data.PerkGrant
 import com.example.data.PointTransaction
 import com.example.data.PresenceStatus
@@ -47,6 +51,7 @@ import com.example.data.RoomVisibility
 import com.example.data.SafetyReport
 import com.example.data.SpotlightFrameColor
 import com.example.data.formatUsdCents
+import com.example.data.StaffActionLog
 import com.example.data.StaffCapabilities
 import com.example.data.StaffInvite
 import com.example.data.StaffRole
@@ -59,6 +64,7 @@ import com.example.data.SuspensionRequestStatus
 import com.example.data.UiState
 import com.example.data.UsageLimitHit
 import com.example.data.UsageLimitType
+import com.example.data.UserActivityLimitPeek
 import com.example.data.UserAlert
 import com.example.data.UserFileNote
 import com.example.data.UserFollow
@@ -286,6 +292,17 @@ class MainViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
             initialValue = emptyList()
+        )
+
+    val globalChatNoticeState: StateFlow<GlobalChatNotice?> = repository.observeGlobalChatNotice()
+        .catch { error ->
+            Log.w(TAG, "Error observing global chat notice", unwrapFirestoreError(error))
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = null
         )
 
     val massVoxMessagesState: StateFlow<List<DirectMessage>> =
@@ -743,6 +760,19 @@ class MainViewModel(
         isStaffFlow.flatMapLatest { isStaffNow ->
             if (isStaffNow) {
                 repository.observePerkGrants().catch { emit(emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val staffActionLogsState: StateFlow<List<StaffActionLog>> =
+        isStaffFlow.flatMapLatest { isStaffNow ->
+            if (isStaffNow) {
+                repository.observeStaffActionLogs().catch { emit(emptyList()) }
             } else {
                 flowOf(emptyList())
             }
@@ -3593,6 +3623,47 @@ class MainViewModel(
     fun observeUserFileNotes(targetUserId: String): Flow<List<UserFileNote>> =
         repository.observeUserFileNotes(targetUserId)
 
+    /**
+     * Staff & Admin action: drops a stuck audio, voice call, video call, room media, or PTT
+     * session for [targetUserId] so their device reconnects cleanly.
+     */
+    fun forceDisconnectUserSessions(
+        targetUserId: String,
+        targetName: String,
+        reason: String = "Session reset by staff",
+        onDone: () -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Support Staff or Admins can force-disconnect sessions.")
+            return
+        }
+        viewModelScope.launch {
+            repository.forceDisconnectUserSessions(
+                targetUserId = targetUserId,
+                targetName = targetName,
+                actorName = effectiveMyProfile().displayName,
+                actorTier = caps.tier,
+                reason = reason
+            ).onSuccess {
+                _snackbarEvents.tryEmit("⚡ Reset live audio, video & PTT sessions for $targetName.")
+                onDone()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not reset sessions for $targetName.")
+            }
+        }
+    }
+
+    /**
+     * Admin-only consolidated history lookup (bans, mutes, safety reports, perk grants, and profile state).
+     */
+    suspend fun loadAdminUserHistoryBundle(targetUserId: String): Result<AdminUserHistoryBundle> {
+        if (!staffCapabilities.value.isAdmin) {
+            return Result.failure(IllegalStateException("Only Admins can view full moderation & perk history."))
+        }
+        return repository.loadAdminUserHistoryBundle(targetUserId)
+    }
+
     fun acknowledgeStrikeWarning() {
         viewModelScope.launch {
             repository.acknowledgeStrikeWarning()
@@ -4845,6 +4916,69 @@ class MainViewModel(
                 expectedCallId = expectedCallId,
                 endedByName = currentActorName()
             )
+        }
+    }
+
+    suspend fun loadUserActivityLimitPeek(targetUserId: String): Result<UserActivityLimitPeek> {
+        val caps = realStaffCapabilities.value
+        if (!caps.isStaff) {
+            return Result.failure(IllegalStateException("Staff or Admin privileges required."))
+        }
+        return repository.loadUserActivityLimitPeek(
+            targetUserId = targetUserId,
+            callerIsAdmin = caps.isAdmin
+        )
+    }
+
+    fun publishGlobalChatNotice(
+        category: GlobalNoticeCategory,
+        targetScope: GlobalNoticeTarget,
+        title: String,
+        message: String,
+        durationMinutes: Long,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        val caps = realStaffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Admins and Support Staff can broadcast room/DM notices.")
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.publishGlobalChatNotice(
+                category = category,
+                targetScope = targetScope,
+                title = title,
+                message = message,
+                durationMinutes = durationMinutes,
+                senderName = currentActorName(),
+                senderTier = caps.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Live ${category.label} banner pushed across ${targetScope.label}!")
+                onDone(true)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not publish notice banner")
+                onDone(false)
+            }
+        }
+    }
+
+    fun clearGlobalChatNotice(onDone: () -> Unit = {}) {
+        val caps = realStaffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only Admins and Support Staff can clear status notices.")
+            return
+        }
+        viewModelScope.launch {
+            repository.clearGlobalChatNotice(
+                actorName = currentActorName(),
+                actorTier = caps.tier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Active Rooms/DMs status banner cleared.")
+                onDone()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not clear banner")
+            }
         }
     }
 

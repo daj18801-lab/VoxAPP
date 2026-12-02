@@ -72,6 +72,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Mic
@@ -2888,295 +2890,451 @@ private fun LockScreenPttContent(
 
         Spacer(Modifier.height(4.dp))
 
-        // Bottom-Anchored Lock-Screen Quick Controls: Beep, Speaker Toggle, PTT Silent Mode, Silence Beep, Voice-to-Text, DND, Volume
+        // Collapsible Bottom Lock-Screen Quick Controls drop-down to maximize open lockscreen space
+        var controlsExpanded by remember { mutableStateOf(false) }
+        val activeStatusSummary = remember(
+            isLoudspeakerEnabled,
+            isPttSilentMode,
+            isPttVoiceToTextEnabled,
+            isDndEffectivelyOn,
+            isBeepSilenced,
+            isVolumeAdjustMode
+        ) {
+            buildList {
+                if (isLoudspeakerEnabled) add("Loud") else add("Earpiece")
+                if (isPttSilentMode) add("Silent")
+                if (isPttVoiceToTextEnabled) add("VTT")
+                if (isDndEffectivelyOn) add("DND")
+                if (isBeepSilenced) add("No Beep")
+                if (isVolumeAdjustMode) add("Vol")
+            }.joinToString(" · ")
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (controlsExpanded) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    Color.White.copy(alpha = 0.10f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (controlsExpanded) Color(0xFF38BDF8).copy(alpha = 0.65f)
+                    else Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { controlsExpanded = !controlsExpanded }
+                    .testTag("lock_screen_controls_dropdown_toggle")
             ) {
-                LockScreenQuickControlButton(
-                    title = if (beepCooldownSec > 0) "Beep Limit" else "Beep",
-                    subtitle = if (beepCooldownSec > 0) {
-                        "Wait ${formatBeepCooldown(beepCooldownSec)} (0/5)"
-                    } else {
-                        "Beep & vibrate ($remainingBeeps/5)"
-                    },
-                    icon = Icons.Filled.NotificationsActive,
-                    isActive = beepCooldownSec > 0,
-                    accentColor = if (beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_ptt_beep_button"),
-                    onClick = {
-                        LivePttSessionManager.sendPttBeep(
-                            context = context,
-                            threadId = effectivePttThreadId
-                        ) { result ->
-                            result.onSuccess { msg ->
-                                beepFeedbackIsError = false
-                                beepFeedbackText = msg
-                            }.onFailure { err ->
-                                beepFeedbackIsError = true
-                                beepFeedbackText = err.message ?: "Unable to send beep right now."
-                            }
-                        }
-                    }
-                )
-                LockScreenQuickControlButton(
-                    title = if (isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker",
-                    subtitle = if (isLoudspeakerEnabled) "Tap for earpiece" else "Tap for loud",
-                    icon = if (isLoudspeakerEnabled) {
-                        Icons.AutoMirrored.Filled.VolumeUp
-                    } else {
-                        Icons.Filled.PhoneInTalk
-                    },
-                    isActive = isLoudspeakerEnabled,
-                    accentColor = Color(0xFF38BDF8),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_ptt_speaker_toggle"),
-                    onClick = { LivePttSessionManager.toggleLoudspeaker(context) }
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LockScreenQuickControlButton(
-                    title = if (isPttSilentMode) "PTT Silent ON" else "PTT Silent",
-                    subtitle = if (isPttSilentMode) {
-                        "No audio • PTT → Text"
-                    } else {
-                        "Silent + PTT → Text"
-                    },
-                    icon = if (isPttSilentMode) {
-                        Icons.AutoMirrored.Filled.VolumeOff
-                    } else {
-                        Icons.Filled.Hearing
-                    },
-                    isActive = isPttSilentMode,
-                    accentColor = Color(0xFFF97316),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_ptt_silent_toggle"),
-                    onClick = { LivePttSessionManager.togglePttSilentMode(context) }
-                )
-                LockScreenQuickControlButton(
-                    title = if (isBeepSilenced) "Beeps Silenced" else "Beep Sound ON",
-                    subtitle = if (isBeepSilenced) "Tap to allow beeps" else "Tap to silence beep",
-                    icon = if (isBeepSilenced) {
-                        Icons.Filled.NotificationsOff
-                    } else {
-                        Icons.Filled.Notifications
-                    },
-                    isActive = isBeepSilenced,
-                    accentColor = Color(0xFFA855F7),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_ptt_silence_beep_toggle"),
-                    onClick = { LivePttSessionManager.toggleBeepSilenced(context) }
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LockScreenQuickControlButton(
-                    title = if (isPttVoiceToTextEnabled) "Voice-to-Text ON" else "Voice-to-Text",
-                    subtitle = if (isPttVoiceToTextEnabled) {
-                        "No audio • Sends text"
-                    } else {
-                        "PTT sends text only"
-                    },
-                    icon = Icons.Filled.Subtitles,
-                    isActive = isPttVoiceToTextEnabled,
-                    accentColor = Color(0xFF10B981),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_vtt_toggle_button"),
-                    onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
-                )
-                LockScreenQuickControlButton(
-                    title = if (isDndEffectivelyOn) "Do Not Disturb ON" else "Do Not Disturb",
-                    subtitle = if (isDndEffectivelyOn) {
-                        "Incoming PTT → Text"
-                    } else {
-                        "Incoming PTT as text"
-                    },
-                    icon = Icons.Filled.DoNotDisturbOn,
-                    isActive = isDndEffectivelyOn,
-                    accentColor = Color(0xFFE11D48),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lock_screen_dnd_toggle_button"),
-                    onClick = { LivePttSessionManager.toggleLockScreenDnd(context) }
-                )
-            }
-            if (isVolumeDownPttEnabled) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LockScreenQuickControlButton(
-                        title = "Vol Down PTT: ON",
-                        subtitle = if (isVolumeAdjustMode) {
-                            "Paused for volume"
-                        } else {
-                            "Hold Vol Down to talk"
-                        },
-                        icon = Icons.AutoMirrored.Filled.VolumeDown,
-                        isActive = !isVolumeAdjustMode,
-                        accentColor = Color(0xFF38BDF8),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_volume_down_ptt_toggle"),
-                        onClick = {
-                            if (isVolumeAdjustMode) {
-                                onToggleVolumeAdjustMode()
-                            }
-                            LivePttSessionManager.toggleVolumeDownPtt(context)
-                        }
-                    )
-                    LockScreenQuickControlButton(
-                        title = if (isVolumeAdjustMode) "Volume Mode ON" else "Adjust Volume",
-                        subtitle = if (isVolumeAdjustMode) {
-                            "Vol keys adjust ($phoneVolumePercent%)"
-                        } else {
-                            "Unlock Vol keys ($phoneVolumePercent%)"
-                        },
-                        icon = Icons.Filled.Tune,
-                        isActive = isVolumeAdjustMode,
-                        accentColor = Color(0xFFF59E0B),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_volume_adjust_toggle"),
-                        onClick = onToggleVolumeAdjustMode
-                    )
-                }
-                AnimatedVisibility(visible = isVolumeAdjustMode) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .testTag("lock_screen_volume_slider_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (isLoudspeakerEnabled) "Loudspeaker Volume" else "Earpiece Volume",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "$phoneVolumePercent%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFFFBBF24)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilledTonalIconButton(
-                                    onClick = { onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("lock_screen_volume_minus_button"),
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = Color.White.copy(alpha = 0.14f),
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Remove,
-                                        contentDescription = "Lower phone volume",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Slider(
-                                    value = phoneVolumePercent / 100f,
-                                    onValueChange = { fraction ->
-                                        onSetPhoneVolumePercent((fraction * 100f).toInt())
-                                    },
-                                    valueRange = 0f..1f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFFFBBF24),
-                                        activeTrackColor = Color(0xFFF59E0B),
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("lock_screen_volume_slider")
-                                )
-                                FilledTonalIconButton(
-                                    onClick = { onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("lock_screen_volume_plus_button"),
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = Color.White.copy(alpha = 0.14f),
-                                        contentColor = Color.White
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Add,
-                                        contentDescription = "Raise phone volume",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                LockScreenQuickControlButton(
-                    title = "Volume Down Key PTT: OFF",
-                    subtitle = "Off — Volume Down adjusts sound normally",
-                    icon = Icons.AutoMirrored.Filled.VolumeOff,
-                    isActive = false,
-                    accentColor = Color(0xFF38BDF8),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("lock_screen_volume_down_ptt_toggle"),
-                    onClick = { LivePttSessionManager.toggleVolumeDownPtt(context) }
-                )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (controlsExpanded) "Hide Controls" else "Controls",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = activeStatusSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (controlsExpanded) {
+                            Icons.Filled.KeyboardArrowUp
+                        } else {
+                            Icons.Filled.KeyboardArrowDown
+                        },
+                        contentDescription = if (controlsExpanded) "Collapse controls" else "Expand controls",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            if (isVolumeDownPttEnabled && isVolumeAdjustMode && !controlsExpanded) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lock_screen_volume_slider_compact_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
+                            modifier = Modifier.size(36.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Remove,
+                                contentDescription = "Lower phone volume",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Slider(
+                            value = phoneVolumePercent / 100f,
+                            onValueChange = { fraction ->
+                                onSetPhoneVolumePercent((fraction * 100f).toInt())
+                            },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFFBBF24),
+                                activeTrackColor = Color(0xFFF59E0B),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalIconButton(
+                            onClick = { onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
+                            modifier = Modifier.size(36.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.14f),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Raise phone volume",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = controlsExpanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LockScreenQuickControlButton(
+                            title = if (beepCooldownSec > 0) "Beep Limit" else "Beep",
+                            subtitle = if (beepCooldownSec > 0) {
+                                "Wait ${formatBeepCooldown(beepCooldownSec)} (0/5)"
+                            } else {
+                                "Beep & vibrate ($remainingBeeps/5)"
+                            },
+                            icon = Icons.Filled.NotificationsActive,
+                            isActive = beepCooldownSec > 0,
+                            accentColor = if (beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_ptt_beep_button"),
+                            onClick = {
+                                LivePttSessionManager.sendPttBeep(
+                                    context = context,
+                                    threadId = effectivePttThreadId
+                                ) { result ->
+                                    result.onSuccess { msg ->
+                                        beepFeedbackIsError = false
+                                        beepFeedbackText = msg
+                                    }.onFailure { err ->
+                                        beepFeedbackIsError = true
+                                        beepFeedbackText = err.message ?: "Unable to send beep right now."
+                                    }
+                                }
+                            }
+                        )
+                        LockScreenQuickControlButton(
+                            title = if (isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker",
+                            subtitle = if (isLoudspeakerEnabled) "Tap for earpiece" else "Tap for loud",
+                            icon = if (isLoudspeakerEnabled) {
+                                Icons.AutoMirrored.Filled.VolumeUp
+                            } else {
+                                Icons.Filled.PhoneInTalk
+                            },
+                            isActive = isLoudspeakerEnabled,
+                            accentColor = Color(0xFF38BDF8),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_ptt_speaker_toggle"),
+                            onClick = { LivePttSessionManager.toggleLoudspeaker(context) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LockScreenQuickControlButton(
+                            title = if (isPttSilentMode) "PTT Silent ON" else "PTT Silent",
+                            subtitle = if (isPttSilentMode) {
+                                "No audio • PTT → Text"
+                            } else {
+                                "Silent + PTT → Text"
+                            },
+                            icon = if (isPttSilentMode) {
+                                Icons.AutoMirrored.Filled.VolumeOff
+                            } else {
+                                Icons.Filled.Hearing
+                            },
+                            isActive = isPttSilentMode,
+                            accentColor = Color(0xFFF97316),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_ptt_silent_toggle"),
+                            onClick = { LivePttSessionManager.togglePttSilentMode(context) }
+                        )
+                        LockScreenQuickControlButton(
+                            title = if (isBeepSilenced) "Beeps Silenced" else "Beep Sound ON",
+                            subtitle = if (isBeepSilenced) "Tap to allow beeps" else "Tap to silence beep",
+                            icon = if (isBeepSilenced) {
+                                Icons.Filled.NotificationsOff
+                            } else {
+                                Icons.Filled.Notifications
+                            },
+                            isActive = isBeepSilenced,
+                            accentColor = Color(0xFFA855F7),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_ptt_silence_beep_toggle"),
+                            onClick = { LivePttSessionManager.toggleBeepSilenced(context) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LockScreenQuickControlButton(
+                            title = if (isPttVoiceToTextEnabled) "Voice-to-Text ON" else "Voice-to-Text",
+                            subtitle = if (isPttVoiceToTextEnabled) {
+                                "No audio • Sends text"
+                            } else {
+                                "PTT sends text only"
+                            },
+                            icon = Icons.Filled.Subtitles,
+                            isActive = isPttVoiceToTextEnabled,
+                            accentColor = Color(0xFF10B981),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_vtt_toggle_button"),
+                            onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
+                        )
+                        LockScreenQuickControlButton(
+                            title = if (isDndEffectivelyOn) "Do Not Disturb ON" else "Do Not Disturb",
+                            subtitle = if (isDndEffectivelyOn) {
+                                "Incoming PTT → Text"
+                            } else {
+                                "Incoming PTT as text"
+                            },
+                            icon = Icons.Filled.DoNotDisturbOn,
+                            isActive = isDndEffectivelyOn,
+                            accentColor = Color(0xFFE11D48),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("lock_screen_dnd_toggle_button"),
+                            onClick = {
+                                LivePttSessionManager.toggleLockScreenDnd(
+                                    context = context,
+                                    targetThreadId = effectivePttThreadId ?: recentDm?.threadId
+                                )
+                            }
+                        )
+                    }
+                    if (isVolumeDownPttEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LockScreenQuickControlButton(
+                                title = "Vol Down PTT: ON",
+                                subtitle = if (isVolumeAdjustMode) {
+                                    "Paused for volume"
+                                } else {
+                                    "Hold Vol Down to talk"
+                                },
+                                icon = Icons.AutoMirrored.Filled.VolumeDown,
+                                isActive = !isVolumeAdjustMode,
+                                accentColor = Color(0xFF38BDF8),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("lock_screen_volume_down_ptt_toggle"),
+                                onClick = {
+                                    if (isVolumeAdjustMode) {
+                                        onToggleVolumeAdjustMode()
+                                    }
+                                    LivePttSessionManager.toggleVolumeDownPtt(context)
+                                }
+                            )
+                            LockScreenQuickControlButton(
+                                title = if (isVolumeAdjustMode) "Volume Mode ON" else "Adjust Volume",
+                                subtitle = if (isVolumeAdjustMode) {
+                                    "Vol keys adjust ($phoneVolumePercent%)"
+                                } else {
+                                    "Unlock Vol keys ($phoneVolumePercent%)"
+                                },
+                                icon = Icons.Filled.Tune,
+                                isActive = isVolumeAdjustMode,
+                                accentColor = Color(0xFFF59E0B),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("lock_screen_volume_adjust_toggle"),
+                                onClick = onToggleVolumeAdjustMode
+                            )
+                        }
+                        AnimatedVisibility(visible = isVolumeAdjustMode) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                                    .testTag("lock_screen_volume_slider_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isLoudspeakerEnabled) "Loudspeaker Volume" else "Earpiece Volume",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "$phoneVolumePercent%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFFBBF24)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilledTonalIconButton(
+                                            onClick = { onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("lock_screen_volume_minus_button"),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = Color.White.copy(alpha = 0.14f),
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Remove,
+                                                contentDescription = "Lower phone volume",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Slider(
+                                            value = phoneVolumePercent / 100f,
+                                            onValueChange = { fraction ->
+                                                onSetPhoneVolumePercent((fraction * 100f).toInt())
+                                            },
+                                            valueRange = 0f..1f,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color(0xFFFBBF24),
+                                                activeTrackColor = Color(0xFFF59E0B),
+                                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("lock_screen_volume_slider")
+                                        )
+                                        FilledTonalIconButton(
+                                            onClick = { onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("lock_screen_volume_plus_button"),
+                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                containerColor = Color.White.copy(alpha = 0.14f),
+                                                contentColor = Color.White
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = "Raise phone volume",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LockScreenQuickControlButton(
+                            title = "Volume Down Key PTT: OFF",
+                            subtitle = "Off — Volume Down adjusts sound normally",
+                            icon = Icons.AutoMirrored.Filled.VolumeOff,
+                            isActive = false,
+                            accentColor = Color(0xFF38BDF8),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lock_screen_volume_down_ptt_toggle"),
+                            onClick = { LivePttSessionManager.toggleVolumeDownPtt(context) }
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isVolumeDownPttEnabled && isVolumeAdjustMode ->
+                                "Volume Mode ON — Use Volume Up/Down keys or the slider to adjust phone volume. Tap Volume Mode again for PTT."
+                            voiceReplyModeActive -> "Press or hold PTT to reply to the selected DM as voice-to-text (no live audio)."
+                            isPttSilentMode -> "PTT Silent is ON — live audio is off; pressing PTT sends voice-to-text instead."
+                            isPttVoiceToTextEnabled -> "Voice-to-Text is ON — pressing PTT sends a text message without transmitting audio."
+                            !isVolumeDownPttEnabled -> "Hold PTT button to talk (Volume Down PTT is OFF). Beep pings peer (5 per 3 min)."
+                            else -> "Hold PTT or Volume Down to talk. Tap Adjust Volume anytime to change phone volume."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
+                        color = Color.White.copy(alpha = 0.68f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = when {
-                isVolumeDownPttEnabled && isVolumeAdjustMode ->
-                    "Volume Mode ON — Use Volume Up/Down keys or the slider to adjust phone volume. Tap Volume Mode again for PTT."
-                voiceReplyModeActive -> "Press or hold PTT to reply to the selected DM as voice-to-text (no live audio)."
-                isPttSilentMode -> "PTT Silent is ON — live audio is off; pressing PTT sends voice-to-text instead."
-                isPttVoiceToTextEnabled -> "Voice-to-Text is ON — pressing PTT sends a text message without transmitting audio."
-                !isVolumeDownPttEnabled -> "Hold PTT button to talk (Volume Down PTT is OFF). Beep pings peer (5 per 3 min)."
-                else -> "Hold PTT or Volume Down to talk. Tap Adjust Volume anytime to change phone volume."
-            },
-            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
-            color = Color.White.copy(alpha = 0.68f),
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp)
-        )
         }
     }
 }

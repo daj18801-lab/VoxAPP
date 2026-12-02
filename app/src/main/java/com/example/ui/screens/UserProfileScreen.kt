@@ -98,7 +98,7 @@ import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
-import com.example.ui.components.ProfileStaffCommandsCard
+import com.example.ui.components.ProfileStaffCommandsPopupDialog
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
@@ -111,6 +111,7 @@ import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.VipProfileBadge
+import com.example.ui.components.VoxProfileCoverBanner
 import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -192,7 +193,7 @@ fun UserProfileScreen(
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
-    var staffCommandsExpanded by remember(viewModel.targetUserId) { mutableStateOf(false) }
+    var showStaffCommandsPopup by remember(viewModel.targetUserId) { mutableStateOf(false) }
     val nowMillis = rememberPresenceClockMillis()
 
     LaunchedEffect(Unit) {
@@ -261,28 +262,6 @@ fun UserProfileScreen(
                                 )
                             }
                         }
-                        if (staffCapabilities.isStaff && !isSelf && staffQuickController != null) {
-                            IconButton(
-                                onClick = { staffCommandsExpanded = !staffCommandsExpanded },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("user_profile_staff_commands_toggle_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (staffCapabilities.isAdmin) {
-                                        Icons.Rounded.AdminPanelSettings
-                                    } else {
-                                        Icons.Rounded.Shield
-                                    },
-                                    contentDescription = if (staffCapabilities.isAdmin) {
-                                        "Toggle Admin Commands"
-                                    } else {
-                                        "Toggle Staff Commands"
-                                    },
-                                    tint = if (staffCapabilities.isAdmin) LiveCoral else SafetyEmerald
-                                )
-                            }
-                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -306,9 +285,11 @@ fun UserProfileScreen(
                 // Profile Hero Header
                 item(key = "user_profile_hero") {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 1.dp,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         when (entryState) {
@@ -342,28 +323,90 @@ fun UserProfileScreen(
                                         modifier = Modifier.padding(20.dp)
                                     )
                                 } else {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(18.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        SpeakingAvatarCircle(
-                                            displayName = user.displayName,
-                                            colorHex = user.avatarColorHex,
-                                            speakingLevel = 0f,
-                                            micActive = false,
-                                            size = 92.dp,
-                                            photoBase64 = user.photoBase64,
-                                            userId = user.userId,
-                                            spotlightColorHex = user.activeSpotlightColorHex(),
-                                            modifier = Modifier
-                                                .clickable(enabled = user.photoBase64.isNotBlank()) {
-                                                    showFullAvatar = true
-                                                }
-                                                .testTag("user_profile_avatar")
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        VoxProfileCoverBanner(
+                                            accentHex = user.avatarColorHex,
+                                            height = 78.dp
                                         )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 18.dp, end = 18.dp, top = 30.dp, bottom = 18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            val showStaffCommandIcon = staffCapabilities.isStaff && !isSelf && staffQuickController != null
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (showStaffCommandIcon) {
+                                                    // Mirror spacer on left so the user's picture stays dead-center
+                                                    Spacer(modifier = Modifier.width(60.dp))
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    shadowElevation = 3.dp,
+                                                    modifier = Modifier.size(100.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        SpeakingAvatarCircle(
+                                                            displayName = user.displayName,
+                                                            colorHex = user.avatarColorHex,
+                                                            speakingLevel = 0f,
+                                                            micActive = false,
+                                                            size = 92.dp,
+                                                            photoBase64 = user.photoBase64,
+                                                            userId = user.userId,
+                                                            spotlightColorHex = user.activeSpotlightColorHex(),
+                                                            modifier = Modifier
+                                                                .clickable(enabled = user.photoBase64.isNotBlank()) {
+                                                                    showFullAvatar = true
+                                                                }
+                                                                .testTag("user_profile_avatar")
+                                                        )
+                                                    }
+                                                }
+                                                if (showStaffCommandIcon) {
+                                                    Spacer(modifier = Modifier.width(12.dp))
+                                                    val staffAccent = if (staffCapabilities.isAdmin) LiveCoral else SafetyEmerald
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        shadowElevation = 2.dp,
+                                                        border = BorderStroke(1.5.dp, staffAccent.copy(alpha = 0.65f)),
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { showStaffCommandsPopup = true }
+                                                            .testTag("user_profile_staff_commands_icon_button")
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .background(staffAccent.copy(alpha = 0.14f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (staffCapabilities.isAdmin) {
+                                                                    Icons.Rounded.AdminPanelSettings
+                                                                } else {
+                                                                    Icons.Rounded.Shield
+                                                                },
+                                                                contentDescription = if (staffCapabilities.isAdmin) {
+                                                                    "Open Admin Commands"
+                                                                } else {
+                                                                    "Open Staff Commands"
+                                                                },
+                                                                tint = staffAccent,
+                                                                modifier = Modifier.size(24.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
 
                                         val displayedStatus = user.displayedStatusFor(
                                             viewerIsStaff = staffCapabilities.isStaff,
@@ -555,76 +598,6 @@ fun UserProfileScreen(
                                                         text = "App Time",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Quick Stats & Pictures Button Row
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = if (selectedProfileTab == 0) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                                },
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .clickable { selectedProfileTab = 0 }
-                                                    .testTag("user_profile_posts_pill")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.DynamicFeed,
-                                                        contentDescription = null,
-                                                        tint = if (selectedProfileTab == 0) Color.White else MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Text(
-                                                        text = "${posts.size} ${if (posts.size == 1) "Post" else "Posts"}",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = if (selectedProfileTab == 0) Color.White else MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            }
-
-                                            // Pictures Button -> Opens Photos Tab
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = if (selectedProfileTab == 1) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                },
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .clickable { selectedProfileTab = 1 }
-                                                    .testTag("user_profile_pictures_button")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PhotoLibrary,
-                                                        contentDescription = "View all photos",
-                                                        tint = if (selectedProfileTab == 1) Color.White else MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Pictures (${photoPosts.size})",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = if (selectedProfileTab == 1) Color.White else MaterialTheme.colorScheme.primary
                                                     )
                                                 }
                                             }
@@ -894,28 +867,11 @@ fun UserProfileScreen(
                                                 }
                                             }
                                         }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                // Easy-to-navigate Admin & Staff Commands Hub (shown when Staff or Admin views another user's profile)
-                if (staffCapabilities.isStaff && !isSelf && staffQuickController != null && entry != null) {
-                    item(key = "profile_staff_commands") {
-                        val snapshot = staffQuickController.resolveSnapshot(
-                            targetUserId = entry.userId,
-                            fallbackName = entry.displayName,
-                            fallbackTier = tier,
-                            liveProfileOverride = targetUserProfileForStaff
-                        )
-                        ProfileStaffCommandsCard(
-                            snapshot = snapshot,
-                            controller = staffQuickController,
-                            expanded = staffCommandsExpanded,
-                            onToggleExpanded = { staffCommandsExpanded = !staffCommandsExpanded }
-                        )
                     }
                 }
 
@@ -1532,6 +1488,20 @@ fun UserProfileScreen(
             currentUserId = viewModel.currentUserId,
             onOpenUserProfile = onOpenUserProfile,
             onDismiss = { activeConnectionsPopup = null }
+        )
+    }
+
+    if (showStaffCommandsPopup && staffCapabilities.isStaff && !isSelf && staffQuickController != null && entry != null) {
+        val snapshot = staffQuickController.resolveSnapshot(
+            targetUserId = entry.userId,
+            fallbackName = entry.displayName,
+            fallbackTier = tier,
+            liveProfileOverride = targetUserProfileForStaff
+        )
+        ProfileStaffCommandsPopupDialog(
+            snapshot = snapshot,
+            controller = staffQuickController,
+            onDismiss = { showStaffCommandsPopup = false }
         )
     }
 }

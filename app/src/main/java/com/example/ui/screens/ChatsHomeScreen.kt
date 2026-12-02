@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lock
@@ -73,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +94,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -275,6 +279,12 @@ fun ChatsHomeScreen(
     var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var showPostActivityNotifSheet by remember { mutableStateOf(false) }
+    var showWelcomeGuide by remember(currentUserId) {
+        mutableStateOf(!isSubAccount && !com.example.ui.components.VoxQuickStartPrefs.hasSeenWelcomeTour(context, currentUserId))
+    }
+    var quickStartDismissed by remember(currentUserId) {
+        mutableStateOf(com.example.ui.components.VoxQuickStartPrefs.isQuickStartCardDismissed(context, currentUserId))
+    }
     val postActivityNotifEnabled by com.example.notifications.DirectMessageNotificationHelper.postActivityEnabled
         .collectAsStateWithLifecycle()
     val recentPostActivities by com.example.notifications.DirectMessageNotificationHelper.recentPostActivities
@@ -641,7 +651,7 @@ fun ChatsHomeScreen(
                                                 .align(Alignment.TopEnd)
                                                 .size(16.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
+                                                .background(LiveCoral),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -704,6 +714,23 @@ fun ChatsHomeScreen(
                                                 color = androidx.compose.ui.graphics.Color.White
                                             )
                                         }
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { showWelcomeGuide = true },
+                                        modifier = Modifier.testTag("chats_open_guide_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HelpOutline,
+                                            contentDescription = "Quick guide and tips",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
                                     }
                                 }
                                 TopBarSafetyShieldButton(
@@ -830,11 +857,59 @@ fun ChatsHomeScreen(
 
                 if (!isSubAccount) {
                     item(key = "quick_friends_strip") {
+                        val onlineFriendsCount = remember(acceptedFriends, directoryByUid, staffCapabilities.isStaff, nowMillis) {
+                            acceptedFriends.count { f ->
+                                val otherId = f.otherUserId(currentUserId)
+                                val st = directoryByUid[otherId]?.displayedStatusFor(
+                                    viewerIsStaff = staffCapabilities.isStaff,
+                                    nowMillis = nowMillis
+                                )
+                                st == PresenceStatus.ONLINE
+                            }
+                        }
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                            Column(modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .padding(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Friends & Stories",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (onlineFriendsCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = SafetyEmerald.copy(alpha = 0.14f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(SafetyEmerald)
+                                                )
+                                                Text(
+                                                    text = "$onlineFriendsCount online",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = SafetyEmerald
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 14.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1216,7 +1291,23 @@ fun ChatsHomeScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    }
+
+                    if (!quickStartDismissed && selectedFilter == 0) {
+                        item(key = "new_user_quick_start") {
+                            com.example.ui.components.NewUserQuickStartBanner(
+                                displayName = userProfile?.effectiveDisplayName().orEmpty(),
+                                onStartChat = { showNewChatSheet = true },
+                                onOpenRooms = onOpenRoomsTab,
+                                onOpenTour = { showWelcomeGuide = true },
+                                onDismiss = {
+                                    quickStartDismissed = true
+                                    com.example.ui.components.VoxQuickStartPrefs.dismissQuickStartCard(context, currentUserId)
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1296,65 +1387,20 @@ fun ChatsHomeScreen(
 
                     if (friendStoryGroups.isEmpty()) {
                         item(key = "chats_friends_stories_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 24.dp, vertical = 32.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(56.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AutoAwesome,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "No friend stories right now",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "When your friends post a 24-hour story, they'll show up right here.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Button(
-                                        onClick = {
-                                            quickCreateInitialMode = QuickCreateMode.STORY
-                                            showQuickCreateSheet = true
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.testTag("chats_empty_post_story_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Post a Story")
-                                    }
-                                }
-                            }
+                            com.example.ui.components.VoxEmptyStateCard(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "No friend stories right now",
+                                subtitle = "When your friends share a 24-hour photo or snap story, it will pop up right here.",
+                                accentColor = LiveCoral,
+                                actionLabel = "Post a Story",
+                                actionIcon = Icons.Rounded.Add,
+                                actionTestTag = "chats_empty_post_story_button",
+                                onActionClick = {
+                                    quickCreateInitialMode = QuickCreateMode.STORY
+                                    showQuickCreateSheet = true
+                                },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
                         }
                     } else {
                         itemsIndexed(
@@ -1896,55 +1942,18 @@ fun ChatsHomeScreen(
                     is UiState.Success -> {
                         if (filteredThreads.isEmpty()) {
                             item(key = "chats_empty") {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(24.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(56.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChatBubble,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = stringResource(R.string.empty_chats_title),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.empty_chats_subtitle),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { showNewChatSheet = true },
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.testTag("empty_new_chat_button")
-                                        ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("New Chat")
-                                        }
-                                    }
-                                }
+                                com.example.ui.components.VoxEmptyStateCard(
+                                    icon = Icons.Rounded.ChatBubble,
+                                    title = stringResource(R.string.empty_chats_title),
+                                    subtitle = stringResource(R.string.empty_chats_subtitle),
+                                    actionLabel = "New Chat",
+                                    actionIcon = Icons.Rounded.Add,
+                                    actionTestTag = "empty_new_chat_button",
+                                    onActionClick = { showNewChatSheet = true },
+                                    secondaryActionLabel = "Quick Tour",
+                                    onSecondaryActionClick = { showWelcomeGuide = true },
+                                    modifier = Modifier.padding(16.dp)
+                                )
                             }
                         } else {
                             val voxOfficialThreads = filteredThreads.filter { it.voxOfficial }
@@ -2056,12 +2065,6 @@ fun ChatsHomeScreen(
                                         else onOpenUserProfile(otherUid)
                                     }
                                 )
-                                if (!isPttHere && !isVoiceCallHere) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                        modifier = Modifier.padding(start = 76.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -2071,71 +2074,126 @@ fun ChatsHomeScreen(
         }
 
         if (!isSubAccount) {
-            FloatingActionButton(
-                onClick = {
-                    quickCreateInitialMode = QuickCreateMode.POST
-                    showQuickCreateSheet = true
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = androidx.compose.ui.graphics.Color.White,
-                shape = CircleShape,
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
-                    .size(62.dp)
-                    .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                    .testTag("chats_quick_create_button")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add post or 24-hour story",
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+                Surface(
+                    onClick = {
+                        quickCreateInitialMode = QuickCreateMode.POST
+                        showQuickCreateSheet = true
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .testTag("chats_quick_create_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add post or 24-hour story",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        Text(
+                            text = "Create",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                }
 
-            FloatingActionButton(
-                onClick = { showNewChatSheet = true },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.primary,
-                shape = CircleShape,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 18.dp)
-                    .size(54.dp)
-                    .testTag("fab_new_private_chat")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChatBubble,
-                    contentDescription = "Start new private chat",
-                    modifier = Modifier.size(23.dp)
-                )
+                Surface(
+                    onClick = { showNewChatSheet = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .testTag("fab_new_private_chat")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubble,
+                            contentDescription = "Start new private chat",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = "New Chat",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
     }
 
+    if (showWelcomeGuide) {
+        com.example.ui.components.VoxWelcomeGuideDialog(
+            onDismiss = {
+                showWelcomeGuide = false
+                com.example.ui.components.VoxQuickStartPrefs.markWelcomeTourSeen(context, currentUserId)
+            }
+        )
+    }
+
     if (showNewChatSheet) {
-        ModalBottomSheet(
+        Dialog(
             onDismissRequest = { showNewChatSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            NewPrivateChatSheetContent(
-                friends = acceptedFriends,
-                directoryUsers = otherDirectoryUsers,
-                directoryByUid = directoryByUid,
-                currentUserId = currentUserId,
-                viewerIsStaff = staffCapabilities.isStaff,
-                nowMillis = nowMillis,
-                onSelectUser = { uid, name, color, tier ->
-                    showNewChatSheet = false
-                    onStartChatWithUser(uid, name, color, tier)
-                }
-            )
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 320.dp)
+                    .testTag("new_private_chat_dialog")
+            ) {
+                NewPrivateChatSheetContent(
+                    friends = acceptedFriends,
+                    directoryUsers = otherDirectoryUsers,
+                    directoryByUid = directoryByUid,
+                    currentUserId = currentUserId,
+                    viewerIsStaff = staffCapabilities.isStaff,
+                    nowMillis = nowMillis,
+                    onClose = { showNewChatSheet = false },
+                    onSelectUser = { uid, name, color, tier ->
+                        showNewChatSheet = false
+                        onStartChatWithUser(uid, name, color, tier)
+                    }
+                )
+            }
         }
     }
 
     if (showQuickCreateSheet) {
+        val quickCreateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showQuickCreateSheet = false },
+            sheetState = quickCreateSheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             QuickCreatePostSheet(
@@ -2878,30 +2936,32 @@ private fun SnapChatFeedRow(
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
 
     Surface(
-        shape = when {
-            isVoxOfficial -> RoundedCornerShape(16.dp)
-            isActiveVoiceOrPtt -> RoundedCornerShape(16.dp)
-            else -> RoundedCornerShape(0.dp)
-        },
+        shape = RoundedCornerShape(18.dp),
         color = when {
-            isVoxOfficial -> LiveCoral.copy(alpha = 0.07f)
-            isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.09f)
+            isVoxOfficial -> LiveCoral.copy(alpha = 0.08f)
+            isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.10f)
+            isUnread -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
             else -> MaterialTheme.colorScheme.surface
         },
-        border = when {
-            isVoxOfficial -> BorderStroke(2.dp, LiveCoral)
-            isActiveVoiceOrPtt -> BorderStroke(2.5.dp, SafetyEmerald)
-            else -> null
-        },
+        tonalElevation = if (isUnread || isActiveVoiceOrPtt) 2.dp else 0.dp,
+        shadowElevation = if (isActiveVoiceOrPtt || isVoxOfficial) 2.dp else 1.dp,
+        border = BorderStroke(
+            width = when {
+                isVoxOfficial -> 1.8.dp
+                isActiveVoiceOrPtt -> 2.dp
+                isUnread -> 1.2.dp
+                else -> 0.8.dp
+            },
+            color = when {
+                isVoxOfficial -> LiveCoral
+                isActiveVoiceOrPtt -> SafetyEmerald
+                isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                when {
-                    isVoxOfficial -> Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    isActiveVoiceOrPtt -> Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    else -> Modifier
-                }
-            )
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .testTag(
                 when {
                     isVoxOfficial -> "vox_official_pinned_row_${thread.id}"
@@ -2917,7 +2977,7 @@ private fun SnapChatFeedRow(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isVoxOfficial) {
@@ -3275,6 +3335,7 @@ private fun NewPrivateChatSheetContent(
     currentUserId: String,
     viewerIsStaff: Boolean,
     nowMillis: Long,
+    onClose: () -> Unit = {},
     onSelectUser: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -3303,19 +3364,49 @@ private fun NewPrivateChatSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "New Private Chat",
-            style = MaterialTheme.typography.headlineSmall
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "New Message",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("close_new_chat_dialog_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close new message popup",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it.take(40) },
-            placeholder = { Text("Search friends or @handles…") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            placeholder = {
+                Text(
+                    text = "Search people…",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
             singleLine = true,
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier
@@ -3324,14 +3415,14 @@ private fun NewPrivateChatSheetContent(
         )
 
         LazyColumn(
-            modifier = Modifier.height(340.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.heightIn(max = 300.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (filteredFriends.isNotEmpty()) {
                 item(key = "sheet_friends_header") {
                     Text(
                         text = "Your Friends",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -3417,7 +3508,7 @@ private fun NewChatPickerRow(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpeakingAvatarCircle(
@@ -3425,19 +3516,19 @@ private fun NewChatPickerRow(
                 colorHex = colorHex,
                 speakingLevel = 0f,
                 micActive = false,
-                size = 42.dp,
+                size = 36.dp,
                 userId = userId
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     PresenceStatusDot(status = presenceStatus)
                     Text(
                         text = name,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = usernameColor(tier, userId = userId),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -3448,8 +3539,10 @@ private fun NewChatPickerRow(
                 if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
                     Text(
                         text = "@$handle",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

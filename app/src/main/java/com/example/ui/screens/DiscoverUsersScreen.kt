@@ -70,6 +70,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -534,7 +535,7 @@ fun DiscoverUsersScreen(
             // Sticky Chat-tab-style Top Header + Search + Horizontal Pill Navigation
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 1.dp,
+                shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -732,7 +733,7 @@ fun DiscoverUsersScreen(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 }
             }
 
@@ -2439,8 +2440,10 @@ fun DiscoverUsersScreen(
     }
 
     if (showAddStorySheet) {
+        val addStorySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showAddStorySheet = false },
+            sheetState = addStorySheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             QuickCreatePostSheet(

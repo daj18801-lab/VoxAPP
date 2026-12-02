@@ -447,6 +447,9 @@ object PrivateVoiceCallSessionManager {
      */
     fun onDirectChatScreenClosed(context: Context, threadId: String) {
         if (_activeThreadId.value != threadId) return
+        if (GlobalFloatingVideoManager.isFloatingForDm(threadId)) {
+            return
+        }
         val appContext = context.applicationContext
         if (_isCamActive.value) {
             _isCamActive.value = false

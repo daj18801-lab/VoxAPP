@@ -1,10 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +35,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MarkEmailRead
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
@@ -39,9 +46,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -902,11 +912,11 @@ fun IssueRefundDialog(
 
                 // 2. Refund type
                 Text("2. Refund Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     RefundType.entries.forEach { type ->
                         FilterChip(
@@ -953,11 +963,11 @@ fun IssueRefundDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         userTransactions.forEach { tx ->
                             FilterChip(
@@ -1036,6 +1046,7 @@ fun IssueRefundDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GrantAppPerkDialog(
     directoryEntries: List<DirectoryEntry>,
@@ -1050,8 +1061,253 @@ fun GrantAppPerkDialog(
     ) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var selectedUser by remember { mutableStateOf<DirectoryEntry?>(null) }
-    var selectedPerk by remember { mutableStateOf(AppPerkType.UNLIMITED_MEDIA_PASS) }
+    var menuOpenUserId by remember { mutableStateOf<String?>(null) }
+    var pendingGrant by remember { mutableStateOf<Pair<DirectoryEntry, AppPerkType>?>(null) }
+
+    val grantablePerks = remember { AppPerkType.entries.filter { it.isGrantableToUsers() } }
+    val filteredUsers = remember(directoryEntries, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        directoryEntries
+            .filter {
+                q.isEmpty() ||
+                    it.displayName.lowercase().contains(q) ||
+                    it.handle.lowercase().contains(q)
+            }
+            .sortedBy { it.displayName.lowercase() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Give Pro Package & Perks",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Long-press any member for quick options",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it.take(40) },
+                    placeholder = { Text("Search member or @handle…", fontSize = 13.sp) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search members",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("perk_user_search_input")
+                )
+
+                if (filteredUsers.isEmpty()) {
+                    Text(
+                        text = "No matching members found.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 300.dp)
+                            .testTag("perk_user_scrollable_list"),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(filteredUsers, key = { "perk_user_${it.userId}" }) { entry ->
+                            val isMenuOpen = menuOpenUserId == entry.userId
+                            val initial = entry.displayName.trim().firstOrNull()?.uppercase() ?: "U"
+                            val tierLabel = when {
+                                entry.isBusinessAccount() -> "BIZ"
+                                entry.proTier.equals("VIP_PRO", ignoreCase = true) && entry.isProActive() -> "VIP"
+                                entry.isProActive() -> "PRO"
+                                else -> "FREE"
+                            }
+                            val tierColor = when (tierLabel) {
+                                "BIZ" -> ModAmber
+                                "VIP" -> LiveCoral
+                                "PRO" -> VoiceCyan
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isMenuOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isMenuOpen) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .combinedClickable(
+                                            onClick = { menuOpenUserId = entry.userId },
+                                            onLongClick = { menuOpenUserId = entry.userId }
+                                        )
+                                        .testTag("perk_user_row_${entry.userId}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = initial,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = entry.displayName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = tierColor.copy(alpha = 0.15f)
+                                                ) {
+                                                    Text(
+                                                        text = tierLabel,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        ),
+                                                        color = tierColor,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "@${entry.handle}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { menuOpenUserId = entry.userId },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("perk_user_menu_btn_${entry.userId}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Perk options for ${entry.displayName}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = isMenuOpen,
+                                    onDismissRequest = { menuOpenUserId = null },
+                                    modifier = Modifier.testTag("perk_user_context_menu_${entry.userId}")
+                                ) {
+                                    grantablePerks.forEach { perk ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = perk.label,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CardGiftcard,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                menuOpenUserId = null
+                                                pendingGrant = entry to perk
+                                            },
+                                            modifier = Modifier.testTag("perk_option_${perk.name}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+
+    pendingGrant?.let { (targetUser, selectedPerk) ->
+        CompactPerkGrantConfirmDialog(
+            targetUser = targetUser,
+            selectedPerk = selectedPerk,
+            onDismiss = { pendingGrant = null },
+            onConfirm = { detailValue, pointsAmount, reason ->
+                pendingGrant = null
+                onConfirmGrant(
+                    targetUser.userId,
+                    targetUser.displayName,
+                    selectedPerk,
+                    detailValue,
+                    pointsAmount,
+                    reason
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun CompactPerkGrantConfirmDialog(
+    targetUser: DirectoryEntry,
+    selectedPerk: AppPerkType,
+    onDismiss: () -> Unit,
+    onConfirm: (detailValue: String, pointsAmount: Long, reason: String) -> Unit
+) {
     var grantUnlimitedPtt by remember { mutableStateOf(true) }
     var grantUnlimitedVoice by remember { mutableStateOf(true) }
     var grantUnlimitedVideo by remember { mutableStateOf(true) }
@@ -1062,135 +1318,52 @@ fun GrantAppPerkDialog(
     var pointsInput by remember { mutableStateOf("10") }
     var reasonInput by remember { mutableStateOf("") }
 
-    val filteredUsers = remember(directoryEntries, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        directoryEntries
-            .filter { q.isEmpty() || it.displayName.lowercase().contains(q) || it.handle.lowercase().contains(q) }
-            .take(25)
+    val detailValue = when (selectedPerk) {
+        AppPerkType.UNLIMITED_MEDIA_PASS -> com.example.data.UnlimitedPassDuration.encodeUnlimitedMediaDetail(
+            grantPtt = grantUnlimitedPtt,
+            grantVoice = grantUnlimitedVoice,
+            grantVideo = grantUnlimitedVideo,
+            duration = selectedPassDuration
+        )
+        AppPerkType.VOX_PRO_TRIAL -> selectedPassDuration.toDetailToken()
+        AppPerkType.SPOTLIGHT_FRAME_24H -> selectedSpotlightColor.primaryHex
+        AppPerkType.PTT_THEME -> selectedPttTheme.id
+        AppPerkType.PTT_CHIRP -> selectedPttChirp.id
+        else -> ""
     }
+    val pts = pointsInput.toLongOrNull()?.coerceIn(1L, 10_000L) ?: 5L
+    val scopeValid = selectedPerk != AppPerkType.UNLIMITED_MEDIA_PASS ||
+        (grantUnlimitedPtt || grantUnlimitedVoice || grantUnlimitedVideo)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Grant App Perk", fontWeight = FontWeight.Bold) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = selectedPerk.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "For ${targetUser.displayName} (@${targetUser.handle})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 500.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("1. Select User", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                if (selectedUser == null) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search member name or @handle...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("perk_user_search_input")
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 140.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        filteredUsers.forEach { entry ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedUser = entry },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = entry.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "@${entry.handle}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${selectedUser!!.displayName} (@${selectedUser!!.handle})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = { selectedUser = null }) { Text("Change") }
-                        }
-                    }
-                }
-
-                Text("2. Select Perk", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AppPerkType.entries.filter { it.isGrantableToUsers() }.forEach { perk ->
-                        val picked = selectedPerk == perk
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPerk = perk }
-                                .testTag("perk_option_${perk.name}"),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (picked) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            )
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = perk.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = perk.shortDesc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Dynamic perk options
+                @OptIn(ExperimentalLayoutApi::class)
                 when (selectedPerk) {
                     AppPerkType.UNLIMITED_MEDIA_PASS -> {
-                        Text("Unlimited Features", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("Features", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             FilterChip(
                                 selected = grantUnlimitedPtt,
@@ -1200,18 +1373,19 @@ fun GrantAppPerkDialog(
                             FilterChip(
                                 selected = grantUnlimitedVoice,
                                 onClick = { grantUnlimitedVoice = !grantUnlimitedVoice },
-                                label = { Text("Voice Calls") }
+                                label = { Text("Voice") }
                             )
                             FilterChip(
                                 selected = grantUnlimitedVideo,
                                 onClick = { grantUnlimitedVideo = !grantUnlimitedVideo },
-                                label = { Text("Video Calls") }
+                                label = { Text("Video") }
                             )
                         }
-                        Text("Pass Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             com.example.data.UnlimitedPassDuration.entries.forEach { dur ->
                                 FilterChip(
@@ -1223,10 +1397,11 @@ fun GrantAppPerkDialog(
                         }
                     }
                     AppPerkType.VOX_PRO_TRIAL -> {
-                        Text("VOX Pro Trial Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             com.example.data.UnlimitedPassDuration.entries.forEach { dur ->
                                 FilterChip(
@@ -1238,10 +1413,11 @@ fun GrantAppPerkDialog(
                         }
                     }
                     AppPerkType.SPOTLIGHT_FRAME_24H -> {
-                        Text("Spotlight Frame Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("Frame Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             SpotlightFrameColor.entries.forEach { color ->
                                 FilterChip(
@@ -1253,10 +1429,11 @@ fun GrantAppPerkDialog(
                         }
                     }
                     AppPerkType.PTT_THEME -> {
-                        Text("PTT Floating Button Theme", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("PTT Theme", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             PttThemeStyle.entries.filter { it != PttThemeStyle.CLASSIC }.forEach { theme ->
                                 FilterChip(
@@ -1268,10 +1445,11 @@ fun GrantAppPerkDialog(
                         }
                     }
                     AppPerkType.PTT_CHIRP -> {
-                        Text("Walkie-Talkie Chirp Sound", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text("Chirp Sound", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             PttChirpStyle.entries.filter { it != PttChirpStyle.STANDARD }.forEach { chirp ->
                                 FilterChip(
@@ -1288,7 +1466,7 @@ fun GrantAppPerkDialog(
                             onValueChange = { raw ->
                                 if (raw.all { it.isDigit() } && raw.length <= 5) pointsInput = raw
                             },
-                            label = { Text("Bonus Points to Add") },
+                            label = { Text("Bonus Points") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier
@@ -1302,8 +1480,7 @@ fun GrantAppPerkDialog(
                 OutlinedTextField(
                     value = reasonInput,
                     onValueChange = { reasonInput = it.take(300) },
-                    label = { Text("Note / Reason (optional)") },
-                    placeholder = { Text("e.g., Community giveaway or support goodwill") },
+                    label = { Text("Note (optional)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1312,43 +1489,16 @@ fun GrantAppPerkDialog(
             }
         },
         confirmButton = {
-            val target = selectedUser
-            val detailValue = when (selectedPerk) {
-                AppPerkType.UNLIMITED_MEDIA_PASS -> com.example.data.UnlimitedPassDuration.encodeUnlimitedMediaDetail(
-                    grantPtt = grantUnlimitedPtt,
-                    grantVoice = grantUnlimitedVoice,
-                    grantVideo = grantUnlimitedVideo,
-                    duration = selectedPassDuration
-                )
-                AppPerkType.VOX_PRO_TRIAL -> selectedPassDuration.toDetailToken()
-                AppPerkType.SPOTLIGHT_FRAME_24H -> selectedSpotlightColor.primaryHex
-                AppPerkType.PTT_THEME -> selectedPttTheme.id
-                AppPerkType.PTT_CHIRP -> selectedPttChirp.id
-                else -> ""
-            }
-            val pts = pointsInput.toLongOrNull()?.coerceIn(1L, 10_000L) ?: 5L
-            val scopeValid = selectedPerk != AppPerkType.UNLIMITED_MEDIA_PASS ||
-                (grantUnlimitedPtt || grantUnlimitedVoice || grantUnlimitedVideo)
             Button(
-                onClick = {
-                    val user = target ?: return@Button
-                    onConfirmGrant(
-                        user.userId,
-                        user.displayName,
-                        selectedPerk,
-                        detailValue,
-                        pts,
-                        reasonInput.trim()
-                    )
-                },
-                enabled = target != null && scopeValid,
+                onClick = { onConfirm(detailValue, pts, reasonInput.trim()) },
+                enabled = scopeValid,
                 modifier = Modifier.testTag("confirm_grant_perk_button")
             ) {
-                Text("Grant Perk")
+                Text("Grant")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Back") }
         }
     )
 }

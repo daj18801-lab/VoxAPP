@@ -23,6 +23,8 @@ import com.example.data.VoxStageRepository
 import com.example.data.unwrapFirestoreError
 import com.example.media.LiveKitRoomManager
 import com.example.media.VoiceMeterEngine
+import com.example.media.VoiceNoteRecorder
+import com.example.media.formatVoiceDuration
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.Track
@@ -55,11 +57,14 @@ class RoomViewModel(
     private val enteredPin: String = ""
 ) : ViewModel() {
 
-    val liveKitManager = LiveKitRoomManager(context.applicationContext)
+    private val appContext: Context = context.applicationContext
+    val liveKitManager = com.example.media.GlobalFloatingVideoManager.takeOrCreateRoomManager(roomId, appContext)
     private val deviceHash: String = runCatching {
-        com.example.security.DeviceBanManager.getDeviceHash(context.applicationContext)
+        com.example.security.DeviceBanManager.getDeviceHash(appContext)
     }.getOrDefault("")
     private val voiceMeterEngine = VoiceMeterEngine()
+    private val roomPttClipRecorder = VoiceNoteRecorder(appContext)
+    private var roomPttClipStartedAtMs: Long = 0L
     val liveVoiceAmplitude: StateFlow<Float> = voiceMeterEngine.amplitude
 
     private val _staffCapabilities = MutableStateFlow(initialStaffCapabilities)
@@ -71,7 +76,7 @@ class RoomViewModel(
     private val _isMicActive = MutableStateFlow(false)
     val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
 
-    private val _isCamActive = MutableStateFlow(false)
+    private val _isCamActive = MutableStateFlow(liveKitManager.localVideoTrack.value != null)
     val isCamActive: StateFlow<Boolean> = _isCamActive.asStateFlow()
 
     private val _useFrontCamera = MutableStateFlow(true)
@@ -107,6 +112,7 @@ class RoomViewModel(
     private var isLeavingVoluntarily = false
     private var lastMessageSentMs = 0L
     private var adminPriorityClaimedByMe = false
+    private var lastHandledMicOverrideAtMillis: Long = -1L
     private var slowModeJob: Job? = null
     private var levelSyncJob: Job? = null
 
@@ -222,6 +228,27 @@ class RoomViewModel(
                         _events.tryEmit("Your microphone was muted by room controls.")
                     }
                 }
+                // Handle staff/mod force-release mic override broadcast
+                val overrideAt = room.micOverrideAtMillis
+                if (lastHandledMicOverrideAtMillis < 0L) {
+                    lastHandledMicOverrideAtMillis = overrideAt
+                } else if (overrideAt > lastHandledMicOverrideAtMillis) {
+                    lastHandledMicOverrideAtMillis = overrideAt
+                    if (_isMicActive.value) {
+                        levelSyncJob?.cancel()
+                        levelSyncJob = null
+                        voiceMeterEngine.stop()
+                        runCatching { roomPttClipRecorder.cancel() }
+                        roomPttClipStartedAtMs = 0L
+                        _isMicActive.value = false
+                        adminPriorityClaimedByMe = false
+                        liveKitManager.setMicEnabled(false)
+                        com.example.media.LivePttSessionManager.resetAndroidAudioFocus(appContext)
+                        syncMediaStateNow(0.0)
+                        val by = room.micOverrideByName.ifBlank { "Staff" }
+                        _events.tryEmit("🎙️ Your mic was force-released by $by — audio focus reset.")
+                    }
+                }
             }
         }
 
@@ -232,6 +259,16 @@ class RoomViewModel(
                 if (selfDoc != null) {
                     observedSelfInParticipants = true
                     _isCurrentlyInvisible.value = selfDoc.invisible
+                    if (!selfDoc.micActive && _isMicActive.value && selfDoc.mutedByMod) {
+                        levelSyncJob?.cancel()
+                        levelSyncJob = null
+                        voiceMeterEngine.stop()
+                        runCatching { roomPttClipRecorder.cancel() }
+                        roomPttClipStartedAtMs = 0L
+                        _isMicActive.value = false
+                        liveKitManager.setMicEnabled(false)
+                        com.example.media.LivePttSessionManager.resetAndroidAudioFocus(appContext)
+                    }
                 } else if (hasJoinedRoom && observedSelfInParticipants && !isLeavingVoluntarily) {
                     isLeavingVoluntarily = true
                     stopHardwareCapture()
@@ -427,6 +464,39 @@ class RoomViewModel(
         }
     }
 
+    /**
+     * Force-releases a stuck or noisy microphone in this room (either a specific user or all active mics)
+     * and resets audio focus cleanly.
+     */
+    fun forceReleaseStageMic(
+        actorName: String,
+        targetUserId: String? = null,
+        targetName: String? = null
+    ) {
+        val room = (roomState.value as? UiState.Success)?.data ?: return
+        val caps = _staffCapabilities.value
+        if (!room.hasModPrivileges(currentUserId, caps.tier)) {
+            _events.tryEmit("Only Staff, Admins, or Room Moderators can force-release the mic.")
+            return
+        }
+        viewModelScope.launch {
+            repository.forceReleaseRoomMic(
+                room = room,
+                actorName = actorName,
+                actorTier = caps.tier,
+                targetUserId = targetUserId,
+                targetName = targetName
+            ).onSuccess { count ->
+                com.example.media.LivePttSessionManager.resetAndroidAudioFocus(appContext)
+                val targetLabel = targetName?.takeIf { it.isNotBlank() }?.let { "$it's mic" }
+                    ?: if (count > 0) "$count active mic${if (count == 1) "" else "s"}" else "stage mic"
+                _events.tryEmit("🎙️ Force-released $targetLabel & reset mic focus.")
+            }.onFailure { err ->
+                _events.tryEmit(err.message ?: "Could not force-release microphone.")
+            }
+        }
+    }
+
     fun setMicLive(active: Boolean) {
         val room = (roomState.value as? UiState.Success)?.data
         val caps = _staffCapabilities.value
@@ -479,11 +549,60 @@ class RoomViewModel(
         if (active) {
             voiceMeterEngine.start(viewModelScope)
             startLevelSyncLoop()
+            if (_pushToTalkMode.value && !_isCurrentlyInvisible.value) {
+                runCatching {
+                    if (roomPttClipRecorder.startRecording(maxDurationSeconds = VoiceNoteRecorder.PRO_MAX_DURATION_SECONDS)) {
+                        roomPttClipStartedAtMs = System.currentTimeMillis()
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Room PTT clip capture unavailable: ${err.message}")
+                }
+            }
         } else {
             levelSyncJob?.cancel()
             levelSyncJob = null
             voiceMeterEngine.stop()
             syncMediaStateNow(0.0)
+            if (roomPttClipRecorder.isRecording) {
+                val elapsedMs = System.currentTimeMillis() - roomPttClipStartedAtMs
+                roomPttClipStartedAtMs = 0L
+                if (elapsedMs >= 450L) {
+                    val activeRoom = room
+                    val activeProfile = profile
+                    val activeCaps = caps
+                    viewModelScope.launch {
+                        val recorded = runCatching { roomPttClipRecorder.stopAndEncode() }.getOrNull()
+                            ?: return@launch
+                        if (recorded.audioBase64.isBlank()) return@launch
+                        val participants = (participantsState.value as? UiState.Success)?.data.orEmpty()
+                        val rawRole = participants.firstOrNull { it.userId == currentUserId }?.roleEnum()
+                        val myRole = when {
+                            activeRoom?.hostId == currentUserId -> ParticipantRole.HOST
+                            activeCaps.isStaff -> ParticipantRole.SPEAKER
+                            rawRole != null -> rawRole
+                            activeRoom?.moderatorIds?.contains(currentUserId) == true -> ParticipantRole.MODERATOR
+                            else -> ParticipantRole.SPEAKER
+                        }
+                        val senderName = activeProfile?.effectiveDisplayName()?.ifBlank { "Member" } ?: "Member"
+                        val displayedTier = activeProfile?.displayedStaffTier(activeCaps.tier) ?: activeCaps.tier
+                        val clipText = "🎙️ PTT clip (${formatVoiceDuration(recorded.durationSec)})"
+                        repository.sendMessage(
+                            roomId = roomId,
+                            senderName = senderName,
+                            senderRole = myRole,
+                            senderTier = activeCaps.tier,
+                            text = clipText,
+                            messageType = MessageType.TEXT,
+                            flaggedByAutoMod = false,
+                            displayedSenderTier = displayedTier,
+                            audioBase64 = recorded.audioBase64,
+                            audioDurationSec = recorded.durationSec
+                        )
+                    }
+                } else {
+                    roomPttClipRecorder.cancel()
+                }
+            }
         }
     }
 
@@ -1107,6 +1226,32 @@ class RoomViewModel(
         }
     }
 
+    fun pinMessage(message: ChatMessage, pinnedByName: String) {
+        if (message.id.isBlank() || message.deletedByMod) return
+        viewModelScope.launch {
+            repository.pinRoomMessage(roomId, message, pinnedByName)
+                .onSuccess { _events.tryEmit("Message pinned in room") }
+                .onFailure { err -> _events.tryEmit(err.message ?: "Could not pin message") }
+        }
+    }
+
+    fun unpinMessage() {
+        viewModelScope.launch {
+            repository.unpinRoomMessage(roomId)
+                .onSuccess { _events.tryEmit("Pinned message removed") }
+                .onFailure { err -> _events.tryEmit(err.message ?: "Could not unpin message") }
+        }
+    }
+
+    fun deleteOwnMessage(message: ChatMessage) {
+        if (message.id.isBlank()) return
+        viewModelScope.launch {
+            repository.deleteOwnRoomMessage(roomId, message)
+                .onSuccess { _events.tryEmit("Your message was deleted") }
+                .onFailure { err -> _events.tryEmit(err.message ?: "Could not delete message") }
+        }
+    }
+
     fun submitReport(
         reporterName: String,
         targetUserId: String,
@@ -1157,6 +1302,12 @@ class RoomViewModel(
     }
 
     fun leaveRoomAndExit(onLeft: () -> Unit) {
+        if (com.example.media.GlobalFloatingVideoManager.isHoldingRoomManager(roomId)) {
+            // Keep room LiveKit video session alive while user navigates around the app with floating video
+            isLeavingVoluntarily = true
+            onLeft()
+            return
+        }
         isLeavingVoluntarily = true
         com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         viewModelScope.launch {
@@ -1183,6 +1334,8 @@ class RoomViewModel(
         levelSyncJob?.cancel()
         levelSyncJob = null
         voiceMeterEngine.stop()
+        roomPttClipRecorder.cancel()
+        roomPttClipStartedAtMs = 0L
         viewModelScope.launch {
             liveKitManager.setMicEnabled(false)
             liveKitManager.setCameraEnabled(false)
@@ -1193,6 +1346,13 @@ class RoomViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        if (com.example.media.GlobalFloatingVideoManager.isHoldingRoomManager(roomId)) {
+            levelSyncJob?.cancel()
+            levelSyncJob = null
+            voiceMeterEngine.stop()
+            slowModeJob?.cancel()
+            return
+        }
         com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         stopHardwareCapture()
         liveKitManager.disconnect()

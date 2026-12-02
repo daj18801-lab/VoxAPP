@@ -67,9 +67,10 @@ fun launchSystemPostShare(context: Context, post: ProfilePost) {
         } else {
             append("${post.authorName} (@${post.authorHandle}) on VOX")
         }
-        if (post.text.isNotBlank()) {
+        val shareText = post.postDisplayText()
+        if (shareText.isNotBlank()) {
             append(":\n\n")
-            append(post.text)
+            append(shareText)
         } else if (post.imageBase64.isNotBlank()) {
             append(" shared a photo on VOX!")
         }

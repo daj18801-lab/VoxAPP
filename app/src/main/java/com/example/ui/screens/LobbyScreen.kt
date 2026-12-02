@@ -102,6 +102,7 @@ import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.SafetyTagChip
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.VoxEmptyStateCard
 import com.example.ui.components.coverDrawableRes
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -197,7 +198,8 @@ fun LobbyScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val livePublicCount = (publicRoomsState as? UiState.Success)?.data?.size ?: 0
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,48 +211,128 @@ fun LobbyScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "VOX",
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    text = "Live Rooms",
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
                                 StaffTierBadge(tier = staffCapabilities.tier)
                             }
                             Text(
-                                text = "Live voice, video & moderated chat lounges",
+                                text = "Voice, video & moderated chat lounges",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        TopBarSafetyShieldButton(
+                            badgeCount = safetyBadgeCount,
+                            onClick = onOpenSafety
+                        )
+                    }
+
+                    // Featured Live Stage Hero Banner
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 3.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(138.dp)
                         ) {
-                            Button(
-                                onClick = { showCreateSheet = true },
-                                enabled = canCreateRooms,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = LiveCoral,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                modifier = Modifier.testTag("go_live_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Create live room",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_create_room),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                            TopBarSafetyShieldButton(
-                                badgeCount = safetyBadgeCount,
-                                onClick = onOpenSafety
+                            Image(
+                                painter = painterResource(id = R.drawable.img_lounge_hero_1795298732457),
+                                contentDescription = "VOX Live Stage",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xE0061224),
+                                                Color(0xB8091B35),
+                                                Color(0x66091B35)
+                                            )
+                                        )
+                                    )
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = SafetyEmerald.copy(alpha = 0.24f),
+                                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.65f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(SafetyEmerald)
+                                            )
+                                            Text(
+                                                text = if (livePublicCount == 1) "1 Stage Live" else "$livePublicCount Stages Live",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Jump on the Mic",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Drop into any public lounge or host your own room in one tap.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.84f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = { showCreateSheet = true },
+                                    enabled = canCreateRooms,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = LiveCoral,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.testTag("go_live_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Create live room",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_create_room),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -633,15 +715,17 @@ private fun LiveRoomCard(
     val isOfficial = room.isOfficialVoxChatRoom()
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp,
         border = BorderStroke(
-            width = if (isOfficial) 1.4.dp else 1.dp,
+            width = if (isOfficial) 1.5.dp else 1.dp,
             color = when {
                 isBouncedOut -> LiveCoral.copy(alpha = 0.55f)
                 isOfficial -> SnapBlue.copy(alpha = 0.65f)
                 isHost -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.outlineVariant
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
             }
         ),
         modifier = Modifier
@@ -652,23 +736,53 @@ private fun LiveRoomCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Subtle Live Dot Indicator (no colored card background)
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isBouncedOut -> LiveCoral
-                            isOfficial -> SnapBlue
-                            else -> SafetyEmerald
-                        }
-                    )
-            )
+            // Room Cover Art Thumbnail + Live Status Badge
+            Box(modifier = Modifier.size(52.dp)) {
+                Image(
+                    painter = painterResource(id = coverDrawableRes(room.coverEnum())),
+                    contentDescription = room.displayTitle(),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
+                            )
+                        )
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(16.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isBouncedOut -> LiveCoral
+                                        isOfficial -> SnapBlue
+                                        else -> SafetyEmerald
+                                    }
+                                )
+                        )
+                    }
+                }
+            }
 
             // Compact Room Info Column
             Column(
@@ -828,27 +942,37 @@ private fun LiveRoomCard(
                 }
             }
 
-            // Compact Participant Count
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Groups,
-                    contentDescription = "Participants",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp)
-                )
-                val countText = if (!room.officialVoxChat && room.maxPrivateUsers > 0L) {
-                    "${room.participantCount}/${room.maxPrivateUsers}"
+            // Sleek Pill Participant Counter
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (isOfficial) {
+                    SnapBlue.copy(alpha = 0.12f)
                 } else {
-                    "${room.participantCount}"
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                 }
-                Text(
-                    text = countText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = "Participants",
+                        tint = if (isOfficial) SnapBlue else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    val countText = if (!room.officialVoxChat && room.maxPrivateUsers > 0L) {
+                        "${room.participantCount}/${room.maxPrivateUsers}"
+                    } else {
+                        "${room.participantCount}"
+                    }
+                    Text(
+                        text = countText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
 
             // Room Admin / App Admin compact controls or clean entry arrow
@@ -897,61 +1021,20 @@ private fun EmptyRoomsCard(
     canCreate: Boolean,
     onCreateClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = "No rooms",
-                    tint = VoiceCyan,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = if (isSearchActive) "No matching live rooms" else stringResource(R.string.empty_rooms_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (isSearchActive) {
-                    "Try a different search or launch a new room for this topic."
-                } else {
-                    stringResource(R.string.empty_rooms_subtitle)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            Button(
-                onClick = onCreateClick,
-                enabled = canCreate,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.testTag("empty_create_room_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Start Live Room")
-            }
-        }
-    }
+    VoxEmptyStateCard(
+        icon = Icons.Rounded.GraphicEq,
+        title = if (isSearchActive) "No matching live rooms" else stringResource(R.string.empty_rooms_title),
+        subtitle = if (isSearchActive) {
+            "Try a different search or launch a new room for this topic."
+        } else {
+            stringResource(R.string.empty_rooms_subtitle)
+        },
+        accentColor = VoiceCyan,
+        actionLabel = if (canCreate) "Start Live Room" else null,
+        actionIcon = if (canCreate) Icons.Rounded.Add else null,
+        actionTestTag = "empty_create_room_button",
+        onActionClick = if (canCreate) onCreateClick else null
+    )
 }
 
 @Composable

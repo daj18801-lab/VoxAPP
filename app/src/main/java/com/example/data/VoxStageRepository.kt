@@ -1898,6 +1898,40 @@ class VoxStageRepository(
                     ).await()
                 }
             }
+            val nowMsAudit = System.currentTimeMillis()
+            val auditDuration = when {
+                globallyBanned -> "Permanent"
+                suspendedUntilMillis > nowMsAudit -> formatDurationMinutesLabel(((suspendedUntilMillis - nowMsAudit) / 60_000L).coerceAtLeast(1L))
+                proLifetime == true -> "Lifetime"
+                else -> ""
+            }
+            val auditCategory = when {
+                globallyBanned || suspendedUntilMillis > nowMsAudit -> StaffAuditCategory.BAN
+                disableMic || disableVideo || disableMessaging -> StaffAuditCategory.MUTE
+                proLifetime != null || pointsBalance != null -> StaffAuditCategory.PERK_TIER
+                else -> StaffAuditCategory.OTHER
+            }
+            val auditSummary = buildList {
+                if (globallyBanned) add("Global Ban")
+                if (suspendedUntilMillis > nowMsAudit) add("Account Suspended")
+                if (disableMic) add("Mic Off")
+                if (disableVideo) add("Video Off")
+                if (disableMessaging) add("DMs Off")
+                if (proLifetime == true) add("VOX Pro Lifetime")
+                if (pointsBalance != null) add("Points=$pointsBalance")
+            }.joinToString(", ").ifBlank { "Updated user profile & permissions" }
+            recordStaffActionLog(
+                category = auditCategory,
+                actionType = if (globallyBanned) "GLOBAL_BAN" else "EDIT_USER",
+                actionLabel = if (globallyBanned) "Globally Banned User" else "Edited User ($auditSummary)".take(80),
+                actorId = uid,
+                actorName = actorName,
+                actorTier = StaffTier.ADMIN,
+                targetUserId = targetUserId,
+                targetName = safeName,
+                durationLabel = auditDuration,
+                reason = safeReason.ifBlank { auditSummary }
+            )
             if (!roomId.isNullOrBlank()) {
                 val pRef = db.collection("rooms").document(roomId)
                     .collection("participants").document(targetUserId)
@@ -2861,6 +2895,18 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            recordStaffActionLog(
+                category = StaffAuditCategory.MUTE,
+                actionType = "PTT_UNSUSPEND",
+                actionLabel = "Lifted PTT Live Suspension",
+                actorId = uid,
+                actorName = auth.currentUser?.displayName?.ifBlank { null } ?: actorTier.label,
+                actorTier = actorTier,
+                targetUserId = targetUserId,
+                targetName = profile.displayName.ifBlank { "User" },
+                durationLabel = "Restored",
+                reason = "PTT Live access restored by staff"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2912,6 +2958,18 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            recordStaffActionLog(
+                category = StaffAuditCategory.MUTE,
+                actionType = "PTT_SUSPEND",
+                actionLabel = "Suspended PTT Live",
+                actorId = uid,
+                actorName = auth.currentUser?.displayName?.ifBlank { null } ?: actorTier.label,
+                actorTier = actorTier,
+                targetUserId = targetUserId,
+                targetName = profile.displayName.ifBlank { "User" },
+                durationLabel = formatDurationMinutesLabel((durationMillis / 60_000L).coerceAtLeast(1L)),
+                reason = reason.trim().ifBlank { "Suspended from PTT Live by staff." }
+            )
             Result.success(untilMs)
         } catch (e: CancellationException) {
             throw e
@@ -3229,6 +3287,21 @@ class VoxStageRepository(
                     actionType = ModActionType.SUSPEND,
                     reason = "Suspended ${durationMinutes}m: $cleanReason"
                 )
+            } else {
+                recordStaffActionLog(
+                    category = StaffAuditCategory.BAN,
+                    actionType = "SUSPEND",
+                    actionLabel = "Suspended Account",
+                    actorId = uid,
+                    actorName = actorName,
+                    actorTier = actorTier,
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    durationLabel = formatDurationMinutesLabel(durationMinutes),
+                    reason = cleanReason
+                )
+            }
+            if (room != null) {
                 sendModNotice(
                     roomId = room.id,
                     actorName = actorName,
@@ -5054,12 +5127,24 @@ class VoxStageRepository(
         text: String,
         messageType: MessageType = MessageType.TEXT,
         flaggedByAutoMod: Boolean = false,
-        displayedSenderTier: StaffTier = senderTier
+        displayedSenderTier: StaffTier = senderTier,
+        audioBase64: String = "",
+        audioDurationSec: Long = 0L
     ): Result<Unit> {
         var path = "rooms/$roomId/messages"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(ChatMessage.maxMessageLengthFor(senderTier))
+            val cleanAudio = audioBase64.trim()
+            val hasAudio = cleanAudio.isNotEmpty()
+            val safeDuration = audioDurationSec.coerceIn(0L, 60L)
+            val fallbackText = if (hasAudio) {
+                val mins = safeDuration / 60L
+                val secs = (safeDuration % 60L).toString().padStart(2, '0')
+                "🎙️ PTT clip ($mins:$secs)"
+            } else {
+                ""
+            }
+            val cleanText = text.trim().ifBlank { fallbackText }.take(ChatMessage.maxMessageLengthFor(senderTier))
             require(cleanText.isNotEmpty()) { "Message cannot be empty." }
             if (messageType != MessageType.JOIN_LEAVE) {
                 enforceMessagingAllowedAndAntiSpam(
@@ -5071,7 +5156,7 @@ class VoxStageRepository(
             val docRef = db.collection("rooms").document(roomId)
                 .collection("messages").document()
             path = docRef.path
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "roomId" to roomId,
                 "senderId" to uid,
                 "senderName" to senderName.trim().ifBlank { "Member" }.take(40),
@@ -5084,6 +5169,10 @@ class VoxStageRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (hasAudio && cleanAudio.length <= 360_000) {
+                payload["audioBase64"] = cleanAudio
+                payload["audioDurationSec"] = safeDuration
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -5217,6 +5306,103 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun pinRoomMessage(
+        roomId: String,
+        message: ChatMessage,
+        pinnedByName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (roomId.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message to pin."))
+        }
+        val preview = when {
+            message.text.isNotBlank() -> message.text.trim()
+            message.hasVoiceNote() -> "Voice clip (${message.audioDurationSec}s)"
+            else -> "Pinned message"
+        }.take(300)
+        val safeSenderName = message.senderName.trim().ifBlank { "Member" }.take(40)
+        val safePinnerName = pinnedByName.trim().ifBlank { "Member" }.take(40)
+        val path = "rooms/$roomId"
+        return try {
+            db.collection("rooms").document(roomId).update(
+                mapOf(
+                    "pinnedMessageId" to message.id.take(128),
+                    "pinnedMessageText" to preview,
+                    "pinnedMessageSenderName" to safeSenderName,
+                    "pinnedByUserId" to uid,
+                    "pinnedByName" to safePinnerName,
+                    "pinnedAtMillis" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unpinRoomMessage(roomId: String): Result<Unit> {
+        auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (roomId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid room."))
+        }
+        val path = "rooms/$roomId"
+        return try {
+            db.collection("rooms").document(roomId).update(
+                mapOf(
+                    "pinnedMessageId" to "",
+                    "pinnedMessageText" to "",
+                    "pinnedMessageSenderName" to "",
+                    "pinnedByUserId" to "",
+                    "pinnedByName" to "",
+                    "pinnedAtMillis" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnRoomMessage(
+        roomId: String,
+        message: ChatMessage
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (roomId.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message."))
+        }
+        if (message.senderId != uid) {
+            return Result.failure(IllegalStateException("You can only delete your own messages."))
+        }
+        val path = "rooms/$roomId/messages/${message.id}"
+        return try {
+            val roomRef = db.collection("rooms").document(roomId)
+            val roomSnap = runCatching { roomRef.get().await() }.getOrNull()
+            val currentPinnedId = roomSnap?.getString("pinnedMessageId").orEmpty()
+            roomRef.collection("messages").document(message.id).delete().await()
+            if (currentPinnedId.isNotBlank() && currentPinnedId == message.id) {
+                runCatching { unpinRoomMessage(roomId) }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- MODERATION AUDIT LOGS ---
 
     fun observeModLogs(roomId: String): Flow<List<ModerationLog>> = flow {
@@ -5292,6 +5478,59 @@ class VoxStageRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
+
+        val auditCategory = when (actionType) {
+            ModActionType.MUTE, ModActionType.UNMUTE, ModActionType.STAGE_MUTE -> StaffAuditCategory.MUTE
+            ModActionType.BAN, ModActionType.UNBAN, ModActionType.SUSPEND,
+            ModActionType.BOUNCE, ModActionType.UNBOUNCE, ModActionType.KICK -> StaffAuditCategory.BAN
+            ModActionType.EDIT_ROOM, ModActionType.CLOSE_ROOM, ModActionType.LOCK_ROOM,
+            ModActionType.PIN_LOCK, ModActionType.SETTINGS -> StaffAuditCategory.ROOM_EDIT
+            ModActionType.STAFF_ROLE -> StaffAuditCategory.PERK_TIER
+            else -> StaffAuditCategory.OTHER
+        }
+        val auditLabel = when (actionType) {
+            ModActionType.MUTE -> "Muted User in Room"
+            ModActionType.UNMUTE -> "Unmuted User in Room"
+            ModActionType.STAGE_MUTE -> "Force-Released / Muted Stage Mic"
+            ModActionType.BAN -> "Banned User from Room"
+            ModActionType.UNBAN -> "Unbanned User from Room"
+            ModActionType.SUSPEND -> "Suspended User"
+            ModActionType.BOUNCE -> "Bounced User from Room"
+            ModActionType.UNBOUNCE -> "Unbounced User from Room"
+            ModActionType.KICK -> "Kicked User from Room"
+            ModActionType.EDIT_ROOM -> "Edited Room Details"
+            ModActionType.CLOSE_ROOM -> "Closed Room"
+            ModActionType.LOCK_ROOM -> "Updated Room Lock"
+            ModActionType.PIN_LOCK -> "Updated Room PIN Lock"
+            ModActionType.SETTINGS -> "Updated Room Settings"
+            ModActionType.PROMOTE_MOD -> "Promoted Room Moderator"
+            ModActionType.DEMOTE_MOD -> "Demoted Room Moderator"
+            ModActionType.STAFF_ROLE -> "Updated Staff Role"
+            else -> actionType.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+        }
+        val inferredDuration = Regex("(\\d+\\s*[mhd]|\\d+\\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|day|days)|permanent|lifetime)", RegexOption.IGNORE_CASE)
+            .find(reason)?.value.orEmpty()
+            .ifBlank { if (actionType == ModActionType.BAN) "Room Ban" else "" }
+        runCatching {
+            val resolvedActorTier = resolveActorTierForAudit(actorId)
+            val resolvedRoomTitle = runCatching {
+                db.collection("rooms").document(roomId).get().await().getString("title").orEmpty()
+            }.getOrDefault("")
+            recordStaffActionLog(
+                category = auditCategory,
+                actionType = actionType.name,
+                actionLabel = auditLabel,
+                actorId = actorId,
+                actorName = actorName,
+                actorTier = resolvedActorTier,
+                targetUserId = targetUserId,
+                targetName = targetName,
+                roomId = roomId,
+                roomTitle = resolvedRoomTitle,
+                durationLabel = inferredDuration,
+                reason = reason
+            )
+        }
     }
 
     // --- SAFETY REPORTS ---
@@ -8380,14 +8619,36 @@ class VoxStageRepository(
                     )
                 ).await()
             }
-            // When connecting PTT Live, also uncheck PTT Voice-to-Text for this user on this DM
-            // (separate update to satisfy Firestore's strict per-field self-list toggle rules).
+            // When connecting PTT Live, also uncheck PTT Voice-to-Text, Listen-Only, and Do Not Disturb
+            // for this user on this DM (separate updates to satisfy Firestore's strict per-field rules).
             if (enabled && thread.pttVoiceToTextUserIds.contains(uid)) {
                 val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != uid }
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
                             "pttVoiceToTextUserIds" to updatedVtt,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            if (enabled && thread.pttListenOnlyUserIds.contains(uid)) {
+                val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != uid }
+                runCatching {
+                    db.collection("directThreads").document(thread.id).update(
+                        mapOf(
+                            "pttListenOnlyUserIds" to updatedListenOnly,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            if (enabled && thread.pttDndUserIds.contains(uid)) {
+                val updatedDnd = thread.pttDndUserIds.filter { it != uid }
+                runCatching {
+                    db.collection("directThreads").document(thread.id).update(
+                        mapOf(
+                            "pttDndUserIds" to updatedDnd,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -8510,6 +8771,14 @@ class VoxStageRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun fetchDirectThreadOnce(threadId: String): DirectThread? {
+        if (threadId.isBlank()) return null
+        return runCatching {
+            db.collection("directThreads").document(threadId).get().await()
+                .toObject(DirectThread::class.java)
+        }.getOrNull()
     }
 
     /**
@@ -14549,6 +14818,29 @@ class VoxStageRepository(
                 )
             ).await()
 
+            val perkDuration = when (perkType) {
+                AppPerkType.VOX_PRO_30D, AppPerkType.VIP_PRO_30D -> "30 Days"
+                AppPerkType.VOX_PRO_LIFETIME -> "Lifetime"
+                AppPerkType.SPOTLIGHT_FRAME_24H, AppPerkType.PROFILE_VIEWERS_24H,
+                AppPerkType.PROFILE_BOOST_24H, AppPerkType.POST_BOOST_24H,
+                AppPerkType.REEL_BOOST_24H, AppPerkType.DM_BANNER_24H -> "24h"
+                AppPerkType.BONUS_POINTS -> "+$grantedPoints pts"
+                AppPerkType.UNLIMITED_MEDIA_PASS, AppPerkType.VOX_PRO_TRIAL -> resolvedDetail.take(40)
+                else -> resolvedDetail.take(40)
+            }
+            recordStaffActionLog(
+                category = StaffAuditCategory.PERK_TIER,
+                actionType = "PERK_GRANT",
+                actionLabel = "Granted ${resolvedPerkLabel}".take(80),
+                actorId = uid,
+                actorName = safeGranterName,
+                actorTier = granterTier,
+                targetUserId = targetUserId,
+                targetName = safeTargetName,
+                durationLabel = perkDuration,
+                reason = safeReason.ifBlank { resolvedDetail.ifBlank { perkType.label } }
+            )
+
             var support5dCount = 0
             var staffProPackages5d = 0
             var staffPoints5d = 0L
@@ -16471,6 +16763,836 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, subPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- LIVE AUDIO / PTT TRAFFIC CONTROLS & ADMIN HISTORY LOOKUP ---
+
+    /**
+     * Force-releases a stuck or noisy microphone/PTT transmission in a Chat Room and signals
+     * all connected clients to drop active mic capture and reset Android AudioManager focus cleanly.
+     */
+    suspend fun forceReleaseRoomMic(
+        room: ChatRoom,
+        actorName: String,
+        actorTier: StaffTier,
+        targetUserId: String? = null,
+        targetName: String? = null
+    ): Result<Int> {
+        val path = "rooms/${room.id}"
+        return try {
+            val uid = requireUserId()
+            require(room.hasModPrivileges(uid, actorTier)) {
+                "Only Staff, Admins, or Room Moderators can force-release the microphone."
+            }
+            val safeActor = actorName.trim().ifBlank { "Staff" }.take(40)
+            val now = System.currentTimeMillis()
+            val roomRef = db.collection("rooms").document(room.id)
+
+            // 1. Stamp room micOverrideAtMillis (+ clear adminMicPriorityActive if Admin)
+            val roomUpdates = mutableMapOf<String, Any>(
+                "micOverrideAtMillis" to now,
+                "micOverrideByName" to safeActor,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (actorTier.isAdmin() && room.adminMicPriorityActive) {
+                roomUpdates["adminMicPriorityActive"] = false
+            }
+            roomRef.update(roomUpdates).await()
+
+            // 2. Clear stuck participant micActive & speakingLevel flags in Firestore
+            var clearedCount = 0
+            val participantsSnap = runCatching {
+                roomRef.collection("participants").get().await()
+            }.getOrNull()
+            participantsSnap?.documents?.forEach { doc ->
+                val p = runCatching { doc.toObject(RoomParticipant::class.java) }.getOrNull()
+                    ?: return@forEach
+                val matchesTarget = targetUserId.isNullOrBlank() || p.userId == targetUserId
+                val shouldReset = matchesTarget && (p.micActive || p.speakingLevel > 0.0)
+                if (!shouldReset) return@forEach
+                // Non-admins cannot override an Admin participant doc
+                if (!actorTier.isAdmin() && p.staffTierEnum() == StaffTier.ADMIN && p.userId != uid) {
+                    return@forEach
+                }
+                runCatching {
+                    doc.reference.update(
+                        mapOf(
+                            "micActive" to false,
+                            "speakingLevel" to 0.0,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    clearedCount++
+                }
+            }
+
+            // 3. Post concise system notice & audit log
+            val targetDesc = targetName?.trim()?.takeIf { it.isNotBlank() }?.let { "$it's mic" } ?: "the stage mic"
+            runCatching {
+                sendMessage(
+                    roomId = room.id,
+                    senderName = safeActor,
+                    senderRole = if (room.hostId == uid) ParticipantRole.HOST else ParticipantRole.MODERATOR,
+                    senderTier = actorTier,
+                    text = "🎙️ $safeActor force-released $targetDesc & reset audio focus.",
+                    messageType = MessageType.MOD_NOTICE
+                )
+            }
+            runCatching {
+                writeModLog(
+                    roomId = room.id,
+                    actorId = uid,
+                    actorName = safeActor,
+                    targetUserId = targetUserId.orEmpty(),
+                    targetName = targetName.orEmpty(),
+                    actionType = ModActionType.STAGE_MUTE,
+                    reason = "Force-released $targetDesc & reset mic focus"
+                )
+            }
+            Result.success(clearedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Force-releases a stuck or noisy PTT transmission in a DM or Group DM and broadcasts
+     * a mic override timestamp so connected devices drop transmission and reset audio focus cleanly.
+     */
+    suspend fun forceReleaseDirectThreadMic(
+        thread: DirectThread,
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val path = "directThreads/${thread.id}"
+        return try {
+            val uid = requireUserId()
+            val allowed = actorTier.isStaff() || (thread.isGroup && thread.isGroupAdmin(uid))
+            require(allowed) {
+                "Only Staff, Admins, or the Group DM Admin can force-release the PTT microphone."
+            }
+            val safeActor = actorName.trim().ifBlank { "Staff" }.take(40)
+            val updates = mutableMapOf<String, Any>(
+                "pttMicOverrideAtMillis" to System.currentTimeMillis(),
+                "pttMicOverrideByName" to safeActor,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (thread.isGroup && thread.groupAdminTalking) {
+                updates["groupAdminTalking"] = false
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
+            if (actorTier.isStaff()) {
+                recordStaffActionLog(
+                    category = StaffAuditCategory.MUTE,
+                    actionType = "DM_MIC_OVERRIDE",
+                    actionLabel = "Force-Released Group DM PTT Mic",
+                    actorId = uid,
+                    actorName = safeActor,
+                    actorTier = actorTier,
+                    roomId = thread.id,
+                    roomTitle = thread.groupName.ifBlank { "Direct Thread" },
+                    durationLabel = "Instant",
+                    reason = "Reset stuck/noisy PTT mic focus in DM/Group"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Triggers a real-time Force-Disconnect / Session Reset for a target user so any stuck
+     * audio, voice call, video call, room media, or PTT connection drops cleanly and lets
+     * them reconnect fresh. Available to Staff & Admins (Support cannot target Admins/Owner).
+     */
+    suspend fun forceDisconnectUserSessions(
+        targetUserId: String,
+        targetName: String,
+        actorName: String,
+        actorTier: StaffTier,
+        reason: String = "Session reset by staff"
+    ): Result<Unit> {
+        val path = "users/$targetUserId"
+        return try {
+            val uid = requireUserId()
+            require(actorTier.isStaff()) { "Only Support Staff or Admins can force-disconnect sessions." }
+            require(targetUserId.isNotBlank()) { "Invalid target user." }
+
+            val safeActor = actorName.trim().ifBlank { "Staff" }.take(40)
+            val safeReason = reason.trim().ifBlank { "Session reset so you can reconnect cleanly" }.take(200)
+            val now = System.currentTimeMillis()
+
+            // 1. Signal the target user's device to drop all active PTT, voice call, video, and room media
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "forceSessionResetAtMillis" to now,
+                    "forceSessionResetByName" to safeActor,
+                    "forceSessionResetReason" to safeReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 2. Best-effort immediate server-side cleanup of any ghost/stuck room participant media state
+            runCatching {
+                val liveRooms = db.collection("rooms")
+                    .whereEqualTo("status", RoomStatus.LIVE.name)
+                    .get()
+                    .await()
+                liveRooms.documents.forEach { roomDoc ->
+                    runCatching {
+                        val pRef = roomDoc.reference.collection("participants").document(targetUserId)
+                        val pSnap = pRef.get().await()
+                        if (pSnap.exists()) {
+                            val micOn = pSnap.getBoolean("micActive") == true
+                            val camOn = pSnap.getBoolean("camActive") == true
+                            val lvl = pSnap.getDouble("speakingLevel") ?: 0.0
+                            if (micOn || camOn || lvl > 0.0) {
+                                pRef.update(
+                                    mapOf(
+                                        "micActive" to false,
+                                        "camActive" to false,
+                                        "speakingLevel" to 0.0,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Log a concise internal staff note if the user already has a moderation file (best-effort)
+            runCatching {
+                val safeTarget = targetName.trim().ifBlank { "User" }.take(40)
+                addStaffNoteToUserFile(
+                    targetUserId = targetUserId,
+                    targetName = safeTarget,
+                    staffName = safeActor,
+                    staffTier = actorTier,
+                    noteText = "⚡ Force-disconnected / reset live audio, video & PTT sessions ($safeReason)."
+                )
+            }
+            recordStaffActionLog(
+                category = StaffAuditCategory.SESSION,
+                actionType = "FORCE_DISCONNECT",
+                actionLabel = "Force-Disconnected / Reset Sessions",
+                actorId = uid,
+                actorName = safeActor,
+                actorTier = actorTier,
+                targetUserId = targetUserId,
+                targetName = targetName.trim().ifBlank { "User" },
+                durationLabel = "Instant",
+                reason = safeReason
+            )
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Admin-only consolidated lookup loading a user's profile, moderation file, recent bans/mutes
+     * across live rooms, safety reports, and perk grants in parallel for a single-screen review.
+     */
+    suspend fun loadAdminUserHistoryBundle(targetUserId: String): Result<AdminUserHistoryBundle> {
+        return try {
+            requireUserId()
+            require(targetUserId.isNotBlank()) { "Invalid user ID." }
+
+            val bundle = coroutineScope {
+                val profileDeferred = async {
+                    runCatching {
+                        db.collection("users").document(targetUserId).get().await()
+                            .toObject(UserProfile::class.java)
+                    }.getOrNull()
+                }
+                val modFileDeferred = async {
+                    runCatching {
+                        db.collection("userModerationFiles").document(targetUserId).get().await()
+                            .toObject(UserModerationFile::class.java)
+                    }.getOrNull()
+                }
+                val reportsDeferred = async {
+                    runCatching {
+                        db.collection("safetyReports")
+                            .whereEqualTo("targetUserId", targetUserId)
+                            .get()
+                            .await()
+                            .toObjects(SafetyReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                            .take(40)
+                    }.getOrDefault(emptyList())
+                }
+                val perkGrantsDeferred = async {
+                    runCatching {
+                        db.collection("perkGrants")
+                            .whereEqualTo("targetUserId", targetUserId)
+                            .get()
+                            .await()
+                            .toObjects(PerkGrant::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.effectiveTimestampMillis() }
+                            .take(40)
+                    }.getOrDefault(emptyList())
+                }
+                val modLogsDeferred = async {
+                    runCatching {
+                        val collected = mutableListOf<ModerationLog>()
+                        val roomIds = LinkedHashSet<String>()
+                        roomIds += ChatRoom.VOX_CHAT_ROOM_ID
+                        runCatching {
+                            db.collection("rooms")
+                                .limit(40)
+                                .get()
+                                .await()
+                                .documents
+                                .forEach { roomIds += it.id }
+                        }
+                        roomIds.forEach { rId ->
+                            runCatching {
+                                val logs = db.collection("rooms").document(rId)
+                                    .collection("modLogs")
+                                    .whereEqualTo("roomId", rId)
+                                    .get()
+                                    .await()
+                                    .toObjects(ModerationLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                    .filter { it.targetUserId == targetUserId }
+                                collected += logs
+                            }
+                        }
+                        collected.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }.take(50)
+                    }.getOrDefault(emptyList())
+                }
+
+                AdminUserHistoryBundle(
+                    userId = targetUserId,
+                    profile = profileDeferred.await(),
+                    moderationFile = modFileDeferred.await(),
+                    modLogs = modLogsDeferred.await(),
+                    safetyReports = reportsDeferred.await(),
+                    perkGrants = perkGrantsDeferred.await()
+                )
+            }
+            Result.success(bundle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- STAFF ACTION & PERK AUDIT LOGS ---
+
+    private fun formatDurationMinutesLabel(minutes: Long): String {
+        val m = minutes.coerceAtLeast(1L)
+        return when {
+            m >= 1440L -> {
+                val days = m / 1440L
+                val remHours = (m % 1440L) / 60L
+                if (remHours > 0L) "${days}d ${remHours}h" else if (days == 1L) "1 Day" else "$days Days"
+            }
+            m >= 60L -> {
+                val hours = m / 60L
+                val remMin = m % 60L
+                if (remMin > 0L) "${hours}h ${remMin}m" else "${hours}h"
+            }
+            else -> "${m}m"
+        }
+    }
+
+    private suspend fun resolveActorTierForAudit(actorId: String): StaffTier {
+        val email = auth.currentUser?.email.orEmpty()
+        if (email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) && auth.currentUser?.uid == actorId) {
+            return StaffTier.ADMIN
+        }
+        return runCatching {
+            val raw = db.collection("staffRoles").document(actorId).get().await().getString("staffTier")
+            StaffTier.fromRaw(raw)
+        }.getOrDefault(StaffTier.USER)
+    }
+
+    private suspend fun recordStaffActionLog(
+        category: StaffAuditCategory,
+        actionType: String,
+        actionLabel: String,
+        actorId: String,
+        actorName: String,
+        actorTier: StaffTier,
+        targetUserId: String = "",
+        targetName: String = "",
+        roomId: String = "",
+        roomTitle: String = "",
+        durationLabel: String = "",
+        reason: String = ""
+    ) {
+        runCatching {
+            val nowMs = System.currentTimeMillis()
+            db.collection("staffActionLogs").document().set(
+                mapOf(
+                    "category" to category.name,
+                    "actionType" to actionType.trim().ifBlank { "ACTION" }.take(48),
+                    "actionLabel" to actionLabel.trim().ifBlank { "Staff Action" }.take(80),
+                    "actorId" to actorId.take(128),
+                    "actorName" to actorName.trim().ifBlank { actorTier.label }.take(40),
+                    "actorTier" to actorTier.name,
+                    "targetUserId" to targetUserId.take(128),
+                    "targetName" to targetName.trim().take(40),
+                    "roomId" to roomId.take(260),
+                    "roomTitle" to roomTitle.trim().take(60),
+                    "durationLabel" to durationLabel.trim().take(40),
+                    "reason" to reason.trim().take(300),
+                    "createdAtMillis" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    fun observeStaffActionLogs(limitCount: Long = 180L): Flow<List<StaffActionLog>> = flow {
+        val uid = requireUserId()
+        val path = "staffActionLogs"
+        emitAll(
+            db.collection("staffActionLogs")
+                .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+                .limit(limitCount)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        StaffActionLog::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.effectiveTimestampMillis() }
+                }
+                .catch { error ->
+                    val unwrapped = unwrapFirestoreError(error)
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(unwrapped, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    // --- QUIET ACTIVITY & LIMIT PEEK (STAFF & ADMIN READ-ONLY) ---
+
+    suspend fun loadUserActivityLimitPeek(
+        targetUserId: String,
+        callerIsAdmin: Boolean
+    ): Result<UserActivityLimitPeek> {
+        return try {
+            val callerUid = requireUserId()
+            require(targetUserId.isNotBlank()) { "Invalid user ID." }
+            val nowMs = System.currentTimeMillis()
+            val last24hMs = nowMs - 24L * 60L * 60L * 1000L
+            val nowMonthKey = com.example.media.UsageQuotaManager.currentUtcMonthKey(nowMs)
+            val nowDayKey = com.example.media.UsageQuotaManager.currentUtcDayKey(nowMs)
+
+            val peek = coroutineScope {
+                val profileDef = async {
+                    runCatching {
+                        db.collection("users").document(targetUserId).get().await()
+                            .toObject(UserProfile::class.java)
+                    }.getOrNull()
+                }
+                val dirDef = async {
+                    runCatching {
+                        db.collection("userDirectory").document(targetUserId).get().await()
+                            .toObject(DirectoryEntry::class.java)
+                    }.getOrNull()
+                }
+                val staffRoleDef = async {
+                    runCatching {
+                        db.collection("staffRoles").document(targetUserId).get().await()
+                            .toObject(StaffRole::class.java)
+                    }.getOrNull()
+                }
+                val modFileDef = async {
+                    runCatching {
+                        db.collection("userModerationFiles").document(targetUserId).get().await()
+                            .toObject(UserModerationFile::class.java)
+                    }.getOrNull()
+                }
+                val reportsAgainstDef = async {
+                    runCatching {
+                        db.collection("safetyReports")
+                            .whereEqualTo("targetUserId", targetUserId)
+                            .get()
+                            .await()
+                            .toObjects(SafetyReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    }.getOrDefault(emptyList())
+                }
+                val reportsFiledDef = async {
+                    runCatching {
+                        db.collection("safetyReports")
+                            .whereEqualTo("reporterId", targetUserId)
+                            .get()
+                            .await()
+                            .size()
+                    }.getOrDefault(0)
+                }
+                val limitHitsDef = async {
+                    runCatching {
+                        db.collection("usageLimitHits")
+                            .whereEqualTo("userId", targetUserId)
+                            .get()
+                            .await()
+                            .toObjects(UsageLimitHit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                            .take(12)
+                    }.getOrDefault(emptyList())
+                }
+                val roomActivityDef = async {
+                    runCatching {
+                        var roomMsgs = 0
+                        var roomPtt = 0
+                        val roomCooldowns = mutableListOf<String>()
+                        val rooms = db.collection("rooms")
+                            .limit(25)
+                            .get()
+                            .await()
+                            .toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        rooms.forEach { r ->
+                            val rTitle = r.title.ifBlank { "Room" }
+                            val bounceUntil = r.bouncedUntilByUserId[targetUserId] ?: 0L
+                            if (bounceUntil > nowMs) {
+                                val rem = r.remainingBounceLabel(targetUserId, nowMs)
+                                roomCooldowns += "Bounced from $rTitle ($rem)"
+                            }
+                            if (targetUserId in r.bannedUserIds) {
+                                roomCooldowns += "Banned from $rTitle"
+                            }
+                            if (targetUserId in r.mutedUserIds) {
+                                roomCooldowns += "Muted in $rTitle"
+                            }
+                            runCatching {
+                                val msgs = db.collection("rooms").document(r.id)
+                                    .collection("messages")
+                                    .whereEqualTo("roomId", r.id)
+                                    .get()
+                                    .await()
+                                    .toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                msgs.forEach { m ->
+                                    val ts = m.createdAt?.toDate()?.time ?: 0L
+                                    if (m.senderId == targetUserId && ts >= last24hMs && m.messageType == MessageType.TEXT.name) {
+                                        if (m.audioBase64.isNotBlank()) roomPtt++ else roomMsgs++
+                                    }
+                                }
+                            }
+                        }
+                        Triple(roomMsgs, roomPtt, roomCooldowns.toList())
+                    }.getOrDefault(Triple(0, 0, emptyList<String>()))
+                }
+                val dmActivityDef = async {
+                    runCatching {
+                        var dmMsgs = 0
+                        var dmPtt = 0
+                        val candidateThreads = LinkedHashSet<String>()
+                        // Check staff-accessible threads (support help / reported / official) + shared threads with caller
+                        runCatching {
+                            db.collection("directThreads")
+                                .whereArrayContains("participantIds", callerUid)
+                                .get()
+                                .await()
+                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .filter { targetUserId in it.participantIds }
+                                .forEach { candidateThreads += it.id }
+                        }
+                        runCatching {
+                            db.collection("directThreads")
+                                .whereEqualTo("staffHelpRequested", true)
+                                .get()
+                                .await()
+                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .filter { targetUserId in it.participantIds }
+                                .forEach { candidateThreads += it.id }
+                        }
+                        runCatching {
+                            db.collection("directThreads")
+                                .whereEqualTo("reportStaffAccessOpen", true)
+                                .get()
+                                .await()
+                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .filter { targetUserId in it.participantIds }
+                                .forEach { candidateThreads += it.id }
+                        }
+                        candidateThreads.take(15).forEach { tid ->
+                            runCatching {
+                                val msgs = db.collection("directThreads").document(tid)
+                                    .collection("messages")
+                                    .whereEqualTo("threadId", tid)
+                                    .get()
+                                    .await()
+                                    .toObjects(DirectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                msgs.forEach { m ->
+                                    val ts = m.createdAt?.toDate()?.time ?: 0L
+                                    if (m.senderId == targetUserId && ts >= last24hMs) {
+                                        if (m.audioBase64.isNotBlank()) dmPtt++ else dmMsgs++
+                                    }
+                                }
+                            }
+                        }
+                        dmMsgs to dmPtt
+                    }.getOrDefault(0 to 0)
+                }
+
+                val profile = profileDef.await()
+                val dir = dirDef.await()
+                val staffRole = staffRoleDef.await()
+                val modFile = modFileDef.await()
+                val reportsAgainst = reportsAgainstDef.await()
+                val reportsFiled = reportsFiledDef.await()
+                val limitHits = limitHitsDef.await()
+                val (roomMsgs, roomPtt, roomCooldowns) = roomActivityDef.await()
+                val (dmMsgs, dmPtt) = dmActivityDef.await()
+
+                val targetStaffTier = staffRole?.tierEnum() ?: dir?.tierEnum() ?: StaffTier.USER
+                val effTier = profile?.effectiveProTier(targetStaffTier)
+                    ?: if (targetStaffTier.isStaff()) ProTier.VIP_PRO else ProTier.FREE
+                val isUnlimitedStaff = targetStaffTier.isStaff()
+
+                val q = profile?.usageQuota.orEmpty()
+                val qMonth = q["monthKey"] ?: 0L
+                val qDay = q["dayKey"] ?: 0L
+                val pttMonthSec = if (qMonth == nowMonthKey) (q["pttMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
+                val voiceDaySec = if (qDay == nowDayKey) (q["voiceDaySec"] ?: 0L).coerceAtLeast(0L) else 0L
+                val voiceMonthSec = if (qMonth == nowMonthKey) (q["voiceMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
+                val videoDaySec = if (qDay == nowDayKey) (q["videoDaySec"] ?: 0L).coerceAtLeast(0L) else 0L
+                val videoMonthSec = if (qMonth == nowMonthKey) (q["videoMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
+
+                val pttUntil = profile?.unlimitedPttUntilMillis() ?: 0L
+                val voiceUntil = profile?.unlimitedVoiceUntilMillis() ?: 0L
+                val videoUntil = profile?.unlimitedVideoUntilMillis() ?: 0L
+                val activePasses = buildMap<String, String> {
+                    UserProfile.formatUnlimitedPassRemaining(pttUntil, nowMs)?.let { put("PTT Live", it) }
+                    UserProfile.formatUnlimitedPassRemaining(voiceUntil, nowMs)?.let { put("Voice Calls", it) }
+                    UserProfile.formatUnlimitedPassRemaining(videoUntil, nowMs)?.let { put("Video Calls", it) }
+                }
+
+                val isPaidOrPro = isUnlimitedStaff ||
+                    effTier != ProTier.FREE ||
+                    (profile?.totalSpentCents ?: 0L) > 0L ||
+                    (profile?.pointsBalance ?: 0L) > 0L
+                val storiesUsed = profile?.recentDiscoveryPhotosCount(nowMs) ?: 0
+                val storiesLimit: Int? = if (isPaidOrPro) null else 3
+
+                val picUploads10m = profile?.recentPictureUploadsCount(nowMs) ?: 0
+                val remPicUploads10m = profile?.remainingPictureUploads(nowMs) ?: 10
+                val recentAddPeople = profile?.addPeopleTimestamps?.count { nowMs - it < 24L * 60L * 60L * 1000L } ?: 0
+                val recentSpam = profile?.spamViolationTimestamps?.count { nowMs - it < 24L * 60L * 60L * 1000L } ?: 0
+
+                val cooldowns = mutableListOf<String>()
+                if (profile?.globallyBanned == true) {
+                    cooldowns += "Account Globally Banned"
+                }
+                if (profile != null && profile.suspendedUntilMillis > nowMs) {
+                    cooldowns += "Account Suspended (${profile.remainingSuspensionLabel(nowMs)})"
+                } else if (modFile?.isCurrentlySuspended(nowMs) == true) {
+                    cooldowns += "Investigation Suspension (${modFile.remainingSuspensionLabel(nowMs)})"
+                }
+                profile?.activeFeatureRestrictionBadges(nowMs).orEmpty().forEach { (label, _) ->
+                    cooldowns += label
+                }
+                cooldowns += roomCooldowns
+                if (remPicUploads10m <= 2) {
+                    cooldowns += "Photo upload rate window: $picUploads10m/10 used in last 10m"
+                }
+                if (recentSpam > 0) {
+                    cooldowns += "$recentSpam spam/flood violation${if (recentSpam == 1) "" else "s"} in last 24h"
+                }
+
+                val proStatus = when {
+                    targetStaffTier == StaffTier.ADMIN -> "Admin (Unlimited)"
+                    targetStaffTier == StaffTier.SUPPORT -> "Support Staff (Unlimited)"
+                    profile?.proLifetime == true -> "VOX Pro Lifetime"
+                    effTier != ProTier.FREE -> {
+                        val exp = profile?.proExpiresAtMillis ?: 0L
+                        val remLabel = if (exp > nowMs) {
+                            val days = ((exp - nowMs + 86_399_999L) / 86_400_000L).coerceAtLeast(1L)
+                            " · ${days}d left"
+                        } else ""
+                        "${effTier.label}$remLabel"
+                    }
+                    else -> "Free Tier"
+                }
+
+                UserActivityLimitPeek(
+                    userId = targetUserId,
+                    displayName = profile?.displayName?.ifBlank { null } ?: dir?.displayName?.ifBlank { null } ?: "User",
+                    handle = profile?.handle?.ifBlank { null } ?: dir?.handle.orEmpty(),
+                    staffTier = targetStaffTier,
+                    effectiveProTier = effTier,
+                    proStatusLabel = proStatus,
+                    profile = profile,
+                    moderationFile = modFile,
+                    recentRoomMessages24h = roomMsgs,
+                    recentRoomPttClips24h = roomPtt,
+                    recentDmMessages24h = dmMsgs,
+                    recentDmPttClips24h = dmPtt,
+                    pttMonthUsedMin = (pttMonthSec / 60L).toInt(),
+                    pttMonthLimitMin = if (isUnlimitedStaff || pttUntil > nowMs) null else effTier.pttMonthlyLimitMinutes,
+                    voiceDayUsedMin = (voiceDaySec / 60L).toInt(),
+                    voiceDayLimitMin = if (isUnlimitedStaff || voiceUntil > nowMs) null else effTier.voiceDailyLimitMinutes,
+                    voiceMonthUsedMin = (voiceMonthSec / 60L).toInt(),
+                    voiceMonthLimitMin = if (isUnlimitedStaff || voiceUntil > nowMs) null else effTier.voiceMonthlyLimitMinutes,
+                    videoDayUsedMin = (videoDaySec / 60L).toInt(),
+                    videoDayLimitMin = if (isUnlimitedStaff || videoUntil > nowMs) null else effTier.videoDailyLimitMinutes,
+                    videoMonthUsedMin = (videoMonthSec / 60L).toInt(),
+                    videoMonthLimitMin = if (isUnlimitedStaff || videoUntil > nowMs) null else effTier.videoMonthlyLimitMinutes,
+                    storiesUsedThisWeek = storiesUsed,
+                    storiesWeeklyLimit = storiesLimit,
+                    recentPicUploads10m = picUploads10m,
+                    remainingPicUploads10m = remPicUploads10m,
+                    recentAddPeopleCount = recentAddPeople,
+                    recentSpamViolationsCount = recentSpam,
+                    activeUnlimitedPasses = activePasses,
+                    activeCooldowns = cooldowns.distinct(),
+                    recentLimitHits = if (callerIsAdmin || limitHits.isNotEmpty()) limitHits else emptyList(),
+                    reportsAgainstCount = maxOf(reportsAgainst.size, modFile?.reportCount ?: 0),
+                    openReportsCount = reportsAgainst.count { it.statusEnum() == ReportStatus.OPEN },
+                    reportsFiledByUserCount = reportsFiled,
+                    warningCount = modFile?.warningCount ?: 0,
+                    recentReportsAgainst = reportsAgainst.take(15)
+                )
+            }
+            Result.success(peek)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- GLOBAL ACTIVE ROOMS & DMS STATUS NOTICE BANNER ---
+
+    fun observeGlobalChatNotice(): Flow<GlobalChatNotice?> = flow {
+        val uid = requireUserId()
+        val path = "globalChatNotices/active"
+        emitAll(
+            db.collection("globalChatNotices").document("active")
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        GlobalChatNotice::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val unwrapped = unwrapFirestoreError(error)
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(unwrapped, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun publishGlobalChatNotice(
+        category: GlobalNoticeCategory,
+        targetScope: GlobalNoticeTarget,
+        title: String,
+        message: String,
+        durationMinutes: Long,
+        senderName: String,
+        senderTier: StaffTier
+    ): Result<Unit> {
+        val path = "globalChatNotices/active"
+        return try {
+            val uid = requireUserId()
+            require(senderTier.isStaff()) { "Only Admins and Support Staff can publish status notices." }
+            val cleanMessage = message.trim().take(220)
+            require(cleanMessage.isNotBlank()) { "Enter a notice message to broadcast." }
+            val cleanTitle = title.trim().take(50)
+            val safeSender = senderName.trim().ifBlank { senderTier.label }.take(40)
+            val nowMs = System.currentTimeMillis()
+            val expiresAt = if (durationMinutes > 0L) nowMs + durationMinutes * 60_000L else 0L
+
+            db.collection("globalChatNotices").document("active").set(
+                mapOf(
+                    "active" to true,
+                    "category" to category.name,
+                    "targetScope" to targetScope.name,
+                    "title" to cleanTitle,
+                    "message" to cleanMessage,
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "senderTier" to senderTier.name,
+                    "expiresAtMillis" to expiresAt,
+                    "publishedAtMillis" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            recordStaffActionLog(
+                category = StaffAuditCategory.BROADCAST,
+                actionType = "ALL_ROOMS_NOTICE",
+                actionLabel = "Broadcast ${category.label} Notice (${targetScope.shortLabel})".take(80),
+                actorId = uid,
+                actorName = safeSender,
+                actorTier = senderTier,
+                durationLabel = if (durationMinutes > 0L) formatDurationMinutesLabel(durationMinutes) else "Until cleared",
+                reason = if (cleanTitle.isNotBlank()) "$cleanTitle: $cleanMessage" else cleanMessage
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearGlobalChatNotice(
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val path = "globalChatNotices/active"
+        return try {
+            val uid = requireUserId()
+            require(actorTier.isStaff()) { "Only Admins and Support Staff can clear status notices." }
+            val safeSender = actorName.trim().ifBlank { actorTier.label }.take(40)
+            db.collection("globalChatNotices").document("active").set(
+                mapOf(
+                    "active" to false,
+                    "category" to GlobalNoticeCategory.NOTICE.name,
+                    "targetScope" to GlobalNoticeTarget.ALL.name,
+                    "title" to "",
+                    "message" to "",
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "senderTier" to actorTier.name,
+                    "expiresAtMillis" to 0L,
+                    "publishedAtMillis" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            recordStaffActionLog(
+                category = StaffAuditCategory.BROADCAST,
+                actionType = "CLEAR_ROOMS_NOTICE",
+                actionLabel = "Cleared Active Rooms/DMs Banner",
+                actorId = uid,
+                actorName = safeSender,
+                actorTier = actorTier,
+                durationLabel = "Cleared",
+                reason = "Status banner ended by $safeSender"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

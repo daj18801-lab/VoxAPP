@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -36,10 +37,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +119,8 @@ fun DmUserListDrawerContent(
     onClose: () -> Unit
 ) {
     val viewerIsStaff = myStaffTier.isStaff()
+    val isMassVoxStaffList = thread.voxOfficial && viewerIsStaff
+    var searchQuery by remember(thread.id) { mutableStateOf("") }
     val members = remember(
         thread,
         currentUserId,
@@ -126,9 +133,16 @@ fun DmUserListDrawerContent(
         remoteSpeakingName,
         activeVideoBroadcasterIds,
         viewingVideoUserId,
-        nowMillis
+        nowMillis,
+        isMassVoxStaffList
     ) {
-        val ids = thread.participantIds.filter { it.isNotBlank() }.distinct()
+        val ids = if (isMassVoxStaffList) {
+            (directoryByUid.keys + thread.participantIds + currentUserId)
+                .filter { it.isNotBlank() && it != DirectThread.VOX_OFFICIAL_SENDER_ID }
+                .distinct()
+        } else {
+            thread.participantIds.filter { it.isNotBlank() }.distinct()
+        }
         val remoteSpeakerLower = remoteSpeakingName?.trim()?.lowercase().orEmpty()
         ids.map { uid ->
             val isSelf = uid == currentUserId
@@ -198,22 +212,52 @@ fun DmUserListDrawerContent(
                 isVideoViewing = isVideoViewing
             )
         }.sortedWith(
-            compareByDescending<DmUserListMember> { it.isBroadcastingVideo }
-                .thenByDescending { it.isOnMic }
-                .thenByDescending { it.isGroupAdmin }
-                .thenByDescending { it.isSupervisor || it.isSupport }
-                .thenByDescending { it.status == PresenceStatus.ONLINE }
-                .thenBy { it.displayName.lowercase() }
+            if (isMassVoxStaffList) {
+                compareByDescending<DmUserListMember> { it.staffTier == StaffTier.ADMIN }
+                    .thenByDescending { it.staffTier == StaffTier.SUPPORT }
+                    .thenByDescending { it.status == PresenceStatus.ONLINE }
+                    .thenByDescending { it.status == PresenceStatus.IDLE }
+                    .thenBy { it.displayName.lowercase() }
+            } else {
+                compareByDescending<DmUserListMember> { it.isBroadcastingVideo }
+                    .thenByDescending { it.isOnMic }
+                    .thenByDescending { it.isGroupAdmin }
+                    .thenByDescending { it.isSupervisor || it.isSupport }
+                    .thenByDescending { it.status == PresenceStatus.ONLINE }
+                    .thenBy { it.displayName.lowercase() }
+            }
         )
     }
 
-    val leaders = remember(members, thread.isGroup) {
-        if (thread.isGroup) members.filter { it.isGroupAdmin || it.isSupervisor || it.isSupport }
-        else emptyList()
+    val filteredMembers = remember(members, searchQuery, directoryByUid, isMassVoxStaffList) {
+        val q = searchQuery.trim()
+        if (!isMassVoxStaffList || q.isEmpty()) {
+            members
+        } else {
+            members.filter { member ->
+                val handle = directoryByUid[member.uid]?.handle.orEmpty()
+                member.displayName.contains(q, ignoreCase = true) ||
+                    handle.contains(q, ignoreCase = true)
+            }
+        }
     }
-    val regularMembers = remember(members, thread.isGroup) {
-        if (thread.isGroup) members.filter { !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
-        else members
+    val onlineMembersCount = remember(members) {
+        members.count { it.status == PresenceStatus.ONLINE }
+    }
+
+    val leaders = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
+        when {
+            isMassVoxStaffList -> filteredMembers.filter { it.staffTier.isStaff() }
+            thread.isGroup -> filteredMembers.filter { it.isGroupAdmin || it.isSupervisor || it.isSupport }
+            else -> emptyList()
+        }
+    }
+    val regularMembers = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
+        when {
+            isMassVoxStaffList -> filteredMembers.filter { !it.staffTier.isStaff() }
+            thread.isGroup -> filteredMembers.filter { !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
+            else -> filteredMembers
+        }
     }
 
     Column(
@@ -231,33 +275,45 @@ fun DmUserListDrawerContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (thread.isGroup) "Users (${members.size})" else "Chat (${members.size})",
+                    text = when {
+                        isMassVoxStaffList -> "Mass DM Users (${members.size})"
+                        thread.isGroup -> "Users (${members.size})"
+                        else -> "Chat (${members.size})"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                if (isMassVoxStaffList) {
+                    Text(
+                        text = "$onlineMembersCount online · Tap profile or long-press for actions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = null,
-                            tint = VoiceCyan,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "On Mic",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = null,
+                                tint = VoiceCyan,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "On Mic",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -300,19 +356,20 @@ fun DmUserListDrawerContent(
                                 .clip(CircleShape)
                                 .background(LiveCoral)
                         )
-                        Text(
-                            text = "Muted",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                            Text(
+                                text = "Muted",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                    Text(
+                        text = "Long-press a name for quick actions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                 }
-                Text(
-                    text = "Long-press a name for quick actions",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(top = 2.dp)
-                )
             }
             IconButton(
                 onClick = onClose,
@@ -352,11 +409,46 @@ fun DmUserListDrawerContent(
             }
         }
 
+        if (isMassVoxStaffList) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(40) },
+                placeholder = { Text("Search users…", style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search mass DM users",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dm_user_list_search_input")
+            )
+        }
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
         if (leaders.isNotEmpty()) {
             Text(
-                text = "Group Admins & Staff (${leaders.size})",
+                text = if (isMassVoxStaffList) {
+                    "Admins & Staff (${leaders.size})"
+                } else {
+                    "Group Admins & Staff (${leaders.size})"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = ModAmber
             )
@@ -391,7 +483,11 @@ fun DmUserListDrawerContent(
 
         if (regularMembers.isNotEmpty()) {
             Text(
-                text = if (thread.isGroup) "Members (${regularMembers.size})" else "Participants (${regularMembers.size})",
+                text = when {
+                    isMassVoxStaffList -> "Users (${regularMembers.size})"
+                    thread.isGroup -> "Members (${regularMembers.size})"
+                    else -> "Participants (${regularMembers.size})"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = VoiceCyan
             )

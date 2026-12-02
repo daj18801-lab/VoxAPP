@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,7 +63,7 @@ import io.livekit.android.room.track.VideoTrack
 import kotlin.math.roundToInt
 
 /**
- * Represents a user who currently has an active camera stream in a chat room.
+ * Represents a user who currently has an active camera stream in a chat room or DM.
  */
 data class RoomVideoStreamEntry(
     val userId: String,
@@ -80,9 +81,316 @@ data class RoomVideoStreamEntry(
 }
 
 /**
- * Compact inline camera preview displayed under the LIVE STAGE tab when a user taps
- * a camera-active participant's name. Double-tapping pops the video out into a
- * resizable, movable floating window over the chat room.
+ * Full chat-box video broadcast overlay that covers the entire chat log area when a user
+ * taps their own name or another broadcaster's name in LIVE STAGE.
+ * - Double-tapping anywhere pops the video into an app-wide draggable floating window.
+ * - When viewing another user's video while your own camera is active, displays a compact
+ *   self-video picture-in-picture preview in the lower-right corner.
+ */
+@Composable
+fun ChatBoxVideoBroadcastOverlay(
+    entry: RoomVideoStreamEntry,
+    liveKitRoom: Room,
+    liveAmplitude: Float,
+    selfPreviewEntry: RoomVideoStreamEntry? = null,
+    onDoubleTapPopOut: () -> Unit,
+    onFlipCamera: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val track = entry.activeVideoTrack
+    val showSelfPip = !entry.isSelf && selfPreviewEntry != null && selfPreviewEntry.activeVideoTrack != null
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF070B14),
+        border = BorderStroke(1.5.dp, LiveCoral.copy(alpha = 0.72f)),
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .testTag("chat_box_video_broadcast_${entry.userId}")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (track != null) {
+                LiveKitVideoView(
+                    room = liveKitRoom,
+                    videoTrack = track,
+                    mirror = entry.mirror,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF131C32), Color(0xFF070B14))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = "Connecting live video",
+                            tint = LiveCoral,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = if (entry.isSelf) "Starting your live camera…" else "Connecting to ${entry.displayName}'s video…",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
+            // Transparent gesture layer above video renderer for reliable double-tap to float
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(entry.userId) {
+                        detectTapGestures(
+                            onDoubleTap = { onDoubleTapPopOut() }
+                        )
+                    }
+            )
+
+            // Top overlay header bar (LIVE dot + name + Flip + Float + Close)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xD9050810), Color.Transparent)
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LiveCoral
+                    ) {
+                        Text(
+                            text = "LIVE",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = if (entry.isSelf) "${entry.displayName} (You)" else entry.displayName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (entry.isSelf || showSelfPip) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xBB0A0E18),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clickable(onClick = onFlipCamera)
+                                .testTag("chat_box_video_flip_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cameraswitch,
+                                    contentDescription = "Flip camera",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xBB0A0E18),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable(onClick = onDoubleTapPopOut)
+                            .testTag("chat_box_video_float_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Open in floating window",
+                                tint = VoiceCyan,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xDDDC2626),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable(onClick = onClose)
+                            .testTag("chat_box_video_close_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = if (entry.isSelf) "End my video" else "Close video",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Lower-right self-video PiP preview when viewing another user's video while my camera is on
+            if (showSelfPip && selfPreviewEntry != null) {
+                val selfTrack = selfPreviewEntry.activeVideoTrack
+                if (selfTrack != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF0A0E17),
+                        border = BorderStroke(1.8.dp, VoiceCyan.copy(alpha = 0.88f)),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 46.dp)
+                            .width(102.dp)
+                            .height(142.dp)
+                            .testTag("chat_box_self_pip_preview")
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LiveKitVideoView(
+                                room = liveKitRoom,
+                                videoTrack = selfTrack,
+                                mirror = selfPreviewEntry.mirror,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            // Compact "You" badge at bottom-left of PiP
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xBB070A12),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = "You",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                            // Quick flip button on self PiP
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xAA070A12),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .size(26.dp)
+                                    .clickable(onClick = onFlipCamera)
+                                    .testTag("chat_box_self_pip_flip_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Cameraswitch,
+                                        contentDescription = "Flip my camera",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom overlay bar: mic indicator + double-tap to float pill
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xCC050810))
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (entry.isMicActive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        VoiceWaveformBars(
+                            amplitude = if (entry.isSelf) liveAmplitude else 0.55f,
+                            active = true
+                        )
+                        Text(
+                            text = "MIC LIVE",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = VoiceCyan
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(2.dp))
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xCC111827),
+                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clickable(onClick = onDoubleTapPopOut)
+                        .testTag("chat_box_video_double_tap_float_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = "Float video",
+                            tint = VoiceCyan,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Double-tap to float anywhere",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact inline camera preview retained for legacy / fallback layouts if needed.
  */
 @Composable
 fun MiniStageCameraPreview(
@@ -107,9 +415,7 @@ fun MiniStageCameraPreview(
             .height(previewHeight)
             .testTag("mini_stage_camera_preview_${entry.userId}")
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             if (track != null) {
                 LiveKitVideoView(
                     room = liveKitRoom,
@@ -147,20 +453,16 @@ fun MiniStageCameraPreview(
                 }
             }
 
-            // Transparent touch capture above the video renderer so single-tap closes
-            // and double-tap floats reliably without TextureView intercepting gestures.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(entry.userId) {
                         detectTapGestures(
-                            onTap = { onClose() },
                             onDoubleTap = { onDoubleTapPopOut() }
                         )
                     }
             )
 
-            // Top overlay bar: live badge + name + flip (self) + close
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -234,73 +536,30 @@ fun MiniStageCameraPreview(
                     }
                 }
             }
-
-            // Bottom overlay bar: mic indicator or double-tap pop-out hint
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xCC070A12))
-                        )
-                    )
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                if (entry.isMicActive) {
-                    VoiceWaveformBars(
-                        amplitude = if (entry.isSelf) liveAmplitude else 0.55f,
-                        active = true
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xBB111827),
-                    modifier = Modifier.clickable(onClick = onDoubleTapPopOut)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "Pop out floating video window",
-                            tint = VoiceCyan,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "Tap close · 2× float",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
         }
     }
 }
 
 /**
- * Floating camera window overlay inside the chat room that users can drag anywhere
- * on screen and freely resize using the bottom-right corner grip.
+ * Draggable, resizable floating camera window rendered app-wide so users can navigate
+ * anywhere in the app while keeping their live video or a peer's video floating on screen.
+ * - Drag anywhere to move; drag bottom-right grip to resize.
+ * - Double-tap (or tap Dock icon) to return to the chat/room with the video covering the chat box.
+ * - Tap Close (X) to end own video or stop watching a peer's video.
  */
 @Composable
 fun FloatingResizableCameraWindow(
     entry: RoomVideoStreamEntry,
     liveKitRoom: Room,
     liveAmplitude: Float,
+    selfPreviewEntry: RoomVideoStreamEntry? = null,
     onFlipCamera: () -> Unit,
     onDockBackToStage: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val showSelfPip = !entry.isSelf && selfPreviewEntry != null && selfPreviewEntry.activeVideoTrack != null
 
     BoxWithConstraints(
         modifier = modifier
@@ -310,13 +569,13 @@ fun FloatingResizableCameraWindow(
         val containerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(320f)
         val containerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(420f)
         val marginPx = with(density) { 10.dp.toPx() }
-        val minWidthPx = with(density) { 144.dp.toPx() }
-        val minHeightPx = with(density) { 116.dp.toPx() }
+        val minWidthPx = with(density) { 148.dp.toPx() }
+        val minHeightPx = with(density) { 132.dp.toPx() }
         val maxWidthPx = (containerWidthPx - marginPx * 2f).coerceAtLeast(minWidthPx)
         val maxHeightPx = (containerHeightPx - with(density) { 120.dp.toPx() }).coerceAtLeast(minHeightPx)
 
         val defaultWidthPx = with(density) { 216.dp.toPx() }.coerceIn(minWidthPx, maxWidthPx)
-        val defaultHeightPx = with(density) { 256.dp.toPx() }.coerceIn(minHeightPx, maxHeightPx)
+        val defaultHeightPx = with(density) { 268.dp.toPx() }.coerceIn(minHeightPx, maxHeightPx)
 
         var windowWidthPx by remember(entry.userId) { mutableFloatStateOf(defaultWidthPx) }
         var windowHeightPx by remember(entry.userId) { mutableFloatStateOf(defaultHeightPx) }
@@ -324,10 +583,14 @@ fun FloatingResizableCameraWindow(
             mutableFloatStateOf((containerWidthPx - defaultWidthPx - marginPx).coerceAtLeast(marginPx))
         }
         var offsetY by remember(entry.userId) {
-            mutableFloatStateOf(with(density) { 64.dp.toPx() }.coerceIn(marginPx, (containerHeightPx - defaultHeightPx - marginPx).coerceAtLeast(marginPx)))
+            mutableFloatStateOf(
+                with(density) { 64.dp.toPx() }.coerceIn(
+                    marginPx,
+                    (containerHeightPx - defaultHeightPx - marginPx).coerceAtLeast(marginPx)
+                )
+            )
         }
 
-        // Re-clamp on screen rotation / resize
         LaunchedEffect(containerWidthPx, containerHeightPx) {
             windowWidthPx = windowWidthPx.coerceIn(minWidthPx, maxWidthPx)
             windowHeightPx = windowHeightPx.coerceIn(minHeightPx, maxHeightPx)
@@ -350,9 +613,7 @@ fun FloatingResizableCameraWindow(
                 .height(heightDp)
                 .testTag("floating_camera_window_${entry.userId}")
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (track != null) {
                     LiveKitVideoView(
                         room = liveKitRoom,
@@ -379,13 +640,12 @@ fun FloatingResizableCameraWindow(
                     }
                 }
 
-                // Touch layer above video renderer: drag to move, single-tap to close, double-tap to dock back
+                // Touch layer above video renderer: drag to move, double-tap to dock back to chat
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput("tap_${entry.userId}") {
                             detectTapGestures(
-                                onTap = { onClose() },
                                 onDoubleTap = { onDockBackToStage() }
                             )
                         }
@@ -443,7 +703,7 @@ fun FloatingResizableCameraWindow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (entry.isSelf) {
+                        if (entry.isSelf || showSelfPip) {
                             Surface(
                                 shape = CircleShape,
                                 color = Color(0xB30A0D16),
@@ -473,7 +733,7 @@ fun FloatingResizableCameraWindow(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.PictureInPictureAlt,
-                                    contentDescription = "Dock camera back to live stage",
+                                    contentDescription = "Return to chat box video",
                                     tint = VoiceCyan,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -490,7 +750,7 @@ fun FloatingResizableCameraWindow(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close floating camera window",
+                                    contentDescription = if (entry.isSelf) "End my video" else "Close floating video",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -499,8 +759,30 @@ fun FloatingResizableCameraWindow(
                     }
                 }
 
-                // Bottom-left live mic badge if speaker is talking
-                if (entry.isMicActive) {
+                // Compact self-preview inset in floating window when viewing peer while my cam is active
+                if (showSelfPip && selfPreviewEntry != null) {
+                    val selfTrack = selfPreviewEntry.activeVideoTrack
+                    if (selfTrack != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF0A0E17),
+                            border = BorderStroke(1.2.dp, VoiceCyan.copy(alpha = 0.85f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 7.dp, bottom = 7.dp)
+                                .width(56.dp)
+                                .height(74.dp)
+                                .testTag("floating_camera_self_pip")
+                        ) {
+                            LiveKitVideoView(
+                                room = liveKitRoom,
+                                videoTrack = selfTrack,
+                                mirror = selfPreviewEntry.mirror,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                } else if (entry.isMicActive) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = Color(0xBB0A0D16),
@@ -527,7 +809,7 @@ fun FloatingResizableCameraWindow(
                     }
                 }
 
-                // Bottom-right corner resize grip (48dp touch target for easy dragging to resize)
+                // Bottom-right corner resize grip (48dp touch target)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)

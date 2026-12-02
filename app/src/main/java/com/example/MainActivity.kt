@@ -187,6 +187,8 @@ import com.example.data.VoxStageRepository
 import com.example.data.DirectThread
 import com.example.data.WorkOrderStatus
 import com.example.media.CallRingtoneEngine
+import com.example.media.FloatingVideoSourceType
+import com.example.media.GlobalFloatingVideoManager
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateVoiceCallSessionManager
 import com.example.notifications.DirectMessageNotificationHelper
@@ -197,8 +199,12 @@ import com.example.ui.components.SuspendedAccountLoginPopup
 import com.example.security.MessageSpamTracker
 import com.example.ui.components.FeatureRestrictedPlaceholder
 import com.example.ui.components.FloatingPttOverlayBubble
+import com.example.ui.components.FloatingResizableCameraWindow
+import com.example.ui.components.RoomVideoStreamEntry
+import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
+import com.example.ui.components.LocalGlobalChatNotice
 import com.example.ui.components.LocalOpenReportedUserIds
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
@@ -845,6 +851,9 @@ private fun AuthenticatedVoxStageApp(
     val officialVoxChatRoom by mainViewModel.officialVoxChatRoomState.collectAsStateWithLifecycle()
     val refundReports by mainViewModel.refundReportsState.collectAsStateWithLifecycle()
     val perkGrants by mainViewModel.perkGrantsState.collectAsStateWithLifecycle()
+    val staffActionLogs by mainViewModel.staffActionLogsState.collectAsStateWithLifecycle()
+    val globalChatNotice by mainViewModel.globalChatNoticeState.collectAsStateWithLifecycle()
+    var dismissedGlobalNoticeAtMillis by remember { mutableLongStateOf(0L) }
     val allTransactions by mainViewModel.allTransactionsState.collectAsStateWithLifecycle()
     val allCreatorSubscriptions by mainViewModel.allCreatorSubscriptionsState.collectAsStateWithLifecycle()
     val allUsers by mainViewModel.allUsersState.collectAsStateWithLifecycle()
@@ -2117,6 +2126,38 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    // Real-time Staff / Admin Force-Disconnect & Session Reset observer
+    var lastHandledForceSessionResetMs by remember(currentUserId) { mutableLongStateOf(-1L) }
+    LaunchedEffect(currentUserId, realUserProfile?.forceSessionResetAtMillis) {
+        val resetAt = realUserProfile?.forceSessionResetAtMillis ?: return@LaunchedEffect
+        val prefs = context.getSharedPreferences("vox_session_reset_prefs", Context.MODE_PRIVATE)
+        val prefKey = "last_reset_$currentUserId"
+        val savedHandled = prefs.getLong(prefKey, 0L)
+        if (lastHandledForceSessionResetMs < 0L) {
+            lastHandledForceSessionResetMs = maxOf(savedHandled, resetAt)
+            // If a brand-new reset arrived within the last 15 seconds while the app was opening, honor it once.
+            val nowMs = System.currentTimeMillis()
+            if (resetAt > savedHandled && (nowMs - resetAt) in 0L..15_000L) {
+                prefs.edit().putLong(prefKey, resetAt).apply()
+                com.example.media.AppConnectionShutdownManager.forceResetSessionsForUser(context, currentUserId)
+                val by = realUserProfile.forceSessionResetByName.ifBlank { "Staff" }
+                snackbarHostState.showTopMessage(
+                    "⚡ Your audio, video & PTT sessions were reset by $by so you can reconnect cleanly."
+                )
+            }
+            return@LaunchedEffect
+        }
+        if (resetAt > lastHandledForceSessionResetMs) {
+            lastHandledForceSessionResetMs = resetAt
+            prefs.edit().putLong(prefKey, resetAt).apply()
+            com.example.media.AppConnectionShutdownManager.forceResetSessionsForUser(context, currentUserId)
+            val by = realUserProfile.forceSessionResetByName.ifBlank { "Staff" }
+            snackbarHostState.showTopMessage(
+                "⚡ Your audio, video & PTT sessions were reset by $by so you can reconnect cleanly."
+            )
+        }
+    }
+
     val allLiveRoomsForStaffQuick = (publicRoomsState as? UiState.Success)?.data.orEmpty()
     val staffUserQuickController = rememberStaffUserQuickController(
         staffCapabilities = staffCapabilities,
@@ -2181,7 +2222,10 @@ private fun AuthenticatedVoxStageApp(
             mainViewModel.suspendUserPtt24h(targetUserId = uid, targetName = name, reason = reason)
         },
         onGrantAppPerk = mainViewModel::grantAppPerk,
-        onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt
+        onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt,
+        onForceDisconnectUserSessions = mainViewModel::forceDisconnectUserSessions,
+        onLoadAdminUserHistory = mainViewModel::loadAdminUserHistoryBundle,
+        onLoadActivityLimitPeek = mainViewModel::loadUserActivityLimitPeek
     )
 
     CompositionLocalProvider(
@@ -2192,7 +2236,14 @@ private fun AuthenticatedVoxStageApp(
         LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
         LocalCustomNameColors provides customNameColorsByUserId,
-        LocalStaffUserQuickActions provides staffUserQuickController
+        LocalStaffUserQuickActions provides staffUserQuickController,
+        LocalGlobalChatNotice provides GlobalChatNoticeState(
+            notice = globalChatNotice,
+            dismissedPublishedAtMillis = dismissedGlobalNoticeAtMillis,
+            viewerCanClear = staffCapabilities.isStaff,
+            onDismissLocally = { dismissedGlobalNoticeAtMillis = it },
+            onClearGlobally = { mainViewModel.clearGlobalChatNotice() }
+        )
     ) {
         VoxStageTheme(
             darkTheme = effectiveDarkTheme,
@@ -2267,62 +2318,73 @@ private fun AuthenticatedVoxStageApp(
                                 isBusinessAccount -> businessOwnerTopDestinations
                                 else -> visibleStandardTopDestinations
                             }
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 2.dp
-                            ) {
-                                activeDestinations.forEach { dest ->
-                                    val selected = currentRoute == dest.route ||
-                                        (!isSubAccount && !isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_FRIENDS)
-                                    val badgeCount = when (dest.route) {
-                                        ROUTE_CHATS -> unreadChatsCount
-                                        ROUTE_WORK_HUB -> unackWorkOrdersCount
-                                        ROUTE_DISCOVER_USERS -> incomingRequestsCount
-                                        ROUTE_FRIENDS -> if (isBusinessAccount) incomingRequestsCount else 0
-                                        else -> 0
-                                    }
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateToTopTab(dest.route) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                        ),
-                                        icon = {
-                                            if (badgeCount > 0) {
-                                                BadgedBox(
-                                                    badge = {
-                                                        Badge(
-                                                            containerColor = MaterialTheme.colorScheme.primary,
-                                                            contentColor = Color.White
-                                                        ) {
-                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                    thickness = 0.8.dp
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 4.dp
+                                ) {
+                                    activeDestinations.forEach { dest ->
+                                        val selected = currentRoute == dest.route ||
+                                            (!isSubAccount && !isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_FRIENDS)
+                                        val badgeCount = when (dest.route) {
+                                            ROUTE_CHATS -> unreadChatsCount
+                                            ROUTE_WORK_HUB -> unackWorkOrdersCount
+                                            ROUTE_DISCOVER_USERS -> incomingRequestsCount
+                                            ROUTE_FRIENDS -> if (isBusinessAccount) incomingRequestsCount else 0
+                                            else -> 0
+                                        }
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateToTopTab(dest.route) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                            ),
+                                            icon = {
+                                                if (badgeCount > 0) {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            Badge(
+                                                                containerColor = LiveCoral,
+                                                                contentColor = Color.White
+                                                            ) {
+                                                                Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                            }
                                                         }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                            contentDescription = dest.label
+                                                        )
                                                     }
-                                                ) {
+                                                } else {
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                         contentDescription = dest.label
                                                     )
                                                 }
-                                            } else {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = dest.label
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = dest.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                    ),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = dest.label,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(dest.testTag)
-                                    )
+                                            },
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2365,7 +2427,7 @@ private fun AuthenticatedVoxStageApp(
                                                 BadgedBox(
                                                     badge = {
                                                         Badge(
-                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            containerColor = LiveCoral,
                                                             contentColor = Color.White
                                                         ) {
                                                             Text(if (badgeCount > 9) "9+" else "$badgeCount")
@@ -2384,7 +2446,12 @@ private fun AuthenticatedVoxStageApp(
                                                 )
                                             }
                                         },
-                                        label = { Text(dest.label) },
+                                        label = {
+                                            Text(
+                                                text = dest.label,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                            )
+                                        },
                                         modifier = Modifier.testTag(dest.testTag)
                                     )
                                 }
@@ -2393,7 +2460,19 @@ private fun AuthenticatedVoxStageApp(
                         Box(modifier = Modifier.weight(1f)) {
                             NavHost(
                                 navController = navController,
-                                startDestination = ROUTE_CHATS
+                                startDestination = ROUTE_CHATS,
+                                enterTransition = {
+                                    androidx.compose.animation.fadeIn(animationSpec = tween(180))
+                                },
+                                exitTransition = {
+                                    androidx.compose.animation.fadeOut(animationSpec = tween(140))
+                                },
+                                popEnterTransition = {
+                                    androidx.compose.animation.fadeIn(animationSpec = tween(180))
+                                },
+                                popExitTransition = {
+                                    androidx.compose.animation.fadeOut(animationSpec = tween(140))
+                                }
                             ) {
                                 composable(ROUTE_CHATS) {
                                     ChatsHomeScreen(
@@ -3166,6 +3245,10 @@ private fun AuthenticatedVoxStageApp(
                                         },
                                         usageLimitHits = usageLimitHits,
                                         onDeleteUsageLimitHit = mainViewModel::deleteUsageLimitHit,
+                                        staffActionLogs = staffActionLogs,
+                                        globalChatNotice = globalChatNotice,
+                                        onPublishGlobalChatNotice = mainViewModel::publishGlobalChatNotice,
+                                        onClearGlobalChatNotice = { mainViewModel.clearGlobalChatNotice() },
                                         onOpenUserProfile = ::openUserProfile
                                     )
                                 }
@@ -3727,6 +3810,102 @@ private fun AuthenticatedVoxStageApp(
                         pttTheme = pttActiveTheme,
                         modifier = Modifier.align(Alignment.BottomEnd)
                     )
+                }
+
+                // App-wide floating live video window (double-tap any live video over chat to float across the entire app)
+                val globalFloatingVideo by GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
+                val activeFloatingVideo = globalFloatingVideo
+                if (activeFloatingVideo != null) {
+                    val floatingRepo = remember(firestoreDatabaseId) {
+                        VoxStageRepository(FirebaseFirestore.getInstance(firestoreDatabaseId))
+                    }
+                    val dmLocalVideoTrack by PrivateVoiceCallSessionManager.localVideoTrack.collectAsStateWithLifecycle()
+                    val dmRemoteVideoTracks by PrivateVoiceCallSessionManager.remoteVideoTracks.collectAsStateWithLifecycle()
+                    val dmRemoteVideoStreams by PrivateVoiceCallSessionManager.remoteVideoStreams.collectAsStateWithLifecycle()
+                    val dmMicActive by PrivateVoiceCallSessionManager.isMicActive.collectAsStateWithLifecycle()
+
+                    val heldRoomMgr = remember(activeFloatingVideo.sourceType, activeFloatingVideo.sourceId) {
+                        if (activeFloatingVideo.sourceType == FloatingVideoSourceType.ROOM) {
+                            GlobalFloatingVideoManager.currentRoomManagerFor(activeFloatingVideo.sourceId)
+                        } else {
+                            null
+                        }
+                    }
+                    val emptyLocalTrackFlow = remember { MutableStateFlow<io.livekit.android.room.track.LocalVideoTrack?>(null) }
+                    val emptyRemoteTrackMapFlow = remember { MutableStateFlow<Map<String, io.livekit.android.room.track.RemoteVideoTrack>>(emptyMap()) }
+                    val roomLocalVideoTrack by (heldRoomMgr?.localVideoTrack ?: emptyLocalTrackFlow).collectAsStateWithLifecycle()
+                    val roomRemoteVideoTracks by (heldRoomMgr?.remoteVideoTracks ?: emptyRemoteTrackMapFlow).collectAsStateWithLifecycle()
+
+                    val liveKitRoom = remember(activeFloatingVideo.sourceType, activeFloatingVideo.sourceId, heldRoomMgr) {
+                        GlobalFloatingVideoManager.resolveLiveKitRoom(context, activeFloatingVideo)
+                    }
+                    val currentLocalTrack = when (activeFloatingVideo.sourceType) {
+                        FloatingVideoSourceType.DM -> dmLocalVideoTrack
+                        FloatingVideoSourceType.ROOM -> roomLocalVideoTrack
+                    }
+                    val currentRemoteTrack = when (activeFloatingVideo.sourceType) {
+                        FloatingVideoSourceType.DM -> {
+                            dmRemoteVideoTracks[activeFloatingVideo.targetUserId]
+                                ?: dmRemoteVideoStreams.firstOrNull { it.identity == activeFloatingVideo.targetUserId }?.track
+                        }
+                        FloatingVideoSourceType.ROOM -> roomRemoteVideoTracks[activeFloatingVideo.targetUserId]
+                    }
+
+                    if (liveKitRoom != null) {
+                        val floatingEntry = RoomVideoStreamEntry(
+                            userId = activeFloatingVideo.targetUserId,
+                            displayName = activeFloatingVideo.displayName,
+                            avatarColorHex = activeFloatingVideo.avatarColorHex,
+                            staffTier = activeFloatingVideo.staffTier,
+                            isSelf = activeFloatingVideo.isSelf,
+                            mirror = activeFloatingVideo.isSelf && activeFloatingVideo.useFrontCamera,
+                            localTrack = if (activeFloatingVideo.isSelf) currentLocalTrack else null,
+                            remoteTrack = if (activeFloatingVideo.isSelf) null else currentRemoteTrack,
+                            isMicActive = if (activeFloatingVideo.sourceType == FloatingVideoSourceType.DM) dmMicActive else false
+                        )
+                        val selfPipEntry = if (!activeFloatingVideo.isSelf && currentLocalTrack != null) {
+                            RoomVideoStreamEntry(
+                                userId = currentUserId,
+                                displayName = userProfile?.displayName ?: "You",
+                                avatarColorHex = userProfile?.avatarColorHex ?: "#0088FF",
+                                staffTier = staffCapabilities.tier,
+                                isSelf = true,
+                                mirror = activeFloatingVideo.useFrontCamera,
+                                localTrack = currentLocalTrack,
+                                isMicActive = dmMicActive
+                            )
+                        } else {
+                            null
+                        }
+                        val resolvedVisibleRoute = when (currentRoute) {
+                            ROUTE_ROOM -> backStackEntry?.arguments?.getString("roomId")?.let { "room/$it" } ?: currentRoute
+                            ROUTE_DM -> backStackEntry?.arguments?.getString("threadId")?.let { "dm/$it" } ?: currentRoute
+                            else -> currentRoute
+                        }
+
+                        FloatingResizableCameraWindow(
+                            entry = floatingEntry,
+                            liveKitRoom = liveKitRoom,
+                            liveAmplitude = 0.45f,
+                            selfPreviewEntry = selfPipEntry,
+                            onFlipCamera = { GlobalFloatingVideoManager.flipCamera(context) },
+                            onDockBackToStage = {
+                                GlobalFloatingVideoManager.dockBackToChat { targetRoute ->
+                                    navController.navigate(targetRoute) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onClose = {
+                                GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                                    context = context,
+                                    repository = floatingRepo,
+                                    currentlyVisibleRoute = resolvedVisibleRoute
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 // Close Floating PTT Confirmation Dialog (End PTT Stream vs Keep Open & Dock Circle in DM)

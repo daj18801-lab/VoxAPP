@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.AdminUserHistoryBundle
 import com.example.data.AlertSeverity
 import com.example.data.AppPerkType
 import com.example.data.BusinessApprovalAction
@@ -48,6 +49,7 @@ import com.example.data.RestrictableFeature
 import com.example.data.StaffCapabilities
 import com.example.data.StaffRole
 import com.example.data.StaffTier
+import com.example.data.UserActivityLimitPeek
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
 import com.example.data.UserProfile
@@ -183,7 +185,10 @@ class StaffUserQuickController(
         reason: String,
         onGranted: () -> Unit
     ) -> Unit,
-    val onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit
+    val onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit,
+    val onForceDisconnectUserSessions: (targetUserId: String, targetName: String, reason: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
+    val onLoadAdminUserHistory: suspend (targetUserId: String) -> Result<AdminUserHistoryBundle> = { Result.failure(IllegalStateException("Not configured")) },
+    val onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) }
 ) {
     val isAdmin: Boolean
         get() = staffCapabilitiesProvider().isAdmin
@@ -213,6 +218,13 @@ class StaffUserQuickController(
     internal var requestingSuspensionTarget by mutableStateOf<Pair<String, String>?>(null)
     internal var requestingBusinessApprovalTarget by mutableStateOf<Pair<String, String>?>(null)
     internal var grantingPassTarget by mutableStateOf<Pair<String, String>?>(null)
+    internal var forceDisconnectTarget by mutableStateOf<StaffUserQuickSnapshot?>(null)
+    internal var adminHistoryTarget by mutableStateOf<StaffUserQuickSnapshot?>(null)
+    internal var adminHistoryBundle by mutableStateOf<AdminUserHistoryBundle?>(null)
+    internal var isLoadingAdminHistory by mutableStateOf(false)
+    internal var activityPeekTarget by mutableStateOf<StaffUserQuickSnapshot?>(null)
+    internal var activityPeekData by mutableStateOf<UserActivityLimitPeek?>(null)
+    internal var isLoadingActivityPeek by mutableStateOf(false)
 
     fun resolveSnapshot(
         targetUserId: String,
@@ -280,6 +292,72 @@ class StaffUserQuickController(
             userId = snapshot.userId,
             targetName = snapshot.displayName
         )
+    }
+
+    /**
+     * Staff & Admin: opens confirmation to drop any stuck audio, voice call, video call,
+     * room media, or PTT session for [snapshot] so they reconnect cleanly.
+     */
+    fun openForceDisconnectSession(snapshot: StaffUserQuickSnapshot) {
+        if (!isStaff) return
+        if (checkOwnerProtection(snapshot, "Attempted to force-disconnect App Owner's sessions")) return
+        if (!isAdmin && snapshot.tier == StaffTier.ADMIN) return
+        forceDisconnectTarget = snapshot
+    }
+
+    /**
+     * Admin-only: opens the single-screen Admin Note & History Lookup dossier showing
+     * recent bans, mutes, safety reports, perk grants, and live internal notes.
+     */
+    fun openAdminHistoryLookup(snapshot: StaffUserQuickSnapshot) {
+        if (!isAdmin) return
+        adminHistoryTarget = snapshot
+        adminHistoryBundle = null
+        refreshAdminHistoryLookup(snapshot.userId)
+    }
+
+    internal fun refreshAdminHistoryLookup(targetUserId: String) {
+        if (!isAdmin) return
+        isLoadingAdminHistory = true
+        scope.launch {
+            val loaded = runCatching { onLoadAdminUserHistory(targetUserId).getOrNull() }.getOrNull()
+            if (adminHistoryTarget?.userId == targetUserId) {
+                adminHistoryBundle = loaded ?: AdminUserHistoryBundle(
+                    userId = targetUserId,
+                    profile = allUsersProvider().firstOrNull { it.userId == targetUserId },
+                    moderationFile = moderationFilesProvider().firstOrNull { it.userId == targetUserId }
+                )
+                isLoadingAdminHistory = false
+            }
+        }
+    }
+
+    /**
+     * Staff & Admin quiet read-only Activity & Limit Peek: loads 24h message/PTT counts,
+     * remaining tier minutes & weekly stories, active cooldowns, and report history without notifying the user.
+     */
+    fun openActivityLimitPeek(snapshot: StaffUserQuickSnapshot) {
+        if (!isStaff) return
+        activityPeekTarget = snapshot
+        activityPeekData = null
+        refreshActivityLimitPeek(snapshot.userId)
+    }
+
+    internal fun refreshActivityLimitPeek(targetUserId: String) {
+        if (!isStaff) return
+        isLoadingActivityPeek = true
+        scope.launch {
+            val loaded = runCatching { onLoadActivityLimitPeek(targetUserId).getOrNull() }.getOrNull()
+            if (activityPeekTarget?.userId == targetUserId) {
+                activityPeekData = loaded ?: UserActivityLimitPeek(
+                    userId = targetUserId,
+                    displayName = activityPeekTarget?.displayName.orEmpty(),
+                    profile = allUsersProvider().firstOrNull { it.userId == targetUserId },
+                    moderationFile = moderationFilesProvider().firstOrNull { it.userId == targetUserId }
+                )
+                isLoadingActivityPeek = false
+            }
+        }
     }
 
     fun openEditUser(snapshot: StaffUserQuickSnapshot) {
@@ -512,7 +590,10 @@ fun rememberStaffUserQuickController(
         reason: String,
         onGranted: () -> Unit
     ) -> Unit,
-    onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit
+    onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit,
+    onForceDisconnectUserSessions: (targetUserId: String, targetName: String, reason: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
+    onLoadAdminUserHistory: suspend (targetUserId: String) -> Result<AdminUserHistoryBundle> = { Result.failure(IllegalStateException("Not configured")) },
+    onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) }
 ): StaffUserQuickController {
     val scope = rememberCoroutineScope()
     val latestCaps = remember { mutableStateOf(staffCapabilities) }.also { it.value = staffCapabilities }
@@ -558,7 +639,10 @@ fun rememberStaffUserQuickController(
             onLiftPttSuspension = onLiftPttSuspension,
             onSuspendUserPtt24h = onSuspendUserPtt24h,
             onGrantAppPerk = onGrantAppPerk,
-            onReportOwnerTamperAttempt = onReportOwnerTamperAttempt
+            onReportOwnerTamperAttempt = onReportOwnerTamperAttempt,
+            onForceDisconnectUserSessions = onForceDisconnectUserSessions,
+            onLoadAdminUserHistory = onLoadAdminUserHistory,
+            onLoadActivityLimitPeek = onLoadActivityLimitPeek
         )
     }
 }
@@ -973,6 +1057,87 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                 controller.onGrantAppPerk(uid, name, perkType, detailValue, 0L, reason) {
                     controller.grantingPassTarget = null
                 }
+            }
+        )
+    }
+
+    // 12. Staff & Admin: Force-Disconnect / Session Reset
+    controller.forceDisconnectTarget?.let { target ->
+        ForceDisconnectSessionDialog(
+            targetName = target.displayName,
+            onConfirm = { reason ->
+                controller.onForceDisconnectUserSessions(
+                    target.userId,
+                    target.displayName,
+                    reason
+                ) {
+                    controller.forceDisconnectTarget = null
+                }
+            },
+            onDismiss = { controller.forceDisconnectTarget = null }
+        )
+    }
+
+    // 13. Admin-Only: Single-Screen Note & History Lookup (Bans, Mutes, Perks & Notes)
+    controller.adminHistoryTarget?.let { target ->
+        val notesFlow = remember(target.userId) { controller.onObserveUserFileNotes(target.userId) }
+        AdminUserHistoryLookupDialog(
+            snapshot = target,
+            bundle = controller.adminHistoryBundle,
+            isLoading = controller.isLoadingAdminHistory,
+            notesFlow = notesFlow,
+            onRefresh = { controller.refreshAdminHistoryLookup(target.userId) },
+            onAddNote = { noteText, onSaved ->
+                controller.onAddStaffNoteToUserFile(
+                    target.userId,
+                    target.displayName,
+                    noteText,
+                    onSaved
+                )
+            },
+            onDeleteNote = { note ->
+                controller.onDeleteUserFileNote(
+                    target.userId,
+                    target.displayName,
+                    note.id
+                )
+            },
+            onForceDisconnectSession = if (!target.isPrimaryOwner) {
+                {
+                    controller.adminHistoryTarget = null
+                    controller.openForceDisconnectSession(target)
+                }
+            } else null,
+            onDismiss = {
+                controller.adminHistoryTarget = null
+                controller.adminHistoryBundle = null
+            }
+        )
+    }
+
+    // 14. Staff & Admin: Quiet Activity & Limit Peek
+    controller.activityPeekTarget?.let { target ->
+        ActivityLimitPeekDialog(
+            snapshot = target,
+            peek = controller.activityPeekData,
+            isLoading = controller.isLoadingActivityPeek,
+            isAdminViewer = controller.isAdmin,
+            onRefresh = { controller.refreshActivityLimitPeek(target.userId) },
+            onOpenAdminHistory = if (controller.isAdmin) {
+                {
+                    controller.activityPeekTarget = null
+                    controller.openAdminHistoryLookup(target)
+                }
+            } else null,
+            onOpenForceDisconnect = if (!target.isPrimaryOwner && (controller.isAdmin || target.tier != StaffTier.ADMIN)) {
+                {
+                    controller.activityPeekTarget = null
+                    controller.openForceDisconnectSession(target)
+                }
+            } else null,
+            onDismiss = {
+                controller.activityPeekTarget = null
+                controller.activityPeekData = null
             }
         )
     }

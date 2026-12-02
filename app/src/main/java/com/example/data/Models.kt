@@ -633,6 +633,9 @@ data class UserProfile(
     val doNotDisturb: Boolean = false,
     val usageQuota: Map<String, Long> = emptyMap(),
     val unlimitedMediaPasses: Map<String, Long> = emptyMap(),
+    val forceSessionResetAtMillis: Long = 0L,
+    val forceSessionResetByName: String = "",
+    val forceSessionResetReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1051,9 +1054,18 @@ data class ChatRoom(
     val maxPrivateUsers: Long = 0L,
     val mutedUserIds: List<String> = emptyList(),
     val blockedWords: List<String> = emptyList(),
+    val micOverrideAtMillis: Long = 0L,
+    val micOverrideByName: String = "",
+    val pinnedMessageId: String = "",
+    val pinnedMessageText: String = "",
+    val pinnedMessageSenderName: String = "",
+    val pinnedByUserId: String = "",
+    val pinnedByName: String = "",
+    val pinnedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun hasPinnedMessage(): Boolean = pinnedMessageId.isNotBlank()
     fun isOfficialVoxChatRoom(): Boolean = officialVoxChat || id == VOX_CHAT_ROOM_ID
     fun displayTitle(): String = if (isOfficialVoxChatRoom()) "VOX CHAT" else title.ifBlank { "Untitled Room" }
     fun hostTierEnum(): StaffTier = StaffTier.fromRaw(hostTier)
@@ -1149,7 +1161,7 @@ data class RoomParticipant(
     fun onStage(): Boolean = !invisible && roleEnum() != ParticipantRole.LISTENER
 }
 
-val ROOM_REACTION_EMOJIS = listOf("❤️", "😂", "🔥", "👏", "😮", "👍")
+val ROOM_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "👏", "😮", "🎉", "🙌")
 
 @Keep
 @IgnoreExtraProperties
@@ -1165,11 +1177,14 @@ data class ChatMessage(
     val flaggedByAutoMod: Boolean = false,
     val deletedByMod: Boolean = false,
     val reactionsByEmoji: Map<String, List<String>> = emptyMap(),
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun messageTypeEnum(): MessageType = MessageType.fromRaw(messageType)
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
     fun hasReacted(emoji: String, uid: String): Boolean =
         reactionsByEmoji[emoji]?.contains(uid) == true
     fun nonEmptyReactions(): List<Pair<String, List<String>>> =
@@ -1622,6 +1637,8 @@ data class DirectThread(
     val voiceCallStartedAtMillis: Long = 0L,
     val voiceCallAcceptedByIds: List<String> = emptyList(),
     val voiceCallDeclinedByIds: List<String> = emptyList(),
+    val pttMicOverrideAtMillis: Long = 0L,
+    val pttMicOverrideByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -2062,11 +2079,84 @@ data class ProfilePost(
         }
     }
 
+    fun hasPostStyle(): Boolean =
+        !isStory() && text.startsWith(POST_STYLE_PREFIX)
+
+    private fun postStyleHeaderParts(): List<String> {
+        if (!hasPostStyle()) return emptyList()
+        val closeIdx = text.indexOf(POST_STYLE_SUFFIX, startIndex = POST_STYLE_PREFIX.length)
+        if (closeIdx <= POST_STYLE_PREFIX.length) return emptyList()
+        return text.substring(POST_STYLE_PREFIX.length, closeIdx).split("|")
+    }
+
+    fun postBackgroundColorHex(): String {
+        val raw = postStyleHeaderParts().getOrNull(0)?.trim().orEmpty()
+        return if (raw.startsWith("#") && (raw.length == 7 || raw.length == 9)) raw else ""
+    }
+
+    fun postTextColorHex(): String {
+        val raw = postStyleHeaderParts().getOrNull(1)?.trim().orEmpty()
+        return if (raw.startsWith("#") && (raw.length == 7 || raw.length == 9)) raw else ""
+    }
+
+    fun postDisplayText(): String {
+        if (isStory()) return storyDisplayText()
+        if (!hasPostStyle()) return text
+        val closeIdx = text.indexOf(POST_STYLE_SUFFIX, startIndex = POST_STYLE_PREFIX.length)
+        return if (closeIdx >= POST_STYLE_PREFIX.length) {
+            text.substring(closeIdx + POST_STYLE_SUFFIX.length).trim()
+        } else {
+            text.removePrefix(POST_STYLE_PREFIX).trim()
+        }
+    }
+
     companion object {
         val ALLOWED_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
         const val STORY_PREFIX = "[[VOX_STORY:"
         const val STORY_SUFFIX = "]]"
+        const val POST_STYLE_PREFIX = "[[VOX_POST_STYLE:"
+        const val POST_STYLE_SUFFIX = "]]"
         const val STORY_TTL_MS = 24L * 60L * 60L * 1000L
+
+        val POST_BG_COLOR_PRESETS: List<Pair<String, String>> = listOf(
+            "" to "Default",
+            "#0F172A" to "Midnight",
+            "#1D4ED8" to "Royal Blue",
+            "#7C3AED" to "Violet",
+            "#DB2777" to "Rose",
+            "#DC2626" to "Crimson",
+            "#EA580C" to "Sunset",
+            "#059669" to "Emerald",
+            "#0891B2" to "Ocean",
+            "#D97706" to "Gold",
+            "#FEF3C7" to "Cream",
+            "#E2E8F0" to "Cloud"
+        )
+
+        val POST_TEXT_COLOR_PRESETS: List<Pair<String, String>> = listOf(
+            "" to "Auto",
+            "#FFFFFF" to "White",
+            "#111827" to "Ink",
+            "#FACC15" to "Yellow",
+            "#38BDF8" to "Sky",
+            "#4ADE80" to "Mint",
+            "#FB7185" to "Coral",
+            "#E9D5FF" to "Lilac",
+            "#FB923C" to "Orange"
+        )
+
+        fun encodeStyledPostText(
+            bodyText: String,
+            bgColorHex: String = "",
+            textColorHex: String = ""
+        ): String {
+            val safeBg = bgColorHex.trim().takeIf { it.startsWith("#") && (it.length == 7 || it.length == 9) }.orEmpty()
+            val safeText = textColorHex.trim().takeIf { it.startsWith("#") && (it.length == 7 || it.length == 9) }.orEmpty()
+            val cleanBody = bodyText.trim()
+            if (cleanBody.isBlank()) return ""
+            if (safeBg.isBlank() && safeText.isBlank()) return cleanBody.take(1000)
+            return "$POST_STYLE_PREFIX$safeBg|$safeText$POST_STYLE_SUFFIX${cleanBody.take(940)}"
+        }
 
         fun encodeStoryText(
             backgroundStyleId: String,
@@ -2719,6 +2809,19 @@ data class UserFileNote(
     fun actionEnum(): FileNoteAction = FileNoteAction.fromRaw(actionTaken)
 }
 
+/**
+ * Consolidated Admin-only lookup snapshot showing a user's recent bans, mutes,
+ * safety reports, perk grants, and moderation file on a single screen.
+ */
+data class AdminUserHistoryBundle(
+    val userId: String,
+    val profile: UserProfile? = null,
+    val moderationFile: UserModerationFile? = null,
+    val modLogs: List<ModerationLog> = emptyList(),
+    val safetyReports: List<SafetyReport> = emptyList(),
+    val perkGrants: List<PerkGrant> = emptyList()
+)
+
 enum class RefundType(val label: String, val revokesMembership: Boolean) {
     VOX_PRO("VOX Pro Membership", true),
     CREATOR_SUBSCRIPTION("Creator Subscription", true),
@@ -3128,6 +3231,174 @@ data class UsageLimitHit(
 ) {
     fun limitTypeEnum(): UsageLimitType = UsageLimitType.fromRaw(limitType)
     fun proTierEnum(): ProTier = ProTier.fromRaw(proTier)
+}
+
+enum class StaffAuditCategory(val label: String) {
+    MUTE("Mute / Mic"),
+    BAN("Ban / Suspend"),
+    ROOM_EDIT("Room Edit"),
+    PERK_TIER("Perk / Tier"),
+    BROADCAST("Broadcast"),
+    SESSION("Session"),
+    OTHER("Moderation");
+
+    companion object {
+        fun fromRaw(raw: String?): StaffAuditCategory =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OTHER
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StaffActionLog(
+    @DocumentId val id: String = "",
+    val category: String = StaffAuditCategory.OTHER.name,
+    val actionType: String = "",
+    val actionLabel: String = "",
+    val actorId: String = "",
+    val actorName: String = "",
+    val actorTier: String = StaffTier.SUPPORT.name,
+    val targetUserId: String = "",
+    val targetName: String = "",
+    val roomId: String = "",
+    val roomTitle: String = "",
+    val durationLabel: String = "",
+    val reason: String = "",
+    val createdAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun categoryEnum(): StaffAuditCategory = StaffAuditCategory.fromRaw(category)
+    fun actorTierEnum(): StaffTier = StaffTier.fromRaw(actorTier)
+    fun effectiveTimestampMillis(): Long =
+        if (createdAtMillis > 0L) createdAtMillis else (createdAt?.toDate()?.time ?: 0L)
+}
+
+enum class GlobalNoticeTarget(val label: String, val shortLabel: String) {
+    ALL("Rooms & DMs", "All Chats"),
+    ROOMS("Active Rooms Only", "Rooms"),
+    DMS("Active DMs Only", "DMs");
+
+    companion object {
+        fun fromRaw(raw: String?): GlobalNoticeTarget =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ALL
+    }
+}
+
+enum class GlobalNoticeCategory(val label: String) {
+    MAINTENANCE("Maintenance"),
+    UPDATE("Update"),
+    EVENT("Event"),
+    NOTICE("Notice");
+
+    companion object {
+        fun fromRaw(raw: String?): GlobalNoticeCategory =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NOTICE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class GlobalChatNotice(
+    @DocumentId val id: String = "",
+    val active: Boolean = false,
+    val category: String = GlobalNoticeCategory.NOTICE.name,
+    val targetScope: String = GlobalNoticeTarget.ALL.name,
+    val title: String = "",
+    val message: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderTier: String = StaffTier.ADMIN.name,
+    val expiresAtMillis: Long = 0L,
+    val publishedAtMillis: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun categoryEnum(): GlobalNoticeCategory = GlobalNoticeCategory.fromRaw(category)
+    fun targetScopeEnum(): GlobalNoticeTarget = GlobalNoticeTarget.fromRaw(targetScope)
+    fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+
+    fun isCurrentlyLive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!active || message.isBlank()) return false
+        if (expiresAtMillis > 0L && expiresAtMillis <= nowMs) return false
+        return true
+    }
+
+    fun isLiveForRooms(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isCurrentlyLive(nowMs)) return false
+        val scope = targetScopeEnum()
+        return scope == GlobalNoticeTarget.ALL || scope == GlobalNoticeTarget.ROOMS
+    }
+
+    fun isLiveForDms(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isCurrentlyLive(nowMs)) return false
+        val scope = targetScopeEnum()
+        return scope == GlobalNoticeTarget.ALL || scope == GlobalNoticeTarget.DMS
+    }
+
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
+        if (!isCurrentlyLive(nowMs)) return "Ended"
+        if (expiresAtMillis <= 0L) return "Until cleared"
+        val remMs = (expiresAtMillis - nowMs).coerceAtLeast(0L)
+        val totalMin = ((remMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+        val hours = totalMin / 60L
+        val mins = totalMin % 60L
+        return when {
+            hours > 0L && mins > 0L -> "${hours}h ${mins}m left"
+            hours > 0L -> "${hours}h left"
+            else -> "${mins}m left"
+        }
+    }
+}
+
+/**
+ * Quiet read-only staff/admin snapshot showing a user's recent 24h message & PTT counts,
+ * remaining tier minutes & weekly stories, active cooldowns/bounces/rate limits, and report history.
+ */
+data class UserActivityLimitPeek(
+    val userId: String,
+    val displayName: String = "",
+    val handle: String = "",
+    val staffTier: StaffTier = StaffTier.USER,
+    val effectiveProTier: ProTier = ProTier.FREE,
+    val proStatusLabel: String = "Free Tier",
+    val profile: UserProfile? = null,
+    val moderationFile: UserModerationFile? = null,
+    val recentRoomMessages24h: Int = 0,
+    val recentRoomPttClips24h: Int = 0,
+    val recentDmMessages24h: Int = 0,
+    val recentDmPttClips24h: Int = 0,
+    val pttMonthUsedMin: Int = 0,
+    val pttMonthLimitMin: Int? = null,
+    val voiceDayUsedMin: Int = 0,
+    val voiceDayLimitMin: Int? = null,
+    val voiceMonthUsedMin: Int = 0,
+    val voiceMonthLimitMin: Int? = null,
+    val videoDayUsedMin: Int = 0,
+    val videoDayLimitMin: Int? = null,
+    val videoMonthUsedMin: Int = 0,
+    val videoMonthLimitMin: Int? = null,
+    val storiesUsedThisWeek: Int = 0,
+    val storiesWeeklyLimit: Int? = null,
+    val recentPicUploads10m: Int = 0,
+    val remainingPicUploads10m: Int = 10,
+    val recentAddPeopleCount: Int = 0,
+    val recentSpamViolationsCount: Int = 0,
+    val activeUnlimitedPasses: Map<String, String> = emptyMap(),
+    val activeCooldowns: List<String> = emptyList(),
+    val recentLimitHits: List<UsageLimitHit> = emptyList(),
+    val reportsAgainstCount: Int = 0,
+    val openReportsCount: Int = 0,
+    val reportsFiledByUserCount: Int = 0,
+    val warningCount: Int = 0,
+    val recentReportsAgainst: List<SafetyReport> = emptyList()
+) {
+    val totalRecentMessages24h: Int get() = recentRoomMessages24h + recentDmMessages24h
+    val totalRecentPttClips24h: Int get() = recentRoomPttClips24h + recentDmPttClips24h
+    fun pttMonthRemainingMin(): Int? = pttMonthLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) }
+    fun voiceDayRemainingMin(): Int? = voiceDayLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) }
+    fun voiceMonthRemainingMin(): Int? = voiceMonthLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) }
+    fun videoDayRemainingMin(): Int? = videoDayLimitMin?.let { (it - videoDayUsedMin).coerceAtLeast(0) }
+    fun videoMonthRemainingMin(): Int? = videoMonthLimitMin?.let { (it - videoMonthUsedMin).coerceAtLeast(0) }
+    fun storiesRemainingThisWeek(): Int? = storiesWeeklyLimit?.let { (it - storiesUsedThisWeek).coerceAtLeast(0) }
 }
 
 

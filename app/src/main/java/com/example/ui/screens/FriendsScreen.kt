@@ -66,6 +66,7 @@ import com.example.data.UserProfile
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.VoxEmptyStateCard
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -495,6 +496,8 @@ fun FriendsScreen(
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        shadowElevation = 2.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -589,29 +592,17 @@ fun FriendsScreen(
 
             if (acceptedFriends.isEmpty()) {
                 item(key = "friends_empty") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.empty_friends_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.empty_friends_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    VoxEmptyStateCard(
+                        icon = Icons.Rounded.Group,
+                        title = stringResource(R.string.empty_friends_title),
+                        subtitle = stringResource(R.string.empty_friends_subtitle),
+                        actionLabel = "Add by @handle",
+                        actionIcon = Icons.Rounded.PersonAdd,
+                        onActionClick = {
+                            exactHandleInput = searchQuery.trim().removePrefix("@")
+                            showAddByHandleDialog = true
                         }
-                    }
+                    )
                 }
             } else {
                 items(acceptedFriends, key = { "fr_${it.id}" }) { friend ->

@@ -121,6 +121,7 @@ object AppConnectionShutdownManager {
         val roomHandle = activeRoomHandle
         activeRoomHandle = null
         runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
         runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
         runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
         if (roomHandle != null) {
@@ -145,6 +146,41 @@ object AppConnectionShutdownManager {
     }
 
     /**
+     * Triggered remotely when Staff or an Admin executes "Force-Disconnect / Session Reset"
+     * for this user. Drops every stuck audio, voice call, video call, room media, and PTT
+     * connection locally and in Firestore so the user can reconnect cleanly.
+     */
+    fun forceResetSessionsForUser(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        val appContext = context.applicationContext
+        Log.i(TAG, "Executing staff-triggered force-disconnect / session reset for uid=$userId")
+
+        val roomHandle = activeRoomHandle
+        activeRoomHandle = null
+        runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
+        runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
+        runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
+        runCatching { LivePttSessionManager.resetAndroidAudioFocus(appContext) }
+        if (roomHandle != null) {
+            runCatching { roomHandle.onImmediateLocalDisconnect() }
+            runCatching { roomHandle.liveKitManager.disconnect() }
+        }
+        runCatching { PrivateCallForegroundService.stop(appContext) }
+        runCatching { LockScreenPttActivity.finishIfRunning() }
+
+        scope.launch {
+            runCatching {
+                withTimeoutOrNull(LOGIN_CLEAR_CLOUD_TIMEOUT_MS) {
+                    performCloudLoginMediaCleanup(appContext, userId, roomHandle)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Cloud session reset cleanup failed for uid=$userId", err)
+            }
+        }
+    }
+
+    /**
      * Suspends briefly during explicit Sign-Out (before Firebase Auth clears `currentUser`)
      * so all active PTT, video, audio call, and room connections are torn down cleanly.
      */
@@ -155,6 +191,7 @@ object AppConnectionShutdownManager {
         activeRoomHandle = null
 
         runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
         runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
         runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
         if (roomHandle != null) {
@@ -209,6 +246,7 @@ object AppConnectionShutdownManager {
 
         // 2. Synchronous immediate local disconnects (<20ms): stops all audio, mic, camera, ringtone, services
         runCatching { CallRingtoneEngine.stopAll() }
+        runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
         runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
         runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
         if (roomHandle != null) {
@@ -378,6 +416,22 @@ object AppConnectionShutdownManager {
                             ).await()
                         }.onFailure { err ->
                             Log.w(TAG, "Failed clearing pttListenOnlyUserIds for ${thread.id}", err)
+                        }
+                    }
+                }
+
+                // 2b. Clear stale PTT Do Not Disturb so users never log in stuck in DND
+                if (thread.pttDndUserIds.contains(uid)) {
+                    launch {
+                        runCatching {
+                            threadRef.update(
+                                mapOf(
+                                    "pttDndUserIds" to thread.pttDndUserIds.filter { it != uid },
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing pttDndUserIds for ${thread.id}", err)
                         }
                     }
                 }

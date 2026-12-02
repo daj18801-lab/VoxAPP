@@ -176,7 +176,7 @@ fun DmLiveStageSection(
                                 )
                             }
                             Text(
-                                text = "Tap name to preview · 2× tap to float",
+                                text = "Tap name to view over chat · 2× tap to float",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -247,7 +247,7 @@ fun DmLiveStageSection(
                                     val actionHint = when {
                                         isFloating -> "Floating"
                                         isMiniOpen -> "Hide"
-                                        entry.isSelf -> "Preview"
+                                        entry.isSelf -> "View"
                                         else -> "Watch"
                                     }
                                     Text(
@@ -256,32 +256,6 @@ fun DmLiveStageSection(
                                         color = if (isFloating) VoiceCyan else LiveCoral
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = isShowingMiniPreview,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        if (miniPreviewEntry != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 5.dp, bottom = 2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                MiniStageCameraPreview(
-                                    entry = miniPreviewEntry,
-                                    liveKitRoom = liveKitRoom,
-                                    liveAmplitude = 0.45f,
-                                    onDoubleTapPopOut = { onPopOutFloatingVideo(miniPreviewEntry.userId) },
-                                    onFlipCamera = onFlipCamera,
-                                    onClose = onCloseMiniVideo,
-                                    previewWidth = 136.dp,
-                                    previewHeight = 94.dp
-                                )
                             }
                         }
                     }

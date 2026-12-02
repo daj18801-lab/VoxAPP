@@ -2,6 +2,16 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,19 +20,25 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,10 +50,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Videocam
@@ -49,11 +68,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,17 +83,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.ProfilePost
 import com.example.data.StaffTier
 import com.example.data.StoryBackgroundStyle
 import com.example.data.UsageLimitType
@@ -83,7 +114,10 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 enum class QuickCreateMode {
     POST,
@@ -121,6 +155,8 @@ fun QuickCreatePostSheet(
 
     var createMode by remember(initialMode) { mutableStateOf(initialMode) }
     var postText by remember { mutableStateOf("") }
+    var selectedPostBgHex by remember { mutableStateOf("") }
+    var selectedPostTextHex by remember { mutableStateOf("") }
     var draftPhotoBase64 by remember { mutableStateOf("") }
     var draftPreparedVideo by remember { mutableStateOf<PreparedReelVideo?>(null) }
     var selectedStoryBg by remember { mutableStateOf(StoryBackgroundStyle.SUNSET) }
@@ -128,6 +164,30 @@ fun QuickCreatePostSheet(
     var isEncodingMedia by remember { mutableStateOf(false) }
     var encodingLabel by remember { mutableStateOf("Preparing photo…") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+
+    // Story Snap interactive text overlay state (drag to move, resize, change color & backdrop)
+    var overlayXFraction by remember { mutableFloatStateOf(0.5f) }
+    var overlayYFraction by remember { mutableFloatStateOf(0.5f) }
+    var overlayTextSizeSp by remember { mutableFloatStateOf(22f) }
+    var overlayTextColorIndex by remember { mutableIntStateOf(0) }
+    var overlayBackdropMode by remember { mutableIntStateOf(1) } // 0=Shadow only, 1=Dark Pill, 2=Light Pill
+    var snapCanvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var overlayTextBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    val overlayColorPalette = remember {
+        listOf(
+            Color.White,
+            Color(0xFF111827),
+            Color(0xFFFF4D6D),
+            Color(0xFFFACC15),
+            Color(0xFF22C55E),
+            Color(0xFF38BDF8),
+            Color(0xFF3B82F6),
+            Color(0xFFA855F7),
+            Color(0xFFEC4899)
+        )
+    }
+    val overlayTextColor = overlayColorPalette[overlayTextColorIndex.coerceIn(0, overlayColorPalette.lastIndex)]
+    val density = LocalDensity.current
 
     val effectivePreviewBase64 = draftPreparedVideo?.thumbnailBase64 ?: draftPhotoBase64
     val draftBitmap = rememberBase64ImageBitmap(effectivePreviewBase64)
@@ -236,9 +296,9 @@ fun QuickCreatePostSheet(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 18.dp)
+            .padding(bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -248,23 +308,23 @@ fun QuickCreatePostSheet(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (isStoryMode) "Add to Your Story" else "Quick Post to Profile",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = if (isStoryMode) {
                         "Photo, text background, or 15s video clip · Auto-deletes in 24h"
                     } else {
-                        "Share a quick update, snap, or picture right from Chat"
+                        "Customize colors, add a snap or photo, and share right from Chat"
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .testTag("quick_create_close_button")
             ) {
                 Icon(
@@ -524,26 +584,38 @@ fun QuickCreatePostSheet(
             }
         }
 
+        val postBgColor = remember(isStoryMode, selectedPostBgHex) {
+            if (isStoryMode) null else parsePostStyleColorOrNull(selectedPostBgHex)
+        }
+        val postTextColor = remember(isStoryMode, selectedPostTextHex, postBgColor) {
+            if (isStoryMode) null
+            else parsePostStyleColorOrNull(selectedPostTextHex) ?: postBgColor?.let { contrastTextColorForBg(it) }
+        }
+
         OutlinedTextField(
             value = postText,
-            onValueChange = { postText = it.take(if (isStoryMode) 880 else 1000) },
+            onValueChange = { postText = it.take(if (isStoryMode) 880 else 940) },
             placeholder = {
                 Text(
-                    when {
+                    text = when {
                         isStoryMode && draftPreparedVideo != null -> "Add optional text over your video clip…"
                         isStoryMode && draftPhotoBase64.isNotBlank() -> "Add optional text over your photo…"
                         isStoryMode -> "Write something for your 24h Story…"
                         draftPhotoBase64.isNotBlank() -> "Add a caption for your photo…"
                         else -> "What's happening? Post an update to your profile…"
-                    }
+                    },
+                    color = (postTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.65f)
                 )
             },
-            minLines = if (isStoryMode) 2 else 3,
-            maxLines = 5,
+            minLines = 2,
+            maxLines = 4,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                focusedContainerColor = postBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                unfocusedContainerColor = postBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                focusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
+                cursorColor = postTextColor ?: MaterialTheme.colorScheme.primary,
                 focusedBorderColor = if (isStoryMode) LiveCoral else MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = Color.Transparent
             ),
@@ -551,6 +623,16 @@ fun QuickCreatePostSheet(
                 .fillMaxWidth()
                 .testTag("quick_create_text_input")
         )
+
+        // Post Background & Text Color Picker (Post mode only)
+        if (!isStoryMode) {
+            PostColorStylePicker(
+                selectedBgHex = selectedPostBgHex,
+                selectedTextHex = selectedPostTextHex,
+                onSelectBgHex = { selectedPostBgHex = it },
+                onSelectTextHex = { selectedPostTextHex = it }
+            )
+        }
 
         if (isEncodingMedia) {
             Row(
@@ -569,87 +651,362 @@ fun QuickCreatePostSheet(
                 )
             }
         } else if (draftBitmap != null || draftPreparedVideo != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 150.dp, max = 230.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0F172A))
-            ) {
-                if (draftBitmap != null) {
-                    Image(
-                        bitmap = draftBitmap,
-                        contentDescription = if (draftPreparedVideo != null) "Story video preview" else "Photo preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+            val isInteractiveStorySnap = isStoryMode && draftBitmap != null && draftPreparedVideo == null
+            if (isInteractiveStorySnap && draftBitmap != null) {
+                val snapAspectRatio = remember(draftBitmap.width, draftBitmap.height) {
+                    (draftBitmap.width.toFloat() / draftBitmap.height.toFloat().coerceAtLeast(1f))
+                        .coerceIn(0.68f, 1.35f)
                 }
-                if (draftPreparedVideo != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SnapBlue.copy(alpha = 0.92f),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(snapAspectRatio)
+                            .heightIn(min = 210.dp, max = 350.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF0F172A))
+                            .onSizeChanged { snapCanvasSize = it }
+                            .pointerInput(postText.isNotBlank()) {
+                                if (postText.isNotBlank()) {
+                                    detectTransformGestures { _, _, zoom, _ ->
+                                        if (zoom != 1f) {
+                                            overlayTextSizeSp = (overlayTextSizeSp * zoom).coerceIn(14f, 44f)
+                                        }
+                                    }
+                                }
+                            }
+                            .testTag("story_snap_editor_canvas")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Image(
+                            bitmap = draftBitmap,
+                            contentDescription = "Story snap preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Helper hint pill at top-left
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Video Clip · ${draftPreparedVideo!!.durationSec}s",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenWith,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (postText.isNotBlank()) "Drag text to move · Pinch/slide to resize" else "Type above to add movable text",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        // Draggable, resizable, colorable text overlay
+                        if (postText.isNotBlank()) {
+                            val pillColor = when (overlayBackdropMode) {
+                                1 -> Color.Black.copy(alpha = 0.58f)
+                                2 -> Color.White.copy(alpha = 0.80f)
+                                else -> Color.Transparent
+                            }
+                            val centerX = (overlayXFraction * snapCanvasSize.width).roundToInt()
+                            val centerY = (overlayYFraction * snapCanvasSize.height).roundToInt()
+                            val offsetX = (centerX - overlayTextBoxSize.width / 2)
+                                .coerceIn(0, (snapCanvasSize.width - overlayTextBoxSize.width).coerceAtLeast(0))
+                            val offsetY = (centerY - overlayTextBoxSize.height / 2)
+                                .coerceIn(0, (snapCanvasSize.height - overlayTextBoxSize.height).coerceAtLeast(0))
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = pillColor,
+                                modifier = Modifier
+                                    .offset { IntOffset(offsetX, offsetY) }
+                                    .onSizeChanged { overlayTextBoxSize = it }
+                                    .pointerInput(snapCanvasSize) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            if (snapCanvasSize.width > 0 && snapCanvasSize.height > 0) {
+                                                overlayXFraction = (overlayXFraction + dragAmount.x / snapCanvasSize.width.toFloat())
+                                                    .coerceIn(0.08f, 0.92f)
+                                                overlayYFraction = (overlayYFraction + dragAmount.y / snapCanvasSize.height.toFloat())
+                                                    .coerceIn(0.10f, 0.90f)
+                                            }
+                                        }
+                                    }
+                                    .testTag("story_snap_draggable_text")
+                            ) {
+                                Text(
+                                    text = postText.trim(),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = overlayTextSizeSp.sp,
+                                        lineHeight = (overlayTextSizeSp * 1.2f).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        shadow = if (overlayBackdropMode == 0) {
+                                            Shadow(
+                                                color = Color.Black.copy(alpha = 0.85f),
+                                                offset = Offset(2f, 2f),
+                                                blurRadius = 6f
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    ),
+                                    color = overlayTextColor,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        // Remove media button
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(40.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    draftPhotoBase64 = ""
+                                    draftPreparedVideo = null
+                                    overlayXFraction = 0.5f
+                                    overlayYFraction = 0.5f
+                                    overlayTextSizeSp = 22f
+                                },
+                                modifier = Modifier.testTag("quick_create_remove_photo")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove attached media",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Text Overlay Style Toolbar (Color swatches + Size slider + Backdrop mode + Center reset)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_snap_text_controls")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Color Swatches Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Color",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    itemsIndexed(overlayColorPalette) { idx, swatchColor ->
+                                        val selected = overlayTextColorIndex == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                                .border(
+                                                    width = if (selected) 2.5.dp else 1.dp,
+                                                    color = if (selected) LiveCoral else MaterialTheme.colorScheme.outline,
+                                                    shape = CircleShape
+                                                )
+                                                .clickable { overlayTextColorIndex = idx }
+                                                .testTag("story_text_color_$idx"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "Selected text color",
+                                                    tint = if (swatchColor == Color.White || swatchColor == Color(0xFFFACC15)) {
+                                                        Color.Black
+                                                    } else {
+                                                        Color.White
+                                                    },
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Text Size Slider + Backdrop Style + Reset Position
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FormatSize,
+                                    contentDescription = "Text size",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Slider(
+                                    value = overlayTextSizeSp,
+                                    onValueChange = { overlayTextSizeSp = it },
+                                    valueRange = 14f..44f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("story_text_size_slider")
+                                )
+                                Text(
+                                    text = "${overlayTextSizeSp.roundToInt()}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    onClick = { overlayBackdropMode = (overlayBackdropMode + 1) % 3 },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.testTag("story_text_backdrop_toggle")
+                                ) {
+                                    Text(
+                                        text = when (overlayBackdropMode) {
+                                            0 -> "Shadow"
+                                            1 -> "Dark Box"
+                                            else -> "Light Box"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        overlayXFraction = 0.5f
+                                        overlayYFraction = 0.5f
+                                        overlayTextSizeSp = 22f
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("story_text_reset_position")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Center text",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (isStoryMode && postText.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.58f),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = postText.trim(),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 2,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 150.dp, max = 230.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF0F172A))
+                ) {
+                    if (draftBitmap != null) {
+                        Image(
+                            bitmap = draftBitmap,
+                            contentDescription = if (draftPreparedVideo != null) "Story video preview" else "Photo preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.65f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(40.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            draftPhotoBase64 = ""
-                            draftPreparedVideo = null
-                        },
-                        modifier = Modifier.testTag("quick_create_remove_photo")
+                    if (draftPreparedVideo != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SnapBlue.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Video Clip · ${draftPreparedVideo!!.durationSec}s",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                    if (isStoryMode && postText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black.copy(alpha = 0.58f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = postText.trim(),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                maxLines = 2,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(40.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Remove attached media",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        IconButton(
+                            onClick = {
+                                draftPhotoBase64 = ""
+                                draftPreparedVideo = null
+                            },
+                            modifier = Modifier.testTag("quick_create_remove_photo")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Remove attached media",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -670,7 +1027,7 @@ fun QuickCreatePostSheet(
                     .testTag("quick_create_boost_row")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -678,12 +1035,12 @@ fun QuickCreatePostSheet(
                         imageVector = Icons.Rounded.RocketLaunch,
                         contentDescription = "Boost to top of Discovery",
                         tint = if (boostToTop) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Boost to Top of Discovery (5 pts / \$5)",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = if (boostToTop) ModAmber else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -701,8 +1058,6 @@ fun QuickCreatePostSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(2.dp))
-
         Button(
             onClick = {
                 if (isStoryMode) {
@@ -715,6 +1070,52 @@ fun QuickCreatePostSheet(
                             customLimit = UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toLong()
                         )
                         onDismiss()
+                    } else if (draftPhotoBase64.isNotBlank() && draftPreparedVideo == null && postText.isNotBlank()) {
+                        val previewWidthDp = if (snapCanvasSize.width > 0) {
+                            with(density) { snapCanvasSize.width.toDp().value }.coerceAtLeast(180f)
+                        } else {
+                            320f
+                        }
+                        val previewAspect = if (snapCanvasSize.width > 0 && snapCanvasSize.height > 0) {
+                            snapCanvasSize.width.toFloat() / snapCanvasSize.height.toFloat()
+                        } else {
+                            null
+                        }
+                        scope.launch {
+                            encodingLabel = "Applying text to snap…"
+                            isEncodingMedia = true
+                            val bakedBase64 = bakeStoryOverlayTextOntoBase64(
+                                sourceBase64 = draftPhotoBase64,
+                                overlayText = postText.trim(),
+                                xFraction = overlayXFraction,
+                                yFraction = overlayYFraction,
+                                textSizeSp = overlayTextSizeSp,
+                                previewWidthDp = previewWidthDp,
+                                previewAspectRatio = previewAspect,
+                                textColorArgb = overlayTextColor.toArgb(),
+                                backdropMode = overlayBackdropMode
+                            )
+                            isEncodingMedia = false
+                            if (!bakedBase64.isNullOrBlank()) {
+                                onCreateStory(
+                                    "",
+                                    bakedBase64,
+                                    selectedStoryBg.id,
+                                    null
+                                ) {
+                                    onDismiss()
+                                }
+                            } else {
+                                onCreateStory(
+                                    postText,
+                                    draftPhotoBase64,
+                                    selectedStoryBg.id,
+                                    null
+                                ) {
+                                    onDismiss()
+                                }
+                            }
+                        }
                     } else {
                         onCreateStory(
                             postText,
@@ -727,7 +1128,11 @@ fun QuickCreatePostSheet(
                     }
                 } else {
                     onCreatePost(
-                        postText,
+                        ProfilePost.encodeStyledPostText(
+                            bodyText = postText,
+                            bgColorHex = selectedPostBgHex,
+                            textColorHex = selectedPostTextHex
+                        ),
                         draftPhotoBase64,
                         false,
                         boostToTop,
@@ -846,15 +1251,15 @@ private fun QuickModeTile(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(19.dp)
             )
             Text(
                 text = label,
@@ -864,5 +1269,119 @@ private fun QuickModeTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+private suspend fun bakeStoryOverlayTextOntoBase64(
+    sourceBase64: String,
+    overlayText: String,
+    xFraction: Float,
+    yFraction: Float,
+    textSizeSp: Float,
+    previewWidthDp: Float,
+    previewAspectRatio: Float?,
+    textColorArgb: Int,
+    backdropMode: Int
+): String? = withContext(Dispatchers.Default) {
+    try {
+        val bytes = Base64.decode(sourceBase64, Base64.DEFAULT)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext null
+
+        // Match preview center-crop aspect ratio so dragged coordinates land identically on the baked snap
+        val cropped = if (previewAspectRatio != null && previewAspectRatio > 0.2f && decoded.width > 0 && decoded.height > 0) {
+            val srcRatio = decoded.width.toFloat() / decoded.height.toFloat()
+            if (kotlin.math.abs(srcRatio - previewAspectRatio) > 0.02f) {
+                val (cropW, cropH) = if (srcRatio > previewAspectRatio) {
+                    val w = (decoded.height * previewAspectRatio).roundToInt().coerceIn(1, decoded.width)
+                    w to decoded.height
+                } else {
+                    val h = (decoded.width / previewAspectRatio).roundToInt().coerceIn(1, decoded.height)
+                    decoded.width to h
+                }
+                val startX = ((decoded.width - cropW) / 2).coerceAtLeast(0)
+                val startY = ((decoded.height - cropH) / 2).coerceAtLeast(0)
+                Bitmap.createBitmap(decoded, startX, startY, cropW, cropH)
+            } else {
+                decoded
+            }
+        } else {
+            decoded
+        }
+
+        val mutable = cropped.copy(Bitmap.Config.ARGB_8888, true)
+        if (cropped !== decoded) cropped.recycle()
+        decoded.recycle()
+
+        val canvas = AndroidCanvas(mutable)
+        val w = mutable.width.toFloat()
+        val h = mutable.height.toFloat()
+        val scalePerDp = w / previewWidthDp.coerceAtLeast(180f)
+        val textSizePx = (textSizeSp * scalePerDp).coerceIn(18f, w * 0.22f)
+
+        val textPaint = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = textColorArgb
+            textSize = textSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            if (backdropMode == 0) {
+                setShadowLayer(
+                    (textSizePx * 0.14f).coerceAtLeast(3f),
+                    (textSizePx * 0.06f).coerceAtLeast(1.5f),
+                    (textSizePx * 0.06f).coerceAtLeast(1.5f),
+                    android.graphics.Color.argb(220, 0, 0, 0)
+                )
+            }
+        }
+
+        val maxTextWidth = (w * 0.86f).roundToInt().coerceAtLeast(100)
+        val layout = StaticLayout.Builder
+            .obtain(overlayText, 0, overlayText.length, textPaint, maxTextWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.15f)
+            .setIncludePad(false)
+            .build()
+
+        var actualMaxLineWidth = 0f
+        for (i in 0 until layout.lineCount) {
+            actualMaxLineWidth = maxOf(actualMaxLineWidth, layout.getLineWidth(i))
+        }
+        val contentWidth = actualMaxLineWidth.coerceIn(1f, maxTextWidth.toFloat())
+        val contentHeight = layout.height.toFloat()
+        val padH = 12f * scalePerDp
+        val padV = 6f * scalePerDp
+
+        val boxWidth = contentWidth + padH * 2f
+        val boxHeight = contentHeight + padV * 2f
+        val centerX = (xFraction * w).coerceIn(boxWidth / 2f, (w - boxWidth / 2f).coerceAtLeast(boxWidth / 2f))
+        val centerY = (yFraction * h).coerceIn(boxHeight / 2f, (h - boxHeight / 2f).coerceAtLeast(boxHeight / 2f))
+
+        if (backdropMode == 1 || backdropMode == 2) {
+            val bgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = if (backdropMode == 1) {
+                    android.graphics.Color.argb(150, 0, 0, 0)
+                } else {
+                    android.graphics.Color.argb(205, 255, 255, 255)
+                }
+                style = AndroidPaint.Style.FILL
+            }
+            val rect = RectF(
+                centerX - boxWidth / 2f,
+                centerY - boxHeight / 2f,
+                centerX + boxWidth / 2f,
+                centerY + boxHeight / 2f
+            )
+            val cornerRadius = 12f * scalePerDp
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, bgPaint)
+        }
+
+        canvas.save()
+        canvas.translate(centerX - maxTextWidth / 2f, centerY - contentHeight / 2f)
+        layout.draw(canvas)
+        canvas.restore()
+
+        val encoded = encodeBitmapToBase64Jpeg(mutable, maxDimensionPx = 720, maxBase64Chars = 360_000)
+        mutable.recycle()
+        encoded
+    } catch (_: Exception) {
+        null
     }
 }

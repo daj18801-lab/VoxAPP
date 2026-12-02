@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mail
@@ -41,11 +42,13 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -586,7 +589,45 @@ fun StaffUserQuickControlsSection(
             }
         )
 
+        // 1a. Quiet Activity & Limit Peek (Admin & Support)
+        StaffQuickControlChipButton(
+            icon = Icons.Rounded.VisibilityOff,
+            label = "Activity Peek",
+            tint = VoiceCyan,
+            testTag = "user_list_popup_activity_peek",
+            onClick = {
+                onDismissParent()
+                staffQuickActions.openActivityLimitPeek(staffSnapshot)
+            }
+        )
+
         if (staffQuickActions.isAdmin) {
+            // 1b. Admin History & Notes Lookup (Admin-only: bans, mutes, perks & notes on one screen)
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.History,
+                label = "History Lookup",
+                tint = usernameColor(StaffTier.ADMIN),
+                testTag = "user_list_popup_admin_history_lookup",
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openAdminHistoryLookup(staffSnapshot)
+                }
+            )
+
+            // 1c. Force-Disconnect / Session Reset (Admin)
+            if (!staffSnapshot.isPrimaryOwner) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    label = "Reset Session",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_force_disconnect",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                    }
+                )
+            }
+
             // 2. Rename / Edit (Admin)
             StaffQuickControlChipButton(
                 icon = Icons.Rounded.Edit,
@@ -766,6 +807,19 @@ fun StaffUserQuickControlsSection(
                     onClick = {
                         onDismissParent()
                         staffQuickActions.openSupportRequestSuspension(staffSnapshot)
+                    }
+                )
+            }
+
+            if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    label = "Reset Session",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_force_disconnect",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
                     }
                 )
             }
