@@ -334,6 +334,16 @@ enum class AppThemeOption(
         colorScheme = ObsidianAmoledColorScheme
     );
 
+    fun lockScreenGradientColors(): Triple<Color, Color, Color> = when (this) {
+        CLASSIC_LIGHT -> Triple(Color(0xFF0044A8), Color(0xFF006EE6), Color(0xFF002F78))
+        MIDNIGHT_DARK -> Triple(Color(0xFF061124), Color(0xFF0D1D38), Color(0xFF040B18))
+        OCEAN_BREEZE -> Triple(Color(0xFF0B5D56), Color(0xFF0D7D74), Color(0xFF07486B))
+        SUNSET_CORAL -> Triple(Color(0xFF9F1239), Color(0xFFC81E45), Color(0xFF7C2D12))
+        EMERALD_DARK -> Triple(Color(0xFF061410), Color(0xFF0B2920), Color(0xFF04100C))
+        ROYAL_VIOLET -> Triple(Color(0xFF17102B), Color(0xFF311A62), Color(0xFF0E091B))
+        OBSIDIAN_AMOLED -> Triple(Color(0xFF000000), Color(0xFF0B0E14), Color(0xFF000000))
+    }
+
     companion object {
         fun fromId(raw: String?): AppThemeOption? {
             if (raw.isNullOrBlank()) return null
@@ -349,6 +359,7 @@ enum class AppThemeOption(
 object AppThemePreferences {
     private const val PREFS_NAME = "vox_app_theme_prefs"
     private const val KEY_THEME_ID = "selected_app_theme_id"
+    private const val KEY_LAST_RESOLVED_THEME_ID = "last_resolved_app_theme_id"
 
     private val _selectedTheme = MutableStateFlow<AppThemeOption?>(null)
     val selectedTheme: StateFlow<AppThemeOption?> = _selectedTheme.asStateFlow()
@@ -375,8 +386,31 @@ object AppThemePreferences {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_THEME_ID, option.id)
+                .putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
                 .apply()
         }
+    }
+
+    fun setResolvedThemeCache(context: Context, option: AppThemeOption) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
+                .apply()
+        }
+    }
+
+    fun getLastResolvedTheme(context: Context): AppThemeOption {
+        ensureLoaded(context)
+        val cachedId = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_RESOLVED_THEME_ID, null)
+        }.getOrNull()
+        return AppThemeOption.fromId(cachedId)
+            ?: _selectedTheme.value
+            ?: AppThemeOption.CLASSIC_LIGHT
     }
 
     fun resolveTheme(

@@ -1492,11 +1492,14 @@ fun SafetyScreen(
                             BroadcastRoomsNoticeComposerCard(
                                 activeNotice = globalChatNotice,
                                 onPublishNotice = onPublishGlobalChatNotice,
-                                onClearNotice = onClearGlobalChatNotice
+                                onClearNotice = onClearGlobalChatNotice,
+                                collapsible = true,
+                                initiallyExpanded = false
                             )
                         }
                         if (unreadPersonalAlerts.isNotEmpty()) {
                             item(key = "admin_personal_unread_alerts_section") {
+                                var expandPersonalAlerts by remember { mutableStateOf(true) }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = LiveCoral.copy(alpha = 0.08f),
@@ -1509,55 +1512,72 @@ fun SafetyScreen(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Your Unread Account Alerts (${unreadPersonalAlerts.size})",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = LiveCoral
-                                        )
-                                        LazyColumn(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 72.dp, max = 220.dp)
-                                                .testTag("admin_personal_unread_alerts_scrollable_list"),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                .clickable { expandPersonalAlerts = !expandPersonalAlerts }
+                                                .testTag("admin_personal_unread_alerts_toggle"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            items(unreadPersonalAlerts, key = { "personal_alert_${it.id}" }) { alert ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            Text(
+                                                text = "Your Unread Account Alerts (${unreadPersonalAlerts.size})",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = LiveCoral,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = if (expandPersonalAlerts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (expandPersonalAlerts) "Collapse personal alerts" else "Expand personal alerts",
+                                                tint = LiveCoral
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = expandPersonalAlerts) {
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 72.dp, max = 220.dp)
+                                                    .testTag("admin_personal_unread_alerts_scrollable_list"),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                items(unreadPersonalAlerts, key = { "personal_alert_${it.id}" }) { alert ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                        modifier = Modifier.fillMaxWidth()
                                                     ) {
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = alert.title.ifBlank { "Account Alert" },
-                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                                color = MaterialTheme.colorScheme.onSurface
-                                                            )
-                                                            if (alert.message.isNotBlank()) {
-                                                                Text(
-                                                                    text = alert.message,
-                                                                    style = MaterialTheme.typography.bodySmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                )
-                                                            }
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = { onAcknowledgePersonalAlert(alert.id) },
-                                                            shape = RoundedCornerShape(8.dp),
-                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                        Row(
                                                             modifier = Modifier
-                                                                .height(30.dp)
-                                                                .testTag("admin_ack_personal_alert_${alert.id}")
+                                                                .fillMaxWidth()
+                                                                .padding(10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                         ) {
-                                                            Text("Mark Read", fontSize = 11.sp)
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = alert.title.ifBlank { "Account Alert" },
+                                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                    color = MaterialTheme.colorScheme.onSurface
+                                                                )
+                                                                if (alert.message.isNotBlank()) {
+                                                                    Text(
+                                                                        text = alert.message,
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = { onAcknowledgePersonalAlert(alert.id) },
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                                modifier = Modifier
+                                                                    .height(30.dp)
+                                                                    .testTag("admin_ack_personal_alert_${alert.id}")
+                                                            ) {
+                                                                Text("Mark Read", fontSize = 11.sp)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1570,10 +1590,13 @@ fun SafetyScreen(
                         item(key = "admin_notifications_section") {
                             AdminNotificationsCard(
                                 notifications = adminNotifications,
-                                onMarkRead = onMarkAdminNotificationRead
+                                onMarkRead = onMarkAdminNotificationRead,
+                                collapsible = true,
+                                initiallyExpanded = adminNotifications.any { !it.read }
                             )
                         }
                         item(key = "admin_alerts_users_scrollable_card") {
+                            var expandAlertUsers by remember { mutableStateOf(false) }
                             var alertUserSearch by remember { mutableStateOf("") }
                             val alertableUsers = remember(directoryEntries, alertUserSearch, nowMillis) {
                                 val q = alertUserSearch.trim().lowercase()
@@ -1601,116 +1624,130 @@ fun SafetyScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Users (${alertableUsers.size})",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Scroll box · Tap to alert",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    OutlinedTextField(
-                                        value = alertUserSearch,
-                                        onValueChange = { alertUserSearch = it.take(40) },
-                                        placeholder = { Text("Search user or @handle…", fontSize = 13.sp) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = "Search users to alert",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("admin_alerts_users_search_input")
-                                    )
-                                    if (alertableUsers.isEmpty()) {
-                                        Text(
-                                            text = "No matching users found.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            .clickable { expandAlertUsers = !expandAlertUsers }
+                                            .testTag("admin_alerts_users_toggle"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Alert Individual User (${alertableUsers.size})",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (expandAlertUsers) "Scroll box · Tap a user to send alert" else "Tap to search users and send an alert",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (expandAlertUsers) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (expandAlertUsers) "Collapse alert users list" else "Expand alert users list",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    } else {
-                                        LazyColumn(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 110.dp, max = 210.dp)
-                                                .testTag("admin_alerts_users_scrollable_list"),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            items(alertableUsers, key = { "alert_user_${it.userId}" }) { entry ->
-                                                val isOnline = entry.isCurrentlyOnline(nowMillis)
-                                                Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    }
+                                    AnimatedVisibility(visible = expandAlertUsers) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = alertUserSearch,
+                                                onValueChange = { alertUserSearch = it.take(40) },
+                                                placeholder = { Text("Search user or @handle…", fontSize = 13.sp) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Search,
+                                                        contentDescription = "Search users to alert",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_alerts_users_search_input")
+                                            )
+                                            if (alertableUsers.isEmpty()) {
+                                                Text(
+                                                    text = "No matching users found.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            } else {
+                                                LazyColumn(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .clickable {
-                                                            userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
-                                                                userId = entry.userId,
-                                                                displayName = entry.displayName,
-                                                                handle = entry.handle
-                                                            )
-                                                        }
-                                                        .testTag("admin_alerts_user_row_${entry.userId}")
+                                                        .heightIn(min = 110.dp, max = 210.dp)
+                                                        .testTag("admin_alerts_users_scrollable_list"),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Box(
+                                                    items(alertableUsers, key = { "alert_user_${it.userId}" }) { entry ->
+                                                        val isOnline = entry.isCurrentlyOnline(nowMillis)
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = MaterialTheme.colorScheme.surface,
+                                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                                             modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(
-                                                                    if (isOnline) SafetyEmerald
-                                                                    else MaterialTheme.colorScheme.outlineVariant
-                                                                )
-                                                        )
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = entry.displayName,
-                                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                                color = usernameColor(entry.tierEnum(), userId = entry.userId),
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = "@${entry.handle}",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = {
-                                                                userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
-                                                                    userId = entry.userId,
-                                                                    displayName = entry.displayName,
-                                                                    handle = entry.handle
-                                                                )
-                                                            },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                            modifier = Modifier
-                                                                .height(30.dp)
-                                                                .testTag("admin_alerts_send_to_${entry.userId}")
+                                                                .fillMaxWidth()
+                                                                .clickable {
+                                                                    userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
+                                                                        userId = entry.userId,
+                                                                        displayName = entry.displayName,
+                                                                        handle = entry.handle
+                                                                    )
+                                                                }
+                                                                .testTag("admin_alerts_user_row_${entry.userId}")
                                                         ) {
-                                                            Text("Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(8.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(
+                                                                            if (isOnline) SafetyEmerald
+                                                                            else MaterialTheme.colorScheme.outlineVariant
+                                                                        )
+                                                                )
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        text = entry.displayName,
+                                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                                        color = usernameColor(entry.tierEnum(), userId = entry.userId),
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                    Text(
+                                                                        text = "@${entry.handle}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        userReceivingAlert = profileByUid[entry.userId] ?: UserProfile(
+                                                                            userId = entry.userId,
+                                                                            displayName = entry.displayName,
+                                                                            handle = entry.handle
+                                                                        )
+                                                                    },
+                                                                    shape = RoundedCornerShape(999.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                                    modifier = Modifier
+                                                                        .height(30.dp)
+                                                                        .testTag("admin_alerts_send_to_${entry.userId}")
+                                                                ) {
+                                                                    Text("Alert", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1721,6 +1758,7 @@ fun SafetyScreen(
                             }
                         }
                         item(key = "admin_send_app_broadcast_card") {
+                            var expandAppBroadcast by remember { mutableStateOf(false) }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -1732,6 +1770,10 @@ fun SafetyScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { expandAppBroadcast = !expandAppBroadcast }
+                                            .testTag("admin_send_app_broadcast_toggle"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -1761,32 +1803,40 @@ fun SafetyScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    }
-                                    Button(
-                                        onClick = { showSendBroadcastDialog = true },
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(38.dp)
-                                            .testTag("admin_send_app_broadcast_button")
-                                    ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Campaign,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            imageVector = if (expandAppBroadcast) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (expandAppBroadcast) "Collapse app broadcast" else "Expand app broadcast",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Send App Message to All Users",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                    }
+                                    AnimatedVisibility(visible = expandAppBroadcast) {
+                                        Button(
+                                            onClick = { showSendBroadcastDialog = true },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(42.dp)
+                                                .testTag("admin_send_app_broadcast_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Campaign,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Send App Message to All Users",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
                         item(key = "admin_mass_vox_dm_card") {
+                            var expandMassVoxCard by remember { mutableStateOf(false) }
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1798,6 +1848,10 @@ fun SafetyScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { expandMassVoxCard = !expandMassVoxCard }
+                                            .testTag("admin_mass_vox_dm_toggle"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -1827,30 +1881,37 @@ fun SafetyScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    }
-                                    Button(
-                                        onClick = { showMassVoxDmDialog = true },
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SnapBlue,
-                                            contentColor = Color.White
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(38.dp)
-                                            .testTag("admin_send_mass_vox_dm_button")
-                                    ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.MarkEmailRead,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            imageVector = if (expandMassVoxCard) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (expandMassVoxCard) "Collapse mass VOX message" else "Expand mass VOX message",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Send VOX Private Message to Everyone",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                    }
+                                    AnimatedVisibility(visible = expandMassVoxCard) {
+                                        Button(
+                                            onClick = { showMassVoxDmDialog = true },
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SnapBlue,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(42.dp)
+                                                .testTag("admin_send_mass_vox_dm_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MarkEmailRead,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Send VOX Private Message to Everyone",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1858,6 +1919,7 @@ fun SafetyScreen(
 
                         if (massVoxMessages.isNotEmpty()) {
                             item(key = "admin_mass_vox_scrollable_card") {
+                                var expandSentMassVox by remember { mutableStateOf(false) }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1868,102 +1930,119 @@ fun SafetyScreen(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Sent Mass VOX Messages (${massVoxMessages.size})",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        LazyColumn(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 96.dp, max = 260.dp)
-                                                .testTag("admin_mass_vox_scrollable_list"),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                .clickable { expandSentMassVox = !expandSentMassVox }
+                                                .testTag("admin_sent_mass_vox_toggle"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            items(massVoxMessages, key = { "mass_vox_${it.id}" }) { massMsg ->
-                                                val msgTier = massMsg.senderTierEnum()
-                                                val isOfficialOnly = massMsg.senderName.equals("VOX", ignoreCase = true)
-                                                Card(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                                    border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.3f)),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("admin_mass_vox_item_${massMsg.id}")
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(12.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            Text(
+                                                text = "Sent Mass VOX Messages (${massVoxMessages.size})",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = if (expandSentMassVox) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (expandSentMassVox) "Collapse sent mass VOX messages" else "Expand sent mass VOX messages",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = expandSentMassVox) {
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 96.dp, max = 260.dp)
+                                                    .testTag("admin_mass_vox_scrollable_list"),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                items(massVoxMessages, key = { "mass_vox_${it.id}" }) { massMsg ->
+                                                    val msgTier = massMsg.senderTierEnum()
+                                                    val isOfficialOnly = massMsg.senderName.equals("VOX", ignoreCase = true)
+                                                    Card(
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                                        border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.3f)),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_mass_vox_item_${massMsg.id}")
                                                     ) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        Column(
+                                                            modifier = Modifier.padding(12.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                                         ) {
-                                                            Column(modifier = Modifier.weight(1f)) {
-                                                                Row(
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                                ) {
-                                                                    Text(
-                                                                        text = massMsg.senderName.ifBlank { "VOX" },
-                                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                                        color = if (isOfficialOnly) SnapBlue else usernameColor(msgTier, userId = massMsg.senderId)
-                                                                    )
-                                                                    if (isOfficialOnly) {
-                                                                        Surface(
-                                                                            shape = RoundedCornerShape(999.dp),
-                                                                            color = SnapBlue.copy(alpha = 0.14f)
-                                                                        ) {
-                                                                            Text(
-                                                                                text = "OFFICIAL",
-                                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                                                color = SnapBlue,
-                                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                                            )
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = massMsg.senderName.ifBlank { "VOX" },
+                                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                                            color = if (isOfficialOnly) SnapBlue else usernameColor(msgTier, userId = massMsg.senderId)
+                                                                        )
+                                                                        if (isOfficialOnly) {
+                                                                            Surface(
+                                                                                shape = RoundedCornerShape(999.dp),
+                                                                                color = SnapBlue.copy(alpha = 0.14f)
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = "OFFICIAL",
+                                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                                    color = SnapBlue,
+                                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                                )
+                                                                            }
+                                                                        } else {
+                                                                            StaffTierBadge(tier = msgTier)
                                                                         }
-                                                                    } else {
-                                                                        StaffTierBadge(tier = msgTier)
                                                                     }
+                                                                    Text(
+                                                                        text = formatTimestampShort(massMsg.createdAt),
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
                                                                 }
-                                                                Text(
-                                                                    text = formatTimestampShort(massMsg.createdAt),
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                )
+                                                                IconButton(
+                                                                    onClick = { editingMassVoxMessage = massMsg },
+                                                                    modifier = Modifier
+                                                                        .size(34.dp)
+                                                                        .testTag("admin_edit_mass_vox_${massMsg.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Edit,
+                                                                        contentDescription = "Edit Mass VOX message",
+                                                                        tint = VoiceCyan,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
+                                                                IconButton(
+                                                                    onClick = { deletingMassVoxMessage = massMsg },
+                                                                    modifier = Modifier
+                                                                        .size(34.dp)
+                                                                        .testTag("admin_delete_mass_vox_${massMsg.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Delete,
+                                                                        contentDescription = "Delete Mass VOX message",
+                                                                        tint = LiveCoral,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
                                                             }
-                                                            IconButton(
-                                                                onClick = { editingMassVoxMessage = massMsg },
-                                                                modifier = Modifier
-                                                                    .size(34.dp)
-                                                                    .testTag("admin_edit_mass_vox_${massMsg.id}")
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.Edit,
-                                                                    contentDescription = "Edit Mass VOX message",
-                                                                    tint = VoiceCyan,
-                                                                    modifier = Modifier.size(18.dp)
-                                                                )
-                                                            }
-                                                            IconButton(
-                                                                onClick = { deletingMassVoxMessage = massMsg },
-                                                                modifier = Modifier
-                                                                    .size(34.dp)
-                                                                    .testTag("admin_delete_mass_vox_${massMsg.id}")
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.Delete,
-                                                                    contentDescription = "Delete Mass VOX message",
-                                                                    tint = LiveCoral,
-                                                                    modifier = Modifier.size(18.dp)
-                                                                )
-                                                            }
+                                                            Text(
+                                                                text = massMsg.text,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
                                                         }
-                                                        Text(
-                                                            text = massMsg.text,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
                                                     }
                                                 }
                                             }
@@ -1975,6 +2054,7 @@ fun SafetyScreen(
 
                         if (appBroadcasts.isNotEmpty()) {
                             item(key = "admin_broadcasts_scrollable_card") {
+                                var expandSentBroadcasts by remember { mutableStateOf(false) }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1985,90 +2065,107 @@ fun SafetyScreen(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Sent App-Wide Messages (${appBroadcasts.size})",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        LazyColumn(
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 96.dp, max = 260.dp)
-                                                .testTag("admin_broadcasts_scrollable_list"),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                .clickable { expandSentBroadcasts = !expandSentBroadcasts }
+                                                .testTag("admin_sent_broadcasts_toggle"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            items(appBroadcasts, key = { "bcast_${it.id}" }) { bcast ->
-                                                val severityColor = when (bcast.severityEnum()) {
-                                                    AlertSeverity.URGENT -> LiveCoral
-                                                    AlertSeverity.WARNING -> ModAmber
-                                                    AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
-                                                }
-                                                Card(
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                                    border = BorderStroke(1.dp, severityColor.copy(alpha = 0.4f)),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag("admin_broadcast_card_${bcast.id}")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(12.dp),
-                                                        verticalAlignment = Alignment.Top,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            Text(
+                                                text = "Sent App-Wide Messages (${appBroadcasts.size})",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = if (expandSentBroadcasts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (expandSentBroadcasts) "Collapse sent app-wide messages" else "Expand sent app-wide messages",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = expandSentBroadcasts) {
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 96.dp, max = 260.dp)
+                                                    .testTag("admin_broadcasts_scrollable_list"),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                items(appBroadcasts, key = { "bcast_${it.id}" }) { bcast ->
+                                                    val severityColor = when (bcast.severityEnum()) {
+                                                        AlertSeverity.URGENT -> LiveCoral
+                                                        AlertSeverity.WARNING -> ModAmber
+                                                        AlertSeverity.INFO -> MaterialTheme.colorScheme.primary
+                                                    }
+                                                    Card(
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                                        border = BorderStroke(1.dp, severityColor.copy(alpha = 0.4f)),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_broadcast_card_${bcast.id}")
                                                     ) {
-                                                        Column(
-                                                            modifier = Modifier.weight(1f),
-                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        Row(
+                                                            modifier = Modifier.padding(12.dp),
+                                                            verticalAlignment = Alignment.Top,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                         ) {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(4.dp)
                                                             ) {
-                                                                Surface(
-                                                                    shape = RoundedCornerShape(999.dp),
-                                                                    color = severityColor.copy(alpha = 0.16f)
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                                 ) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(999.dp),
+                                                                        color = severityColor.copy(alpha = 0.16f)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = bcast.severityEnum().name,
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                                            color = severityColor,
+                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
                                                                     Text(
-                                                                        text = bcast.severityEnum().name,
-                                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                                        color = severityColor,
-                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                        text = "ALL USERS",
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                        color = MaterialTheme.colorScheme.primary
                                                                     )
                                                                 }
                                                                 Text(
-                                                                    text = "ALL USERS",
-                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                                    color = MaterialTheme.colorScheme.primary
+                                                                    text = bcast.title,
+                                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                                    color = MaterialTheme.colorScheme.onSurface
+                                                                )
+                                                                Text(
+                                                                    text = bcast.message,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                                Text(
+                                                                    text = "Sent by ${bcast.senderName} · ${formatTimestampShort(bcast.createdAt)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                                 )
                                                             }
-                                                            Text(
-                                                                text = bcast.title,
-                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                                color = MaterialTheme.colorScheme.onSurface
-                                                            )
-                                                            Text(
-                                                                text = bcast.message,
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                            Text(
-                                                                text = "Sent by ${bcast.senderName} · ${formatTimestampShort(bcast.createdAt)}",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                        IconButton(
-                                                            onClick = { onDeleteAppBroadcast(bcast.id) },
-                                                            modifier = Modifier
-                                                                .size(34.dp)
-                                                                .testTag("admin_delete_broadcast_${bcast.id}")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Delete,
-                                                                contentDescription = "Delete app broadcast",
-                                                                tint = LiveCoral,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
+                                                            IconButton(
+                                                                onClick = { onDeleteAppBroadcast(bcast.id) },
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .testTag("admin_delete_broadcast_${bcast.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Delete,
+                                                                    contentDescription = "Delete app broadcast",
+                                                                    tint = LiveCoral,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }

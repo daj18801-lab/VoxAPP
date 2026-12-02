@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
@@ -224,8 +227,11 @@ fun BroadcastRoomsNoticeComposerCard(
         onDone: (Boolean) -> Unit
     ) -> Unit,
     onClearNotice: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapsible: Boolean = false,
+    initiallyExpanded: Boolean = true
 ) {
+    var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
     var category by remember { mutableStateOf(GlobalNoticeCategory.MAINTENANCE) }
     var targetScope by remember { mutableStateOf(GlobalNoticeTarget.ALL) }
     var title by remember { mutableStateOf("") }
@@ -265,7 +271,18 @@ fun BroadcastRoomsNoticeComposerCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .clickable { expanded = !expanded }
+                                .testTag("broadcast_all_rooms_notice_toggle")
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Campaign,
@@ -281,13 +298,41 @@ fun BroadcastRoomsNoticeComposerCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Push a live top banner across active rooms & DMs at once for maintenance, updates, or events",
+                        text = if (collapsible && !expanded && isLiveNow && activeNotice != null) {
+                            "LIVE NOW · ${activeNotice.targetScopeEnum().label} · Tap to manage"
+                        } else if (collapsible && !expanded) {
+                            "Tap to push a live top banner across rooms & DMs"
+                        } else {
+                            "Push a live top banner across active rooms & DMs at once for maintenance, updates, or events"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (collapsible && !expanded && isLiveNow) VoiceCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isLiveNow && collapsible && !expanded) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = VoiceCyan.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "LIVE",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = VoiceCyan,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Collapse broadcast banner window" else "Expand broadcast banner window",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
+            AnimatedVisibility(visible = !collapsible || expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             // Live Active Banner Preview + Clear Button
             if (isLiveNow && activeNotice != null) {
                 val (liveAccent, liveIcon) = noticeAccentAndIcon(activeNotice.categoryEnum())
@@ -531,6 +576,8 @@ fun BroadcastRoomsNoticeComposerCard(
                     text = if (isPublishing) "Pushing Banner..." else "Push Banner to ${targetScope.label}",
                     fontWeight = FontWeight.Bold
                 )
+            }
+                }
             }
         }
     }

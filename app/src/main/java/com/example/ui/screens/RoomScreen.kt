@@ -18,6 +18,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -613,8 +614,42 @@ fun RoomScreen(
         }
     }
 
+    val canSwipeOpenParticipants = room != null && !showParticipants
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = Modifier.pointerInput(canSwipeOpenParticipants) {
+                if (!canSwipeOpenParticipants) return@pointerInput
+                val edgeGuardPx = 24.dp.toPx()
+                val triggerThresholdPx = 56.dp.toPx()
+                var dragStartedValid = false
+                var cumulativeDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        dragStartedValid = startOffset.x > edgeGuardPx
+                        cumulativeDx = 0f
+                    },
+                    onDragCancel = {
+                        dragStartedValid = false
+                        cumulativeDx = 0f
+                    },
+                    onDragEnd = {
+                        if (dragStartedValid && cumulativeDx >= triggerThresholdPx) {
+                            showParticipants = true
+                        }
+                        dragStartedValid = false
+                        cumulativeDx = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (!dragStartedValid) return@detectHorizontalDragGestures
+                        cumulativeDx += dragAmount
+                        if (cumulativeDx >= triggerThresholdPx) {
+                            showParticipants = true
+                            dragStartedValid = false
+                            cumulativeDx = 0f
+                        }
+                    }
+                )
+            },
             containerColor = MaterialTheme.colorScheme.background
         ) { _ ->
         when (val state = roomState) {

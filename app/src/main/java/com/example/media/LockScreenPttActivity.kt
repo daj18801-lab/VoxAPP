@@ -146,6 +146,8 @@ import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
+import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.VoxStageTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -207,6 +209,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var lockScreenBgPresetId by mutableStateOf(LockScreenBackgroundPreset.MIDNIGHT_NAVY.id)
     private var lockScreenBgPhotoBase64 by mutableStateOf("")
     private var isLockScreenCustomBgUnlocked by mutableStateOf(false)
+    private var matchedAppTheme by mutableStateOf(AppThemeOption.MIDNIGHT_DARK)
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var isReactingToDm by mutableStateOf(false)
     private var pttSpamAlertDialog by mutableStateOf<LivePttSessionManager.PttSpamAlertEvent?>(null)
@@ -274,6 +277,7 @@ class LockScreenPttActivity : ComponentActivity() {
         lockScreenBgPresetId = DirectMessageNotificationPrefs.getLockScreenBgPresetId(this)
         lockScreenBgPhotoBase64 = DirectMessageNotificationPrefs.getLockScreenBgPhotoBase64(this)
         isLockScreenCustomBgUnlocked = DirectMessageNotificationPrefs.isLockScreenCustomBgUnlocked(this)
+        matchedAppTheme = AppThemePreferences.getLastResolvedTheme(this)
     }
 
     private fun isInCommunicationOrPtt(): Boolean {
@@ -635,6 +639,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     lockScreenBgPresetId = lockScreenBgPresetId,
                     lockScreenBgPhotoBase64 = lockScreenBgPhotoBase64,
                     isLockScreenCustomBgUnlocked = isLockScreenCustomBgUnlocked,
+                    matchedAppTheme = matchedAppTheme,
                     recentDms = recentDms,
                     selectedDmThreadId = selectedDmThreadId,
                     isDmReplySelected = isDmReplySelected,
@@ -1787,6 +1792,7 @@ private fun LockScreenPttContent(
     lockScreenBgPresetId: String,
     lockScreenBgPhotoBase64: String,
     isLockScreenCustomBgUnlocked: Boolean,
+    matchedAppTheme: AppThemeOption,
     recentDms: List<LockScreenRecentDm>,
     selectedDmThreadId: String?,
     isDmReplySelected: Boolean,
@@ -2015,14 +2021,16 @@ private fun LockScreenPttContent(
             }.getOrNull()
         }
     }
-    val bgTopColor = remember(effectiveBgPreset) {
-        parseHexOrFallback(effectiveBgPreset.topHex, Color(0xFF060B18))
-    }
-    val bgMidColor = remember(effectiveBgPreset) {
-        parseHexOrFallback(effectiveBgPreset.midHex, Color(0xFF0B162C))
-    }
-    val bgBottomColor = remember(effectiveBgPreset) {
-        parseHexOrFallback(effectiveBgPreset.bottomHex, Color(0xFF050A14))
+    val (bgTopColor, bgMidColor, bgBottomColor) = remember(effectiveBgPreset, matchedAppTheme) {
+        if (effectiveBgPreset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
+            matchedAppTheme.lockScreenGradientColors()
+        } else {
+            Triple(
+                parseHexOrFallback(effectiveBgPreset.topHex, Color(0xFF060B18)),
+                parseHexOrFallback(effectiveBgPreset.midHex, Color(0xFF0B162C)),
+                parseHexOrFallback(effectiveBgPreset.bottomHex, Color(0xFF050A14))
+            )
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

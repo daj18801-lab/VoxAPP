@@ -918,6 +918,9 @@ private fun AuthenticatedVoxStageApp(
     val activeAppTheme = remember(selectedAppTheme, nightModeEnabled, allowCustomAppThemes) {
         AppThemePreferences.resolveTheme(selectedAppTheme, nightModeEnabled, allowCustomAppThemes)
     }
+    LaunchedEffect(activeAppTheme) {
+        AppThemePreferences.setResolvedThemeCache(context, activeAppTheme)
+    }
     val effectiveDarkTheme = activeAppTheme.isDark
     @Suppress("UNUSED_VARIABLE")
     val subscribedCreatorIds = remember(mySubscriptions) {

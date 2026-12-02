@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -97,9 +98,12 @@ import com.example.ui.theme.VoiceCyan
 fun AdminNotificationsCard(
     notifications: List<AdminNotification>,
     onMarkRead: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapsible: Boolean = false,
+    initiallyExpanded: Boolean = true
 ) {
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
+    var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -123,7 +127,18 @@ fun AdminNotificationsCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .clickable { expanded = !expanded }
+                                .testTag("admin_notifications_card_toggle")
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 Icon(
                     imageVector = Icons.Rounded.NotificationsActive,
@@ -137,7 +152,13 @@ fun AdminNotificationsCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    if (notifications.size > 2) {
+                    if (collapsible && !expanded) {
+                        Text(
+                            text = if (notifications.isEmpty()) "No alerts yet · Tap to expand" else "Tap to view ${notifications.size} alerts",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (notifications.size > 2) {
                         Text(
                             text = "Scroll to view all ${notifications.size} alerts",
                             style = MaterialTheme.typography.labelSmall,
@@ -172,8 +193,16 @@ fun AdminNotificationsCard(
                         )
                     }
                 }
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Collapse safety alerts" else "Expand safety alerts",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
+            AnimatedVisibility(visible = !collapsible || expanded) {
             if (notifications.isEmpty()) {
                 Text(
                     text = "Youth safety DM alerts, bounce-evasion 5-day bans, refund reports, and AutoMod alerts will appear here.",
@@ -278,6 +307,7 @@ fun AdminNotificationsCard(
                         }
                     }
                 }
+            }
             }
         }
     }

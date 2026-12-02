@@ -2426,42 +2426,82 @@ fun ProfileScreen(
                                         Triple(2, "Gift Pro", Icons.Rounded.CardGiftcard),
                                         Triple(3, "Activity", Icons.Rounded.History)
                                     )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("wallet_shop_sub_tabs")
                                     ) {
-                                        items(walletSections, key = { it.first }) { (idx, label, icon) ->
-                                            val selected = walletShopSubTab == idx
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = { walletShopSubTab = idx },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = label,
-                                                        style = MaterialTheme.typography.labelMedium.copy(
-                                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                                        ),
-                                                        maxLines = 1
-                                                    )
-                                                },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier
-                                                    .heightIn(min = 42.dp)
-                                                    .testTag("wallet_shop_sub_tab_$idx")
-                                            )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            walletSections.chunked(2).forEach { rowItems ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    rowItems.forEach { (idx, label, icon) ->
+                                                        val selected = walletShopSubTab == idx
+                                                        Surface(
+                                                            onClick = { walletShopSubTab = idx },
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = if (selected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.surface
+                                                            },
+                                                            border = if (selected) {
+                                                                null
+                                                            } else {
+                                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                                                            },
+                                                            shadowElevation = if (selected) 2.dp else 0.dp,
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("wallet_shop_sub_tab_$idx")
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                                horizontalArrangement = Arrangement.Center,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = icon,
+                                                                    contentDescription = label,
+                                                                    tint = if (selected) {
+                                                                        MaterialTheme.colorScheme.onPrimary
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    },
+                                                                    modifier = Modifier.size(17.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(6.dp))
+                                                                Text(
+                                                                    text = label,
+                                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                                    ),
+                                                                    color = if (selected) {
+                                                                        MaterialTheme.colorScheme.onPrimary
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.onSurface
+                                                                    },
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2795,7 +2835,11 @@ fun ProfileScreen(
                                                         color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                     Text(
-                                                        text = "Theme: ${activeLockBgPreset.label}",
+                                                        text = if (activeLockBgPreset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
+                                                            "Theme: Same as App (${activeAppTheme.label})"
+                                                        } else {
+                                                            "Theme: ${activeLockBgPreset.label}"
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -2834,9 +2878,103 @@ fun ProfileScreen(
                                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                                 ) {
                                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                                                    // Dedicated option: Same theme as active App Theme
+                                                    val isMatchAppSelected = activeLockBgPreset == LockScreenBackgroundPreset.MATCH_APP_THEME
+                                                    val (appGradTop, appGradMid, appGradBottom) = remember(activeAppTheme) {
+                                                        activeAppTheme.lockScreenGradientColors()
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            AppThemePreferences.setResolvedThemeCache(context, activeAppTheme)
+                                                            lockScreenBgPresetId = LockScreenBackgroundPreset.MATCH_APP_THEME.id
+                                                            DirectMessageNotificationPrefs.setLockScreenBgPresetId(
+                                                                context,
+                                                                LockScreenBackgroundPreset.MATCH_APP_THEME.id
+                                                            )
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Lock screen now matches App Theme (${activeAppTheme.label})",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = if (isMatchAppSelected) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                        },
+                                                        border = BorderStroke(
+                                                            width = if (isMatchAppSelected) 2.dp else 1.dp,
+                                                            color = if (isMatchAppSelected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.outlineVariant
+                                                            }
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 54.dp)
+                                                            .testTag("lock_screen_bg_preset_match_app_theme")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(36.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .background(
+                                                                        Brush.verticalGradient(
+                                                                            colors = listOf(appGradTop, appGradMid, appGradBottom)
+                                                                        )
+                                                                    )
+                                                                    .border(
+                                                                        width = 1.dp,
+                                                                        color = Color.White.copy(alpha = 0.35f),
+                                                                        shape = RoundedCornerShape(10.dp)
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Palette,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = "Same as App Theme",
+                                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                                    color = MaterialTheme.colorScheme.onSurface
+                                                                )
+                                                                Text(
+                                                                    text = "Auto-matches ${activeAppTheme.label} whenever you change app theme",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 2
+                                                                )
+                                                            }
+                                                            if (isMatchAppSelected) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                                    contentDescription = "Matching App Theme active",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
                                                     val gradientPresets = remember {
                                                         LockScreenBackgroundPreset.entries.filter {
-                                                            it != LockScreenBackgroundPreset.CUSTOM_PHOTO
+                                                            it != LockScreenBackgroundPreset.CUSTOM_PHOTO &&
+                                                                it != LockScreenBackgroundPreset.MATCH_APP_THEME
                                                         }
                                                     }
                                                     LazyRow(

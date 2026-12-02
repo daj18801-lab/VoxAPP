@@ -84,7 +84,7 @@ data class PostActivityNotificationEvent(
 )
 
 /**
- * Lock screen background themes. Default Midnight Navy is free for all users;
+ * Lock screen background themes. Match App Theme and Midnight Navy are free for all users;
  * premium gradient themes and Custom Photo require an active VOX Pro membership.
  */
 enum class LockScreenBackgroundPreset(
@@ -95,6 +95,14 @@ enum class LockScreenBackgroundPreset(
     val bottomHex: String,
     val requiresPro: Boolean
 ) {
+    MATCH_APP_THEME(
+        id = "MATCH_APP_THEME",
+        label = "Same as App Theme",
+        topHex = "#0044A8",
+        midHex = "#006EE6",
+        bottomHex = "#002F78",
+        requiresPro = false
+    ),
     MIDNIGHT_NAVY(
         id = "MIDNIGHT_NAVY",
         label = "Midnight Navy",

@@ -69,6 +69,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
@@ -1830,8 +1831,42 @@ fun DirectChatScreen(
         }
     }
 
+    val canShowDmUserList = thread != null && (!isVoxOfficial || isAppStaff)
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = Modifier.pointerInput(canShowDmUserList, showUserListDrawer) {
+                if (!canShowDmUserList || showUserListDrawer) return@pointerInput
+                val edgeGuardPx = 24.dp.toPx()
+                val triggerThresholdPx = 56.dp.toPx()
+                var dragStartedValid = false
+                var cumulativeDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        dragStartedValid = startOffset.x > edgeGuardPx
+                        cumulativeDx = 0f
+                    },
+                    onDragCancel = {
+                        dragStartedValid = false
+                        cumulativeDx = 0f
+                    },
+                    onDragEnd = {
+                        if (dragStartedValid && cumulativeDx >= triggerThresholdPx) {
+                            showUserListDrawer = true
+                        }
+                        dragStartedValid = false
+                        cumulativeDx = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (!dragStartedValid) return@detectHorizontalDragGestures
+                        cumulativeDx += dragAmount
+                        if (cumulativeDx >= triggerThresholdPx) {
+                            showUserListDrawer = true
+                            dragStartedValid = false
+                            cumulativeDx = 0f
+                        }
+                    }
+                )
+            },
             containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 Surface(
@@ -5161,7 +5196,6 @@ fun DirectChatScreen(
         }
 
         // Right-side slide-over Private / Group / Mass DM User List Drawer (styled like Chat Room User List)
-        val canShowDmUserList = thread != null && (!isVoxOfficial || isAppStaff)
         AnimatedVisibility(
             visible = showUserListDrawer && canShowDmUserList,
             enter = fadeIn(),
