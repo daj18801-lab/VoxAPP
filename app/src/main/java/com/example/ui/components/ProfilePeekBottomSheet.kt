@@ -1,0 +1,752 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.HowToReg
+import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DirectoryEntry
+import com.example.data.Friendship
+import com.example.data.PresenceStatus
+import com.example.data.ProTier
+import com.example.data.ProfilePost
+import com.example.data.StaffTier
+import com.example.media.StoryViewTracker
+import com.example.notifications.UserFavoritesPrefs
+import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.ModAmber
+import com.example.ui.theme.PresenceOnlineGreen
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoiceCyan
+
+/**
+ * Builds a [UserStoryGroup] for a single target user from the active 24-hour stories list,
+ * honoring friends-only Story privacy so Profile Peek sheets can launch the Story viewer
+ * directly over a live Room or DM without navigating away.
+ */
+fun buildStoryGroupForTargetUser(
+    targetUserId: String,
+    activeStories: List<ProfilePost>,
+    directoryEntry: DirectoryEntry?,
+    currentUserId: String,
+    isViewerStaff: Boolean,
+    isAcceptedFriend: Boolean,
+    fallbackDisplayName: String = "",
+    fallbackColorHex: String = "#0088FF",
+    fallbackPhotoBase64: String = "",
+    fallbackTier: StaffTier = StaffTier.USER
+): UserStoryGroup? {
+    if (targetUserId.isBlank()) return null
+    val nowMs = System.currentTimeMillis()
+    val cutoffMs = nowMs - 24L * 60L * 60L * 1000L
+    val userStories = activeStories
+        .filter { post ->
+            if (post.authorId != targetUserId || !post.isStory()) return@filter false
+            val createdMs = post.createdAt?.toDate()?.time ?: nowMs
+            if (createdMs < cutoffMs) return@filter false
+            val friendsOnly = post.isFriendsOnlyStory() || (directoryEntry?.storyFriendsOnly == true)
+            if (!friendsOnly) true
+            else targetUserId == currentUserId || isViewerStaff || isAcceptedFriend
+        }
+        .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+
+    if (userStories.isEmpty()) return null
+    val first = userStories.first()
+    val resolvedName = directoryEntry?.effectiveDisplayName()?.ifBlank { null }
+        ?: fallbackDisplayName.ifBlank { null }
+        ?: first.authorName.ifBlank { "Member" }
+    return UserStoryGroup(
+        authorId = targetUserId,
+        authorName = resolvedName,
+        authorHandle = directoryEntry?.handle?.trim().orEmpty().ifBlank { first.authorHandle },
+        authorColorHex = directoryEntry?.avatarColorHex?.ifBlank { null }
+            ?: fallbackColorHex.ifBlank { "#0088FF" },
+        authorPhotoBase64 = directoryEntry?.photoBase64?.ifBlank { null }
+            ?: fallbackPhotoBase64,
+        authorTier = directoryEntry?.tierEnum() ?: fallbackTier,
+        stories = userStories,
+        isOnline = directoryEntry?.online == true,
+        hasUnviewed = true,
+        isFriendsOnly = userStories.any { it.isFriendsOnlyStory() } || (directoryEntry?.storyFriendsOnly == true)
+    )
+}
+
+/**
+ * Context-preserving Profile & 24-Hour Story Popover Sheet.
+ * Opens cleanly over a live Room or DM when tapping a user's avatar, showing bio,
+ * Staff/Pro/Room tier badges, presence, favorite pin toggle, and 24-hour Story preview.
+ * Dismissing returns straight back to the conversation without reloading or leaving the room.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ProfilePeekBottomSheet(
+    targetUserId: String,
+    directoryEntry: DirectoryEntry?,
+    fallbackDisplayName: String,
+    fallbackColorHex: String = "#0088FF",
+    fallbackPhotoBase64: String = "",
+    fallbackTier: StaffTier = StaffTier.USER,
+    roleSubtitle: String = "",
+    isRoomLeader: Boolean = false,
+    currentUserId: String,
+    isViewerStaff: Boolean = false,
+    friendship: Friendship?,
+    activeStories: List<ProfilePost>,
+    showMessageButton: Boolean = true,
+    onWatchStory: (UserStoryGroup) -> Unit,
+    onAddFriend: ((DirectoryEntry) -> Unit)? = null,
+    onAcceptFriendRequest: ((Friendship) -> Unit)? = null,
+    onMessageUser: (() -> Unit)? = null,
+    onOpenFullProfile: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(currentUserId) {
+        UserFavoritesPrefs.ensureLoaded(context, currentUserId)
+    }
+    val favoriteFriendIds by UserFavoritesPrefs.favoriteFriendIds.collectAsStateWithLifecycle()
+    val isFavorite = favoriteFriendIds.contains(targetUserId)
+
+    val isSelf = targetUserId == currentUserId
+    val resolvedName = directoryEntry?.effectiveDisplayName()?.ifBlank { null }
+        ?: fallbackDisplayName.ifBlank { "Member" }
+    val resolvedHandle = directoryEntry?.handle?.trim().orEmpty()
+    val resolvedBio = directoryEntry?.bio?.trim().orEmpty()
+    val resolvedColorHex = directoryEntry?.avatarColorHex?.ifBlank { null }
+        ?: fallbackColorHex.ifBlank { "#0088FF" }
+    val resolvedPhoto = directoryEntry?.photoBase64?.ifBlank { null }
+        ?: fallbackPhotoBase64
+    val resolvedTier = directoryEntry?.tierEnum() ?: fallbackTier
+    val isProActive = directoryEntry?.isProActive() == true
+    val effectiveProTier = directoryEntry?.effectiveProTier() ?: ProTier.FREE
+    val isBoosted = directoryEntry?.isProfileBoosted() == true
+    val presenceStatus = if (directoryEntry?.online == true) {
+        directoryEntry.appearanceStatusEnum()
+    } else {
+        PresenceStatus.OFFLINE
+    }
+    val isDnd = directoryEntry?.doNotDisturb == true
+
+    val friendAccepted = friendship?.isAccepted() == true
+    val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
+    val friendOutgoing = friendship?.isOutgoingFor(currentUserId) == true
+
+    val storyGroup = remember(
+        targetUserId,
+        activeStories,
+        directoryEntry,
+        currentUserId,
+        isViewerStaff,
+        friendAccepted,
+        resolvedName,
+        resolvedColorHex,
+        resolvedPhoto,
+        resolvedTier
+    ) {
+        buildStoryGroupForTargetUser(
+            targetUserId = targetUserId,
+            activeStories = activeStories,
+            directoryEntry = directoryEntry,
+            currentUserId = currentUserId,
+            isViewerStaff = isViewerStaff,
+            isAcceptedFriend = friendAccepted,
+            fallbackDisplayName = resolvedName,
+            fallbackColorHex = resolvedColorHex,
+            fallbackPhotoBase64 = resolvedPhoto,
+            fallbackTier = resolvedTier
+        )
+    }
+
+    LaunchedEffect(context) {
+        StoryViewTracker.load(context)
+    }
+    val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
+    val hasUnseenStory = remember(storyGroup, viewedStoryIds) {
+        storyGroup != null && storyGroup.stories.any { it.id !in viewedStoryIds }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        modifier = Modifier.testTag("profile_peek_bottom_sheet")
+    ) {
+        EnableVolumeDownPttInDialog()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header row: Avatar (with animated 24h Story ring if active) + Identity + Favorite Star + Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .then(
+                            if (storyGroup != null) {
+                                val ringBrush = if (hasUnseenStory) {
+                                    Brush.sweepGradient(listOf(LiveCoral, ModAmber, VoiceCyan, LiveCoral))
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            MaterialTheme.colorScheme.outline
+                                        )
+                                    )
+                                }
+                                Modifier
+                                    .border(2.5.dp, ringBrush, CircleShape)
+                                    .padding(3.5.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onWatchStory(storyGroup) }
+                                    .testTag("profile_peek_avatar_story_trigger")
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    SpeakingAvatarCircle(
+                        displayName = resolvedName,
+                        colorHex = resolvedColorHex,
+                        speakingLevel = 0f,
+                        micActive = false,
+                        size = if (storyGroup != null) 56.dp else 60.dp,
+                        photoBase64 = resolvedPhoto,
+                        userId = targetUserId
+                    )
+                    // Presence dot
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(2.dp)
+                    ) {
+                        PresenceStatusDot(
+                            status = presenceStatus,
+                            size = 11.dp
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isSelf) "$resolvedName (You)" else resolvedName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = usernameColor(
+                                tier = resolvedTier,
+                                isRoomLeader = isRoomLeader,
+                                userId = targetUserId
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        StaffTierBadge(tier = resolvedTier)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (resolvedHandle.isNotBlank()) {
+                            Text(
+                                text = "@$resolvedHandle",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = if (isDnd) "Do Not Disturb" else presenceStatus.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = when {
+                                isDnd -> LiveCoral
+                                presenceStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                presenceStatus == PresenceStatus.IDLE -> ModAmber
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (!isSelf) {
+                    IconButton(
+                        onClick = { UserFavoritesPrefs.toggleFavoriteFriend(context, currentUserId, targetUserId) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("profile_peek_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = if (isFavorite) "Remove favorite" else "Star favorite",
+                            tint = if (isFavorite) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("profile_peek_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close profile preview",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Tier & Status Badges Row
+            val showBadges = roleSubtitle.isNotBlank() || isProActive || isBoosted || friendAccepted
+            if (showBadges) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (roleSubtitle.isNotBlank()) {
+                        ProfilePeekBadgePill(
+                            label = roleSubtitle,
+                            tint = if (isRoomLeader) VoiceCyan else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (!resolvedTier.isStaff() && isProActive) {
+                        ProfilePeekBadgePill(
+                            label = if (effectiveProTier == ProTier.VIP_PRO) "VIP PRO" else "VOX PRO",
+                            tint = ModAmber,
+                            leadingIcon = Icons.Rounded.WorkspacePremium
+                        )
+                    }
+                    if (isBoosted) {
+                        ProfilePeekBadgePill(
+                            label = "Boosted",
+                            tint = LiveCoral,
+                            leadingIcon = Icons.Rounded.AutoAwesome
+                        )
+                    }
+                    if (friendAccepted) {
+                        ProfilePeekBadgePill(
+                            label = "Friend",
+                            tint = SafetyEmerald,
+                            leadingIcon = Icons.Rounded.CheckCircle
+                        )
+                    }
+                }
+            }
+
+            // Bio & Quick Stats Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (resolvedBio.isNotBlank()) resolvedBio else "No bio added yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (resolvedBio.isNotBlank()) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (directoryEntry != null && (directoryEntry.postCount > 0L || directoryEntry.totalTimeSpentSec >= 60L)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (directoryEntry.postCount > 0L) {
+                                Text(
+                                    text = "${directoryEntry.postCount} post${if (directoryEntry.postCount == 1L) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (directoryEntry.totalTimeSpentSec >= 60L) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = VoiceCyan,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${directoryEntry.formattedTimeSpent()} on VOX",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 24-Hour Story Inline Media Preview Card (opens Story viewer right over the Room/DM!)
+            if (storyGroup != null) {
+                val latestStory = storyGroup.stories.last()
+                val storyThumbBitmap = rememberBase64ImageBitmap(latestStory.imageBase64)
+                val storyCaption = remember(latestStory.text) { latestStory.storyDisplayText() }
+                val storyBg = remember(latestStory.text) { latestStory.storyBackgroundStyle() }
+                val pulseTransition = rememberInfiniteTransition(label = "peek_story_pulse")
+                val borderAlpha by pulseTransition.animateFloat(
+                    initialValue = 0.55f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(900, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "peek_story_border"
+                )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = if (hasUnseenStory) LiveCoral.copy(alpha = borderAlpha) else VoiceCyan.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onWatchStory(storyGroup) }
+                        .testTag("profile_peek_story_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(storyStyleBrush(storyBg))
+                        ) {
+                            if (storyThumbBitmap != null) {
+                                Image(
+                                    bitmap = storyThumbBitmap,
+                                    contentDescription = "24-hour story preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.48f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Watch 24-hour Story",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (hasUnseenStory) {
+                                    "New 24h Story · ${storyGroup.stories.size}"
+                                } else {
+                                    "24h Story · ${storyGroup.stories.size}"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = if (hasUnseenStory) LiveCoral else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = storyCaption.ifBlank { "Tap to watch right here without leaving your chat" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (hasUnseenStory) LiveCoral else SnapBlue
+                        ) {
+                            Text(
+                                text = "Watch",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Action Buttons Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!isSelf && (onAddFriend != null || onAcceptFriendRequest != null)) {
+                    val friendLabel = when {
+                        friendAccepted -> "Friends"
+                        friendIncoming -> "Accept"
+                        friendOutgoing -> "Sent"
+                        else -> "Add Friend"
+                    }
+                    val friendIcon = when {
+                        friendAccepted -> Icons.Rounded.CheckCircle
+                        friendOutgoing -> Icons.Rounded.HowToReg
+                        else -> Icons.Rounded.PersonAdd
+                    }
+                    val friendEnabled = !friendAccepted && !friendOutgoing
+                    Button(
+                        onClick = {
+                            if (friendIncoming && friendship != null) {
+                                onAcceptFriendRequest?.invoke(friendship)
+                            } else if (!friendAccepted && !friendOutgoing) {
+                                val entry = directoryEntry ?: DirectoryEntry(
+                                    userId = targetUserId,
+                                    displayName = resolvedName,
+                                    avatarColorHex = resolvedColorHex,
+                                    photoBase64 = resolvedPhoto,
+                                    staffTier = resolvedTier.name
+                                )
+                                onAddFriend?.invoke(entry)
+                            }
+                        },
+                        enabled = friendEnabled,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SafetyEmerald,
+                            contentColor = Color.White,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = if (friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_peek_friend_button")
+                    ) {
+                        Icon(
+                            imageVector = friendIcon,
+                            contentDescription = friendLabel,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = friendLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (!isSelf && showMessageButton && onMessageUser != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onMessageUser()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SnapBlue,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_peek_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mail,
+                            contentDescription = "Message $resolvedName",
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Message",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (onOpenFullProfile != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenFullProfile()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_peek_full_profile_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSelf) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open full profile",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Full Profile",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePeekBadgePill(
+    label: String,
+    tint: Color,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 11.sp
+                ),
+                color = tint,
+                maxLines = 1
+            )
+        }
+    }
+}

@@ -118,8 +118,8 @@ data class UsageQuotaSnapshot(
 object UsageQuotaManager {
 
     private const val TAG = "UsageQuotaManager"
-    private const val TICK_SECONDS = 5L
-    private const val FLUSH_INTERVAL_TICKS = 6 // flush every ~30s of active media
+    private const val TICK_SECONDS = 2L
+    private const val FLUSH_INTERVAL_TICKS = 5 // flush every ~10s of active media
 
     private const val KEY_MONTH = "monthKey"
     private const val KEY_DAY = "dayKey"
@@ -150,8 +150,11 @@ object UsageQuotaManager {
     private var tickerJob: Job? = null
     private var ticksSinceFlush: Int = 0
     private var hasDirtyUsage: Boolean = false
+    private var hasSyncedRemoteForUserId: String = ""
     private var cachedAppContext: Context? = null
     private var cachedDisplayName: String = "VOX User"
+    @Volatile
+    private var isRoomMicActiveFlag: Boolean = false
 
     fun currentUtcMonthKey(nowMs: Long = System.currentTimeMillis()): Long {
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = nowMs }
@@ -213,6 +216,9 @@ object UsageQuotaManager {
         val localVoiceDay = if (sameUser && prev.dayKey == nowDay) prev.voiceDaySec else 0L
         val localVideoDay = if (sameUser && prev.dayKey == nowDay) prev.videoDaySec else 0L
 
+        if (userId.isNotBlank() && profile != null) {
+            hasSyncedRemoteForUserId = userId
+        }
         _snapshot.value = UsageQuotaSnapshot(
             userId = userId,
             proTier = effTier,
@@ -228,6 +234,30 @@ object UsageQuotaManager {
             unlimitedVoiceUntilMs = profile?.unlimitedVoiceUntilMillis() ?: 0L,
             unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L
         )
+    }
+
+    fun setRoomMicActive(active: Boolean) {
+        val wasActive = isRoomMicActiveFlag
+        isRoomMicActiveFlag = active
+        if (wasActive && !active && hasDirtyUsage) {
+            flushNow()
+        }
+    }
+
+    /**
+     * Immediately credits recorded PTT voice clips (or short PTT transmissions) to the current
+     * user's monthly PTT usage and flushes to Firestore so Activity Peek stays accurate.
+     */
+    fun recordPttSeconds(seconds: Long, context: Context? = null) {
+        val addSec = seconds.coerceIn(1L, 300L)
+        context?.applicationContext?.let { cachedAppContext = it }
+        val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: _snapshot.value.userId
+        if (uid.isBlank()) return
+        val snap = rolledOverSnapshot()
+        val base = if (snap.userId == uid) snap else snap.copy(userId = uid)
+        _snapshot.value = base.copy(pttMonthSec = base.pttMonthSec + addSec)
+        hasDirtyUsage = true
+        flushNow()
     }
 
     fun hasHdMediaPriority(): Boolean = _snapshot.value.hasHdMediaPriority
@@ -628,12 +658,19 @@ object UsageQuotaManager {
     }
 
     private fun tickOnce(appContext: Context) {
-        val snap = rolledOverSnapshot()
-        if (snap.userId.isBlank() || snap.isUnlimitedStaff) return
+        val authUid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+        val baseSnap = rolledOverSnapshot()
+        val snap = when {
+            baseSnap.userId.isNotBlank() -> baseSnap
+            !authUid.isNullOrBlank() -> baseSnap.copy(userId = authUid).also { _snapshot.value = it }
+            else -> return
+        }
 
-        val pttActive = LivePttSessionManager.isConnected.value &&
-            !LivePttSessionManager.isAllPttPausedForVoiceCall.value &&
-            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+        val pttActive = (
+            (LivePttSessionManager.isConnected.value || LivePttSessionManager.isTransmitting.value) &&
+                !LivePttSessionManager.isAllPttPausedForVoiceCall.value &&
+                !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+            ) || isRoomMicActiveFlag
 
         val voiceActive = PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
             PrivateVoiceCallSessionManager.isConnected.value
@@ -668,38 +705,41 @@ object UsageQuotaManager {
 
         var hitLimit = false
 
-        if (pttActive) {
-            val (ok, reason) = canUsePttLive(triggerPrompt = true)
-            if (!ok) {
-                hitLimit = true
-                LivePttSessionManager.disconnect(appContext)
-                _quotaExceededEvents.tryEmit(reason ?: "PTT Live monthly limit reached.")
-            }
-        }
-
-        if (voiceActive) {
-            val (ok, reason) = canUseVoiceCall(triggerPrompt = true)
-            if (!ok) {
-                hitLimit = true
-                PrivateVoiceCallSessionManager.endAnyActiveCall(appContext)
-                _quotaExceededEvents.tryEmit(reason ?: "Voice call limit reached.")
-            }
-        }
-
-        if (videoActive && PrivateVoiceCallSessionManager.isConnected.value) {
-            val (ok, reason) = canUseVideoCall(triggerPrompt = true)
-            if (!ok) {
-                hitLimit = true
-                val activeTid = PrivateVoiceCallSessionManager.activeThreadId.value
-                if (!activeTid.isNullOrBlank() && PrivateVoiceCallSessionManager.isCamActive.value) {
-                    scope.launch {
-                        PrivateVoiceCallSessionManager.setCameraEnabled(appContext, activeTid, false)
-                    }
+        // Staff/Admin accounts still record real usage metrics above, but never hit tier caps.
+        if (!updated.isUnlimitedStaff) {
+            if (pttActive) {
+                val (ok, reason) = canUsePttLive(triggerPrompt = true)
+                if (!ok) {
+                    hitLimit = true
+                    LivePttSessionManager.disconnect(appContext)
+                    _quotaExceededEvents.tryEmit(reason ?: "PTT Live monthly limit reached.")
                 }
-                if (!PrivateVoiceCallSessionManager.isExplicitVoiceCall.value) {
+            }
+
+            if (voiceActive) {
+                val (ok, reason) = canUseVoiceCall(triggerPrompt = true)
+                if (!ok) {
+                    hitLimit = true
                     PrivateVoiceCallSessionManager.endAnyActiveCall(appContext)
+                    _quotaExceededEvents.tryEmit(reason ?: "Voice call limit reached.")
                 }
-                _quotaExceededEvents.tryEmit(reason ?: "Video call limit reached.")
+            }
+
+            if (videoActive && PrivateVoiceCallSessionManager.isConnected.value) {
+                val (ok, reason) = canUseVideoCall(triggerPrompt = true)
+                if (!ok) {
+                    hitLimit = true
+                    val activeTid = PrivateVoiceCallSessionManager.activeThreadId.value
+                    if (!activeTid.isNullOrBlank() && PrivateVoiceCallSessionManager.isCamActive.value) {
+                        scope.launch {
+                            PrivateVoiceCallSessionManager.setCameraEnabled(appContext, activeTid, false)
+                        }
+                    }
+                    if (!PrivateVoiceCallSessionManager.isExplicitVoiceCall.value) {
+                        PrivateVoiceCallSessionManager.endAnyActiveCall(appContext)
+                    }
+                    _quotaExceededEvents.tryEmit(reason ?: "Video call limit reached.")
+                }
             }
         }
 
@@ -712,31 +752,67 @@ object UsageQuotaManager {
         val ctx = cachedAppContext ?: return
         val snap = _snapshot.value
         val uid = Firebase.auth.currentUser?.uid
-        if (uid.isNullOrBlank() || snap.userId != uid || !hasDirtyUsage) return
+        if (uid.isNullOrBlank() || !hasDirtyUsage) return
+        if (snap.userId.isNotBlank() && snap.userId != uid) return
+        val localSnap = snap
         hasDirtyUsage = false
         ticksSinceFlush = 0
-        val payload = mapOf(
-            KEY_MONTH to snap.monthKey,
-            KEY_DAY to snap.dayKey,
-            KEY_PTT_MONTH to snap.pttMonthSec,
-            KEY_VOICE_DAY to snap.voiceDaySec,
-            KEY_VOICE_MONTH to snap.voiceMonthSec,
-            KEY_VIDEO_DAY to snap.videoDaySec,
-            KEY_VIDEO_MONTH to snap.videoMonthSec
-        )
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val dbId = ctx.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
-                db.collection("users").document(uid)
-                    .update(
-                        mapOf(
-                            "usageQuota" to payload,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                val userRef = db.collection("users").document(uid)
+                var mergedPttMonth = localSnap.pttMonthSec
+                var mergedVoiceDay = localSnap.voiceDaySec
+                var mergedVoiceMonth = localSnap.voiceMonthSec
+                var mergedVideoDay = localSnap.videoDaySec
+                var mergedVideoMonth = localSnap.videoMonthSec
+
+                // If we haven't synced this user's remote usageQuota yet (e.g. LockScreen launch),
+                // read existing totals first so we never overwrite previously recorded minutes.
+                if (hasSyncedRemoteForUserId != uid) {
+                    val existingDoc = runCatching { userRef.get().await() }.getOrNull()
+                    val existingProfile = existingDoc?.toObject(UserProfile::class.java)
+                    val remote = existingProfile?.usageQuota.orEmpty()
+                    val remoteMonth = remote[KEY_MONTH] ?: 0L
+                    val remoteDay = remote[KEY_DAY] ?: 0L
+                    if (remoteMonth == localSnap.monthKey) {
+                        mergedPttMonth = maxOf(mergedPttMonth, (remote[KEY_PTT_MONTH] ?: 0L) + localSnap.pttMonthSec)
+                        mergedVoiceMonth = maxOf(mergedVoiceMonth, (remote[KEY_VOICE_MONTH] ?: 0L) + localSnap.voiceMonthSec)
+                        mergedVideoMonth = maxOf(mergedVideoMonth, (remote[KEY_VIDEO_MONTH] ?: 0L) + localSnap.videoMonthSec)
+                    }
+                    if (remoteDay == localSnap.dayKey) {
+                        mergedVoiceDay = maxOf(mergedVoiceDay, (remote[KEY_VOICE_DAY] ?: 0L) + localSnap.voiceDaySec)
+                        mergedVideoDay = maxOf(mergedVideoDay, (remote[KEY_VIDEO_DAY] ?: 0L) + localSnap.videoDaySec)
+                    }
+                    hasSyncedRemoteForUserId = uid
+                    _snapshot.value = _snapshot.value.copy(
+                        userId = uid,
+                        pttMonthSec = maxOf(_snapshot.value.pttMonthSec, mergedPttMonth),
+                        voiceDaySec = maxOf(_snapshot.value.voiceDaySec, mergedVoiceDay),
+                        voiceMonthSec = maxOf(_snapshot.value.voiceMonthSec, mergedVoiceMonth),
+                        videoDaySec = maxOf(_snapshot.value.videoDaySec, mergedVideoDay),
+                        videoMonthSec = maxOf(_snapshot.value.videoMonthSec, mergedVideoMonth)
                     )
-                    .await()
+                }
+
+                val payload = mapOf(
+                    KEY_MONTH to localSnap.monthKey,
+                    KEY_DAY to localSnap.dayKey,
+                    KEY_PTT_MONTH to mergedPttMonth,
+                    KEY_VOICE_DAY to mergedVoiceDay,
+                    KEY_VOICE_MONTH to mergedVoiceMonth,
+                    KEY_VIDEO_DAY to mergedVideoDay,
+                    KEY_VIDEO_MONTH to mergedVideoMonth
+                )
+                userRef.update(
+                    mapOf(
+                        "usageQuota" to payload,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }.onFailure { err ->
+                hasDirtyUsage = true
                 Log.w(TAG, "Failed to persist usageQuota: ${err.message}")
             }
         }

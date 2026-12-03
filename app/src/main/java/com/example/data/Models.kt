@@ -748,12 +748,17 @@ data class UserProfile(
     fun isProActive(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean = !companySubAccount && (tier.isStaff() || proLifetime || (proMember && proExpiresAtMillis > nowMs))
+    ): Boolean = !companySubAccount && (
+        tier.isStaff() ||
+            proLifetime ||
+            (proMember && proExpiresAtMillis > nowMs) ||
+            GlobalVipProEventState.isActive(nowMs)
+        )
 
     fun isProSubscriberOnly(nowMs: Long = System.currentTimeMillis()): Boolean =
         !companySubAccount && (proLifetime || (proMember && proExpiresAtMillis > nowMs))
 
-    fun effectiveProTier(
+    fun ownBaseProTier(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): ProTier {
@@ -764,19 +769,40 @@ data class UserProfile(
         return if (parsed == ProTier.FREE) ProTier.PRO else parsed
     }
 
+    fun effectiveProTier(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): ProTier {
+        val base = ownBaseProTier(tier, nowMs)
+        if (!companySubAccount &&
+            GlobalVipProEventState.isActive(nowMs) &&
+            base.ordinal < ProTier.VIP_PRO.ordinal
+        ) {
+            return ProTier.VIP_PRO
+        }
+        return base
+    }
+
     fun maxPrivateRoomUsers(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): Int {
         if (companySubAccount) return ChatRoom.FREE_MAX_PRIVATE_USERS
         if (tier.isStaff()) return ChatRoom.ELITE_MAX_PRIVATE_USERS
-        if (!isProSubscriberOnly(nowMs)) return ChatRoom.FREE_MAX_PRIVATE_USERS
-        val raw = proTier.trim().uppercase()
-        return when (raw) {
-            "ELITE_PRO", "ELITE", "BUSINESS" -> ChatRoom.ELITE_MAX_PRIVATE_USERS
-            "VIP_PRO" -> ChatRoom.VIP_PRO_MAX_PRIVATE_USERS
-            "PRO" -> ChatRoom.PRO_MAX_PRIVATE_USERS
-            else -> effectiveProTier(tier, nowMs).maxPrivateRoomUsers
+        val ownCap = if (!isProSubscriberOnly(nowMs)) {
+            ChatRoom.FREE_MAX_PRIVATE_USERS
+        } else {
+            when (proTier.trim().uppercase()) {
+                "ELITE_PRO", "ELITE", "BUSINESS" -> ChatRoom.ELITE_MAX_PRIVATE_USERS
+                "VIP_PRO" -> ChatRoom.VIP_PRO_MAX_PRIVATE_USERS
+                "PRO" -> ChatRoom.PRO_MAX_PRIVATE_USERS
+                else -> ownBaseProTier(tier, nowMs).maxPrivateRoomUsers
+            }
+        }
+        return if (GlobalVipProEventState.isActive(nowMs)) {
+            maxOf(ownCap, ChatRoom.VIP_PRO_MAX_PRIVATE_USERS)
+        } else {
+            ownCap
         }
     }
 
@@ -1410,7 +1436,10 @@ data class DirectoryEntry(
     fun isProActive(nowMs: Long = System.currentTimeMillis()): Boolean = when (customMembershipTier.uppercase()) {
         "FREE" -> false
         "SUPPORT", "ADMIN", "PRO", "VIP_PRO", "BUSINESS" -> true
-        else -> tierEnum().isStaff() || proLifetime || (proMember && proExpiresAtMillis > nowMs)
+        else -> tierEnum().isStaff() ||
+            proLifetime ||
+            (proMember && proExpiresAtMillis > nowMs) ||
+            (!companySubAccount && GlobalVipProEventState.isActive(nowMs))
     }
     fun effectiveProTier(nowMs: Long = System.currentTimeMillis()): ProTier {
         when (customMembershipTier.uppercase()) {
@@ -1419,9 +1448,19 @@ data class DirectoryEntry(
             "VIP_PRO", "ELITE_PRO", "BUSINESS", "SUPPORT", "ADMIN" -> return ProTier.VIP_PRO
         }
         if (StaffTier.fromRaw(staffTier).isStaff()) return ProTier.VIP_PRO
-        if (!isProActive(nowMs)) return ProTier.FREE
-        val parsed = ProTier.fromRaw(proTier)
-        return if (parsed == ProTier.FREE) ProTier.PRO else parsed
+        val base = if (!(proLifetime || (proMember && proExpiresAtMillis > nowMs))) {
+            ProTier.FREE
+        } else {
+            val parsed = ProTier.fromRaw(proTier)
+            if (parsed == ProTier.FREE) ProTier.PRO else parsed
+        }
+        if (!companySubAccount &&
+            GlobalVipProEventState.isActive(nowMs) &&
+            base.ordinal < ProTier.VIP_PRO.ordinal
+        ) {
+            return ProTier.VIP_PRO
+        }
+        return base
     }
     fun isBusinessAccount(nowMs: Long = System.currentTimeMillis()): Boolean = false
     fun canUseVipProNameColor(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -2299,6 +2338,10 @@ data class AppConfig(
     val bannerEnabled: Boolean = false,
     val trialLoginsEnabled: Boolean = true,
     val hiddenTabs: List<String> = listOf(TAB_ROOMS),
+    val globalVipProUntilMillis: Long = 0L,
+    val globalVipProGrantedHours: Long = 0L,
+    val globalVipProGrantedByName: String = "",
+    val globalVipProNote: String = "",
     val updatedByName: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -2309,6 +2352,15 @@ data class AppConfig(
         hiddenTabs.any { it.equals(tabKey, ignoreCase = true) }
 
     fun isRoomsTabHidden(): Boolean = isTabHidden(TAB_ROOMS)
+
+    fun isGlobalVipProActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        globalVipProUntilMillis > nowMs
+
+    fun globalVipProRemainingMillis(nowMs: Long = System.currentTimeMillis()): Long =
+        (globalVipProUntilMillis - nowMs).coerceAtLeast(0L)
+
+    fun globalVipProRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
+        formatRemainingHoursLabel(globalVipProUntilMillis, nowMs)
 
     companion object {
         const val TAB_CHATS = "chats"
@@ -2323,6 +2375,38 @@ data class AppConfig(
             TAB_PROFILE
         )
     }
+}
+
+/**
+ * Process-wide reactive mirror of [AppConfig.globalVipProUntilMillis] so every VIP Pro perk check
+ * across [UserProfile], [DirectoryEntry], and [com.example.media.UsageQuotaManager] honors an active
+ * Admin "Grant All Perks (VIP Pro)" timer and reverts users seamlessly once time expires.
+ */
+object GlobalVipProEventState {
+    @Volatile
+    private var untilMillisValue: Long = 0L
+
+    @Volatile
+    private var noteValue: String = ""
+
+    private val _untilMillis = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val untilMillis: kotlinx.coroutines.flow.StateFlow<Long> = _untilMillis
+
+    fun updateFromConfig(config: AppConfig) {
+        val next = config.globalVipProUntilMillis.coerceAtLeast(0L)
+        untilMillisValue = next
+        noteValue = config.globalVipProNote.trim()
+        _untilMillis.value = next
+    }
+
+    fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean = untilMillisValue > nowMs
+
+    fun currentUntilMillis(): Long = untilMillisValue
+
+    fun currentNote(): String = noteValue
+
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String =
+        formatRemainingHoursLabel(untilMillisValue, nowMs)
 }
 
 @Keep
@@ -3367,14 +3451,19 @@ data class UserActivityLimitPeek(
     val recentDmMessages24h: Int = 0,
     val recentDmPttClips24h: Int = 0,
     val pttMonthUsedMin: Int = 0,
+    val pttMonthUsedSec: Long = 0L,
     val pttMonthLimitMin: Int? = null,
     val voiceDayUsedMin: Int = 0,
+    val voiceDayUsedSec: Long = 0L,
     val voiceDayLimitMin: Int? = null,
     val voiceMonthUsedMin: Int = 0,
+    val voiceMonthUsedSec: Long = 0L,
     val voiceMonthLimitMin: Int? = null,
     val videoDayUsedMin: Int = 0,
+    val videoDayUsedSec: Long = 0L,
     val videoDayLimitMin: Int? = null,
     val videoMonthUsedMin: Int = 0,
+    val videoMonthUsedSec: Long = 0L,
     val videoMonthLimitMin: Int? = null,
     val storiesUsedThisWeek: Int = 0,
     val storiesWeeklyLimit: Int? = null,

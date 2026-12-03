@@ -58,7 +58,9 @@ class RoomViewModel(
 ) : ViewModel() {
 
     private val appContext: Context = context.applicationContext
-    val liveKitManager = com.example.media.GlobalFloatingVideoManager.takeOrCreateRoomManager(roomId, appContext)
+    val liveKitManager = com.example.media.ActiveRoomSessionManager.takeOrCreateRoomManager(roomId, appContext)
+    private val resumedMinimizedSession = com.example.media.ActiveRoomSessionManager.activeSession.value
+        ?.takeIf { it.roomId == roomId }
     private val deviceHash: String = runCatching {
         com.example.security.DeviceBanManager.getDeviceHash(appContext)
     }.getOrDefault("")
@@ -70,10 +72,10 @@ class RoomViewModel(
     private val _staffCapabilities = MutableStateFlow(initialStaffCapabilities)
     val staffCapabilities: StateFlow<StaffCapabilities> = _staffCapabilities.asStateFlow()
 
-    private val _isCurrentlyInvisible = MutableStateFlow(false)
+    private val _isCurrentlyInvisible = MutableStateFlow(resumedMinimizedSession?.wasInvisible ?: false)
     val isCurrentlyInvisible: StateFlow<Boolean> = _isCurrentlyInvisible.asStateFlow()
 
-    private val _isMicActive = MutableStateFlow(false)
+    private val _isMicActive = MutableStateFlow(resumedMinimizedSession?.isMicActive ?: false)
     val isMicActive: StateFlow<Boolean> = _isMicActive.asStateFlow()
 
     private val _isCamActive = MutableStateFlow(liveKitManager.localVideoTrack.value != null)
@@ -92,12 +94,36 @@ class RoomViewModel(
     val slowModeCountdown: StateFlow<Int> = _slowModeCountdown.asStateFlow()
 
     /** True when the user entered this chat room while keeping Live PTT active (room audio muted). */
-    private val _isRoomAudioMutedForPtt = MutableStateFlow(false)
+    private val _isRoomAudioMutedForPtt = MutableStateFlow(resumedMinimizedSession?.isRoomAudioMuted ?: false)
     val isRoomAudioMutedForPtt: StateFlow<Boolean> = _isRoomAudioMutedForPtt.asStateFlow()
 
     fun setRoomAudioMutedForPtt(muted: Boolean) {
         _isRoomAudioMutedForPtt.value = muted
         liveKitManager.setRemoteAudioMuted(muted)
+    }
+
+    /**
+     * Minimizes this live room into the app-wide persistent "Now Talking" pill so the user can
+     * browse Chats, Friends, Discover, DMs, or Profiles without disconnecting from room audio.
+     */
+    fun minimizeRoomToBackground(onMinimized: () -> Unit) {
+        val activeRoom = (roomState.value as? UiState.Success)?.data
+        val title = activeRoom?.title?.ifBlank { "Live Room" } ?: "Live Room"
+        val count = activeRoom?.participantCount ?: 1L
+        com.example.media.ActiveRoomSessionManager.minimizeRoom(
+            session = com.example.media.ActiveRoomSession(
+                roomId = roomId,
+                roomTitle = title,
+                isMicActive = _isMicActive.value,
+                isCamActive = _isCamActive.value,
+                isRoomAudioMuted = _isRoomAudioMutedForPtt.value,
+                wasInvisible = _isCurrentlyInvisible.value,
+                participantCount = count
+            ),
+            liveKitManager = liveKitManager
+        )
+        isLeavingVoluntarily = true
+        onMinimized()
     }
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 12)
@@ -530,6 +556,7 @@ class RoomViewModel(
         }
 
         _isMicActive.value = active
+        com.example.media.UsageQuotaManager.setRoomMicActive(active)
         viewModelScope.launch {
             liveKitManager.setMicEnabled(active)
         }
@@ -1288,6 +1315,7 @@ class RoomViewModel(
 
     fun closeRoomAsHostOrAdmin(actorName: String, onClosed: () -> Unit) {
         isLeavingVoluntarily = true
+        com.example.media.ActiveRoomSessionManager.clearForExplicitRoomExit(roomId)
         com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -1311,6 +1339,7 @@ class RoomViewModel(
             return
         }
         isLeavingVoluntarily = true
+        com.example.media.ActiveRoomSessionManager.clearForExplicitRoomExit(roomId)
         com.example.media.AppConnectionShutdownManager.unregisterActiveRoom(roomId)
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -1343,12 +1372,15 @@ class RoomViewModel(
             liveKitManager.setCameraEnabled(false)
         }
         _isMicActive.value = false
+        com.example.media.UsageQuotaManager.setRoomMicActive(false)
         _isCamActive.value = false
     }
 
     override fun onCleared() {
         super.onCleared()
-        if (com.example.media.GlobalFloatingVideoManager.isHoldingRoomManager(roomId)) {
+        if (com.example.media.GlobalFloatingVideoManager.isHoldingRoomManager(roomId) ||
+            com.example.media.ActiveRoomSessionManager.isHoldingRoom(roomId)
+        ) {
             levelSyncJob?.cancel()
             levelSyncJob = null
             voiceMeterEngine.stop()

@@ -319,6 +319,7 @@ fun ActivityLimitPeekDialog(
                                     icon = Icons.Rounded.GraphicEq,
                                     label = "PTT Live (Monthly)",
                                     used = peek.pttMonthUsedMin,
+                                    usedSeconds = peek.pttMonthUsedSec,
                                     limit = peek.pttMonthLimitMin,
                                     unit = "min",
                                     accent = VoiceCyan
@@ -327,6 +328,7 @@ fun ActivityLimitPeekDialog(
                                     icon = Icons.Rounded.Call,
                                     label = "Voice Calls (Daily)",
                                     used = peek.voiceDayUsedMin,
+                                    usedSeconds = peek.voiceDayUsedSec,
                                     limit = peek.voiceDayLimitMin,
                                     unit = "min",
                                     accent = SafetyEmerald
@@ -335,6 +337,7 @@ fun ActivityLimitPeekDialog(
                                     icon = Icons.Rounded.Call,
                                     label = "Voice Calls (Monthly)",
                                     used = peek.voiceMonthUsedMin,
+                                    usedSeconds = peek.voiceMonthUsedSec,
                                     limit = peek.voiceMonthLimitMin,
                                     unit = "min",
                                     accent = SafetyEmerald
@@ -343,6 +346,7 @@ fun ActivityLimitPeekDialog(
                                     icon = Icons.Rounded.Videocam,
                                     label = "Video Calls (Daily)",
                                     used = peek.videoDayUsedMin,
+                                    usedSeconds = peek.videoDayUsedSec,
                                     limit = peek.videoDayLimitMin,
                                     unit = "min",
                                     accent = SnapBlue
@@ -351,6 +355,7 @@ fun ActivityLimitPeekDialog(
                                     icon = Icons.Rounded.Videocam,
                                     label = "Video Calls (Monthly)",
                                     used = peek.videoMonthUsedMin,
+                                    usedSeconds = peek.videoMonthUsedSec,
                                     limit = peek.videoMonthLimitMin,
                                     unit = "min",
                                     accent = SnapBlue
@@ -595,10 +600,23 @@ private fun QuotaMeterRow(
     used: Int,
     limit: Int?,
     unit: String,
-    accent: Color
+    accent: Color,
+    usedSeconds: Long? = null
 ) {
     val remaining = limit?.let { (it - used).coerceAtLeast(0) }
-    val progress = if (limit == null || limit <= 0) 0f else (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+    val progress = if (limit == null || limit <= 0) {
+        0f
+    } else if (usedSeconds != null && unit == "min") {
+        (usedSeconds.toFloat() / (limit.toFloat() * 60f)).coerceIn(0f, 1f)
+    } else {
+        (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+    }
+    val usedDisplay = when {
+        usedSeconds != null && unit == "min" && usedSeconds in 1L..59L -> "${usedSeconds}s"
+        usedSeconds != null && unit == "min" && usedSeconds in 60L..599L && (usedSeconds % 60L) > 0L ->
+            "${usedSeconds / 60L}m ${usedSeconds % 60L}s"
+        else -> "$used $unit"
+    }
     val barColor = when {
         limit == null -> SafetyEmerald
         progress >= 0.9f -> LiveCoral
@@ -627,9 +645,9 @@ private fun QuotaMeterRow(
             )
             Text(
                 text = if (limit == null) {
-                    "$used $unit used · Unlimited"
+                    "$usedDisplay used · Unlimited"
                 } else {
-                    "$remaining $unit left ($used/$limit)"
+                    "$remaining $unit left ($usedDisplay/$limit $unit)"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,

@@ -8398,5 +8398,157 @@ test("PTT Live anti-spam 24h self-suspension: user can self-suspend PTT forward,
   );
 });
 
+test("Global VIP Pro All-Perks Giveaway: Admin grants VIP Pro for X hours, unlocks VIP perks, and reverts when ended", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  const nowMs = Date.now();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, {
+      displayName: "AliceFree",
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+    }));
+    await db.collection("appConfig").doc("global").set({
+      bannerTitle: "",
+      bannerMessage: "",
+      bannerEnabled: false,
+      trialLoginsEnabled: true,
+      hiddenTabs: ["rooms"],
+      globalVipProUntilMillis: 0,
+      globalVipProGrantedHours: 0,
+      globalVipProGrantedByName: "",
+      globalVipProNote: "",
+      updatedByName: "Admin",
+      updatedAt: pastDate(2000),
+    });
+  });
+
+  // 1) Before giveaway, Free user Alice CANNOT set VIP Pro customNameColorHex
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      customNameColorHex: "#00D4FF",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  const giveawayPayload = {
+    bannerTitle: "",
+    bannerMessage: "",
+    bannerEnabled: false,
+    trialLoginsEnabled: true,
+    hiddenTabs: ["rooms"],
+    globalVipProUntilMillis: nowMs + 6 * 60 * 60 * 1000,
+    globalVipProGrantedHours: 6,
+    globalVipProGrantedByName: "App Owner",
+    globalVipProNote: "6-hour VIP Pro giveaway for everyone!",
+    updatedByName: "App Owner",
+    updatedAt: pastDate(1200),
+  };
+
+  // 2) Non-admin CANNOT enable global VIP Pro giveaway
+  await assertFails(aliceDb.collection("appConfig").doc("global").set(giveawayPayload));
+
+  // 3) Admin CAN enable 6-hour global VIP Pro giveaway
+  await assertSucceeds(adminDb.collection("appConfig").doc("global").set(giveawayPayload));
+
+  // 4) During active giveaway, Free user Alice CAN use VIP Pro customNameColorHex
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      customNameColorHex: "#00D4FF",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 5) Once Admin ends the giveaway (or time expires), Free user Alice reverts to Free & CANNOT set VIP Pro color
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("global").set({
+      ...giveawayPayload,
+      globalVipProUntilMillis: 0,
+      globalVipProGrantedHours: 0,
+      globalVipProNote: "",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      customNameColorHex: "#F59E0B",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("UserBlocks: mutual block visibility private to participants & strictly validated", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_other_999").firestore();
+
+  const blockId = `${ALICE_UID}_${BOB_UID}`;
+  const validPayload = {
+    blockerId: ALICE_UID,
+    blockedId: BOB_UID,
+    userIds: [ALICE_UID, BOB_UID],
+    createdAt: pastDate(1000),
+  };
+
+  // Unauthenticated cannot create or list
+  await assertFails(unauthDb.collection("userBlocks").doc(blockId).set(validPayload));
+  await assertFails(unauthDb.collection("userBlocks").get());
+
+  // Cannot spoof blockerId, self-block, mismatch docId, or add ghost fields
+  await assertFails(bobDb.collection("userBlocks").doc(blockId).set(validPayload));
+  await assertFails(
+    aliceDb.collection("userBlocks").doc(`${ALICE_UID}_${ALICE_UID}`).set({
+      blockerId: ALICE_UID,
+      blockedId: ALICE_UID,
+      userIds: [ALICE_UID, ALICE_UID],
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("userBlocks").doc("wrong_doc_id").set(validPayload)
+  );
+  await assertFails(
+    aliceDb.collection("userBlocks").doc(blockId).set({
+      ...validPayload,
+      ghostField: true,
+    })
+  );
+
+  // Alice CAN create block edge against Bob
+  await assertSucceeds(aliceDb.collection("userBlocks").doc(blockId).set(validPayload));
+
+  // Both Alice and Bob CAN read & query their mutual block edges via array-contains
+  await assertSucceeds(aliceDb.collection("userBlocks").doc(blockId).get());
+  await assertSucceeds(bobDb.collection("userBlocks").doc(blockId).get());
+  await assertSucceeds(
+    aliceDb.collection("userBlocks").where("userIds", "array-contains", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("userBlocks").where("userIds", "array-contains", BOB_UID).get()
+  );
+
+  // Third-party Charlie CANNOT read or list Alice/Bob's block edge, nor unfiltered list
+  await assertFails(charlieDb.collection("userBlocks").doc(blockId).get());
+  await assertFails(charlieDb.collection("userBlocks").get());
+  await assertFails(aliceDb.collection("userBlocks").get());
+
+  // Bob CANNOT delete or update Alice's block edge
+  await assertFails(bobDb.collection("userBlocks").doc(blockId).delete());
+  await assertFails(
+    aliceDb.collection("userBlocks").doc(blockId).update({
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Alice CAN unblock by deleting her block edge
+  await assertSucceeds(aliceDb.collection("userBlocks").doc(blockId).delete());
+});
+
+
 
 

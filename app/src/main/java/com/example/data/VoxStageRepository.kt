@@ -5174,6 +5174,9 @@ class VoxStageRepository(
                 payload["audioDurationSec"] = safeDuration
             }
             docRef.set(payload).await()
+            if (hasAudio && cleanAudio.length <= 360_000) {
+                com.example.media.UsageQuotaManager.recordPttSeconds(safeDuration.coerceAtLeast(1L))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -6658,6 +6661,9 @@ class VoxStageRepository(
                 )
             }
             batch.commit().await()
+            if (cleanAudio.isNotEmpty()) {
+                com.example.media.UsageQuotaManager.recordPttSeconds(safeAudioDuration.coerceAtLeast(1L))
+            }
             // Youth Safety Monitoring: if an 18+ user sends a private DM to an under-18 user
             // on an unflagged 1:1 thread, immediately flag for Staff monitoring & alert Staff.
             if (!thread.isGroup &&
@@ -8229,7 +8235,7 @@ class VoxStageRepository(
             db.collection("appConfig").document("global")
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
+                    val cfg = if (snap.exists()) {
                         snap.toObject(
                             AppConfig::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -8237,6 +8243,8 @@ class VoxStageRepository(
                     } else {
                         AppConfig()
                     }
+                    GlobalVipProEventState.updateFromConfig(cfg)
+                    cfg
                 }
                 .catch { emit(AppConfig()) }
         )
@@ -8248,7 +8256,11 @@ class VoxStageRepository(
         bannerEnabled: Boolean,
         trialLoginsEnabled: Boolean,
         hiddenTabs: List<String> = listOf(AppConfig.TAB_ROOMS),
-        adminName: String
+        adminName: String,
+        globalVipProUntilMillis: Long = 0L,
+        globalVipProGrantedHours: Long = 0L,
+        globalVipProGrantedByName: String = "",
+        globalVipProNote: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -8270,6 +8282,10 @@ class VoxStageRepository(
                 "bannerEnabled" to bannerEnabled,
                 "trialLoginsEnabled" to trialLoginsEnabled,
                 "hiddenTabs" to safeHiddenTabs,
+                "globalVipProUntilMillis" to globalVipProUntilMillis.coerceAtLeast(0L),
+                "globalVipProGrantedHours" to globalVipProGrantedHours.coerceIn(0L, 8760L),
+                "globalVipProGrantedByName" to globalVipProGrantedByName.trim().take(40),
+                "globalVipProNote" to globalVipProNote.trim().take(160),
                 "updatedByName" to adminName.trim().ifBlank { "Administrator" }.take(40),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -8281,6 +8297,49 @@ class VoxStageRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun grantGlobalVipProEvent(
+        currentConfig: AppConfig,
+        hours: Int,
+        note: String,
+        adminName: String
+    ): Result<Long> {
+        val safeHours = hours.coerceIn(1, 8760)
+        val expiresAtMillis = System.currentTimeMillis() + safeHours.toLong() * 3_600_000L
+        val cleanAdmin = adminName.trim().ifBlank { "Administrator" }.take(40)
+        val res = updateAppConfig(
+            bannerTitle = currentConfig.bannerTitle,
+            bannerMessage = currentConfig.bannerMessage,
+            bannerEnabled = currentConfig.bannerEnabled,
+            trialLoginsEnabled = currentConfig.trialLoginsEnabled,
+            hiddenTabs = currentConfig.hiddenTabs,
+            adminName = cleanAdmin,
+            globalVipProUntilMillis = expiresAtMillis,
+            globalVipProGrantedHours = safeHours.toLong(),
+            globalVipProGrantedByName = cleanAdmin,
+            globalVipProNote = note.trim().take(160)
+        )
+        return res.map { expiresAtMillis }
+    }
+
+    suspend fun endGlobalVipProEvent(
+        currentConfig: AppConfig,
+        adminName: String
+    ): Result<Unit> {
+        val cleanAdmin = adminName.trim().ifBlank { "Administrator" }.take(40)
+        return updateAppConfig(
+            bannerTitle = currentConfig.bannerTitle,
+            bannerMessage = currentConfig.bannerMessage,
+            bannerEnabled = currentConfig.bannerEnabled,
+            trialLoginsEnabled = currentConfig.trialLoginsEnabled,
+            hiddenTabs = currentConfig.hiddenTabs,
+            adminName = cleanAdmin,
+            globalVipProUntilMillis = 0L,
+            globalVipProGrantedHours = 0L,
+            globalVipProGrantedByName = "",
+            globalVipProNote = ""
+        )
     }
 
     // --- ADMIN ROOM TRANSFERS (SEND USER TO A DIFFERENT ROOM) ---
@@ -17277,6 +17336,9 @@ class VoxStageRepository(
             val last24hMs = nowMs - 24L * 60L * 60L * 1000L
             val nowMonthKey = com.example.media.UsageQuotaManager.currentUtcMonthKey(nowMs)
             val nowDayKey = com.example.media.UsageQuotaManager.currentUtcDayKey(nowMs)
+            if (targetUserId == callerUid) {
+                com.example.media.UsageQuotaManager.flushNow()
+            }
 
             val peek = coroutineScope {
                 val profileDef = async {
@@ -17445,11 +17507,31 @@ class VoxStageRepository(
                 val q = profile?.usageQuota.orEmpty()
                 val qMonth = q["monthKey"] ?: 0L
                 val qDay = q["dayKey"] ?: 0L
-                val pttMonthSec = if (qMonth == nowMonthKey) (q["pttMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
-                val voiceDaySec = if (qDay == nowDayKey) (q["voiceDaySec"] ?: 0L).coerceAtLeast(0L) else 0L
-                val voiceMonthSec = if (qMonth == nowMonthKey) (q["voiceMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
-                val videoDaySec = if (qDay == nowDayKey) (q["videoDaySec"] ?: 0L).coerceAtLeast(0L) else 0L
-                val videoMonthSec = if (qMonth == nowMonthKey) (q["videoMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L
+                val localQuota = if (targetUserId == callerUid) {
+                    com.example.media.UsageQuotaManager.snapshot.value.takeIf { it.userId == callerUid }
+                } else {
+                    null
+                }
+                val pttMonthSec = maxOf(
+                    if (qMonth == nowMonthKey) (q["pttMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L,
+                    if (localQuota?.monthKey == nowMonthKey) localQuota.pttMonthSec.coerceAtLeast(0L) else 0L
+                )
+                val voiceDaySec = maxOf(
+                    if (qDay == nowDayKey) (q["voiceDaySec"] ?: 0L).coerceAtLeast(0L) else 0L,
+                    if (localQuota?.dayKey == nowDayKey) localQuota.voiceDaySec.coerceAtLeast(0L) else 0L
+                )
+                val voiceMonthSec = maxOf(
+                    if (qMonth == nowMonthKey) (q["voiceMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L,
+                    if (localQuota?.monthKey == nowMonthKey) localQuota.voiceMonthSec.coerceAtLeast(0L) else 0L
+                )
+                val videoDaySec = maxOf(
+                    if (qDay == nowDayKey) (q["videoDaySec"] ?: 0L).coerceAtLeast(0L) else 0L,
+                    if (localQuota?.dayKey == nowDayKey) localQuota.videoDaySec.coerceAtLeast(0L) else 0L
+                )
+                val videoMonthSec = maxOf(
+                    if (qMonth == nowMonthKey) (q["videoMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L,
+                    if (localQuota?.monthKey == nowMonthKey) localQuota.videoMonthSec.coerceAtLeast(0L) else 0L
+                )
 
                 val pttUntil = profile?.unlimitedPttUntilMillis() ?: 0L
                 val voiceUntil = profile?.unlimitedVoiceUntilMillis() ?: 0L
@@ -17521,14 +17603,19 @@ class VoxStageRepository(
                     recentDmMessages24h = dmMsgs,
                     recentDmPttClips24h = dmPtt,
                     pttMonthUsedMin = (pttMonthSec / 60L).toInt(),
+                    pttMonthUsedSec = pttMonthSec,
                     pttMonthLimitMin = if (isUnlimitedStaff || pttUntil > nowMs) null else effTier.pttMonthlyLimitMinutes,
                     voiceDayUsedMin = (voiceDaySec / 60L).toInt(),
+                    voiceDayUsedSec = voiceDaySec,
                     voiceDayLimitMin = if (isUnlimitedStaff || voiceUntil > nowMs) null else effTier.voiceDailyLimitMinutes,
                     voiceMonthUsedMin = (voiceMonthSec / 60L).toInt(),
+                    voiceMonthUsedSec = voiceMonthSec,
                     voiceMonthLimitMin = if (isUnlimitedStaff || voiceUntil > nowMs) null else effTier.voiceMonthlyLimitMinutes,
                     videoDayUsedMin = (videoDaySec / 60L).toInt(),
+                    videoDayUsedSec = videoDaySec,
                     videoDayLimitMin = if (isUnlimitedStaff || videoUntil > nowMs) null else effTier.videoDailyLimitMinutes,
                     videoMonthUsedMin = (videoMonthSec / 60L).toInt(),
+                    videoMonthUsedSec = videoMonthSec,
                     videoMonthLimitMin = if (isUnlimitedStaff || videoUntil > nowMs) null else effTier.videoMonthlyLimitMinutes,
                     storiesUsedThisWeek = storiesUsed,
                     storiesWeeklyLimit = storiesLimit,

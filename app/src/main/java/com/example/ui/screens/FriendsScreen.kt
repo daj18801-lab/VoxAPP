@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
@@ -314,12 +317,14 @@ fun FriendsScreen(
     var exactHandleInput by remember { mutableStateOf("") }
     var customizingFriendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(Unit) {
+    LaunchedEffect(currentUserId) {
         com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)
+        com.example.notifications.UserFavoritesPrefs.ensureLoaded(context, currentUserId)
     }
     val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
     val friendCallRingtones by com.example.notifications.FriendCustomizationPrefs.callRingtones.collectAsStateWithLifecycle()
     val friendAlertChimes by com.example.notifications.FriendCustomizationPrefs.alertChimes.collectAsStateWithLifecycle()
+    val favoriteFriendIds by com.example.notifications.UserFavoritesPrefs.favoriteFriendIds.collectAsStateWithLifecycle()
     val directoryPhotoByUid = remember(directoryEntries) {
         directoryEntries.associate { it.userId to it.photoBase64 }
     }
@@ -327,16 +332,35 @@ fun FriendsScreen(
     val incomingRequests = remember(friendships, currentUserId) {
         friendships.filter { it.isIncomingFor(currentUserId) }
     }
-    val acceptedFriends = remember(friendships, currentUserId, searchQuery) {
+    val acceptedFriends = remember(friendships, currentUserId, searchQuery, favoriteFriendIds, directoryByUid, nowMillis, viewerIsStaff, friendNicknames) {
         val q = searchQuery.trim()
         friendships.filter { f ->
+            val otherUid = f.otherUserId(currentUserId)
             val otherTier = f.otherTier(currentUserId)
+            val nick = friendNicknames[otherUid].orEmpty()
             f.isAccepted() && (
                 q.isEmpty() ||
                     f.otherName(currentUserId).contains(q, ignoreCase = true) ||
+                    nick.contains(q, ignoreCase = true) ||
                     (otherTier != StaffTier.ADMIN && f.otherHandle(currentUserId).contains(q, ignoreCase = true))
                 )
-        }
+        }.sortedWith(
+            compareByDescending<Friendship> { it.otherUserId(currentUserId) in favoriteFriendIds }
+                .thenBy { f ->
+                    when (directoryByUid[f.otherUserId(currentUserId)]?.displayedStatusFor(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)) {
+                        PresenceStatus.ONLINE -> 0
+                        PresenceStatus.IDLE -> 1
+                        else -> 2
+                    }
+                }
+                .thenBy { f ->
+                    val uid = f.otherUserId(currentUserId)
+                    friendNicknames[uid].orEmpty().ifBlank { f.otherName(currentUserId) }.lowercase()
+                }
+        )
+    }
+    val favoriteFriendsCount = remember(acceptedFriends, currentUserId, favoriteFriendIds) {
+        acceptedFriends.count { it.otherUserId(currentUserId) in favoriteFriendIds }
     }
     val outgoingRequests = remember(friendships, currentUserId) {
         friendships.filter { it.isOutgoingFor(currentUserId) }
@@ -594,11 +618,41 @@ fun FriendsScreen(
 
             // Accepted Friends List
             item(key = "my_friends_header") {
-                Text(
-                    text = "My Friends (${acceptedFriends.size})",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "My Friends (${acceptedFriends.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (favoriteFriendsCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "$favoriteFriendsCount Favorite${if (favoriteFriendsCount == 1) "" else "s"} pinned first",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ModAmber
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (acceptedFriends.isEmpty()) {
@@ -622,6 +676,7 @@ fun FriendsScreen(
                     val customNick = friendNicknames[otherId].orEmpty()
                     val name = customNick.ifBlank { baseName }
                     val hasCustomSound = friendCallRingtones.containsKey(otherId) || friendAlertChimes.containsKey(otherId)
+                    val isFavoriteFriend = favoriteFriendIds.contains(otherId)
                     val handle = friend.otherHandle(currentUserId)
                     val color = friend.otherColorHex(currentUserId)
                     val tier = friend.otherTier(currentUserId)
@@ -629,7 +684,10 @@ fun FriendsScreen(
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(
+                            width = if (isFavoriteFriend) 1.4.dp else 1.dp,
+                            color = if (isFavoriteFriend) ModAmber.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenUserProfile(otherId) }
@@ -689,6 +747,25 @@ fun FriendsScreen(
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    com.example.notifications.UserFavoritesPrefs.toggleFavoriteFriend(
+                                        context = context,
+                                        userId = currentUserId,
+                                        friendUid = otherId
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("friend_favorite_button_$otherId")
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavoriteFriend) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = if (isFavoriteFriend) "Remove $name from favorites" else "Favorite $name",
+                                    tint = if (isFavoriteFriend) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                             IconButton(

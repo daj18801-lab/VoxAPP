@@ -45,6 +45,7 @@ fun LiveCameraPreview(
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            keepScreenOn = true
         }
     }
 
@@ -103,6 +104,8 @@ fun LiveCameraPreview(
         if (cameraError == null) {
             AndroidView(
                 factory = { previewView },
+                update = { it.keepScreenOn = true },
+                onRelease = { it.keepScreenOn = false },
                 modifier = Modifier.fillMaxSize()
             )
         } else {

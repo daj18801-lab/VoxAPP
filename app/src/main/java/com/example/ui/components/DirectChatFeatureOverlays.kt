@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -622,6 +626,9 @@ fun PriorityChirpPinnedInboxCard(
     onLongClick: (() -> Unit)? = null,
     isActiveVoiceOrPtt: Boolean = false,
     activeVoiceOrPttLabel: String? = null,
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
+    onQuickReply: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isUrgent = thread.lastPriorityChirpPoints >= 2
@@ -651,7 +658,7 @@ fun PriorityChirpPinnedInboxCard(
             )
             .testTag("priority_chirp_inbox_card_${thread.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
@@ -663,83 +670,128 @@ fun PriorityChirpPinnedInboxCard(
                     )
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsActive,
-                    contentDescription = "Priority Break-In Chirp",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isUrgent) "URGENT BREAK-IN CHIRP" else "PRIORITY CHIRP",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = accent
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = "Priority Break-In Chirp",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
                     )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = accent.copy(alpha = 0.22f)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${thread.lastPriorityChirpPoints.coerceIn(1, 2)} PT",
+                            text = if (isUrgent) "URGENT BREAK-IN CHIRP" else "PRIORITY CHIRP",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = accent,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = accent
                         )
-                    }
-                    if (isActiveVoiceOrPtt && !activeVoiceOrPttLabel.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SafetyEmerald
+                            color = accent.copy(alpha = 0.22f)
                         ) {
                             Text(
-                                text = activeVoiceOrPttLabel,
+                                text = "${thread.lastPriorityChirpPoints.coerceIn(1, 2)} PT",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White,
+                                color = accent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (isActiveVoiceOrPtt && !activeVoiceOrPttLabel.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SafetyEmerald
+                            ) {
+                                Text(
+                                    text = activeVoiceOrPttLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = thread.lastPriorityChirpMessage.ifBlank { "Tap to jump in!" },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onTogglePin != null) {
+                    IconButton(
+                        onClick = onTogglePin,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("priority_chirp_pin_${thread.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = if (isPinned) "Unpin chat" else "Pin chat",
+                            tint = if (isPinned) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accent
+                ) {
+                    Text(
+                        text = "OPEN",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            if (onQuickReply != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("Got it 👍", "On my way!", "Give me 2 min").forEachIndexed { idx, quickText ->
+                        Surface(
+                            onClick = { onQuickReply(quickText) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("priority_chirp_quick_reply_${thread.id}_$idx")
+                        ) {
+                            Text(
+                                text = quickText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
                 }
-                Text(
-                    text = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = thread.lastPriorityChirpMessage.ifBlank { "Tap to jump in!" },
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = accent
-            ) {
-                Text(
-                    text = "OPEN",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
             }
         }
     }
@@ -751,8 +803,15 @@ fun PriorityChirpPinnedInboxCard(
 @Composable
 fun PriorityChirpMessageCard(
     message: DirectMessage,
+    currentUserId: String = "",
+    onToggleReaction: ((String) -> Unit)? = null,
+    onQuickReply: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val myReaction = if (currentUserId.isNotBlank()) message.myReaction(currentUserId) else null
+    val grouped = message.groupedReactions()
+    val chirpQuickEmojis = listOf("❤️", "👍", "🔥", "🫡")
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = LiveCoral.copy(alpha = 0.14f),
@@ -761,38 +820,114 @@ fun PriorityChirpMessageCard(
             .fillMaxWidth()
             .testTag("priority_chirp_message_${message.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(LiveCoral),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Radio,
-                    contentDescription = "Priority Chirp Alert",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(LiveCoral),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Radio,
+                        contentDescription = "Priority Chirp Alert",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PRIORITY BREAK-IN CHIRP · ${message.senderName}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = LiveCoral
+                    )
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "PRIORITY BREAK-IN CHIRP · ${message.senderName}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = LiveCoral
-                )
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+
+            if (onToggleReaction != null || onQuickReply != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onToggleReaction != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            chirpQuickEmojis.forEachIndexed { idx, emoji ->
+                                val count = grouped.firstOrNull { it.first == emoji }?.second ?: 0
+                                val selected = myReaction == emoji
+                                Surface(
+                                    onClick = { onToggleReaction(emoji) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) LiveCoral.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) LiveCoral else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.testTag("chirp_quick_react_${message.id}_$idx")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(text = emoji, style = MaterialTheme.typography.labelMedium)
+                                        if (count > 0) {
+                                            Text(
+                                                text = count.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (selected) LiveCoral else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (onQuickReply != null) {
+                        Surface(
+                            onClick = onQuickReply,
+                            shape = RoundedCornerShape(999.dp),
+                            color = LiveCoral,
+                            modifier = Modifier.testTag("chirp_quick_reply_${message.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                    contentDescription = "Reply to chirp",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Reply",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

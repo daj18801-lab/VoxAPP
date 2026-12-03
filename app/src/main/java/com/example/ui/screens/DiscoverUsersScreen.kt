@@ -213,7 +213,16 @@ fun DiscoverUsersScreen(
         onPosted: () -> Unit
     ) -> Unit = { _, _, _, _, _ -> },
     onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
-    onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> }
+    onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onQuickReplyToStoryAuthor: (
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) }
 ) {
     val context = LocalContext.current
     var searchOpen by remember { mutableStateOf(false) }
@@ -229,6 +238,15 @@ fun DiscoverUsersScreen(
     }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
+    var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        val resume = com.example.ui.navigation.NavigationBreadcrumbManager.consumeStoryResumeIfMatches("discover")
+        if (resume != null) {
+            viewingStoryInitialSlideIndex = resume.storyIndex
+            viewingStoryGroupIndex = resume.groupIndex
+        }
+    }
     var showAddStorySheet by remember { mutableStateOf(false) }
     var supportSubFilter by remember { mutableIntStateOf(0) } // legacy kept unused
     var showBuyPointsDialog by remember { mutableStateOf(false) }
@@ -2468,7 +2486,9 @@ fun DiscoverUsersScreen(
         if (discoveryStoryGroups.isNotEmpty()) {
             FullScreenStoryViewerDialog(
                 storyGroups = discoveryStoryGroups,
-                initialGroupIndex = initialIdx,
+                initialGroupIndex = initialIdx.coerceIn(0, discoveryStoryGroups.lastIndex),
+                initialStoryIndex = viewingStoryInitialSlideIndex,
+                sourceScreen = "discover",
                 currentUserId = currentUserId,
                 isAdmin = staffCapabilities.isAdmin,
                 onReactToStory = onTogglePostReaction,
@@ -2477,7 +2497,10 @@ fun DiscoverUsersScreen(
                     onMessageUser(authorId, authorName, authorColor, authorTier)
                 },
                 onOpenAuthorProfile = onOpenUserProfile,
-                onDismiss = { viewingStoryGroupIndex = null },
+                onDismiss = {
+                    viewingStoryGroupIndex = null
+                    viewingStoryInitialSlideIndex = 0
+                },
                 onLoadStoryVideoChunks = onLoadStoryVideoChunks,
                 onEditStory = { story, encodedText ->
                     onEditPost(story, encodedText, null) {}
@@ -2485,10 +2508,12 @@ fun DiscoverUsersScreen(
                 onLikeStory = onToggleLikePost,
                 onObserveStoryComments = onObservePostComments,
                 onAddStoryComment = onAddPostComment,
-                onDeleteStoryComment = onDeletePostComment
+                onDeleteStoryComment = onDeletePostComment,
+                onQuickReplyToStory = onQuickReplyToStoryAuthor
             )
         } else {
             viewingStoryGroupIndex = null
+            viewingStoryInitialSlideIndex = 0
         }
     }
 }

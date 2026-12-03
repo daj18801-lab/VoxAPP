@@ -594,206 +594,203 @@ fun StaffUserQuickControlsSection(
         }
     }
 
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("user_list_popup_full_staff_controls"),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        // 1. Notes (Admin & Support)
-        StaffQuickControlChipButton(
-            icon = Icons.Rounded.Folder,
-            label = if (staffSnapshot.fileReportCount > 0) {
-                "Notes (${staffSnapshot.fileReportCount})"
-            } else {
-                "Notes"
-            },
-            tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-            testTag = "user_list_popup_notes",
-            onClick = {
-                onDismissParent()
-                staffQuickActions.openUserFileNotes(staffSnapshot)
-            }
-        )
-
-        // 1a. Quiet Activity & Limit Peek (Admin & Support)
-        StaffQuickControlChipButton(
-            icon = Icons.Rounded.VisibilityOff,
-            label = "Activity Peek",
-            tint = VoiceCyan,
-            testTag = "user_list_popup_activity_peek",
-            onClick = {
-                onDismissParent()
-                staffQuickActions.openActivityLimitPeek(staffSnapshot)
-            }
-        )
-
-        if (staffQuickActions.isAdmin) {
-            // 1b. Admin History & Notes Lookup (Admin-only: bans, mutes, perks & notes on one screen)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.History,
-                label = "History Lookup",
-                tint = usernameColor(StaffTier.ADMIN),
-                testTag = "user_list_popup_admin_history_lookup",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openAdminHistoryLookup(staffSnapshot)
-                }
-            )
-
-            // 1c. Force-Disconnect / Session Reset (Admin)
-            if (!staffSnapshot.isPrimaryOwner) {
+    if (staffQuickActions.isAdmin) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("user_list_popup_full_staff_controls"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StaffAdminControlGroupCard(title = "Inspect & Files") {
                 StaffQuickControlChipButton(
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    label = "Reset Session",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_force_disconnect",
+                    icon = Icons.Rounded.Folder,
+                    label = if (staffSnapshot.fileReportCount > 0) {
+                        "Notes (${staffSnapshot.fileReportCount})"
+                    } else {
+                        "Notes"
+                    },
+                    tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                    testTag = "user_list_popup_notes",
                     onClick = {
                         onDismissParent()
-                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                        staffQuickActions.openUserFileNotes(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = "Activity Peek",
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_activity_peek",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openActivityLimitPeek(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.History,
+                    label = "History Lookup",
+                    tint = usernameColor(StaffTier.ADMIN),
+                    testTag = "user_list_popup_admin_history_lookup",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openAdminHistoryLookup(staffSnapshot)
                     }
                 )
             }
 
-            // 2. Rename / Edit (Admin)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.Edit,
-                label = "Rename / Edit",
-                tint = MaterialTheme.colorScheme.onSurface,
-                testTag = "user_list_popup_rename_edit",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openEditUser(staffSnapshot)
-                }
-            )
-
-            // 3. Remove Business (Admin, if Business Account)
-            if (staffSnapshot.isBusinessAccount) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Business,
-                    label = "Remove Business",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_remove_business",
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openRevokeBusiness(staffSnapshot)
-                    }
-                )
-            }
-
-            // 4. Make / Remove Admin (Admin)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.AdminPanelSettings,
-                label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
-                tint = usernameColor(StaffTier.ADMIN),
-                testTag = "user_list_popup_toggle_admin",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.toggleAdminTier(staffSnapshot)
-                }
-            )
-
-            // 5. Make / Remove Support (Admin)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SupportAgent,
-                label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
-                tint = usernameColor(StaffTier.SUPPORT),
-                testTag = "user_list_popup_toggle_support",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.toggleSupportTier(staffSnapshot)
-                }
-            )
-
-            if (!staffSnapshot.isPrimaryOwner) {
-                // 6. Suspend (Admin)
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Timer,
-                    label = "Suspend",
-                    tint = ModAmber,
-                    testTag = "user_list_popup_suspend",
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSuspendUser(staffSnapshot)
-                    }
-                )
-
-                // 7. Unban / Lift Suspension (Admin, when suspended/banned)
-                if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
+            StaffAdminControlGroupCard(title = "Restrictions & Alerts") {
+                if (!staffSnapshot.isPrimaryOwner) {
                     StaffQuickControlChipButton(
-                        icon = Icons.Rounded.LockOpen,
-                        label = "Unban / Lift",
-                        tint = SafetyEmerald,
-                        testTag = "user_list_popup_lift_suspension",
+                        icon = Icons.Rounded.Tune,
+                        label = "Features / Timers",
+                        tint = ModAmber,
+                        testTag = "user_list_popup_features_timers",
                         onClick = {
                             onDismissParent()
-                            staffQuickActions.liftSuspension(staffSnapshot)
+                            staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                        }
+                    )
+                    if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
+                        StaffQuickControlChipButton(
+                            icon = Icons.Rounded.LockOpen,
+                            label = "Unban / Lift",
+                            tint = SafetyEmerald,
+                            testTag = "user_list_popup_lift_suspension",
+                            onClick = {
+                                onDismissParent()
+                                staffQuickActions.liftSuspension(staffSnapshot)
+                            }
+                        )
+                    }
+                }
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.NotificationsActive,
+                    label = "Alert",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_send_alert",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSendAlert(staffSnapshot)
+                    }
+                )
+                if (!staffSnapshot.isPrimaryOwner) {
+                    StaffQuickControlChipButton(
+                        icon = Icons.Rounded.PowerSettingsNew,
+                        label = "Reset Session",
+                        tint = LiveCoral,
+                        testTag = "user_list_popup_force_disconnect",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openForceDisconnectSession(staffSnapshot)
                         }
                     )
                 }
+            }
 
-                // 8. Features / Timers (Admin)
+            StaffAdminControlGroupCard(title = "Account & Move") {
                 StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Tune,
-                    label = "Features / Timers",
-                    tint = ModAmber,
-                    testTag = "user_list_popup_features_timers",
+                    icon = Icons.Rounded.Edit,
+                    label = "Rename / Edit",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    testTag = "user_list_popup_rename_edit",
                     onClick = {
                         onDismissParent()
-                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                        staffQuickActions.openEditUser(staffSnapshot)
                     }
                 )
-
-                // 9. Disable / Enable Msg (Admin)
                 StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Block,
-                    label = if (staffSnapshot.isMessagingDisabled) "Enable Msg" else "Disable Msg",
-                    tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
-                    testTag = "user_list_popup_toggle_msg",
+                    icon = Icons.Rounded.SwapHoriz,
+                    label = "Send to Room",
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_send_to_room",
                     onClick = {
                         onDismissParent()
-                        staffQuickActions.toggleMessagingDisabled(staffSnapshot)
+                        staffQuickActions.openSendToRoom(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.SupportAgent,
+                    label = "Send to Support",
+                    tint = SafetyEmerald,
+                    testTag = "user_list_popup_send_to_support",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSendToSupport(staffSnapshot)
                     }
                 )
             }
 
-            // 10. Alert (Admin)
+            StaffAdminControlGroupCard(title = "Staff Roles") {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
+                    tint = usernameColor(StaffTier.ADMIN),
+                    testTag = "user_list_popup_toggle_admin",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.toggleAdminTier(staffSnapshot)
+                    }
+                )
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.SupportAgent,
+                    label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
+                    tint = usernameColor(StaffTier.SUPPORT),
+                    testTag = "user_list_popup_toggle_support",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.toggleSupportTier(staffSnapshot)
+                    }
+                )
+                if (staffSnapshot.isBusinessAccount) {
+                    StaffQuickControlChipButton(
+                        icon = Icons.Rounded.Business,
+                        label = "Remove Business",
+                        tint = LiveCoral,
+                        testTag = "user_list_popup_remove_business",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openRevokeBusiness(staffSnapshot)
+                        }
+                    )
+                }
+            }
+        }
+    } else {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("user_list_popup_full_staff_controls"),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            // 1. Notes (Support)
             StaffQuickControlChipButton(
-                icon = Icons.Rounded.NotificationsActive,
-                label = "Alert",
-                tint = ModAmber,
-                testTag = "user_list_popup_send_alert",
+                icon = Icons.Rounded.Folder,
+                label = if (staffSnapshot.fileReportCount > 0) {
+                    "Notes (${staffSnapshot.fileReportCount})"
+                } else {
+                    "Notes"
+                },
+                tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                testTag = "user_list_popup_notes",
                 onClick = {
                     onDismissParent()
-                    staffQuickActions.openSendAlert(staffSnapshot)
+                    staffQuickActions.openUserFileNotes(staffSnapshot)
                 }
             )
 
-            // 11. Send to Room (Admin)
+            // 1a. Quiet Activity & Limit Peek (Support)
             StaffQuickControlChipButton(
-                icon = Icons.Rounded.SwapHoriz,
-                label = "Send to Room",
+                icon = Icons.Rounded.VisibilityOff,
+                label = "Activity Peek",
                 tint = VoiceCyan,
-                testTag = "user_list_popup_send_to_room",
+                testTag = "user_list_popup_activity_peek",
                 onClick = {
                     onDismissParent()
-                    staffQuickActions.openSendToRoom(staffSnapshot)
+                    staffQuickActions.openActivityLimitPeek(staffSnapshot)
                 }
             )
 
-            // 12. Send to Support (Admin)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SupportAgent,
-                label = "Send to Support",
-                tint = SafetyEmerald,
-                testTag = "user_list_popup_send_to_support",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendToSupport(staffSnapshot)
-                }
-            )
-        } else {
             // Support Staff controls (non-Admin)
             if (staffSnapshot.isBusinessAccount) {
                 StaffQuickControlChipButton(
@@ -872,6 +869,45 @@ fun StaffUserQuickControlsSection(
                     staffQuickActions.openSendAlert(staffSnapshot)
                 }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StaffAdminControlGroupCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                content()
+            }
         }
     }
 }

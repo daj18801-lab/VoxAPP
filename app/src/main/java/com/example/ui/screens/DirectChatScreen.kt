@@ -56,7 +56,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.IntOffset
+import com.example.ui.navigation.NavigationBreadcrumbManager
+import com.example.ui.navigation.OriginBreadcrumbBar
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -77,7 +82,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
@@ -101,6 +109,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
@@ -199,12 +208,16 @@ import com.example.data.DirectoryEntry
 import com.example.data.DmAccessPass
 import com.example.data.DmPolicy
 import com.example.data.Friendship
+import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProTier
+import com.example.data.ProfilePost
+import com.example.data.ReelChunk
 import com.example.data.ReportCategory
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.media.DmPhotoActionsHelper
 import com.example.media.LiveKitVideoView
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateVoiceCallSessionManager
@@ -218,13 +231,18 @@ import com.example.ui.components.ChatBoxVideoBroadcastOverlay
 import com.example.ui.components.DirectChatExpandableMenuCard
 import com.example.ui.components.DmHeaderCompactIconButton
 import com.example.ui.components.DmLiveStageSection
+import com.example.ui.components.DmPhotoLongPressDialog
+import com.example.ui.components.DmQuickVolumeControlCard
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.PresenceStatusDot
+import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.DockedCirclePttButton
 import com.example.ui.components.ChatTimeBreakDivider
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.UserStoryGroup
 import com.example.ui.components.formatSmartTimeDividerLabel
 import com.example.ui.components.shouldGroupConsecutiveMessages
 import com.example.ui.components.shouldShowTimeDivider
@@ -251,6 +269,7 @@ import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
 import com.example.viewmodel.DirectChatViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -281,9 +300,31 @@ fun DirectChatScreen(
     myCompanySubAccount: CompanySubAccount? = null,
     onSendWarning: (targetUserId: String, targetName: String, warningMessage: String) -> Unit = { _, _, _ -> },
     initialInvisibleOwnerMode: Boolean = false,
+    activeStories: List<ProfilePost> = emptyList(),
+    onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
+    onLikeStory: ((ProfilePost) -> Unit)? = null,
+    onDeleteStory: (ProfilePost) -> Unit = {},
+    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
+    onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
+    onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    onQuickReplyToStoryAuthor: ((
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit)? = null,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
+    var showActiveVideoBackGuardDialog by remember { mutableStateOf(false) }
+    var profilePeekUserId by remember { mutableStateOf<String?>(null) }
+    var peekStoryGroup by remember { mutableStateOf<UserStoryGroup?>(null) }
+    var showQuickVolumeControl by remember { mutableStateOf(false) }
+    var photoLongPressMessage by remember { mutableStateOf<DirectMessage?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -354,6 +395,8 @@ fun DirectChatScreen(
     var hideMyNameInGroup by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
     var reactStripMessageId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
+    var replyingToMessage by remember(viewModel.threadId) { mutableStateOf<DirectMessage?>(null) }
+    val composerFocusRequester = remember { FocusRequester() }
     var actionTargetMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var editingVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
@@ -364,8 +407,30 @@ fun DirectChatScreen(
         DirectMessageNotificationPrefs.isReadReceiptsEnabled(context)
     }
 
-    BackHandler(enabled = showUserListDrawer) {
-        showUserListDrawer = false
+    fun handleDmBack() {
+        val isOwnVideoFloating = com.example.media.GlobalFloatingVideoManager.activeSession.value?.let {
+            it.sourceType == com.example.media.FloatingVideoSourceType.DM &&
+                it.sourceId == viewModel.threadId &&
+                it.targetUserId == viewModel.currentUserId
+        } == true
+        when {
+            peekStoryGroup != null -> peekStoryGroup = null
+            profilePeekUserId != null -> profilePeekUserId = null
+            photoLongPressMessage != null -> photoLongPressMessage = null
+            showQuickVolumeControl -> showQuickVolumeControl = false
+            fullScreenPhotoBase64 != null -> fullScreenPhotoBase64 = null
+            showUserListDrawer -> showUserListDrawer = false
+            showTopActionsPanel -> showTopActionsPanel = false
+            showQuickThumbEmojiPicker -> showQuickThumbEmojiPicker = false
+            reactStripMessageId != null -> reactStripMessageId = null
+            replyingToMessage != null -> replyingToMessage = null
+            isCamActive && !isOwnVideoFloating -> showActiveVideoBackGuardDialog = true
+            else -> onBack()
+        }
+    }
+
+    BackHandler {
+        handleDmBack()
     }
 
     // Live Walkie-Talkie PTT state (synced across both users via Firestore + LivePttSessionManager)
@@ -1993,7 +2058,7 @@ fun DirectChatScreen(
                                 modifier = Modifier
                                     .size(width = 38.dp, height = 48.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onBack)
+                                    .clickable(onClick = { handleDmBack() })
                                     .testTag("dm_back_button")
                             ) {
                                 Icon(
@@ -2013,7 +2078,7 @@ fun DirectChatScreen(
                                         if (isGroup || (isVoxOfficial && isAppStaff)) {
                                             showUserListDrawer = true
                                         } else if (otherUid.isNotBlank()) {
-                                            onOpenUserProfile(otherUid)
+                                            profilePeekUserId = otherUid
                                         }
                                     }
                                     .padding(end = 4.dp)
@@ -2252,6 +2317,19 @@ fun DirectChatScreen(
                                             }
                                         }
                                     )
+
+                                    // 4b. Easily accessible Volume Control Toggle whenever Volume Down PTT key is selected
+                                    if (isVolumeDownPttEnabled) {
+                                        DmHeaderCompactIconButton(
+                                            icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = if (showQuickVolumeControl) "Hide volume controls" else "Adjust volume",
+                                            containerColor = if (showQuickVolumeControl) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = if (showQuickVolumeControl) Color.White else VoiceCyan,
+                                            borderColor = VoiceCyan.copy(alpha = 0.55f),
+                                            testTag = "dm_volume_control_toggle_button",
+                                            onClick = { showQuickVolumeControl = !showQuickVolumeControl }
+                                        )
+                                    }
                                 }
 
                                 // 4. Compact User List button (icon + count badge) — also visible to Staff & Admins in Mass Messaging DMs
@@ -2359,6 +2437,22 @@ fun DirectChatScreen(
                                     }
                                 }
                             }
+                        }
+
+                        OriginBreadcrumbBar(
+                            origin = currentNavOrigin,
+                            onBackClick = { handleDmBack() }
+                        )
+
+                        AnimatedVisibility(
+                            visible = isVolumeDownPttEnabled && showQuickVolumeControl,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            DmQuickVolumeControlCard(
+                                preferCallStream = isInCall || isListenOnlyVoiceCall || isMutualPttActive,
+                                onDismiss = { showQuickVolumeControl = false }
+                            )
                         }
 
                         // Compact 3-Tab Expandable Menu Card (PTT & Audio, Chat & Perks, Manage)
@@ -4451,6 +4545,79 @@ fun DirectChatScreen(
                                 }
                             }
                         }
+                        AnimatedVisibility(
+                            visible = replyingToMessage != null,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            val replyTarget = replyingToMessage
+                            if (replyTarget != null) {
+                                val replyAuthor = when {
+                                    replyTarget.senderId == viewModel.currentUserId -> "yourself"
+                                    replyTarget.isNameHiddenFor(viewModel.currentUserId) -> "Anonymous"
+                                    else -> replyTarget.senderName.ifBlank { otherName }
+                                }
+                                val replyPreview = when {
+                                    replyTarget.text.isNotBlank() -> replyTarget.text.replace(Regex("\\s+"), " ").trim()
+                                    replyTarget.hasVoiceNote() -> "Voice note (${replyTarget.audioDurationSec}s)"
+                                    replyTarget.imageBase64.isNotBlank() -> "Photo"
+                                    else -> "Message"
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("dm_reply_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                            contentDescription = "Replying",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Replying to $replyAuthor",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = replyPreview,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { replyingToMessage = null },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("dm_reply_banner_dismiss")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Cancel reply",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -4581,6 +4748,7 @@ fun DirectChatScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .focusRequester(composerFocusRequester)
                                     .onFocusChanged { composerFocused = it.isFocused }
                                     .testTag("dm_message_input")
                             )
@@ -4593,11 +4761,29 @@ fun DirectChatScreen(
                                 ) {
                                     IconButton(
                                         onClick = {
-                                            val toSend = composerText.trim()
+                                            val rawSend = composerText.trim()
                                             val snapToSend = draftSnapBase64
+                                            val activeReply = replyingToMessage
+                                            val toSend = if (activeReply != null && rawSend.isNotEmpty()) {
+                                                val rName = when {
+                                                    activeReply.senderId == viewModel.currentUserId -> myEffectiveName
+                                                    activeReply.isNameHiddenFor(viewModel.currentUserId) -> "Anonymous"
+                                                    else -> activeReply.senderName.ifBlank { otherName }
+                                                }
+                                                val rSnippet = when {
+                                                    activeReply.text.isNotBlank() -> activeReply.text.replace(Regex("\\s+"), " ").trim().take(48)
+                                                    activeReply.hasVoiceNote() -> "Voice note"
+                                                    activeReply.imageBase64.isNotBlank() -> "Photo"
+                                                    else -> "Message"
+                                                }
+                                                "↩ $rName: \"$rSnippet\"\n$rawSend".take(maxDmChars)
+                                            } else {
+                                                rawSend
+                                            }
                                             if (toSend.isNotEmpty() || snapToSend.isNotBlank()) {
                                                 composerText = ""
                                                 draftSnapBase64 = ""
+                                                replyingToMessage = null
                                                 viewModel.sendMessage(
                                                     senderName = myEffectiveName,
                                                     senderTier = myStaffTier,
@@ -5191,6 +5377,15 @@ fun DirectChatScreen(
                                                         )
                                                     },
                                                 onOpenPhoto = { photo -> fullScreenPhotoBase64 = photo },
+                                                onLongPressPhoto = {
+                                                    if (!msg.isSystemNotice() && msg.imageBase64.isNotBlank()) {
+                                                        reactStripMessageId = null
+                                                        photoLongPressMessage = msg
+                                                    }
+                                                },
+                                                onTapSenderAvatar = if (!isVoxOfficial && msg.senderId.isNotBlank() && !msg.hideSenderName) {
+                                                    { profilePeekUserId = msg.senderId }
+                                                } else null,
                                                 isReactStripOpen = reactStripMessageId == msg.id,
                                                 onSingleTapMessage = {
                                                     if (!msg.isSystemNotice()) {
@@ -5207,6 +5402,13 @@ fun DirectChatScreen(
                                                 onToggleReaction = { emoji ->
                                                     viewModel.toggleMessageReaction(msg, emoji)
                                                 },
+                                                onQuickReply = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
+                                                    {
+                                                        reactStripMessageId = null
+                                                        replyingToMessage = msg
+                                                        runCatching { composerFocusRequester.requestFocus() }
+                                                    }
+                                                } else null,
                                                 onLongPressReaction = { emoji, uids ->
                                                     reactionUsersTarget = emoji to uids
                                                 },
@@ -5418,6 +5620,10 @@ fun DirectChatScreen(
                     val desiredDmDrawerWidth = (132 + groupReportExtra + (maxDmNameChars * 9.5f).toInt())
                         .dp
                         .coerceIn(220.dp, maxAllowed)
+                    var dmDrawerDragX by remember { mutableFloatStateOf(0f) }
+                    LaunchedEffect(showUserListDrawer) {
+                        if (showUserListDrawer) dmDrawerDragX = 0f
+                    }
                     Surface(
                         shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -5430,6 +5636,23 @@ fun DirectChatScreen(
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(desiredDmDrawerWidth)
+                            .offset { IntOffset(dmDrawerDragX.roundToInt(), 0) }
+                            .pointerInput(showUserListDrawer) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (dmDrawerDragX > 72.dp.toPx()) {
+                                            dmDrawerDragX = 0f
+                                            showUserListDrawer = false
+                                        } else {
+                                            dmDrawerDragX = 0f
+                                        }
+                                    },
+                                    onDragCancel = { dmDrawerDragX = 0f },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        dmDrawerDragX = (dmDrawerDragX + dragAmount).coerceAtLeast(0f)
+                                    }
+                                )
+                            }
                             .testTag("dm_user_list_right_drawer")
                     ) {
                         Box(
@@ -5453,7 +5676,8 @@ fun DirectChatScreen(
                                 canManageGroup = canManageGroupDm,
                                 nowMillis = nowMillis,
                                 onSelectUser = { uid ->
-                                    onOpenUserProfile(uid)
+                                    showUserListDrawer = false
+                                    profilePeekUserId = uid
                                 },
                                 onToggleViewVideo = { member ->
                                     toggleDmVideoForUser(member.uid, member.displayName, fromUserList = true)
@@ -5480,6 +5704,70 @@ fun DirectChatScreen(
         TopSnackbarOverlay(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
+
+    if (showActiveVideoBackGuardDialog) {
+        AlertDialog(
+            onDismissRequest = { showActiveVideoBackGuardDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Your video is live",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Float your camera while navigating back, or end your live video before leaving this chat?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showActiveVideoBackGuardDialog = false
+                        popOutDmFloatingVideoNow(
+                            uid = viewModel.currentUserId,
+                            displayName = myEffectiveName,
+                            keepPttActive = false
+                        )
+                        onBack()
+                    },
+                    modifier = Modifier.testTag("dm_back_guard_float_video_button")
+                ) {
+                    Text("Float & Back")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = { showActiveVideoBackGuardDialog = false },
+                        modifier = Modifier.testTag("dm_back_guard_stay_button")
+                    ) {
+                        Text("Stay")
+                    }
+                    TextButton(
+                        onClick = {
+                            showActiveVideoBackGuardDialog = false
+                            if (isCamActive) {
+                                viewModel.toggleCallVideo(
+                                    myName = myEffectiveName,
+                                    myTier = myStaffTier,
+                                    displayedTier = myDisplayedStaffTier
+                                )
+                            }
+                            onBack()
+                        },
+                        modifier = Modifier.testTag("dm_back_guard_end_video_button")
+                    ) {
+                        Text("End Video", color = LiveCoral)
+                    }
+                }
+            }
         )
     }
 
@@ -5510,7 +5798,10 @@ fun DirectChatScreen(
             reactors = reactors,
             currentUserId = viewModel.currentUserId,
             onDismiss = { reactionUsersTarget = null },
-            onOpenUserProfile = onOpenUserProfile
+            onOpenUserProfile = { uid ->
+                reactionUsersTarget = null
+                profilePeekUserId = uid
+            }
         )
     }
 
@@ -5587,7 +5878,7 @@ fun DirectChatScreen(
             },
             onViewProfile = {
                 showUserListDrawer = false
-                onOpenUserProfile(targetUid)
+                profilePeekUserId = targetUid
             },
             isTargetMuted = lpMember.isMuted,
             isTargetRoomAdmin = lpMember.isSupervisor,
@@ -5668,6 +5959,143 @@ fun DirectChatScreen(
             photoBase64 = photo,
             contentDescription = "Snapped photo",
             onDismiss = { fullScreenPhotoBase64 = null }
+        )
+    }
+
+    photoLongPressMessage?.let { targetPhotoMsg ->
+        val isOwnPhoto = targetPhotoMsg.senderId == viewModel.currentUserId
+        DmPhotoLongPressDialog(
+            senderName = targetPhotoMsg.senderName.ifBlank { "Member" },
+            isOwnPhoto = isOwnPhoto,
+            onSavePhoto = {
+                val res = DmPhotoActionsHelper.savePhotoToGallery(
+                    context = context,
+                    base64 = targetPhotoMsg.imageBase64,
+                    senderName = targetPhotoMsg.senderName
+                )
+                scope.launch {
+                    snackbarHostState.showTopMessage(
+                        res.getOrElse { it.message ?: "Could not save photo." }
+                    )
+                }
+            },
+            onSharePhoto = {
+                val res = DmPhotoActionsHelper.sharePhoto(
+                    context = context,
+                    base64 = targetPhotoMsg.imageBase64,
+                    senderName = targetPhotoMsg.senderName
+                )
+                if (res.isFailure) {
+                    scope.launch {
+                        snackbarHostState.showTopMessage(
+                            res.exceptionOrNull()?.message ?: "Could not share photo."
+                        )
+                    }
+                }
+            },
+            onReportPhoto = if (!isOwnPhoto && targetPhotoMsg.senderId.isNotBlank()) {
+                {
+                    reportTargetUser = targetPhotoMsg.senderId to targetPhotoMsg.senderName.ifBlank { "Member" }
+                }
+            } else null,
+            onDeleteOwnPhoto = if (isOwnPhoto) {
+                { viewModel.deleteOwnMessage(targetPhotoMsg) }
+            } else null,
+            onDismiss = { photoLongPressMessage = null }
+        )
+    }
+
+    profilePeekUserId?.let { peekUid ->
+        val peekDir = directoryByUid[peekUid]
+        val peekFriendship = remember(friendships, peekUid, viewModel.currentUserId) {
+            friendships.firstOrNull { it.otherUserId(viewModel.currentUserId) == peekUid }
+        }
+        val fallbackName = when {
+            peekUid == viewModel.currentUserId -> userProfile.effectiveDisplayName()
+            peekUid == otherUid -> otherName
+            else -> thread?.participantNamesById?.get(peekUid)?.ifBlank { null }
+                ?: peekDir?.effectiveDisplayName()
+                ?: "Member"
+        }
+        val fallbackColor = when {
+            peekUid == viewModel.currentUserId -> userProfile.avatarColorHex
+            peekUid == otherUid -> otherColorHex
+            else -> peekDir?.avatarColorHex ?: "#0088FF"
+        }
+        val fallbackPhoto = when {
+            peekUid == viewModel.currentUserId -> userProfile.photoBase64
+            peekUid == otherUid -> otherPhotoBase64
+            else -> peekDir?.photoBase64.orEmpty()
+        }
+        val fallbackTier = when {
+            peekUid == viewModel.currentUserId -> myStaffTier
+            peekUid == otherUid -> otherTier
+            else -> peekDir?.tierEnum() ?: StaffTier.USER
+        }
+        val peekRoleSubtitle = when {
+            fallbackTier == StaffTier.ADMIN -> "App Owner Administrator"
+            fallbackTier == StaffTier.SUPPORT -> "Support Staff"
+            isGroup && thread?.groupAdminId == peekUid -> "Group Administrator"
+            else -> ""
+        }
+        ProfilePeekBottomSheet(
+            targetUserId = peekUid,
+            directoryEntry = peekDir,
+            fallbackDisplayName = fallbackName,
+            fallbackColorHex = fallbackColor,
+            fallbackPhotoBase64 = fallbackPhoto,
+            fallbackTier = fallbackTier,
+            roleSubtitle = peekRoleSubtitle,
+            isRoomLeader = isGroup && thread?.groupAdminId == peekUid,
+            currentUserId = viewModel.currentUserId,
+            isViewerStaff = myStaffTier.isStaff(),
+            friendship = peekFriendship,
+            activeStories = activeStories,
+            showMessageButton = isGroup && peekUid != viewModel.currentUserId,
+            onWatchStory = { group ->
+                profilePeekUserId = null
+                peekStoryGroup = group
+            },
+            onAddFriend = onSendFriendRequest,
+            onAcceptFriendRequest = onAcceptFriendRequest,
+            onMessageUser = if (isGroup && peekUid != viewModel.currentUserId) {
+                {
+                    onOpenPrivateMessage(peekUid, fallbackName, fallbackColor, fallbackTier)
+                }
+            } else null,
+            onOpenFullProfile = {
+                onOpenUserProfile(peekUid)
+            },
+            onDismiss = { profilePeekUserId = null }
+        )
+    }
+
+    peekStoryGroup?.let { group ->
+        FullScreenStoryViewerDialog(
+            storyGroups = listOf(group),
+            initialGroupIndex = 0,
+            currentUserId = viewModel.currentUserId,
+            isAdmin = myStaffTier.isAdmin(),
+            onReactToStory = onReactToStory,
+            onDeleteStory = onDeleteStory,
+            onMessageAuthor = { uid, name, color, tier ->
+                peekStoryGroup = null
+                if (isGroup || uid != otherUid) {
+                    onOpenPrivateMessage(uid, name, color, tier)
+                }
+            },
+            onOpenAuthorProfile = { uid ->
+                peekStoryGroup = null
+                profilePeekUserId = uid
+            },
+            onDismiss = { peekStoryGroup = null },
+            onLoadStoryVideoChunks = onLoadStoryVideoChunks,
+            onLikeStory = onLikeStory,
+            onObserveStoryComments = onObserveStoryComments,
+            onAddStoryComment = onAddStoryComment,
+            onDeleteStoryComment = onDeleteStoryComment,
+            sourceScreen = "dm",
+            onQuickReplyToStory = onQuickReplyToStoryAuthor
         )
     }
 
@@ -7446,18 +7874,26 @@ private fun SnapChatMessageBlock(
     isUnheardVoiceClip: Boolean = false,
     onToggleVoicePlay: () -> Unit,
     onOpenPhoto: (String) -> Unit,
+    onLongPressPhoto: () -> Unit = {},
+    onTapSenderAvatar: (() -> Unit)? = null,
     isReactStripOpen: Boolean = false,
     onSingleTapMessage: () -> Unit = {},
     onDismissReactStrip: () -> Unit = {},
     onLongPressMessage: () -> Unit,
     onToggleReaction: (String) -> Unit,
+    onQuickReply: (() -> Unit)? = null,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
     onTapVideoBroadcastNotice: ((broadcasterUid: String, broadcasterName: String) -> Unit)? = null,
     onMissedCallCallBack: (() -> Unit)? = null,
     onMissedCallVoiceToText: (() -> Unit)? = null
 ) {
     if (message.isPriorityChirp()) {
-        com.example.ui.components.PriorityChirpMessageCard(message = message)
+        com.example.ui.components.PriorityChirpMessageCard(
+            message = message,
+            currentUserId = currentUserId,
+            onToggleReaction = onToggleReaction,
+            onQuickReply = onQuickReply
+        )
         return
     }
 
@@ -7674,7 +8110,15 @@ private fun SnapChatMessageBlock(
         if (!isGroupedWithPrev) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = if (onTapSenderAvatar != null && !isHiddenForViewer && !isOfficialAnonymousVox) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onTapSenderAvatar)
+                        .testTag("dm_msg_sender_avatar_${message.id}")
+                } else {
+                    Modifier
+                }
             ) {
                 if (!isHiddenForViewer && !isOfficialAnonymousVox) {
                     SpeakingAvatarCircle(
@@ -7958,13 +8402,69 @@ private fun SnapChatMessageBlock(
                                 )
                             }
                         }
+                        if (onQuickReply != null) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        onDismissReactStrip()
+                                        onQuickReply()
+                                    }
+                                    .testTag("dm_react_strip_reply_${message.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                        contentDescription = "Reply to message",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Reply",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
+        var swipeReplyOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeReplyOffsetX.roundToInt(), 0) }
+                .then(
+                    if (onQuickReply != null) {
+                        Modifier.pointerInput(message.id) {
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { _, dragAmount ->
+                                    swipeReplyOffsetX = (swipeReplyOffsetX + dragAmount).coerceIn(0f, 56.dp.toPx())
+                                },
+                                onDragEnd = {
+                                    if (swipeReplyOffsetX >= 42.dp.toPx()) {
+                                        onQuickReply()
+                                    }
+                                    swipeReplyOffsetX = 0f
+                                },
+                                onDragCancel = { swipeReplyOffsetX = 0f }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             verticalAlignment = Alignment.Top
         ) {
             Box(
@@ -8022,7 +8522,7 @@ private fun SnapChatMessageBlock(
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .combinedClickable(
                                     onClick = { onOpenPhoto(message.imageBase64) },
-                                    onLongClick = onLongPressMessage
+                                    onLongClick = onLongPressPhoto
                                 )
                                 .testTag("dm_snap_image_${message.id}")
                         ) {
@@ -8192,18 +8692,46 @@ private fun SnapChatMessageBlock(
                             fontSize = 36.sp
                         )
                     } else if (message.text.isNotBlank()) {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
-                        )
+                        val isVttPrefixed = message.text.startsWith("🎙️ ") || message.text.startsWith("🎙 ")
+                        if (isVttPrefixed) {
+                            val cleanVttBody = message.text
+                                .removePrefix("🎙️ ")
+                                .removePrefix("🎙 ")
+                                .trimStart()
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Voice-to-Text message",
+                                    tint = VoiceCyan,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(15.dp)
+                                        .testTag("dm_vtt_mic_icon_${message.id}")
+                                )
+                                Text(
+                                    text = cleanVttBody,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (groupedReactions.isNotEmpty() || isVoxOfficial) {
+        if (groupedReactions.isNotEmpty() || isVoxOfficial || snapBitmap != null) {
             FlowRow(
                 modifier = Modifier.padding(start = 14.dp, top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -8248,6 +8776,35 @@ private fun SnapChatMessageBlock(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
+                            )
+                        }
+                    }
+                }
+                if (snapBitmap != null && !isVoxOfficial) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onSingleTapMessage)
+                            .testTag("dm_photo_react_button_${message.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddReaction,
+                                contentDescription = "React to photo",
+                                tint = SnapBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "React",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SnapBlue
                             )
                         }
                     }

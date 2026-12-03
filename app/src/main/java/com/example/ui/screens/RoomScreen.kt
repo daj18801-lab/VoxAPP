@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
@@ -106,12 +108,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,6 +148,9 @@ import com.example.data.MessageType
 import com.example.data.ParticipantRole
 import com.example.data.ROOM_REACTION_EMOJIS
 import com.example.data.RoomParticipant
+import com.example.data.PostComment
+import com.example.data.ProfilePost
+import com.example.data.ReelChunk
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
@@ -151,8 +158,10 @@ import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
 import io.livekit.android.room.Room
 import com.example.ui.components.ChatBoxVideoBroadcastOverlay
+import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
+import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.ReactionUsersDialog
 import com.example.ui.components.RequestSuspensionDialog
 import com.example.ui.components.RolePillBadge
@@ -160,6 +169,7 @@ import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.SafetyTagChip
 import com.example.ui.components.ChatTimeBreakDivider
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.UserStoryGroup
 import com.example.ui.components.formatSmartTimeDividerLabel
 import com.example.ui.components.shouldGroupConsecutiveMessages
 import com.example.ui.components.shouldShowTimeDivider
@@ -174,12 +184,16 @@ import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.resolveReactionReactors
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.usernameColor
+import com.example.ui.navigation.NavigationBreadcrumbManager
+import com.example.ui.navigation.OriginBreadcrumbBar
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
 import com.example.viewmodel.RoomViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlin.math.roundToInt
 
 private data class ActionTarget(
     val userId: String,
@@ -203,6 +217,23 @@ fun RoomScreen(
     onOpenPrivateMessage: (targetUserId: String, targetName: String, targetColorHex: String, targetTier: StaffTier) -> Unit = { _, _, _, _ -> },
     onOpenUserProfile: (String) -> Unit = {},
     onSendUserToRoom: (targetUserId: String, targetName: String, targetRoom: ChatRoom, fromRoomId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
+    activeStories: List<ProfilePost> = emptyList(),
+    onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
+    onLikeStory: ((ProfilePost) -> Unit)? = null,
+    onDeleteStory: (ProfilePost) -> Unit = {},
+    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
+    onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
+    onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    onQuickReplyToStoryAuthor: ((
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit)? = null,
     onExitRoom: () -> Unit
 ) {
     val context = LocalContext.current
@@ -224,6 +255,12 @@ fun RoomScreen(
     val modLogsState by viewModel.modLogsState.collectAsStateWithLifecycle()
     val isMicActive by viewModel.isMicActive.collectAsStateWithLifecycle()
     val isCamActive by viewModel.isCamActive.collectAsStateWithLifecycle()
+    DisposableEffect(isCamActive) {
+        com.example.media.ActiveRoomSessionManager.setForegroundRoomCamActive(isCamActive)
+        onDispose {
+            com.example.media.ActiveRoomSessionManager.setForegroundRoomCamActive(false)
+        }
+    }
     val localVideoTrack by viewModel.liveKitManager.localVideoTrack.collectAsStateWithLifecycle()
     val remoteVideoTracks by viewModel.liveKitManager.remoteVideoTracks.collectAsStateWithLifecycle()
     val remoteVideoStreams by viewModel.liveKitManager.remoteVideoStreams.collectAsStateWithLifecycle()
@@ -249,6 +286,11 @@ fun RoomScreen(
     var showModCenter by remember { mutableStateOf(false) }
     var showParticipants by remember { mutableStateOf(false) }
     var showEditRoomDialog by remember { mutableStateOf(false) }
+    var showRoomStatusDropdown by remember { mutableStateOf(false) }
+    var showConfirmLeaveLiveRoomDialog by remember { mutableStateOf(false) }
+    var profilePeekUserId by remember { mutableStateOf<String?>(null) }
+    var peekStoryGroup by remember { mutableStateOf<UserStoryGroup?>(null) }
+    val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var reactStripMessageId by remember(viewModel.roomId) { mutableStateOf<String?>(null) }
     var longPressMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -370,12 +412,23 @@ fun RoomScreen(
         else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    BackHandler {
-        if (showParticipants) {
-            showParticipants = false
-        } else {
-            viewModel.leaveRoomAndExit(onExitRoom)
+    fun handleRoomBack() {
+        when {
+            peekStoryGroup != null -> peekStoryGroup = null
+            profilePeekUserId != null -> profilePeekUserId = null
+            showParticipants -> showParticipants = false
+            showRoomStatusDropdown -> showRoomStatusDropdown = false
+            showModCenter -> showModCenter = false
+            showEditRoomDialog -> showEditRoomDialog = false
+            miniPreviewUserId != null -> miniPreviewUserId = null
+            reactStripMessageId != null -> reactStripMessageId = null
+            isMicActive || isCamActive -> showConfirmLeaveLiveRoomDialog = true
+            else -> viewModel.leaveRoomAndExit(onExitRoom)
         }
+    }
+
+    BackHandler {
+        handleRoomBack()
     }
 
     LaunchedEffect(Unit) {
@@ -756,7 +809,6 @@ fun RoomScreen(
                         )
                         val canToggleInvisibleInRoom = activeRoom.canEnterInvisibleInRoom(viewModel.currentUserId, staffCapabilities)
                         val hasStatusDropdownItems = isRoomAudioMutedForPtt || isPttActive || isCurrentlyInvisible || canToggleInvisibleInRoom
-                        var showRoomStatusDropdown by remember { mutableStateOf(false) }
 
                         // Top Live Room Header Bar
                         RoomTopBar(
@@ -778,10 +830,18 @@ fun RoomScreen(
                                 }
                             },
                             onToggleStatusDropdown = { showRoomStatusDropdown = !showRoomStatusDropdown },
-                            onBack = { viewModel.leaveRoomAndExit(onExitRoom) },
+                            onBack = { handleRoomBack() },
+                            onMinimizeRoom = {
+                                viewModel.minimizeRoomToBackground(onExitRoom)
+                            },
                             onEditRoomName = { showEditRoomDialog = true },
                             onOpenParticipants = { showParticipants = true },
                             onOpenModCenter = { showModCenter = true }
+                        )
+
+                        OriginBreadcrumbBar(
+                            origin = currentNavOrigin,
+                            onBackClick = { handleRoomBack() }
                         )
 
                         // Global "All Rooms" Status Banner (Maintenance, Updates, Events)
@@ -1014,67 +1074,75 @@ fun RoomScreen(
                                         onForceReleaseStageMic = {
                                             viewModel.forceReleaseStageMic(actorName = userProfile.effectiveDisplayName())
                                         },
-                                        onSelectParticipant = { p ->
-                                            actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
-                                        },
-                                        modifier = Modifier
-                                            .weight(0.46f)
-                                            .fillMaxHeight()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(0.54f)
-                                            .fillMaxHeight()
-                                    ) {
-                                        ChatTimelineSection(
-                                            room = activeRoom,
-                                            messages = visibleMessages,
-                                            currentUserId = viewModel.currentUserId,
-                                            directoryEntries = directoryEntries,
-                                            playingVoiceMessageId = playingVoiceMessageId,
-                                            voicePlaybackProgress = voicePlaybackProgress,
-                                            heardClipIds = heardClipIds,
-                                            onToggleVoicePlay = { msg ->
-                                                if (msg.senderId != viewModel.currentUserId) {
-                                                    PttReplayPrefs.markClipHeard(context, viewModel.currentUserId, msg.id)
-                                                }
-                                                voicePlayer.togglePlay(
-                                                    messageId = msg.id,
-                                                    audioBase64 = msg.audioBase64,
-                                                    scope = scope,
-                                                    onError = { errMsg ->
-                                                        scope.launch { snackbarHostState.showTopMessage(errMsg) }
-                                                    }
-                                                )
+                                            onSelectParticipant = { p ->
+                                                actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
                                             },
-                                            reactStripMessageId = reactStripMessageId,
-                                            onToggleReactStrip = { msg ->
-                                                reactStripMessageId = if (reactStripMessageId == msg.id) null else msg.id
+                                            onTapParticipantAvatar = { p ->
+                                                profilePeekUserId = p.userId
                                             },
-                                            onDismissReactStrip = { reactStripMessageId = null },
-                                            onLongPressMessage = { msg ->
-                                                reactStripMessageId = null
-                                                longPressMessageTarget = msg
-                                            },
-                                            onUnpinMessage = { viewModel.unpinMessage() },
-                                            onTapMessage = { msg ->
-                                                val p = participants.firstOrNull { it.userId == msg.senderId }
-                                                actionTarget = ActionTarget(
-                                                    userId = msg.senderId,
-                                                    displayName = msg.senderName,
-                                                    tier = p?.staffTierEnum() ?: msg.senderTierEnum(),
-                                                    participant = p,
-                                                    message = msg
-                                                )
-                                            },
-                                            onToggleReaction = { msg, emoji ->
-                                                viewModel.toggleMessageReaction(msg, emoji)
-                                            },
-                                            onLongPressReaction = { emoji, uids ->
-                                                reactionUsersTarget = emoji to uids
-                                            },
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier
+                                                .weight(0.46f)
+                                                .fillMaxHeight()
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(0.54f)
+                                                .fillMaxHeight()
+                                        ) {
+                                            ChatTimelineSection(
+                                                room = activeRoom,
+                                                messages = visibleMessages,
+                                                currentUserId = viewModel.currentUserId,
+                                                directoryEntries = directoryEntries,
+                                                playingVoiceMessageId = playingVoiceMessageId,
+                                                voicePlaybackProgress = voicePlaybackProgress,
+                                                heardClipIds = heardClipIds,
+                                                onToggleVoicePlay = { msg ->
+                                                    if (msg.senderId != viewModel.currentUserId) {
+                                                        PttReplayPrefs.markClipHeard(context, viewModel.currentUserId, msg.id)
+                                                    }
+                                                    voicePlayer.togglePlay(
+                                                        messageId = msg.id,
+                                                        audioBase64 = msg.audioBase64,
+                                                        scope = scope,
+                                                        onError = { errMsg ->
+                                                            scope.launch { snackbarHostState.showTopMessage(errMsg) }
+                                                        }
+                                                    )
+                                                },
+                                                reactStripMessageId = reactStripMessageId,
+                                                onToggleReactStrip = { msg ->
+                                                    reactStripMessageId = if (reactStripMessageId == msg.id) null else msg.id
+                                                },
+                                                onDismissReactStrip = { reactStripMessageId = null },
+                                                onLongPressMessage = { msg ->
+                                                    reactStripMessageId = null
+                                                    longPressMessageTarget = msg
+                                                },
+                                                onUnpinMessage = { viewModel.unpinMessage() },
+                                                onTapMessage = { msg ->
+                                                    val p = participants.firstOrNull { it.userId == msg.senderId }
+                                                    actionTarget = ActionTarget(
+                                                        userId = msg.senderId,
+                                                        displayName = msg.senderName,
+                                                        tier = p?.staffTierEnum() ?: msg.senderTierEnum(),
+                                                        participant = p,
+                                                        message = msg
+                                                    )
+                                                },
+                                                onTapAvatar = { senderUid ->
+                                                    if (senderUid.isNotBlank()) {
+                                                        profilePeekUserId = senderUid
+                                                    }
+                                                },
+                                                onToggleReaction = { msg, emoji ->
+                                                    viewModel.toggleMessageReaction(msg, emoji)
+                                                },
+                                                onLongPressReaction = { emoji, uids ->
+                                                    reactionUsersTarget = emoji to uids
+                                                },
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         if (activeChatBoxVideoEntry != null) {
                                             ChatBoxVideoBroadcastOverlay(
                                                 entry = activeChatBoxVideoEntry,
@@ -1114,6 +1182,9 @@ fun RoomScreen(
                                         },
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
+                                        },
+                                        onTapParticipantAvatar = { p ->
+                                            profilePeekUserId = p.userId
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1162,6 +1233,11 @@ fun RoomScreen(
                                                     participant = p,
                                                     message = msg
                                                 )
+                                            },
+                                            onTapAvatar = { senderUid ->
+                                                if (senderUid.isNotBlank()) {
+                                                    profilePeekUserId = senderUid
+                                                }
                                             },
                                             onToggleReaction = { msg, emoji ->
                                                 viewModel.toggleMessageReaction(msg, emoji)
@@ -1273,6 +1349,10 @@ fun RoomScreen(
                     val desiredDrawerWidth = (124 + (maxNameChars * 9.5f).toInt() + if (hasInviteButton) 86 else 0)
                         .dp
                         .coerceIn(216.dp, maxAllowed)
+                    var roomDrawerDragX by remember { mutableFloatStateOf(0f) }
+                    LaunchedEffect(showParticipants) {
+                        if (showParticipants) roomDrawerDragX = 0f
+                    }
                     Surface(
                         shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -1285,6 +1365,23 @@ fun RoomScreen(
                         modifier = Modifier
                             .fillMaxHeight()
                             .width(desiredDrawerWidth)
+                            .offset { IntOffset(roomDrawerDragX.roundToInt(), 0) }
+                            .pointerInput(showParticipants) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (roomDrawerDragX > 72.dp.toPx()) {
+                                            roomDrawerDragX = 0f
+                                            showParticipants = false
+                                        } else {
+                                            roomDrawerDragX = 0f
+                                        }
+                                    },
+                                    onDragCancel = { roomDrawerDragX = 0f },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        roomDrawerDragX = (roomDrawerDragX + dragAmount).coerceAtLeast(0f)
+                                    }
+                                )
+                            }
                             .testTag("room_user_list_right_drawer")
                     ) {
                         Box(
@@ -1326,6 +1423,64 @@ fun RoomScreen(
         TopSnackbarOverlay(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
+
+    if (showConfirmLeaveLiveRoomDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmLeaveLiveRoomDialog = false },
+            icon = {
+                Icon(
+                    imageVector = if (isCamActive) Icons.Rounded.Videocam else Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "You're live in this room",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                val liveSummary = when {
+                    isMicActive && isCamActive -> "Your microphone and camera are live right now."
+                    isCamActive -> "Your camera is live right now."
+                    else -> "Your microphone is live right now."
+                }
+                Text("$liveSummary Keep the room running in a top pill while browsing, or leave and end your stage session?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmLeaveLiveRoomDialog = false
+                        viewModel.minimizeRoomToBackground(onExitRoom)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan),
+                    modifier = Modifier.testTag("room_minimize_live_button")
+                ) {
+                    Text("Minimize", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = { showConfirmLeaveLiveRoomDialog = false },
+                        modifier = Modifier.testTag("room_stay_live_button")
+                    ) {
+                        Text("Stay")
+                    }
+                    TextButton(
+                        onClick = {
+                            showConfirmLeaveLiveRoomDialog = false
+                            viewModel.leaveRoomAndExit(onExitRoom)
+                        },
+                        modifier = Modifier.testTag("room_confirm_leave_live_button")
+                    ) {
+                        Text("Leave", color = LiveCoral, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         )
     }
 
@@ -1463,16 +1618,18 @@ fun RoomScreen(
             },
             onPrivateMessage = {
                 showParticipants = false
-                onOpenPrivateMessage(
-                    targetUid,
-                    lpParticipant.displayName,
-                    lpParticipant.avatarColorHex,
-                    targetTier
-                )
+                viewModel.minimizeRoomToBackground {
+                    onOpenPrivateMessage(
+                        targetUid,
+                        lpParticipant.displayName,
+                        lpParticipant.avatarColorHex,
+                        targetTier
+                    )
+                }
             },
             onViewProfile = {
                 showParticipants = false
-                onOpenUserProfile(targetUid)
+                profilePeekUserId = targetUid
             },
             isTargetMuted = targetIsMuted,
             isTargetRoomAdmin = targetIsCoAdmin,
@@ -1669,7 +1826,104 @@ fun RoomScreen(
             reactors = reactors,
             currentUserId = viewModel.currentUserId,
             onDismiss = { reactionUsersTarget = null },
-            onOpenUserProfile = onOpenUserProfile
+            onOpenUserProfile = { uid ->
+                reactionUsersTarget = null
+                profilePeekUserId = uid
+            }
+        )
+    }
+
+    profilePeekUserId?.let { peekUid ->
+        val peekDir = remember(directoryEntries, peekUid) {
+            directoryEntries.firstOrNull { it.userId == peekUid }
+        }
+        val peekParticipant = remember(participants, peekUid) {
+            participants.firstOrNull { it.userId == peekUid }
+        }
+        val peekFriendship = remember(friendships, peekUid, viewModel.currentUserId) {
+            friendships.firstOrNull { it.otherUserId(viewModel.currentUserId) == peekUid }
+        }
+        val resolvedName = peekDir?.effectiveDisplayName()?.ifBlank { null }
+            ?: peekParticipant?.displayName?.ifBlank { null }
+            ?: if (peekUid == viewModel.currentUserId) userProfile.effectiveDisplayName() else "Member"
+        val resolvedColor = peekDir?.avatarColorHex?.ifBlank { null }
+            ?: peekParticipant?.avatarColorHex?.ifBlank { null }
+            ?: "#0088FF"
+        val resolvedPhoto = peekDir?.photoBase64?.ifBlank { null }
+            ?: if (peekUid == viewModel.currentUserId) userProfile.photoBase64 else ""
+        val resolvedTier = peekDir?.tierEnum() ?: peekParticipant?.staffTierEnum() ?: StaffTier.USER
+        val isHost = room?.hostId == peekUid
+        val isCoAdmin = room?.isCoAdmin(peekUid) == true
+        val peekRoleSubtitle = when {
+            resolvedTier == StaffTier.ADMIN -> "App Owner Administrator"
+            resolvedTier == StaffTier.SUPPORT -> "Support Staff"
+            isHost -> "Room Administrator"
+            isCoAdmin -> "Room Co-Admin"
+            peekParticipant != null -> peekParticipant.roleEnum().label
+            else -> ""
+        }
+        ProfilePeekBottomSheet(
+            targetUserId = peekUid,
+            directoryEntry = peekDir,
+            fallbackDisplayName = resolvedName,
+            fallbackColorHex = resolvedColor,
+            fallbackPhotoBase64 = resolvedPhoto,
+            fallbackTier = resolvedTier,
+            roleSubtitle = peekRoleSubtitle,
+            isRoomLeader = isHost || isCoAdmin,
+            currentUserId = viewModel.currentUserId,
+            isViewerStaff = staffCapabilities.isStaff,
+            friendship = peekFriendship,
+            activeStories = activeStories,
+            showMessageButton = peekUid != viewModel.currentUserId,
+            onWatchStory = { group ->
+                profilePeekUserId = null
+                peekStoryGroup = group
+            },
+            onAddFriend = onSendFriendRequest,
+            onAcceptFriendRequest = onAcceptFriendRequest,
+            onMessageUser = if (peekUid != viewModel.currentUserId) {
+                {
+                    viewModel.minimizeRoomToBackground {
+                        onOpenPrivateMessage(peekUid, resolvedName, resolvedColor, resolvedTier)
+                    }
+                }
+            } else null,
+            onOpenFullProfile = {
+                viewModel.minimizeRoomToBackground {
+                    onOpenUserProfile(peekUid)
+                }
+            },
+            onDismiss = { profilePeekUserId = null }
+        )
+    }
+
+    peekStoryGroup?.let { group ->
+        FullScreenStoryViewerDialog(
+            storyGroups = listOf(group),
+            initialGroupIndex = 0,
+            currentUserId = viewModel.currentUserId,
+            isAdmin = staffCapabilities.isAdmin,
+            onReactToStory = onReactToStory,
+            onDeleteStory = onDeleteStory,
+            onMessageAuthor = { uid, name, color, tier ->
+                peekStoryGroup = null
+                viewModel.minimizeRoomToBackground {
+                    onOpenPrivateMessage(uid, name, color, tier)
+                }
+            },
+            onOpenAuthorProfile = { uid ->
+                peekStoryGroup = null
+                profilePeekUserId = uid
+            },
+            onDismiss = { peekStoryGroup = null },
+            onLoadStoryVideoChunks = onLoadStoryVideoChunks,
+            onLikeStory = onLikeStory,
+            onObserveStoryComments = onObserveStoryComments,
+            onAddStoryComment = onAddStoryComment,
+            onDeleteStoryComment = onDeleteStoryComment,
+            sourceScreen = "room",
+            onQuickReplyToStory = onQuickReplyToStoryAuthor
         )
     }
 
@@ -2287,6 +2541,7 @@ private fun RoomTopBar(
     onAudioRouteSwitched: (com.example.media.AudioOutputRoute) -> Unit,
     onToggleStatusDropdown: () -> Unit,
     onBack: () -> Unit,
+    onMinimizeRoom: () -> Unit,
     onEditRoomName: () -> Unit,
     onOpenParticipants: () -> Unit,
     onOpenModCenter: () -> Unit
@@ -2372,6 +2627,20 @@ private fun RoomTopBar(
                         )
                     }
                 }
+            }
+
+            IconButton(
+                onClick = onMinimizeRoom,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("room_topbar_minimize_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = "Minimize room to floating pill",
+                    tint = VoiceCyan,
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             if (canEditRoom) {
@@ -2505,6 +2774,7 @@ private fun StageSection(
     canForceReleaseMic: Boolean = false,
     onForceReleaseStageMic: () -> Unit = {},
     onSelectParticipant: (RoomParticipant) -> Unit,
+    onTapParticipantAvatar: (RoomParticipant) -> Unit = onSelectParticipant,
     modifier: Modifier = Modifier
 ) {
     val stageParticipants = participants.filter { it.onStage() }
@@ -2741,7 +3011,13 @@ private fun StageSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Box(contentAlignment = Alignment.BottomEnd) {
+                                Box(
+                                    contentAlignment = Alignment.BottomEnd,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onTapParticipantAvatar(p) }
+                                        .testTag("stage_participant_avatar_${p.userId}")
+                                ) {
                                     SpeakingAvatarCircle(
                                         displayName = p.displayName,
                                         colorHex = p.avatarColorHex,
@@ -2838,6 +3114,7 @@ private fun ChatTimelineSection(
     onLongPressMessage: (ChatMessage) -> Unit = {},
     onUnpinMessage: () -> Unit = {},
     onTapMessage: (ChatMessage) -> Unit,
+    onTapAvatar: (String) -> Unit = {},
     onToggleReaction: (ChatMessage, String) -> Unit,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -3106,6 +3383,7 @@ private fun ChatTimelineSection(
                             onDismissReactStrip = onDismissReactStrip,
                             onLongPressMessage = { onLongPressMessage(msg) },
                             onTapSender = { onTapMessage(msg) },
+                            onTapAvatar = { onTapAvatar(msg.senderId) },
                             onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
                             onLongPressReaction = onLongPressReaction
                         )
@@ -3137,6 +3415,7 @@ private fun ChatMessageBubble(
     onDismissReactStrip: () -> Unit = {},
     onLongPressMessage: () -> Unit = {},
     onTapSender: () -> Unit,
+    onTapAvatar: () -> Unit = onTapSender,
     onToggleReaction: (String) -> Unit,
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> }
 ) {
@@ -3365,15 +3644,22 @@ private fun ChatMessageBubble(
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onTapSender)
                         ) {
-                            SpeakingAvatarCircle(
-                                displayName = message.senderName.ifBlank { "Member" },
-                                colorHex = senderAvatarColorHex,
-                                speakingLevel = 0f,
-                                micActive = false,
-                                size = 20.dp,
-                                photoBase64 = senderPhotoBase64,
-                                userId = message.senderId
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onTapAvatar)
+                                    .testTag("room_msg_avatar_${message.id}")
+                            ) {
+                                SpeakingAvatarCircle(
+                                    displayName = message.senderName.ifBlank { "Member" },
+                                    colorHex = senderAvatarColorHex,
+                                    speakingLevel = 0f,
+                                    micActive = false,
+                                    size = 22.dp,
+                                    photoBase64 = senderPhotoBase64,
+                                    userId = message.senderId
+                                )
+                            }
                             Text(
                                 text = if (isMine) "${message.senderName} (You)" else message.senderName,
                                 style = MaterialTheme.typography.labelLarge,

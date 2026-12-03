@@ -3408,6 +3408,7 @@ object LivePttSessionManager {
                 if (!_isTransmitting.value) {
                     PttChirpSoundEngine.playKeyDown(_activePttChirp.value)
                 }
+                UsageQuotaManager.startMetering(appContext)
                 _isVoiceToTextOnlyTransmitting.value = false
                 _isTransmitting.value = true
                 _transmittingElapsedSec.value = 0
@@ -3503,6 +3504,7 @@ object LivePttSessionManager {
                     if (!wasVttOnly && !_isPttSilentMode.value) {
                         PttChirpSoundEngine.playKeyUp(_activePttChirp.value)
                     }
+                    UsageQuotaManager.flushNow()
                     _completedPttThreadEvents.tryEmit(targetThreadId)
                 }
                 if (_isConnected.value) {
@@ -3906,6 +3908,7 @@ object LivePttSessionManager {
         cancelPttClipCapture()
         cancelPttSpeechCapture()
         resetAndroidAudioFocus(appContext)
+        UsageQuotaManager.flushNow()
         _isConnected.value = false
         _isConnecting.value = false
         connectingThreadId = null

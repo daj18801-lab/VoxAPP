@@ -55,8 +55,11 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -258,9 +261,24 @@ fun ChatsHomeScreen(
     onDeleteStoryComment: (String, String) -> Unit = { _, _ -> },
     onEditStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onDeleteStory: (ProfilePost) -> Unit = {},
-    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) }
+    onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
+    onQuickReplyToThread: (DirectThread, String) -> Unit = { _, _ -> },
+    onQuickReplyToStoryAuthor: (
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) }
 ) {
     val context = LocalContext.current
+    LaunchedEffect(currentUserId) {
+        com.example.notifications.UserFavoritesPrefs.ensureLoaded(context, currentUserId)
+    }
+    val pinnedThreadIds by com.example.notifications.UserFavoritesPrefs.pinnedThreadIds.collectAsStateWithLifecycle()
+    val favoriteFriendIds by com.example.notifications.UserFavoritesPrefs.favoriteFriendIds.collectAsStateWithLifecycle()
     val isSubAccount = userProfile?.companySubAccount == true
     val isDndOn = userProfile?.doNotDisturb == true
     val activePttThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
@@ -277,7 +295,17 @@ fun ChatsHomeScreen(
     var showQuickCreateSheet by remember { mutableStateOf(false) }
     var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
+    var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
     var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val resume = com.example.ui.navigation.NavigationBreadcrumbManager.consumeStoryResumeIfMatches("chats")
+        if (resume != null) {
+            viewingFriendsOnlyStories = resume.friendsOnly
+            viewingStoryInitialSlideIndex = resume.storyIndex
+            viewingStoryGroupIndex = resume.groupIndex
+        }
+    }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var showPostActivityNotifSheet by remember { mutableStateOf(false) }
     var showWelcomeGuide by remember(currentUserId) {
@@ -762,10 +790,23 @@ fun ChatsHomeScreen(
                 }
             }
 
+            val globalVipEventUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 96.dp)
             ) {
+                if (!isSubAccount && globalVipEventUntilMs > nowMillis) {
+                    item(key = "global_vip_pro_giveaway_home_banner") {
+                        val ownBaseTier = userProfile?.ownBaseProTier(staffCapabilities.tier, nowMillis) ?: com.example.data.ProTier.FREE
+                        com.example.ui.components.GlobalVipProEventBannerCard(
+                            untilMillis = globalVipEventUntilMs,
+                            note = com.example.data.GlobalVipProEventState.currentNote(),
+                            isOwnTierAlreadyVipOrStaff = staffCapabilities.isStaff || ownBaseTier == com.example.data.ProTier.VIP_PRO,
+                            onExplorePerks = onOpenBuyPoints,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 if (isSubAccount) {
                     item(key = "sub_account_company_banner") {
                         Surface(
@@ -1991,8 +2032,10 @@ fun ChatsHomeScreen(
                                     val activeStatusLabel = when {
                                         isVoiceCallHere -> "IN CALL"
                                         isPttHere -> "PTT"
+                                        thread.videoBroadcasterIds.isNotEmpty() -> "VIDEO"
                                         else -> null
                                     }
+                                    val isThreadPinned = pinnedThreadIds.contains(thread.id)
                                     com.example.ui.components.PriorityChirpPinnedInboxCard(
                                         thread = thread,
                                         onOpenThread = { onOpenThread(thread.id) },
@@ -2002,15 +2045,99 @@ fun ChatsHomeScreen(
                                             null
                                         },
                                         isActiveVoiceOrPtt = isVoiceCallHere || isPttHere,
-                                        activeVoiceOrPttLabel = activeStatusLabel
+                                        activeVoiceOrPttLabel = activeStatusLabel,
+                                        isPinned = isThreadPinned,
+                                        onTogglePin = if (!isSubAccount) {
+                                            {
+                                                com.example.notifications.UserFavoritesPrefs.togglePinnedThread(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    threadId = thread.id
+                                                )
+                                            }
+                                        } else null,
+                                        onQuickReply = if (!isSubAccount) {
+                                            { replyText -> onQuickReplyToThread(thread, replyText) }
+                                        } else null
                                     )
                                 }
                             }
 
-                            itemsIndexed(
-                                regularThreads,
-                                key = { idx, thread -> "regular_thread_${idx}_${thread.id}" }
-                            ) { _, thread ->
+                            val freshChirpWindowMs = 15L * 60L * 1000L
+                            fun isThreadVoiceActive(t: DirectThread): Boolean =
+                                (isVoiceCallActive && activeVoiceCallThreadId == t.id) ||
+                                    t.voiceCallState.equals("ACTIVE", ignoreCase = true) ||
+                                    t.voiceCallState.equals("RINGING", ignoreCase = true)
+
+                            fun isThreadVideoActive(t: DirectThread): Boolean =
+                                t.videoBroadcasterIds.isNotEmpty()
+
+                            fun isThreadPttActive(t: DirectThread): Boolean =
+                                !t.voxOfficial &&
+                                    t.id !in pendingDisablePttThreadIds && (
+                                        effectiveLivePttThreadId == t.id ||
+                                            t.isPttEnabledFor(currentUserId) ||
+                                            t.isPttListenOnlyEnabledFor(currentUserId) ||
+                                            t.pttEnabledUserIds.isNotEmpty()
+                                        )
+
+                            fun hasThreadFreshChirp(t: DirectThread): Boolean {
+                                val latestChirpMs = maxOf(t.lastAlertAtMillis, t.lastBeepAtMillis, t.lastGroupAlertAtMillis)
+                                val senderId = when {
+                                    t.lastAlertAtMillis == latestChirpMs -> t.lastAlertSenderId
+                                    t.lastBeepAtMillis == latestChirpMs -> t.lastBeepSenderId
+                                    else -> t.lastGroupAlertSenderId
+                                }
+                                return latestChirpMs > 0L &&
+                                    senderId != currentUserId &&
+                                    (nowMillis - latestChirpMs) in 0L..freshChirpWindowMs
+                            }
+
+                            fun isThreadLiveOrEnergetic(t: DirectThread): Boolean {
+                                val typingActive = t.activeTypingUserIds(currentUserId, typingClockMs).isNotEmpty()
+                                return isThreadVoiceActive(t) ||
+                                    isThreadVideoActive(t) ||
+                                    isThreadPttActive(t) ||
+                                    hasThreadFreshChirp(t) ||
+                                    typingActive
+                            }
+
+                            fun isThreadPinnedOrFavorite(t: DirectThread): Boolean =
+                                pinnedThreadIds.contains(t.id) ||
+                                    (!t.isGroup && favoriteFriendIds.contains(t.otherUserId(currentUserId)))
+
+                            val activeNowThreads = regularThreads
+                                .filter { isThreadLiveOrEnergetic(it) }
+                                .sortedWith(
+                                    compareByDescending<DirectThread> { if (isThreadVoiceActive(it)) 4 else 0 }
+                                        .thenByDescending { if (isThreadVideoActive(it)) 3 else 0 }
+                                        .thenByDescending { if (isThreadPttActive(it)) 2 else 0 }
+                                        .thenByDescending { if (hasThreadFreshChirp(it)) 1 else 0 }
+                                        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                                )
+
+                            val activeNowIds = activeNowThreads.map { it.id }.toSet()
+
+                            val pinnedRegularThreads = regularThreads
+                                .filter { it.id !in activeNowIds && isThreadPinnedOrFavorite(it) }
+                                .sortedWith(
+                                    compareByDescending<DirectThread> { it.isUnreadFor(currentUserId) }
+                                        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                                )
+
+                            val pinnedIds = pinnedRegularThreads.map { it.id }.toSet()
+
+                            val otherRecentThreads = regularThreads
+                                .filter { it.id !in activeNowIds && it.id !in pinnedIds }
+                                .sortedWith(
+                                    compareByDescending<DirectThread> { it.isUnreadFor(currentUserId) }
+                                        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                                )
+
+                            val showSectionLabels = activeNowThreads.isNotEmpty() || pinnedRegularThreads.isNotEmpty()
+
+                            @Composable
+                            fun renderThreadRow(thread: DirectThread) {
                                 val otherUid = thread.otherUserId(currentUserId)
                                 val otherDirEntry = if (thread.isGroup) null else directoryByUid[otherUid]
                                 val rowTypingLabel = thread.formatTypingLabel(
@@ -2018,13 +2145,12 @@ fun ChatsHomeScreen(
                                     nowMs = typingClockMs,
                                     nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
                                 )
-                                val isVoiceCallHere = isVoiceCallActive && activeVoiceCallThreadId == thread.id
-                                val isPttHere = !thread.voxOfficial &&
-                                    thread.id !in pendingDisablePttThreadIds && (
-                                        effectiveLivePttThreadId == thread.id ||
-                                            thread.isPttEnabledFor(currentUserId) ||
-                                            thread.isPttListenOnlyEnabledFor(currentUserId)
-                                        )
+                                val isVoiceCallHere = isThreadVoiceActive(thread)
+                                val isVideoHere = isThreadVideoActive(thread)
+                                val isPttHere = isThreadPttActive(thread)
+                                val hasFreshChirpHere = hasThreadFreshChirp(thread)
+                                val isPinnedHere = pinnedThreadIds.contains(thread.id) ||
+                                    (!thread.isGroup && favoriteFriendIds.contains(otherUid))
                                 SnapChatFeedRow(
                                     thread = thread,
                                     currentUserId = currentUserId,
@@ -2041,7 +2167,36 @@ fun ChatsHomeScreen(
                                     typingLabel = rowTypingLabel,
                                     isActivePtt = isPttHere,
                                     isActiveVoiceCall = isVoiceCallHere,
-                                    onEndVoiceCall = if (isVoiceCallHere) {
+                                    isActiveVideo = isVideoHere,
+                                    hasFreshChirp = hasFreshChirpHere,
+                                    isPinned = isPinnedHere,
+                                    onTogglePin = if (!isSubAccount && !thread.voxOfficial) {
+                                        {
+                                            val inPinned = pinnedThreadIds.contains(thread.id)
+                                            val inFavFriend = !thread.isGroup && favoriteFriendIds.contains(otherUid)
+                                            if (inPinned) {
+                                                com.example.notifications.UserFavoritesPrefs.togglePinnedThread(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    threadId = thread.id
+                                                )
+                                            }
+                                            if (inFavFriend && !inPinned) {
+                                                com.example.notifications.UserFavoritesPrefs.toggleFavoriteFriend(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    friendUid = otherUid
+                                                )
+                                            } else if (!inPinned && !inFavFriend) {
+                                                com.example.notifications.UserFavoritesPrefs.togglePinnedThread(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    threadId = thread.id
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    onEndVoiceCall = if (isVoiceCallActive && activeVoiceCallThreadId == thread.id) {
                                         {
                                             onEndVoiceCall(thread)
                                             PrivateVoiceCallSessionManager.endCallForThread(context, thread.id)
@@ -2058,6 +2213,61 @@ fun ChatsHomeScreen(
                                         else onOpenUserProfile(otherUid)
                                     }
                                 )
+                            }
+
+                            if (activeNowThreads.isNotEmpty()) {
+                                item(key = "section_chats_active_now") {
+                                    ChatsGroupSectionHeader(
+                                        title = "Active Now",
+                                        count = activeNowThreads.size,
+                                        accentColor = SafetyEmerald,
+                                        showLiveDot = true,
+                                        testTag = "chats_section_active_now"
+                                    )
+                                }
+                                itemsIndexed(
+                                    activeNowThreads,
+                                    key = { idx, thread -> "active_thread_${idx}_${thread.id}" }
+                                ) { _, thread ->
+                                    renderThreadRow(thread)
+                                }
+                            }
+
+                            if (pinnedRegularThreads.isNotEmpty()) {
+                                item(key = "section_chats_pinned") {
+                                    ChatsGroupSectionHeader(
+                                        title = "Pinned",
+                                        count = pinnedRegularThreads.size,
+                                        accentColor = ModAmber,
+                                        isStarIcon = true,
+                                        testTag = "chats_section_pinned"
+                                    )
+                                }
+                                itemsIndexed(
+                                    pinnedRegularThreads,
+                                    key = { idx, thread -> "pinned_thread_${idx}_${thread.id}" }
+                                ) { _, thread ->
+                                    renderThreadRow(thread)
+                                }
+                            }
+
+                            if (otherRecentThreads.isNotEmpty()) {
+                                if (showSectionLabels) {
+                                    item(key = "section_chats_recent") {
+                                        ChatsGroupSectionHeader(
+                                            title = "Recent",
+                                            count = otherRecentThreads.size,
+                                            accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            testTag = "chats_section_recent"
+                                        )
+                                    }
+                                }
+                                itemsIndexed(
+                                    otherRecentThreads,
+                                    key = { idx, thread -> "regular_thread_${idx}_${thread.id}" }
+                                ) { _, thread ->
+                                    renderThreadRow(thread)
+                                }
                             }
                         }
                     }
@@ -2210,6 +2420,8 @@ fun ChatsHomeScreen(
             FullScreenStoryViewerDialog(
                 storyGroups = viewerGroups,
                 initialGroupIndex = initialIdx.coerceIn(0, viewerGroups.lastIndex),
+                initialStoryIndex = viewingStoryInitialSlideIndex,
+                sourceScreen = "chats",
                 currentUserId = currentUserId,
                 isAdmin = staffCapabilities.isAdmin,
                 onReactToStory = onReactToStory,
@@ -2220,6 +2432,7 @@ fun ChatsHomeScreen(
                 onOpenAuthorProfile = onOpenUserProfile,
                 onDismiss = {
                     viewingStoryGroupIndex = null
+                    viewingStoryInitialSlideIndex = 0
                     viewingFriendsOnlyStories = false
                 },
                 onLoadStoryVideoChunks = onLoadStoryVideoChunks,
@@ -2227,10 +2440,12 @@ fun ChatsHomeScreen(
                 onLikeStory = onLikeStory,
                 onObserveStoryComments = onObserveStoryComments,
                 onAddStoryComment = onAddStoryComment,
-                onDeleteStoryComment = onDeleteStoryComment
+                onDeleteStoryComment = onDeleteStoryComment,
+                onQuickReplyToStory = onQuickReplyToStoryAuthor
             )
         } else {
             viewingStoryGroupIndex = null
+            viewingStoryInitialSlideIndex = 0
             viewingFriendsOnlyStories = false
         }
     }
@@ -2547,12 +2762,12 @@ fun ChatsHomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Post & Picture Notifications",
+                            text = "Likes, Stories & Comments",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Alerts when someone reacts, likes, or comments on your posts or pictures",
+                            text = "In-app bell feed for likes, post likes, story likes, reactions & comments",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2584,16 +2799,7 @@ fun ChatsHomeScreen(
                             .fillMaxWidth()
                             .clickable {
                                 val next = !postActivityNotifEnabled
-                                if (next && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                                    !com.example.notifications.DirectMessageNotificationHelper.hasNotificationPermission(context)
-                                ) {
-                                    postNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, next)
-                                    if (next) {
-                                        com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
-                                    }
-                                }
+                                com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, next)
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2607,15 +2813,15 @@ fun ChatsHomeScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (postActivityNotifEnabled) "Notifications ON" else "Notifications OFF",
+                                text = if (postActivityNotifEnabled) "In-App Bell Alerts ON" else "In-App Bell Alerts OFF",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (postActivityNotifEnabled) {
-                                    "You'll be notified for reactions, likes & comments"
+                                    "Likes, story likes & comments appear here (no phone notifications)"
                                 } else {
-                                    "Muted — turn on to get post & picture alerts"
+                                    "Paused — turn on to track likes, story likes & comments here"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2624,16 +2830,7 @@ fun ChatsHomeScreen(
                         Switch(
                             checked = postActivityNotifEnabled,
                             onCheckedChange = { enable ->
-                                if (enable && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-                                    !com.example.notifications.DirectMessageNotificationHelper.hasNotificationPermission(context)
-                                ) {
-                                    postNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, enable)
-                                    if (enable) {
-                                        com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
-                                    }
-                                }
+                                com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, enable)
                             },
                             modifier = Modifier.testTag("chats_post_activity_notif_switch")
                         )
@@ -2642,7 +2839,7 @@ fun ChatsHomeScreen(
 
                 if (recentPostActivities.isEmpty()) {
                     Text(
-                        text = "No recent reactions or comments yet. When someone reacts or comments on your posts or pictures, it will appear here and send a notification.",
+                        text = "No recent likes, story likes, or comments yet. When someone likes or comments on your posts, stories, or pictures, it will appear right here.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
@@ -2705,6 +2902,15 @@ fun ChatsHomeScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (item.timestampMillis > 0L) {
+                                            Text(
+                                                text = formatTimestampShort(
+                                                    com.google.firebase.Timestamp(java.util.Date(item.timestampMillis))
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                                             )
                                         }
                                     }
@@ -2905,6 +3111,10 @@ private fun SnapChatFeedRow(
     typingLabel: String? = null,
     isActivePtt: Boolean = false,
     isActiveVoiceCall: Boolean = false,
+    isActiveVideo: Boolean = false,
+    hasFreshChirp: Boolean = false,
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     onEndVoiceCall: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
@@ -2913,7 +3123,7 @@ private fun SnapChatFeedRow(
 ) {
     val isGroup = thread.isGroup
     val isVoxOfficial = thread.voxOfficial
-    val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall)
+    val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall || isActiveVideo)
     val rowContext = LocalContext.current
     LaunchedEffect(Unit) {
         com.example.notifications.FriendCustomizationPrefs.ensureLoaded(rowContext)
@@ -2946,7 +3156,9 @@ private fun SnapChatFeedRow(
     val cardColor = when {
         isVoxOfficial -> LiveCoral.copy(alpha = 0.09f).compositeOver(baseSurface)
         isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.11f).compositeOver(baseSurface)
+        hasFreshChirp -> ModAmber.copy(alpha = 0.09f).compositeOver(baseSurface)
         isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f).compositeOver(baseSurface)
+        isPinned -> ModAmber.copy(alpha = 0.05f).compositeOver(baseSurface)
         else -> baseSurface
     }
 
@@ -2959,13 +3171,17 @@ private fun SnapChatFeedRow(
             width = when {
                 isVoxOfficial -> 1.8.dp
                 isActiveVoiceOrPtt -> 2.dp
+                hasFreshChirp -> 1.5.dp
                 isUnread -> 1.4.dp
+                isPinned -> 1.2.dp
                 else -> 0.8.dp
             },
             color = when {
                 isVoxOfficial -> LiveCoral
                 isActiveVoiceOrPtt -> SafetyEmerald
+                hasFreshChirp -> ModAmber
                 isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                isPinned -> ModAmber.copy(alpha = 0.55f)
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
             }
         ),
@@ -3178,9 +3394,23 @@ private fun SnapChatFeedRow(
                         }
                     }
                     if (isActiveVoiceOrPtt) {
+                        val badgeColor = when {
+                            isActiveVideo && !isActiveVoiceCall && !isActivePtt -> LiveCoral
+                            else -> SafetyEmerald
+                        }
+                        val badgeIcon = when {
+                            isActiveVoiceCall -> Icons.Rounded.Call
+                            isActiveVideo -> Icons.Rounded.Videocam
+                            else -> Icons.Rounded.RecordVoiceOver
+                        }
+                        val badgeLabel = when {
+                            isActiveVoiceCall -> "IN CALL"
+                            isActiveVideo -> "VIDEO"
+                            else -> "PTT"
+                        }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SafetyEmerald,
+                            color = badgeColor,
                             modifier = Modifier.testTag("chat_active_voice_ptt_badge_${thread.id}")
                         ) {
                             Row(
@@ -3189,15 +3419,39 @@ private fun SnapChatFeedRow(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isActiveVoiceCall) Icons.Rounded.Call else Icons.Rounded.RecordVoiceOver,
-                                    contentDescription = if (isActiveVoiceCall) "Active Voice Call" else "Active Push to Talk",
+                                    imageVector = badgeIcon,
+                                    contentDescription = badgeLabel,
                                     tint = Color.White,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = if (isActiveVoiceCall) "IN CALL" else "PTT",
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                     color = Color.White
+                                )
+                            }
+                        }
+                    } else if (hasFreshChirp) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.22f),
+                            modifier = Modifier.testTag("chat_fresh_chirp_badge_${thread.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = "New chirp",
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "CHIRP",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = ModAmber
                                 )
                             }
                         }
@@ -3280,6 +3534,22 @@ private fun SnapChatFeedRow(
                 }
             }
 
+            if (onTogglePin != null && !isVoxOfficial) {
+                IconButton(
+                    onClick = onTogglePin,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_pin_button_${thread.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = if (isPinned) "Unpin $title" else "Pin $title",
+                        tint = if (isPinned) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             if (isVoxOfficial && onRemoveClick != null) {
                 IconButton(
                     onClick = onRemoveClick,
@@ -3333,6 +3603,60 @@ private fun SnapChatFeedRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatsGroupSectionHeader(
+    title: String,
+    count: Int,
+    accentColor: Color,
+    showLiveDot: Boolean = false,
+    isStarIcon: Boolean = false,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (showLiveDot) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        } else if (isStarIcon) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.7.sp
+            ),
+            color = accentColor
+        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = accentColor.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+            )
         }
     }
 }

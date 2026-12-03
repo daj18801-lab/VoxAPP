@@ -1022,8 +1022,10 @@ private fun ReelTextureVideoPlayer(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).apply {
+                keepScreenOn = shouldPlay
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        keepScreenOn = playerHolder.desiredPlay
                         playerHolder.release()
                         val surf = Surface(st)
                         playerHolder.surface = surf
@@ -1045,6 +1047,7 @@ private fun ReelTextureVideoPlayer(
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
 
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        keepScreenOn = false
                         playerHolder.release()
                         return true
                     }
@@ -1052,6 +1055,12 @@ private fun ReelTextureVideoPlayer(
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                 }
             }
+        },
+        update = { view ->
+            view.keepScreenOn = shouldPlay
+        },
+        onRelease = { view ->
+            view.keepScreenOn = false
         }
     )
 }

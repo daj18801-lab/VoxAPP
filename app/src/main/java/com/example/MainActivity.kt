@@ -5,11 +5,15 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon as AndroidIcon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,10 +25,13 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Log
+import android.util.Rational
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -186,6 +193,7 @@ import com.example.data.UserProfile
 import com.example.data.VoxStageRepository
 import com.example.data.DirectThread
 import com.example.data.WorkOrderStatus
+import com.example.media.ActiveRoomSessionManager
 import com.example.media.CallRingtoneEngine
 import com.example.media.FloatingVideoSourceType
 import com.example.media.GlobalFloatingVideoManager
@@ -194,12 +202,17 @@ import com.example.media.PrivateVoiceCallSessionManager
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
+import com.example.notifications.IncomingInvitePopupEvent
 import com.example.security.DeviceBanManager
 import com.example.ui.components.SuspendedAccountLoginPopup
 import com.example.security.MessageSpamTracker
+import com.example.ui.components.ActiveSessionPillKind
 import com.example.ui.components.FeatureRestrictedPlaceholder
 import com.example.ui.components.FloatingPttOverlayBubble
 import com.example.ui.components.FloatingResizableCameraWindow
+import com.example.ui.components.PersistentActiveSessionPill
+import com.example.ui.components.PersistentSessionPillState
+import com.example.ui.components.PipFullBleedFloatingVideoOverlay
 import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
@@ -218,6 +231,8 @@ import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.rememberStaffUserQuickController
 import com.example.ui.components.showTopMessage
+import com.example.ui.navigation.NavOriginIcon
+import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.screens.ChatsHomeScreen
 import com.example.ui.screens.CompanyTeamConsoleScreen
 import com.example.ui.screens.DirectChatScreen
@@ -318,10 +333,126 @@ class MainActivity : ComponentActivity() {
     private val pendingDmThreadId = _pendingDmThreadId.asStateFlow()
     private val _pendingUserProfileId = MutableStateFlow<String?>(null)
     private val pendingUserProfileId = _pendingUserProfileId.asStateFlow()
+    private val _pendingRoomId = MutableStateFlow<String?>(null)
+    private val pendingRoomId = _pendingRoomId.asStateFlow()
+    private val _isInPipMode = MutableStateFlow(false)
+    val isInPipMode = _isInPipMode.asStateFlow()
     private var isVolumeDownPttHeld = false
     private var isActivityForeground = false
     private var lastLockScreenLaunchMs = 0L
     private var screenOffReceiverRegistered = false
+    private var pipActionReceiverRegistered = false
+
+    companion object {
+        private const val ACTION_PIP_FLIP_CAMERA = "com.example.ACTION_PIP_FLIP_CAMERA"
+        private const val ACTION_PIP_CLOSE_VIDEO = "com.example.ACTION_PIP_CLOSE_VIDEO"
+    }
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_PIP_FLIP_CAMERA -> {
+                    GlobalFloatingVideoManager.flipCamera(this@MainActivity)
+                }
+                ACTION_PIP_CLOSE_VIDEO -> {
+                    val repo = runCatching {
+                        val dbId = getString(R.string.firestore_database_id)
+                        VoxStageRepository(FirebaseFirestore.getInstance(dbId))
+                    }.getOrNull()
+                    GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                        context = this@MainActivity,
+                        repository = repo,
+                        currentlyVisibleRoute = null
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
+                        runCatching { moveTaskToBack(false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncFloatingVideoPipParams(
+        hasActiveFloatingVideo: Boolean,
+        showFlipAction: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            setPictureInPictureParams(
+                buildFloatingVideoPipParams(
+                    hasActiveFloatingVideo = hasActiveFloatingVideo,
+                    showFlipAction = showFlipAction
+                )
+            )
+        }
+    }
+
+    fun enterFloatingVideoPipMode(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        val session = GlobalFloatingVideoManager.activeSession.value ?: return false
+        val canFlip = session.isSelf ||
+            (session.sourceType == FloatingVideoSourceType.DM && PrivateVoiceCallSessionManager.isCamActive.value) ||
+            (session.sourceType == FloatingVideoSourceType.ROOM && ActiveRoomSessionManager.isForegroundRoomCamActive.value)
+        return runCatching {
+            enterPictureInPictureMode(
+                buildFloatingVideoPipParams(
+                    hasActiveFloatingVideo = true,
+                    showFlipAction = canFlip
+                )
+            )
+        }.getOrDefault(false)
+    }
+
+    private fun buildFloatingVideoPipParams(
+        hasActiveFloatingVideo: Boolean,
+        showFlipAction: Boolean
+    ): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(3, 4))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(hasActiveFloatingVideo)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        val actions = mutableListOf<RemoteAction>()
+        if (hasActiveFloatingVideo) {
+            if (showFlipAction) {
+                val flipIntent = Intent(ACTION_PIP_FLIP_CAMERA).setPackage(packageName)
+                val flipPi = PendingIntent.getBroadcast(
+                    this,
+                    4431,
+                    flipIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                actions.add(
+                    RemoteAction(
+                        AndroidIcon.createWithResource(this, android.R.drawable.ic_menu_rotate),
+                        "Flip Camera",
+                        "Flip camera",
+                        flipPi
+                    )
+                )
+            }
+            val closeIntent = Intent(ACTION_PIP_CLOSE_VIDEO).setPackage(packageName)
+            val closePi = PendingIntent.getBroadcast(
+                this,
+                4432,
+                closeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            actions.add(
+                RemoteAction(
+                    AndroidIcon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                    "Close Video",
+                    "Close floating video",
+                    closePi
+                )
+            )
+        }
+        builder.setActions(actions)
+        return builder.build()
+    }
 
     private val foregroundScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -388,6 +519,9 @@ class MainActivity : ComponentActivity() {
         // lock screen stays armed the next time the phone locks.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (GlobalFloatingVideoManager.activeSession.value != null && enterFloatingVideoPipMode()) {
+                    return
+                }
                 val keepAliveInBackground =
                     DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@MainActivity) ||
                         LivePttSessionManager.isConnected.value ||
@@ -416,6 +550,21 @@ class MainActivity : ComponentActivity() {
                 screenOffReceiverRegistered = true
             }
         }
+        if (!pipActionReceiverRegistered) {
+            runCatching {
+                val pipFilter = IntentFilter().apply {
+                    addAction(ACTION_PIP_FLIP_CAMERA)
+                    addAction(ACTION_PIP_CLOSE_VIDEO)
+                }
+                ContextCompat.registerReceiver(
+                    this,
+                    pipActionReceiver,
+                    pipFilter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                pipActionReceiverRegistered = true
+            }
+        }
         handleNotificationIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -430,11 +579,50 @@ class MainActivity : ComponentActivity() {
         setContent {
             val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
             val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
+            val targetRoomId by pendingRoomId.collectAsStateWithLifecycle()
+            val pipMode by isInPipMode.collectAsStateWithLifecycle()
             VoxStageRoot(
                 pendingDmThreadId = targetDmThreadId,
                 onConsumePendingDmThread = { _pendingDmThreadId.value = null },
                 pendingUserProfileId = targetUserProfileId,
-                onConsumePendingUserProfile = { _pendingUserProfileId.value = null }
+                onConsumePendingUserProfile = { _pendingUserProfileId.value = null },
+                pendingRoomId = targetRoomId,
+                onConsumePendingRoom = { _pendingRoomId.value = null },
+                isInPipMode = pipMode,
+                onEnterPipMode = { enterFloatingVideoPipMode() }
+            )
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !isInPictureInPictureMode &&
+            GlobalFloatingVideoManager.activeSession.value != null
+        ) {
+            enterFloatingVideoPipMode()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        _isInPipMode.value = isInPictureInPictureMode
+        if (!isInPictureInPictureMode &&
+            lifecycle.currentState == Lifecycle.State.CREATED &&
+            GlobalFloatingVideoManager.activeSession.value != null
+        ) {
+            // User swiped/dismissed the PiP window instead of expanding back to VOX — end floating feed cleanly.
+            val repo = runCatching {
+                val dbId = getString(R.string.firestore_database_id)
+                VoxStageRepository(FirebaseFirestore.getInstance(dbId))
+            }.getOrNull()
+            GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                context = this,
+                repository = repo,
+                currentlyVisibleRoute = null
             )
         }
     }
@@ -443,6 +631,10 @@ class MainActivity : ComponentActivity() {
         if (screenOffReceiverRegistered) {
             screenOffReceiverRegistered = false
             runCatching { unregisterReceiver(foregroundScreenOffReceiver) }
+        }
+        if (pipActionReceiverRegistered) {
+            pipActionReceiverRegistered = false
+            runCatching { unregisterReceiver(pipActionReceiver) }
         }
         if (isFinishing && !isChangingConfigurations) {
             com.example.media.AppConnectionShutdownManager.disconnectAllOnAppClose(
@@ -539,6 +731,11 @@ class MainActivity : ComponentActivity() {
             _pendingUserProfileId.value = profileUserId
             intent.removeExtra(DirectMessageNotificationHelper.EXTRA_OPEN_USER_PROFILE_ID)
         }
+        val roomId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_OPEN_ROOM_ID)
+        if (!roomId.isNullOrBlank()) {
+            _pendingRoomId.value = roomId
+            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_OPEN_ROOM_ID)
+        }
     }
 }
 
@@ -547,7 +744,11 @@ fun VoxStageRoot(
     pendingDmThreadId: String? = null,
     onConsumePendingDmThread: () -> Unit = {},
     pendingUserProfileId: String? = null,
-    onConsumePendingUserProfile: () -> Unit = {}
+    onConsumePendingUserProfile: () -> Unit = {},
+    pendingRoomId: String? = null,
+    onConsumePendingRoom: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onEnterPipMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val auth = Firebase.auth
@@ -601,6 +802,7 @@ fun VoxStageRoot(
             runCatching { CallRingtoneEngine.stopAll() }
             runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(context) }
             runCatching { LivePttSessionManager.disconnectAllForAppClose(context) }
+            runCatching { ActiveRoomSessionManager.clearAllForShutdown() }
         }
         val activeSignedOutTheme = remember(selectedSignedOutTheme) {
             AppThemePreferences.resolveTheme(selectedSignedOutTheme, nightModeEnabled = false)
@@ -688,6 +890,10 @@ fun VoxStageRoot(
                 onConsumePendingDmThread = onConsumePendingDmThread,
                 pendingUserProfileId = pendingUserProfileId,
                 onConsumePendingUserProfile = onConsumePendingUserProfile,
+                pendingRoomId = pendingRoomId,
+                onConsumePendingRoom = onConsumePendingRoom,
+                isInPipMode = isInPipMode,
+                onEnterPipMode = onEnterPipMode,
                 onRequestAdminRelogin = {
                     pendingAdminRelogin = true
                     trialNoticeMessage = "Admin preview closed — signing you back in as Admin."
@@ -788,6 +994,10 @@ private fun AuthenticatedVoxStageApp(
     onConsumePendingDmThread: () -> Unit,
     pendingUserProfileId: String? = null,
     onConsumePendingUserProfile: () -> Unit = {},
+    pendingRoomId: String? = null,
+    onConsumePendingRoom: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onEnterPipMode: () -> Unit = {},
     onRequestAdminRelogin: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -914,7 +1124,21 @@ private fun AuthenticatedVoxStageApp(
         AppThemePreferences.ensureLoaded(context)
     }
     val selectedAppTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
-    val allowCustomAppThemes = userProfile?.hasCustomAppThemes(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    var globalVipProExpiryTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(appConfig.globalVipProUntilMillis, appConfig.globalVipProNote) {
+        com.example.data.GlobalVipProEventState.updateFromConfig(appConfig)
+        val remainingMs = appConfig.globalVipProUntilMillis - System.currentTimeMillis()
+        if (remainingMs > 0L) {
+            delay(remainingMs + 300L)
+            globalVipProExpiryTick += 1
+        }
+    }
+    val isGlobalVipProEventActive = remember(appConfig.globalVipProUntilMillis, globalVipProExpiryTick, nowClockMs) {
+        appConfig.isGlobalVipProActive(nowClockMs)
+    }
+    val allowCustomAppThemes = remember(userProfile, staffCapabilities.tier, isGlobalVipProEventActive) {
+        userProfile?.hasCustomAppThemes(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    }
     val activeAppTheme = remember(selectedAppTheme, nightModeEnabled, allowCustomAppThemes) {
         AppThemePreferences.resolveTheme(selectedAppTheme, nightModeEnabled, allowCustomAppThemes)
     }
@@ -936,7 +1160,7 @@ private fun AuthenticatedVoxStageApp(
         activePendingBizReg = null
     }
 
-    LaunchedEffect(currentUserId, userProfile, staffCapabilities.tier) {
+    LaunchedEffect(currentUserId, userProfile, staffCapabilities.tier, isGlobalVipProEventActive) {
         val unlocked = userProfile?.isProActive(staffCapabilities.tier) == true
         DirectMessageNotificationPrefs.setLockScreenCustomBgUnlocked(context, unlocked)
         com.example.media.UsageQuotaManager.syncFromProfile(
@@ -975,6 +1199,7 @@ private fun AuthenticatedVoxStageApp(
     var showAge13PurchaseGate by remember { mutableStateOf(false) }
     var incomingFriendAlertThread by remember { mutableStateOf<com.example.data.DirectThread?>(null) }
     var incomingGroupUrgentAlertThread by remember { mutableStateOf<com.example.data.DirectThread?>(null) }
+    var incomingInvitePopup by remember { mutableStateOf<IncomingInvitePopupEvent?>(null) }
 
     val pttActiveThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val pttPeerName by LivePttSessionManager.activePeerName.collectAsStateWithLifecycle()
@@ -992,6 +1217,12 @@ private fun AuthenticatedVoxStageApp(
     val pttIsVttFinalizing by LivePttSessionManager.isVttFinalizing.collectAsStateWithLifecycle()
     val pttLiveTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
     val pttLastFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
+    val pttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
+    val activeMinimizedRoom by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
+    val activeMinimizedRoomSpeaker by ActiveRoomSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
+    val activePrivateCallPeerName by PrivateVoiceCallSessionManager.activePeerName.collectAsStateWithLifecycle()
+    val activePrivateCallMicOn by PrivateVoiceCallSessionManager.isMicActive.collectAsStateWithLifecycle()
+    val activePrivateCallRemoteSpeaker by PrivateVoiceCallSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
     LaunchedEffect(context) {
         try {
             LivePttSessionManager.syncAudioPrefs(context)
@@ -1117,7 +1348,8 @@ private fun AuthenticatedVoxStageApp(
         realUserProfile?.proTier,
         realStaffCapabilities.isAdmin,
         staffCapabilities.tier,
-        currentUserId
+        currentUserId,
+        isGlobalVipProEventActive
     ) {
         val nowMs = System.currentTimeMillis()
         buildMap {
@@ -1486,7 +1718,88 @@ private fun AuthenticatedVoxStageApp(
 
     var discoverPostsResetToken by remember { mutableIntStateOf(0) }
 
+    fun resolveCurrentOrigin(): Pair<String, NavOriginIcon> {
+        val activeEntry = backStackEntry
+        val route = activeEntry?.destination?.route
+        return when (route) {
+            ROUTE_DM -> {
+                val tid = activeEntry.arguments?.getString("threadId").orEmpty()
+                val thread = (directThreadsState as? UiState.Success)?.data
+                    ?.firstOrNull { it.id == tid }
+                val title = thread?.let {
+                    if (it.isGroup) it.displayTitle(currentUserId)
+                    else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                        context = context,
+                        friendUserId = it.otherUserId(currentUserId),
+                        fallbackName = it.otherName(currentUserId).ifBlank { "DM" }
+                    )
+                }.orEmpty().ifBlank { "DM" }
+                "DM · $title" to NavOriginIcon.DM
+            }
+            ROUTE_ROOM -> {
+                val rid = activeEntry.arguments?.getString("roomId").orEmpty()
+                val roomTitle = (publicRoomsState as? UiState.Success)?.data
+                    ?.firstOrNull { it.id == rid }?.displayTitle()
+                    ?.ifBlank { null }
+                    ?: (mainViewModel.myRoomsState.value as? UiState.Success)?.data
+                        ?.firstOrNull { it.id == rid }?.displayTitle()
+                        ?.ifBlank { null }
+                    ?: "Room"
+                "Room · $roomTitle" to NavOriginIcon.ROOM
+            }
+            ROUTE_USER_PROFILE -> {
+                val uid = activeEntry.arguments?.getString("userId").orEmpty()
+                val name = directoryEntries.firstOrNull { it.userId == uid }?.effectiveDisplayName()
+                    ?.ifBlank { null } ?: "Profile"
+                "$name's Profile" to NavOriginIcon.PROFILE
+            }
+            ROUTE_DISCOVER_USERS -> "Discover" to NavOriginIcon.DISCOVER
+            ROUTE_FRIENDS -> "Friends" to NavOriginIcon.FRIENDS
+            ROUTE_DISCOVER -> "Rooms" to NavOriginIcon.ROOMS
+            ROUTE_PROFILE -> "My Profile" to NavOriginIcon.PROFILE
+            ROUTE_SAFETY -> "Admin Console" to NavOriginIcon.SAFETY
+            ROUTE_WORK_HUB -> "Work Hub" to NavOriginIcon.WORK
+            ROUTE_COMPANY_TEAM -> "Company Team" to NavOriginIcon.WORK
+            else -> "Chats" to NavOriginIcon.CHATS
+        }
+    }
+
+    fun navigateForward(
+        targetRoute: String,
+        replaceRoom: Boolean = false
+    ) {
+        val hasPendingStoryHop = NavigationBreadcrumbManager.pendingStoryResume.value != null &&
+            NavigationBreadcrumbManager.currentOrigin.value?.isStoryOrigin == true
+        if (!hasPendingStoryHop) {
+            val (originLabel, originIcon) = resolveCurrentOrigin()
+            NavigationBreadcrumbManager.pushOrigin(originLabel, originIcon)
+        }
+        navController.navigate(targetRoute) {
+            if (replaceRoom) {
+                popUpTo(ROUTE_ROOM) { inclusive = true }
+            }
+            launchSingleTop = true
+        }
+    }
+
+    fun stepBackOneScreen() {
+        NavigationBreadcrumbManager.popOrigin()
+        val popped = if (navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+        } else {
+            false
+        }
+        if (!popped && currentRoute != ROUTE_CHATS) {
+            NavigationBreadcrumbManager.clearAll()
+            navController.navigate(ROUTE_CHATS) {
+                popUpTo(ROUTE_CHATS) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     fun navigateToTopTab(route: String) {
+        NavigationBreadcrumbManager.clearAll()
         if (route == ROUTE_DISCOVER_USERS) {
             discoverPostsResetToken += 1
         }
@@ -1500,9 +1813,7 @@ private fun AuthenticatedVoxStageApp(
     }
 
     fun openSafetyCenter() {
-        navController.navigate(ROUTE_SAFETY) {
-            launchSingleTop = true
-        }
+        navigateForward(ROUTE_SAFETY)
     }
 
     fun requireAge13ForPurchase(): Boolean {
@@ -1521,13 +1832,34 @@ private fun AuthenticatedVoxStageApp(
             profileInitialTab = 0
             navigateToTopTab(ROUTE_PROFILE)
         } else if (targetUid.isNotBlank()) {
-            navController.navigate("user/$targetUid")
+            navigateForward("user/$targetUid")
         }
     }
 
     fun openProfileBuyPoints() {
         profileInitialTab = 1
         navigateToTopTab(ROUTE_PROFILE)
+    }
+
+    // Prevent accidental swipe-back on the home Chats tab from finishing MainActivity
+    // and terminating an active Voice Call, Live PTT, or Floating Video session.
+    val activeHomeFloatingVideo by GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
+    val isHomeVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val hasActiveLiveSessionOnHome = remember(
+        pttActiveThreadId,
+        pttIsConnected,
+        pttIsConnecting,
+        activeHomeFloatingVideo,
+        isHomeVoiceCallActive,
+        activeMinimizedRoom
+    ) {
+        (!pttActiveThreadId.isNullOrBlank() && (pttIsConnected || pttIsConnecting)) ||
+            activeHomeFloatingVideo != null ||
+            isHomeVoiceCallActive ||
+            activeMinimizedRoom != null
+    }
+    BackHandler(enabled = currentRoute == ROUTE_CHATS && hasActiveLiveSessionOnHome) {
+        (context as? android.app.Activity)?.moveTaskToBack(true)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1573,6 +1905,20 @@ private fun AuthenticatedVoxStageApp(
         if (!targetUid.isNullOrBlank()) {
             openUserProfile(targetUid)
             onConsumePendingUserProfile()
+        }
+    }
+
+    LaunchedEffect(pendingRoomId) {
+        val targetRoom = pendingRoomId
+        if (!targetRoom.isNullOrBlank()) {
+            navController.navigate("room/$targetRoom") {
+                popUpTo(ROUTE_ROOM) { inclusive = true }
+                launchSingleTop = true
+            }
+            if (pendingRoomTransfer?.targetRoomId == targetRoom) {
+                mainViewModel.consumeRoomTransfer()
+            }
+            onConsumePendingRoom()
         }
     }
 
@@ -1658,6 +2004,7 @@ private fun AuthenticatedVoxStageApp(
         if (isSuspendedNow || isCompanySubAccountLockedOut) {
             LivePttSessionManager.disconnect(context)
             com.example.media.PrivateVoiceCallSessionManager.endAnyActiveCall(context)
+            ActiveRoomSessionManager.clearAllForShutdown()
         } else if (isSubPttBlocked) {
             LivePttSessionManager.disconnect(context)
         }
@@ -1792,6 +2139,7 @@ private fun AuthenticatedVoxStageApp(
             CallRingtoneEngine.stopAll()
             LivePttSessionManager.disconnect(context)
             PrivateVoiceCallSessionManager.endAnyActiveCall(context)
+            ActiveRoomSessionManager.clearAllForShutdown()
         }
     }
 
@@ -1800,6 +2148,44 @@ private fun AuthenticatedVoxStageApp(
     val activeSessionStartedAtMillis by PrivateVoiceCallSessionManager.sessionStartedAtMillis.collectAsStateWithLifecycle()
     val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
     val isAnyPrivateSessionConnected by PrivateVoiceCallSessionManager.isConnected.collectAsStateWithLifecycle()
+    val isForegroundRoomCamActive by ActiveRoomSessionManager.isForegroundRoomCamActive.collectAsStateWithLifecycle()
+    val activeMinimizedRoomForWakeLock by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
+    val globalFloatingVideoForWakeLock by GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
+    val keepScreenAwakeForCameraOrVideo = isAnyPrivateCamActive ||
+        isForegroundRoomCamActive ||
+        activeMinimizedRoomForWakeLock?.isCamActive == true ||
+        globalFloatingVideoForWakeLock != null
+    DisposableEffect(keepScreenAwakeForCameraOrVideo) {
+        val window = (context as? Activity)?.window
+        if (keepScreenAwakeForCameraOrVideo) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    LaunchedEffect(
+        globalFloatingVideoForWakeLock,
+        isAnyPrivateCamActive,
+        isForegroundRoomCamActive,
+        isInPipMode
+    ) {
+        val activeSession = globalFloatingVideoForWakeLock
+        val canFlip = activeSession != null && (
+            activeSession.isSelf ||
+                (activeSession.sourceType == FloatingVideoSourceType.DM && isAnyPrivateCamActive) ||
+                (activeSession.sourceType == FloatingVideoSourceType.ROOM && isForegroundRoomCamActive)
+            )
+        (context as? MainActivity)?.syncFloatingVideoPipParams(
+            hasActiveFloatingVideo = activeSession != null,
+            showFlipAction = canFlip
+        )
+        if (isInPipMode && activeSession == null) {
+            runCatching { (context as? Activity)?.moveTaskToBack(false) }
+        }
+    }
     LaunchedEffect(
         allDirectThreads,
         isAnyPrivateVoiceCallActive,
@@ -2097,26 +2483,45 @@ private fun AuthenticatedVoxStageApp(
         pendingRoomTransfer?.createdAt
     ) {
         val transfer = pendingRoomTransfer ?: return@LaunchedEffect
+        val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
         val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
-        if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
+        val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
+        val inviteEvent = if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
             val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
-            val message = "${transfer.movedByAdminName} connected you with $supportLabel for support chat$note"
-            navController.navigate("dm/${transfer.targetThreadId}") {
-                launchSingleTop = true
-            }
-            mainViewModel.consumeRoomTransfer()
-            scope.launch {
-                snackbarHostState.showTopMessage(message)
-            }
+            IncomingInvitePopupEvent(
+                id = "transfer_dm_${transfer.targetThreadId}_$tsKey",
+                isRoomInvite = false,
+                title = supportLabel,
+                subtitle = "DM Invite",
+                body = "$inviterName invited you to chat with $supportLabel$note",
+                targetThreadId = transfer.targetThreadId,
+                inviterName = inviterName,
+                consumesRoomTransfer = true
+            )
         } else if (transfer.targetRoomId.isNotBlank()) {
-            val message = "${transfer.movedByAdminName} moved you to \"${transfer.targetRoomTitle}\"$note"
-            navController.navigate("room/${transfer.targetRoomId}") {
-                popUpTo(ROUTE_ROOM) { inclusive = true }
-                launchSingleTop = true
-            }
-            mainViewModel.consumeRoomTransfer()
-            scope.launch {
-                snackbarHostState.showTopMessage(message)
+            val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
+            IncomingInvitePopupEvent(
+                id = "transfer_room_${transfer.targetRoomId}_$tsKey",
+                isRoomInvite = true,
+                title = roomTitle,
+                subtitle = "Room Invite",
+                body = "$inviterName invited you to join \"$roomTitle\"$note",
+                targetRoomId = transfer.targetRoomId,
+                inviterName = inviterName,
+                consumesRoomTransfer = true
+            )
+        } else {
+            null
+        }
+        if (inviteEvent != null && incomingInvitePopup?.id != inviteEvent.id) {
+            incomingInvitePopup = inviteEvent
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.incomingInviteEvents.collect { invite ->
+            if (incomingInvitePopup?.id != invite.id) {
+                incomingInvitePopup = invite
             }
         }
     }
@@ -2143,13 +2548,8 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    LaunchedEffect(Unit) {
-        DirectMessageNotificationHelper.postActivityEvents.collect { event ->
-            if (!latestIsDndActive) {
-                snackbarHostState.showTopMessage("${event.badgeEmoji} ${event.title}")
-            }
-        }
-    }
+    // Post likes, story likes, reactions, and comments are routed directly to the
+    // Notification Bell tab at the top of the Chat tab (no snackbar or phone notification).
 
     // Real-time Staff / Admin Force-Disconnect & Session Reset observer
     var lastHandledForceSessionResetMs by remember(currentUserId) { mutableLongStateOf(-1L) }
@@ -2511,7 +2911,7 @@ private fun AuthenticatedVoxStageApp(
                                         isPublishingPost = isPublishingPost,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
                                         onOpenThread = { threadId ->
-                                            navController.navigate("dm/$threadId")
+                                            navigateForward("dm/$threadId")
                                         },
                                         onStartChatWithUser = { otherUid, otherName, otherColor, otherTier ->
                                             mainViewModel.startPrivateChat(
@@ -2520,7 +2920,7 @@ private fun AuthenticatedVoxStageApp(
                                                 otherColorHex = otherColor,
                                                 otherTier = otherTier,
                                                 onThreadReady = { threadId ->
-                                                    navController.navigate("dm/$threadId")
+                                                    navigateForward("dm/$threadId")
                                                 }
                                             )
                                         },
@@ -2537,13 +2937,13 @@ private fun AuthenticatedVoxStageApp(
                                         isCompanySupervisor = isCompanySupervisor,
                                         pendingWorkOrdersCount = unackWorkOrdersCount,
                                         onOpenCompanyConsole = {
-                                            navController.navigate(ROUTE_COMPANY_TEAM) { launchSingleTop = true }
+                                            navigateForward(ROUTE_COMPANY_TEAM)
                                         },
                                         onOpenWorkHub = { navigateToTopTab(ROUTE_WORK_HUB) },
                                         onToggleDnd = mainViewModel::setDoNotDisturb,
                                         onAddUserToThread = { thread, candidate ->
                                             mainViewModel.addUserToPrivateChat(thread, candidate) { newTid ->
-                                                navController.navigate("dm/$newTid")
+                                                navigateForward("dm/$newTid")
                                             }
                                         },
                                         onRemoveUserFromThread = { thread, targetUid, targetName ->
@@ -2625,6 +3025,20 @@ private fun AuthenticatedVoxStageApp(
                                           },
                                           onDeleteStory = mainViewModel::deleteProfilePost,
                                           onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                                          onQuickReplyToThread = { thread, replyText ->
+                                              mainViewModel.sendQuickReplyToThread(thread, replyText)
+                                          },
+                                          onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                                              mainViewModel.sendQuickStoryReplyToAuthor(
+                                                  authorUserId = authorId,
+                                                  authorName = authorName,
+                                                  authorColorHex = authorColor,
+                                                  authorTier = authorTier,
+                                                  storyCaptionSnippet = snippet,
+                                                  replyText = replyText,
+                                                  onResult = cb
+                                              )
+                                          },
                                          onRestrictPrivilegesFromReport = { targetUid, targetName, disabledFeatures, featureSuspensions, reason, reportIds ->
                                              mainViewModel.updateUserFeatureRestrictions(
                                                  targetUserId = targetUid,
@@ -2691,21 +3105,19 @@ private fun AuthenticatedVoxStageApp(
                                         teamWorkOrders = teamWorkOrders,
                                         teamEmployeeRequests = teamEmployeeRequests,
                                         directoryEntries = directoryEntries,
-                                        onBack = { navController.popBackStack() },
+                                        onBack = { stepBackOneScreen() },
                                         onOpenCompanyDm = { companyName ->
                                             val existingId = companyThread?.id
                                             if (!existingId.isNullOrBlank()) {
-                                                navController.navigate(dmRoute(existingId, false)) { launchSingleTop = true }
+                                                navigateForward(dmRoute(existingId, false))
                                             } else {
                                                 mainViewModel.openOrCreateCompanyGroupDm(companyName) { threadId ->
-                                                    navController.navigate(dmRoute(threadId, false)) { launchSingleTop = true }
+                                                    navigateForward(dmRoute(threadId, false))
                                                 }
                                             }
                                         },
                                         onOpenSubAccountDm = { threadId, invisible ->
-                                            navController.navigate(dmRoute(threadId, invisible)) {
-                                                launchSingleTop = true
-                                            }
+                                            navigateForward(dmRoute(threadId, invisible))
                                         },
                                         onSaveCompanyCodeAndPin = { companyName, code, pin ->
                                             mainViewModel.saveCompanyCodeAndPin(
@@ -2796,7 +3208,7 @@ private fun AuthenticatedVoxStageApp(
                                                 otherColorHex = otherColor,
                                                 otherTier = otherTier,
                                                 onThreadReady = { threadId ->
-                                                    navController.navigate("dm/$threadId")
+                                                    navigateForward("dm/$threadId")
                                                 }
                                             )
                                         },
@@ -2837,7 +3249,18 @@ private fun AuthenticatedVoxStageApp(
                                         activeStories = activeStories,
                                         onCreateStory = mainViewModel::createStory,
                                         onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
-                                        onEditPost = mainViewModel::updateProfilePost
+                                        onEditPost = mainViewModel::updateProfilePost,
+                                        onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                                            mainViewModel.sendQuickStoryReplyToAuthor(
+                                                authorUserId = authorId,
+                                                authorName = authorName,
+                                                authorColorHex = authorColor,
+                                                authorTier = authorTier,
+                                                storyCaptionSnippet = snippet,
+                                                replyText = replyText,
+                                                onResult = cb
+                                            )
+                                        }
                                     )
                                 }
 
@@ -2911,7 +3334,7 @@ private fun AuthenticatedVoxStageApp(
                                         onToggleInvisiblePreference = mainViewModel::toggleInvisiblePreference,
                                         onOpenRoom = { room ->
                                             if (room.id.isNotBlank() && mainViewModel.canEnterRoomOrNotify(room)) {
-                                                navController.navigate("room/${room.id}")
+                                                navigateForward("room/${room.id}")
                                             }
                                         },
                                         onRoomPinVerified = mainViewModel::setVerifiedPinForRoom,
@@ -2933,7 +3356,7 @@ private fun AuthenticatedVoxStageApp(
                                                 pinLocked = pinLocked,
                                                 roomPinCode = roomPinCode,
                                                 onCreated = { newRoomId ->
-                                                    navController.navigate("room/$newRoomId")
+                                                    navigateForward("room/$newRoomId")
                                                 }
                                             )
                                         },
@@ -3138,6 +3561,8 @@ private fun AuthenticatedVoxStageApp(
                                         onAdminEditAlert = mainViewModel::adminEditAlert,
                                         onAdminDeleteAlert = mainViewModel::adminDeleteAlert,
                                         onUpdateAppConfig = mainViewModel::updateAppConfig,
+                                        onGrantGlobalVipPro = mainViewModel::grantGlobalVipProToAllUsers,
+                                        onEndGlobalVipPro = mainViewModel::endGlobalVipProForAllUsers,
                                         onSendUserToRoom = mainViewModel::sendUserToRoom,
                                         directoryEntries = directoryEntries,
                                         onSendUserToSupportChat = mainViewModel::sendUserToSupportChat,
@@ -3148,7 +3573,7 @@ private fun AuthenticatedVoxStageApp(
                                         onEditMassVoxMessage = mainViewModel::editMassVoxMessage,
                                         onDeleteMassVoxMessage = mainViewModel::deleteMassVoxMessage,
                                         onDeleteAppBroadcast = mainViewModel::deleteAppBroadcast,
-                                        onBack = { navController.popBackStack() },
+                                        onBack = { stepBackOneScreen() },
                                         moderationFiles = allModerationFiles,
                                         onObserveUserFileNotes = mainViewModel::observeUserFileNotes,
                                         onAddStaffNoteToUserFile = { uid, name, text, onSaved ->
@@ -3313,7 +3738,7 @@ private fun AuthenticatedVoxStageApp(
                                                     currentThread = targetThread,
                                                     addedUser = addedUser,
                                                     onOpenThread = { nextThreadId ->
-                                                        navController.navigate("dm/$nextThreadId")
+                                                        navigateForward("dm/$nextThreadId")
                                                     }
                                                 )
                                             },
@@ -3330,7 +3755,7 @@ private fun AuthenticatedVoxStageApp(
                                                     otherColorHex = otherColor,
                                                     otherTier = otherTier,
                                                     onThreadReady = { nextThreadId ->
-                                                        navController.navigate("dm/$nextThreadId")
+                                                        navigateForward("dm/$nextThreadId")
                                                     }
                                                 )
                                             },
@@ -3350,7 +3775,26 @@ private fun AuthenticatedVoxStageApp(
                                                 )
                                             },
                                             initialInvisibleOwnerMode = initialInvisible,
-                                            onBack = { navController.popBackStack() }
+                                            activeStories = activeStories,
+                                            onReactToStory = mainViewModel::togglePostReaction,
+                                            onLikeStory = mainViewModel::toggleLikePost,
+                                            onDeleteStory = mainViewModel::deleteProfilePost,
+                                            onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                                            onObserveStoryComments = mainViewModel::observePostComments,
+                                            onAddStoryComment = mainViewModel::addPostComment,
+                                            onDeleteStoryComment = mainViewModel::deletePostComment,
+                                            onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                                                mainViewModel.sendQuickStoryReplyToAuthor(
+                                                    authorUserId = authorId,
+                                                    authorName = authorName,
+                                                    authorColorHex = authorColor,
+                                                    authorTier = authorTier,
+                                                    storyCaptionSnippet = snippet,
+                                                    replyText = replyText,
+                                                    onResult = cb
+                                                )
+                                            },
+                                            onBack = { stepBackOneScreen() }
                                         )
                                     }
                                 }
@@ -3394,12 +3838,31 @@ private fun AuthenticatedVoxStageApp(
                                                     otherColorHex = otherColor,
                                                     otherTier = otherTier,
                                                     onThreadReady = { nextThreadId ->
-                                                        navController.navigate("dm/$nextThreadId")
+                                                        navigateForward("dm/$nextThreadId")
                                                     }
                                                 )
                                             },
                                             onOpenUserProfile = ::openUserProfile,
-                                            onExitRoom = { navController.popBackStack() }
+                                            activeStories = activeStories,
+                                            onReactToStory = mainViewModel::togglePostReaction,
+                                            onLikeStory = mainViewModel::toggleLikePost,
+                                            onDeleteStory = mainViewModel::deleteProfilePost,
+                                            onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                                            onObserveStoryComments = mainViewModel::observePostComments,
+                                            onAddStoryComment = mainViewModel::addPostComment,
+                                            onDeleteStoryComment = mainViewModel::deletePostComment,
+                                            onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                                                mainViewModel.sendQuickStoryReplyToAuthor(
+                                                    authorUserId = authorId,
+                                                    authorName = authorName,
+                                                    authorColorHex = authorColor,
+                                                    authorTier = authorTier,
+                                                    storyCaptionSnippet = snippet,
+                                                    replyText = replyText,
+                                                    onResult = cb
+                                                )
+                                            },
+                                            onExitRoom = { stepBackOneScreen() }
                                         )
                                     }
                                 }
@@ -3435,7 +3898,7 @@ private fun AuthenticatedVoxStageApp(
                                             viewerIsAdultVerified = viewerIsAdultVerified,
                                             isProcessingWallet = isWalletBusy,
                                             onRequestAgeVerification = {},
-                                            onBack = { navController.popBackStack() },
+                                            onBack = { stepBackOneScreen() },
                                             onOpenUserProfile = ::openUserProfile,
                                             onMessageUser = { otherUid, otherName, otherColor, otherTier ->
                                                 mainViewModel.startPrivateChat(
@@ -3444,7 +3907,7 @@ private fun AuthenticatedVoxStageApp(
                                                     otherColorHex = otherColor,
                                                     otherTier = otherTier,
                                                     onThreadReady = { threadId ->
-                                                        navController.navigate("dm/$threadId")
+                                                        navigateForward("dm/$threadId")
                                                     }
                                                 )
                                             },
@@ -3702,6 +4165,41 @@ private fun AuthenticatedVoxStageApp(
                     }
                 }
 
+                incomingInvitePopup?.let { invite ->
+                    val dismissInvite: () -> Unit = {
+                        DirectMessageNotificationHelper.cancelInviteNotification(context, invite.id)
+                        if (invite.consumesRoomTransfer) {
+                            mainViewModel.consumeRoomTransfer()
+                        }
+                        incomingInvitePopup = null
+                    }
+                    ThemedInAppNotificationDialog(
+                        title = invite.title.ifBlank { if (invite.isRoomInvite) "Chat Room" else "Direct Message" },
+                        subtitle = invite.subtitle.ifBlank { if (invite.isRoomInvite) "Room Invite" else "DM Invite" },
+                        message = invite.body,
+                        icon = Icons.Rounded.NotificationsActive,
+                        primaryButtonLabel = if (invite.isRoomInvite) "Join Room" else "Open DM",
+                        primaryButtonTestTag = "incoming_invite_accept_button",
+                        onPrimaryClick = {
+                            DirectMessageNotificationHelper.cancelInviteNotification(context, invite.id)
+                            if (invite.consumesRoomTransfer) {
+                                mainViewModel.consumeRoomTransfer()
+                            }
+                            incomingInvitePopup = null
+                            if (invite.isRoomInvite && invite.targetRoomId.isNotBlank()) {
+                                navigateForward("room/${invite.targetRoomId}", replaceRoom = true)
+                            } else if (invite.targetThreadId.isNotBlank()) {
+                                DirectMessageNotificationHelper.cancelThreadNotification(context, invite.targetThreadId)
+                                navigateForward("dm/${invite.targetThreadId}")
+                            }
+                        },
+                        secondaryButtonLabel = "Dismiss",
+                        secondaryButtonTestTag = "incoming_invite_dismiss_button",
+                        onSecondaryClick = dismissInvite,
+                        onDismiss = dismissInvite
+                    )
+                }
+
                 if (isSuspendedNow) {
                     val effectiveSuspensionReason = remember(
                         userProfile?.suspensionReason,
@@ -3798,6 +4296,227 @@ private fun AuthenticatedVoxStageApp(
                         )
                     }
                 }
+
+                // Persistent "Now Talking / Active Call" top pill whenever the user has a live DM call,
+                // minimized live Room, or live PTT session while browsing elsewhere in VOX.
+                val currentViewedDmThreadId = if (currentRoute == ROUTE_DM) {
+                    backStackEntry?.arguments?.getString("threadId")
+                } else {
+                    null
+                }
+                val currentViewedRoomId = if (currentRoute == ROUTE_ROOM) {
+                    backStackEntry?.arguments?.getString("roomId")
+                } else {
+                    null
+                }
+                val persistentPillState: PersistentSessionPillState? = remember(
+                    isSuspendedNow,
+                    isReturningDeviceFlagged,
+                    incomingVoiceCallThread,
+                    currentViewedDmThreadId,
+                    currentViewedRoomId,
+                    activePrivateCallThreadId,
+                    activePrivateCallPeerName,
+                    activePrivateCallMicOn,
+                    activePrivateCallRemoteSpeaker,
+                    isAnyPrivateVoiceCallActive,
+                    isAnyPrivateCamActive,
+                    isAnyPrivateSessionConnected,
+                    activeSessionStartedAtMillis,
+                    activeMinimizedRoom,
+                    activeMinimizedRoomSpeaker,
+                    pttActiveThreadId,
+                    pttPeerName,
+                    pttIsConnected,
+                    pttIsConnecting,
+                    pttIsTransmitting,
+                    pttRemoteSpeakerName,
+                    pttIsListenOnly,
+                    pttSilentMode,
+                    allDirectThreads,
+                    currentUserId
+                ) {
+                    if (isSuspendedNow || isReturningDeviceFlagged || incomingVoiceCallThread != null) {
+                        null
+                    } else {
+                        val callTid = activePrivateCallThreadId
+                        val hasLiveDmCall = !callTid.isNullOrBlank() &&
+                            (isAnyPrivateVoiceCallActive || isAnyPrivateCamActive || isAnyPrivateSessionConnected) &&
+                            currentViewedDmThreadId != callTid
+                        val minRoom = activeMinimizedRoom
+                        val hasMinimizedRoom = minRoom != null && currentViewedRoomId != minRoom.roomId
+                        val pttTid = pttActiveThreadId
+                        val hasLivePtt = !pttTid.isNullOrBlank() &&
+                            (pttIsConnected || pttIsConnecting) &&
+                            currentViewedDmThreadId != pttTid
+
+                        when {
+                            hasLiveDmCall && callTid != null -> {
+                                val matchedThread = allDirectThreads.firstOrNull { it.id == callTid }
+                                val title = matchedThread?.let { t ->
+                                    if (t.isGroup) t.displayTitle(currentUserId)
+                                    else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                                        context = context,
+                                        friendUserId = t.otherUserId(currentUserId),
+                                        fallbackName = t.otherName(currentUserId).ifBlank { activePrivateCallPeerName }
+                                    )
+                                }?.ifBlank { null } ?: activePrivateCallPeerName.ifBlank { "Active Call" }
+                                val subtitle = when {
+                                    !activePrivateCallRemoteSpeaker.isNullOrBlank() ->
+                                        "$activePrivateCallRemoteSpeaker talking · Tap to return"
+                                    !activePrivateCallMicOn ->
+                                        "Mic muted · Tap to return"
+                                    isAnyPrivateCamActive ->
+                                        "Video call live · Tap to return"
+                                    else ->
+                                        "Voice call live · Tap to return"
+                                }
+                                PersistentSessionPillState(
+                                    kind = ActiveSessionPillKind.DM_CALL,
+                                    title = title,
+                                    subtitle = subtitle,
+                                    isSpeakingOrLive = !activePrivateCallRemoteSpeaker.isNullOrBlank() ||
+                                        activePrivateCallMicOn ||
+                                        isAnyPrivateCamActive,
+                                    isMuted = !activePrivateCallMicOn,
+                                    isMicControl = true,
+                                    isVideoActive = isAnyPrivateCamActive,
+                                    startedAtMillis = activeSessionStartedAtMillis,
+                                    targetRoute = dmRoute(callTid)
+                                )
+                            }
+                            hasMinimizedRoom && minRoom != null -> {
+                                val subtitle = when {
+                                    !activeMinimizedRoomSpeaker.isNullOrBlank() ->
+                                        "$activeMinimizedRoomSpeaker talking · Tap to return"
+                                    minRoom.isMicActive ->
+                                        "Your mic is live · Tap to return"
+                                    minRoom.isRoomAudioMuted ->
+                                        "Room audio muted · Tap to return"
+                                    else ->
+                                        "Listening live · Tap to return"
+                                }
+                                PersistentSessionPillState(
+                                    kind = ActiveSessionPillKind.LIVE_ROOM,
+                                    title = minRoom.roomTitle.ifBlank { "Live Room" },
+                                    subtitle = subtitle,
+                                    isSpeakingOrLive = !activeMinimizedRoomSpeaker.isNullOrBlank() || minRoom.isMicActive,
+                                    isMuted = if (minRoom.isMicActive) false else minRoom.isRoomAudioMuted,
+                                    isMicControl = minRoom.isMicActive,
+                                    isVideoActive = minRoom.isCamActive,
+                                    startedAtMillis = minRoom.startedAtMillis,
+                                    targetRoute = "room/${minRoom.roomId}"
+                                )
+                            }
+                            hasLivePtt && pttTid != null -> {
+                                val matchedThread = allDirectThreads.firstOrNull { it.id == pttTid }
+                                val title = matchedThread?.let { t ->
+                                    if (t.isGroup) t.displayTitle(currentUserId)
+                                    else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                                        context = context,
+                                        friendUserId = t.otherUserId(currentUserId),
+                                        fallbackName = t.otherName(currentUserId).ifBlank { pttPeerName }
+                                    )
+                                }?.ifBlank { null } ?: pttPeerName.ifBlank { "PTT Live" }
+                                val subtitle = when {
+                                    pttIsTransmitting -> "Transmitting live · Tap to open"
+                                    !pttRemoteSpeakerName.isNullOrBlank() -> "$pttRemoteSpeakerName talking · Tap to open"
+                                    pttSilentMode -> "PTT audio muted · Tap to open"
+                                    pttIsListenOnly -> "Listening live · Tap to open"
+                                    else -> "PTT Live connected · Tap to open"
+                                }
+                                PersistentSessionPillState(
+                                    kind = ActiveSessionPillKind.PTT_LIVE,
+                                    title = title,
+                                    subtitle = subtitle,
+                                    isSpeakingOrLive = pttIsTransmitting || !pttRemoteSpeakerName.isNullOrBlank(),
+                                    isMuted = pttSilentMode,
+                                    isMicControl = false,
+                                    isVideoActive = false,
+                                    startedAtMillis = 0L,
+                                    targetRoute = dmRoute(pttTid)
+                                )
+                            }
+                            else -> null
+                        }
+                    }
+                }
+                val activeSessionRepo = remember(firestoreDatabaseId) {
+                    VoxStageRepository(FirebaseFirestore.getInstance(firestoreDatabaseId))
+                }
+                PersistentActiveSessionPill(
+                    state = persistentPillState,
+                    onReturnToSession = {
+                        val targetRoute = persistentPillState?.targetRoute ?: return@PersistentActiveSessionPill
+                        navController.navigate(targetRoute) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onToggleMute = {
+                        val currentPill = persistentPillState ?: return@PersistentActiveSessionPill
+                        when (currentPill.kind) {
+                            ActiveSessionPillKind.DM_CALL -> {
+                                val callTid = activePrivateCallThreadId ?: return@PersistentActiveSessionPill
+                                val nextMic = !activePrivateCallMicOn
+                                scope.launch {
+                                    PrivateVoiceCallSessionManager.setMicEnabled(
+                                        context = context,
+                                        threadId = callTid,
+                                        peerName = activePrivateCallPeerName.ifBlank { currentPill.title },
+                                        enabled = nextMic,
+                                        markExplicitVoiceCall = false
+                                    )
+                                }
+                            }
+                            ActiveSessionPillKind.LIVE_ROOM -> {
+                                ActiveRoomSessionManager.toggleQuickMute(activeSessionRepo)
+                            }
+                            ActiveSessionPillKind.PTT_LIVE -> {
+                                LivePttSessionManager.setPttSilentMode(context, !pttSilentMode)
+                            }
+                        }
+                    },
+                    onEndSession = {
+                        val currentPill = persistentPillState ?: return@PersistentActiveSessionPill
+                        when (currentPill.kind) {
+                            ActiveSessionPillKind.DM_CALL -> {
+                                val callTid = activePrivateCallThreadId ?: return@PersistentActiveSessionPill
+                                CallRingtoneEngine.stopAll()
+                                GlobalFloatingVideoManager.clearFloatingStateOnly(callTid)
+                                val matchedThread = allDirectThreads.firstOrNull { it.id == callTid }
+                                if (matchedThread != null && !matchedThread.voxOfficial) {
+                                    mainViewModel.endVoiceCallSignal(
+                                        thread = matchedThread,
+                                        forceEndSession = !matchedThread.isGroup
+                                    )
+                                }
+                                PrivateVoiceCallSessionManager.endCallForThread(context, callTid)
+                                scope.launch {
+                                    snackbarHostState.showTopMessage("Call ended.")
+                                }
+                            }
+                            ActiveSessionPillKind.LIVE_ROOM -> {
+                                ActiveRoomSessionManager.leaveMinimizedRoom(context, activeSessionRepo)
+                                scope.launch {
+                                    snackbarHostState.showTopMessage("Left live room.")
+                                }
+                            }
+                            ActiveSessionPillKind.PTT_LIVE -> {
+                                val pttTid = pttActiveThreadId ?: return@PersistentActiveSessionPill
+                                LivePttSessionManager.endPttSessionAndDisableInThread(
+                                    context = context,
+                                    threadId = pttTid,
+                                    disconnectAllDmThreads = false,
+                                    notifyDmUsers = true
+                                )
+                                scope.launch {
+                                    snackbarHostState.showTopMessage("PTT stream ended.")
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
 
                 // In-app floating PTT bubble fallback when system overlay permission isn't granted yet
                 val showInAppFloatingBubble = !canDrawSystemOverlay &&
@@ -3915,28 +4634,42 @@ private fun AuthenticatedVoxStageApp(
                             else -> currentRoute
                         }
 
-                        FloatingResizableCameraWindow(
-                            entry = floatingEntry,
-                            liveKitRoom = liveKitRoom,
-                            liveAmplitude = 0.45f,
-                            selfPreviewEntry = selfPipEntry,
-                            onFlipCamera = { GlobalFloatingVideoManager.flipCamera(context) },
-                            onDockBackToStage = {
-                                GlobalFloatingVideoManager.dockBackToChat { targetRoute ->
-                                    navController.navigate(targetRoute) {
-                                        launchSingleTop = true
+                        if (isInPipMode) {
+                            PipFullBleedFloatingVideoOverlay(
+                                entry = floatingEntry,
+                                liveKitRoom = liveKitRoom,
+                                selfPreviewEntry = selfPipEntry,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            FloatingResizableCameraWindow(
+                                entry = floatingEntry,
+                                liveKitRoom = liveKitRoom,
+                                liveAmplitude = 0.45f,
+                                selfPreviewEntry = selfPipEntry,
+                                onFlipCamera = { GlobalFloatingVideoManager.flipCamera(context) },
+                                onDockBackToStage = {
+                                    GlobalFloatingVideoManager.dockBackToChat { targetRoute ->
+                                        navController.navigate(targetRoute) {
+                                            launchSingleTop = true
+                                        }
                                     }
-                                }
-                            },
-                            onClose = {
-                                GlobalFloatingVideoManager.closeFloatingAndEndFeed(
-                                    context = context,
-                                    repository = floatingRepo,
-                                    currentlyVisibleRoute = resolvedVisibleRoute
-                                )
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                },
+                                onClose = {
+                                    GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                                        context = context,
+                                        repository = floatingRepo,
+                                        currentlyVisibleRoute = resolvedVisibleRoute
+                                    )
+                                },
+                                onFloatOverOtherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    onEnterPipMode
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
 

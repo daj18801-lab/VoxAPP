@@ -114,6 +114,8 @@ import com.example.ui.components.VipProfileBadge
 import com.example.ui.components.VoxProfileCoverBanner
 import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
+import com.example.ui.navigation.NavigationBreadcrumbManager
+import com.example.ui.navigation.OriginBreadcrumbBar
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
@@ -163,7 +165,7 @@ fun UserProfileScreen(
     ) -> Unit = { _, _, _, _, _ -> },
     directoryEntries: List<DirectoryEntry> = emptyList()
 ) {
-    BackHandler(onBack = onBack)
+    val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewerProfile?.userId, viewModel.targetUserId, staffCapabilities.tier) {
         viewModel.recordProfileViewIfNeeded(viewerProfile, staffCapabilities.tier)
@@ -195,6 +197,27 @@ fun UserProfileScreen(
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
     var showStaffCommandsPopup by remember(viewModel.targetUserId) { mutableStateOf(false) }
     val nowMillis = rememberPresenceClockMillis()
+
+    fun handleProfileBack() {
+        when {
+            fullScreenPhotoBase64 != null -> fullScreenPhotoBase64 = null
+            showFullAvatar -> showFullAvatar = false
+            reactionUsersTarget != null -> reactionUsersTarget = null
+            activeCommentsPost != null -> activeCommentsPost = null
+            editingPost != null -> editingPost = null
+            activeSharePost != null -> activeSharePost = null
+            activeConnectionsPopup != null -> activeConnectionsPopup = null
+            showStaffCommandsPopup -> showStaffCommandsPopup = false
+            showBuyPointsDialog -> showBuyPointsDialog = false
+            showSendToSupportDialog -> showSendToSupportDialog = false
+            showGiftProDialog -> showGiftProDialog = false
+            else -> onBack()
+        }
+    }
+
+    BackHandler {
+        handleProfileBack()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
@@ -234,7 +257,7 @@ fun UserProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = onBack,
+                            onClick = { handleProfileBack() },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("user_profile_back_button")
@@ -263,6 +286,10 @@ fun UserProfileScreen(
                             }
                         }
                     }
+                    OriginBreadcrumbBar(
+                        origin = currentNavOrigin,
+                        onBackClick = { handleProfileBack() }
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }

@@ -4,15 +4,19 @@ import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +28,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,11 +41,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -59,6 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,10 +85,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import com.example.ui.navigation.NavOriginIcon
+import com.example.ui.navigation.NavigationBreadcrumbManager
+import com.example.ui.navigation.StoryResumePoint
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -843,7 +859,18 @@ fun FullScreenStoryViewerDialog(
     onLikeStory: ((ProfilePost) -> Unit)? = null,
     onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
-    onDeleteStoryComment: ((String, String) -> Unit)? = null
+    onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    initialStoryIndex: Int = 0,
+    sourceScreen: String = "",
+    onQuickReplyToStory: ((
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit
+    ) -> Unit)? = null
 ) {
     if (storyGroups.isEmpty()) {
         onDismiss()
@@ -851,14 +878,28 @@ fun FullScreenStoryViewerDialog(
     }
 
     val context = LocalContext.current
+    val density = LocalDensity.current
     var groupIndex by remember(initialGroupIndex) {
         mutableIntStateOf(initialGroupIndex.coerceIn(0, storyGroups.lastIndex))
     }
-    var storyIndex by remember(groupIndex) { mutableIntStateOf(0) }
+    var storyIndex by remember(initialGroupIndex, initialStoryIndex) {
+        mutableIntStateOf(initialStoryIndex.coerceAtLeast(0))
+    }
+    var dragDismissOffsetY by remember { mutableFloatStateOf(0f) }
     var isVideoMuted by remember { mutableStateOf(false) }
     var editingStory by remember { mutableStateOf<ProfilePost?>(null) }
     var commentingStory by remember { mutableStateOf<ProfilePost?>(null) }
     var confirmingDeleteStory by remember { mutableStateOf<ProfilePost?>(null) }
+    var isInlineReplyOpen by remember { mutableStateOf(false) }
+    var inlineReplyText by remember { mutableStateOf("") }
+    var isSendingInlineReply by remember { mutableStateOf(false) }
+    var storyFeedbackBanner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(storyFeedbackBanner) {
+        if (storyFeedbackBanner != null) {
+            delay(1600L)
+            storyFeedbackBanner = null
+        }
+    }
 
     val safeGroupIndex = groupIndex.coerceIn(0, storyGroups.lastIndex)
     val activeGroup = storyGroups[safeGroupIndex]
@@ -936,7 +977,10 @@ fun FullScreenStoryViewerDialog(
         animationSpec = tween(durationMillis = slideDurationMs.toInt(), easing = LinearEasing),
         label = "story_slide_progress"
     )
-    val isPausedForOverlay = editingStory != null || commentingStory != null || confirmingDeleteStory != null
+    val isPausedForOverlay = editingStory != null ||
+        commentingStory != null ||
+        confirmingDeleteStory != null ||
+        isInlineReplyOpen
     LaunchedEffect(currentStory.id, isLoadingVideo, isPausedForOverlay) {
         if (isLoadingVideo || isPausedForOverlay) {
             progressTarget = 0f
@@ -958,8 +1002,21 @@ fun FullScreenStoryViewerDialog(
     val canEdit = currentStory.authorId == currentUserId && onEditStory != null
     val canDelete = currentStory.authorId == currentUserId || isAdmin
 
+    val handleStoryDismissRequest: () -> Unit = {
+        when {
+            confirmingDeleteStory != null -> confirmingDeleteStory = null
+            editingStory != null -> editingStory = null
+            commentingStory != null -> commentingStory = null
+            isInlineReplyOpen -> isInlineReplyOpen = false
+            else -> onDismiss()
+        }
+    }
+
+    val dismissThresholdPx = with(density) { 112.dp.toPx() }
+    val swipeScale = (1f - (dragDismissOffsetY / (dismissThresholdPx * 5f)).coerceIn(0f, 0.14f))
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleStoryDismissRequest,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnClickOutside = false
@@ -968,7 +1025,32 @@ fun FullScreenStoryViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0E17))
+                .background(Color(0xFF0A0E17).copy(alpha = (1f - (dragDismissOffsetY / (dismissThresholdPx * 3f)).coerceIn(0f, 0.45f))))
+                .offset { IntOffset(0, dragDismissOffsetY.roundToInt()) }
+                .graphicsLayer {
+                    scaleX = swipeScale
+                    scaleY = swipeScale
+                }
+                .pointerInput(isPausedForOverlay) {
+                    if (isPausedForOverlay) return@pointerInput
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { _, dragAmount ->
+                            val next = (dragDismissOffsetY + dragAmount).coerceAtLeast(0f)
+                            dragDismissOffsetY = next
+                        },
+                        onDragEnd = {
+                            if (dragDismissOffsetY >= dismissThresholdPx) {
+                                dragDismissOffsetY = 0f
+                                onDismiss()
+                            } else {
+                                dragDismissOffsetY = 0f
+                            }
+                        },
+                        onDragCancel = {
+                            dragDismissOffsetY = 0f
+                        }
+                    )
+                }
                 .testTag("story_viewer_dialog")
         ) {
             // Story canvas: Short Video Clip, Photo, or Gradient Text Story
@@ -1116,6 +1198,22 @@ fun FullScreenStoryViewerDialog(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
+                                if (sourceScreen.isNotBlank()) {
+                                    NavigationBreadcrumbManager.saveStoryResume(
+                                        StoryResumePoint(
+                                            sourceScreen = sourceScreen,
+                                            groupIndex = safeGroupIndex,
+                                            storyIndex = safeStoryIndex,
+                                            friendsOnly = isFriendsOnly,
+                                            authorName = activeGroup.authorName
+                                        )
+                                    )
+                                    NavigationBreadcrumbManager.pushOrigin(
+                                        label = "${activeGroup.authorName}'s Story",
+                                        icon = NavOriginIcon.STORY,
+                                        isStoryOrigin = true
+                                    )
+                                }
                                 onDismiss()
                                 onOpenAuthorProfile(activeGroup.authorId)
                             }
@@ -1243,20 +1341,51 @@ fun FullScreenStoryViewerDialog(
                 }
             }
 
-            // Bottom overlay: caption (for photo/video stories) + quick emoji reactions + DM reply
+            // Bottom overlay: caption (for photo/video stories) + quick emoji reactions + inline DM reply
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
                         )
                     )
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                AnimatedVisibility(
+                    visible = storyFeedbackBanner != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = PresenceOnlineGreen.copy(alpha = 0.92f),
+                        modifier = Modifier.testTag("story_viewer_feedback_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = storyFeedbackBanner.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
                 if ((isVideo || storyBitmap != null) && displayCaption.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1355,7 +1484,10 @@ fun FullScreenStoryViewerDialog(
                         val count = currentStory.reactionsByEmoji[emoji]?.size ?: 0
                         val reacted = currentStory.hasReacted(emoji, currentUserId)
                         Surface(
-                            onClick = { onReactToStory(currentStory, emoji) },
+                            onClick = {
+                                onReactToStory(currentStory, emoji)
+                                storyFeedbackBanner = if (reacted) "Removed $emoji" else "Reacted $emoji"
+                            },
                             shape = RoundedCornerShape(999.dp),
                             color = if (reacted) LiveCoral.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
                             border = BorderStroke(
@@ -1383,44 +1515,217 @@ fun FullScreenStoryViewerDialog(
                 }
 
                 if (activeGroup.authorId != currentUserId) {
-                    Surface(
-                        onClick = {
-                            onDismiss()
-                            onMessageAuthor(
-                                activeGroup.authorId,
-                                activeGroup.authorName,
-                                activeGroup.authorColorHex,
-                                activeGroup.authorTier
+                    val openAuthorDm: () -> Unit = {
+                        if (sourceScreen.isNotBlank()) {
+                            NavigationBreadcrumbManager.saveStoryResume(
+                                StoryResumePoint(
+                                    sourceScreen = sourceScreen,
+                                    groupIndex = safeGroupIndex,
+                                    storyIndex = safeStoryIndex,
+                                    friendsOnly = isFriendsOnly,
+                                    authorName = activeGroup.authorName
+                                )
                             )
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("story_viewer_reply_button")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            NavigationBreadcrumbManager.pushOrigin(
+                                label = "${activeGroup.authorName}'s Story",
+                                icon = NavOriginIcon.STORY,
+                                isStoryOrigin = true
+                            )
+                        }
+                        onDismiss()
+                        onMessageAuthor(
+                            activeGroup.authorId,
+                            activeGroup.authorName,
+                            activeGroup.authorColorHex,
+                            activeGroup.authorTier
+                        )
+                    }
+                    val sendInlineStoryReply: (String) -> Unit = { replyBody ->
+                        val trimmed = replyBody.trim()
+                        if (trimmed.isNotEmpty() && !isSendingInlineReply) {
+                            val quickCb = onQuickReplyToStory
+                            if (quickCb != null) {
+                                isSendingInlineReply = true
+                                quickCb(
+                                    activeGroup.authorId,
+                                    activeGroup.authorName,
+                                    activeGroup.authorColorHex,
+                                    activeGroup.authorTier,
+                                    displayCaption,
+                                    trimmed
+                                ) { ok, errMsg ->
+                                    isSendingInlineReply = false
+                                    if (ok) {
+                                        inlineReplyText = ""
+                                        isInlineReplyOpen = false
+                                        storyFeedbackBanner = "Reply sent to ${activeGroup.authorName}"
+                                    } else if (!errMsg.isNullOrBlank()) {
+                                        storyFeedbackBanner = errMsg
+                                    }
+                                }
+                            } else {
+                                openAuthorDm()
+                            }
+                        }
+                    }
+
+                    if (isInlineReplyOpen && onQuickReplyToStory != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Send message to ${activeGroup.authorName}…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Reply in DM",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                            ) {
+                                listOf("Love this! 🔥", "Haha 😂", "So cool!").forEachIndexed { idx, chipText ->
+                                    Surface(
+                                        onClick = { sendInlineStoryReply(chipText) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                        modifier = Modifier.testTag("story_inline_chip_$idx")
+                                    ) {
+                                        Text(
+                                            text = chipText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = inlineReplyText,
+                                    onValueChange = { inlineReplyText = it.take(220) },
+                                    placeholder = {
+                                        Text(
+                                            text = "Reply to ${activeGroup.authorName}…",
+                                            color = Color.White.copy(alpha = 0.65f)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedContainerColor = Color.Black.copy(alpha = 0.55f),
+                                        unfocusedContainerColor = Color.Black.copy(alpha = 0.45f),
+                                        focusedBorderColor = Color.White,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                                        cursorColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("story_inline_quick_reply_input")
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (inlineReplyText.isNotBlank() && !isSendingInlineReply) SnapBlue else Color.White.copy(alpha = 0.2f),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { sendInlineStoryReply(inlineReplyText) },
+                                        enabled = inlineReplyText.isNotBlank() && !isSendingInlineReply,
+                                        modifier = Modifier.testTag("story_inline_quick_reply_send")
+                                    ) {
+                                        if (isSendingInlineReply) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = "Send quick reply",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { isInlineReplyOpen = false },
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("story_inline_quick_reply_close")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close quick reply",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (onQuickReplyToStory != null) {
+                                        isInlineReplyOpen = true
+                                    } else {
+                                        openAuthorDm()
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("story_viewer_reply_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Quick reply to ${activeGroup.authorName}…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                        contentDescription = "Quick reply to story",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = openAuthorDm,
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("story_viewer_open_dm_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Open full DM with ${activeGroup.authorName}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 } else if (canEdit || canDelete) {
@@ -1804,8 +2109,10 @@ private fun StoryTextureVideoPlayer(
         modifier = modifier,
         factory = { ctx ->
             TextureView(ctx).apply {
+                keepScreenOn = true
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                        keepScreenOn = true
                         holder.release()
                         val surf = Surface(st)
                         holder.surface = surf
@@ -1827,6 +2134,7 @@ private fun StoryTextureVideoPlayer(
 
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                        keepScreenOn = false
                         holder.release()
                         return true
                     }
@@ -1834,6 +2142,12 @@ private fun StoryTextureVideoPlayer(
                     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                 }
             }
+        },
+        update = { view ->
+            view.keepScreenOn = true
+        },
+        onRelease = { view ->
+            view.keepScreenOn = false
         }
     )
 }

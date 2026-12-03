@@ -32,6 +32,7 @@ import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.Reel
 import com.example.data.ReelComment
+import com.example.data.RoomTransfer
 import com.example.data.StaffTier
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -81,6 +82,23 @@ data class PostActivityNotificationEvent(
     val badgeEmoji: String,
     val isPicture: Boolean,
     val timestampMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Incoming DM Invite or Room Invite event.
+ * Shown as an in-app popup when the app is open and unlocked,
+ * or posted as a phone OS notification when the app is in the background.
+ */
+data class IncomingInvitePopupEvent(
+    val id: String,
+    val isRoomInvite: Boolean,
+    val title: String,
+    val subtitle: String,
+    val body: String,
+    val targetThreadId: String = "",
+    val targetRoomId: String = "",
+    val inviterName: String = "",
+    val consumesRoomTransfer: Boolean = false
 )
 
 /**
@@ -677,8 +695,12 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_GROUP_URGENT_ALERT = "voxstage_group_urgent_alerts"
     const val CHANNEL_ID_FRIEND_ONLINE = "voxstage_friend_online_alerts"
     const val CHANNEL_ID_POST_ACTIVITY = "voxstage_post_activity_alerts"
+    const val CHANNEL_ID_FRIEND_ADD = "voxstage_friend_adds"
+    const val CHANNEL_ID_CALLS = "voxstage_calls"
+    const val CHANNEL_ID_INVITES = "voxstage_invites"
     const val EXTRA_DM_THREAD_ID = "extra_dm_thread_id"
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
+    const val EXTRA_OPEN_ROOM_ID = "extra_open_room_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
     const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
@@ -689,6 +711,11 @@ object DirectMessageNotificationHelper {
     private const val GROUP_ALERT_NOTIFICATION_ID_BASE = 48_000
     private const val FRIEND_ONLINE_NOTIFICATION_ID_BASE = 49_800
     private const val POST_ACTIVITY_NOTIFICATION_ID_BASE = 50_400
+    private const val FRIEND_ADD_NOTIFICATION_ID_BASE = 51_800
+    private const val VOICE_CALL_NOTIFICATION_ID_BASE = 52_400
+    private const val VIDEO_CALL_NOTIFICATION_ID_BASE = 53_000
+    private const val LIVE_PTT_NOTIFICATION_ID_BASE = 53_600
+    private const val INVITE_NOTIFICATION_ID_BASE = 54_200
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val DISMISS_REQ_BASE = 56_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
@@ -708,6 +735,13 @@ object DirectMessageNotificationHelper {
 
     private val _postActivityEvents = MutableSharedFlow<PostActivityNotificationEvent>(extraBufferCapacity = 16)
     val postActivityEvents: SharedFlow<PostActivityNotificationEvent> = _postActivityEvents.asSharedFlow()
+
+    private val _incomingInviteEvents = MutableSharedFlow<IncomingInvitePopupEvent>(extraBufferCapacity = 8)
+    val incomingInviteEvents: SharedFlow<IncomingInvitePopupEvent> = _incomingInviteEvents.asSharedFlow()
+
+    private val notifiedFriendAddKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val notifiedVoiceCallIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val notifiedInviteKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _recentPostActivities = MutableStateFlow<List<PostActivityNotificationEvent>>(emptyList())
     val recentPostActivities: StateFlow<List<PostActivityNotificationEvent>> = _recentPostActivities.asStateFlow()
@@ -880,64 +914,67 @@ object DirectMessageNotificationHelper {
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
-                val alertChannel = NotificationChannel(
+                val pttChannel = NotificationChannel(
                     CHANNEL_ID_FRIEND_ALERT,
-                    context.getString(R.string.notif_channel_friend_alert_name),
+                    "PTT Notifications",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = context.getString(R.string.notif_channel_friend_alert_desc)
+                    description = "Live Push-to-Talk sessions, PTT beeps, and priority PTT chirps."
                     enableVibration(true)
                     vibrationPattern = ALERT_VIBRATION_PATTERN
                     setSound(ringtoneUri, audioAttrs)
                     setShowBadge(true)
                 }
-                manager.createNotificationChannel(alertChannel)
+                manager.createNotificationChannel(pttChannel)
             }
-            if (manager.getNotificationChannel(CHANNEL_ID_GROUP_URGENT_ALERT) == null) {
-                val urgentUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            if (manager.getNotificationChannel(CHANNEL_ID_FRIEND_ADD) == null) {
+                val friendAddChannel = NotificationChannel(
+                    CHANNEL_ID_FRIEND_ADD,
+                    "Friend Adds",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifies you when someone sends or accepts a friend request."
+                    enableVibration(true)
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(friendAddChannel)
+            }
+            if (manager.getNotificationChannel(CHANNEL_ID_CALLS) == null) {
+                val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val urgentAttrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
-                val groupAlertChannel = NotificationChannel(
-                    CHANNEL_ID_GROUP_URGENT_ALERT,
-                    context.getString(R.string.notif_channel_group_urgent_alert_name),
+                val callsChannel = NotificationChannel(
+                    CHANNEL_ID_CALLS,
+                    "Voice & Video Calls",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = context.getString(R.string.notif_channel_group_urgent_alert_desc)
+                    description = "Incoming phone calls and live video calls."
                     enableVibration(true)
                     vibrationPattern = ALERT_VIBRATION_PATTERN
-                    setSound(urgentUri, urgentAttrs)
+                    setSound(ringtoneUri, audioAttrs)
                     setShowBadge(true)
                 }
-                manager.createNotificationChannel(groupAlertChannel)
+                manager.createNotificationChannel(callsChannel)
             }
-            if (manager.getNotificationChannel(CHANNEL_ID_FRIEND_ONLINE) == null) {
-                val friendOnlineChannel = NotificationChannel(
-                    CHANNEL_ID_FRIEND_ONLINE,
-                    "Friend Online Alerts",
+            if (manager.getNotificationChannel(CHANNEL_ID_INVITES) == null) {
+                val invitesChannel = NotificationChannel(
+                    CHANNEL_ID_INVITES,
+                    "DM & Room Invites",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Notifies you when an accepted friend signs onto VOX."
+                    description = "Alerts you when you receive a DM invite or chat room invite while VOX is in the background."
                     enableVibration(true)
                     setShowBadge(true)
                 }
-                manager.createNotificationChannel(friendOnlineChannel)
+                manager.createNotificationChannel(invitesChannel)
             }
-            if (manager.getNotificationChannel(CHANNEL_ID_POST_ACTIVITY) == null) {
-                val postActivityChannel = NotificationChannel(
-                    CHANNEL_ID_POST_ACTIVITY,
-                    "Post & Picture Activity",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Notifies you when someone likes, reacts, or comments on your posts or pictures."
-                    enableVibration(true)
-                    setShowBadge(true)
-                }
-                manager.createNotificationChannel(postActivityChannel)
-            }
+            // Clean up legacy OS channels outside the phone notification allowlist
+            runCatching { manager.deleteNotificationChannel(CHANNEL_ID_POST_ACTIVITY) }
+            runCatching { manager.deleteNotificationChannel(CHANNEL_ID_FRIEND_ONLINE) }
+            runCatching { manager.deleteNotificationChannel(CHANNEL_ID_GROUP_URGENT_ALERT) }
         }
     }
 
@@ -979,6 +1016,62 @@ object DirectMessageNotificationHelper {
         "Sounds good!"
     )
 
+    fun voiceCallNotificationIdForThread(threadId: String): Int =
+        VOICE_CALL_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
+
+    fun videoCallNotificationIdForThread(threadId: String): Int =
+        VIDEO_CALL_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
+
+    fun livePttNotificationIdForThread(threadId: String): Int =
+        LIVE_PTT_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
+
+    fun inviteNotificationId(inviteId: String): Int =
+        INVITE_NOTIFICATION_ID_BASE + (inviteId.hashCode() and 0x0FFF)
+
+    private fun isAppOpenAndUnlocked(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
+        return VoxStageNotificationState.isAppInForeground && !isDeviceLockedOrScreenOff
+    }
+
+    fun cancelIncomingVoiceCall(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        notifiedVoiceCallIdByThreadId.remove(threadId)
+        try {
+            NotificationManagerCompat.from(context).cancel(voiceCallNotificationIdForThread(threadId))
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
+    fun cancelIncomingVideoCall(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        try {
+            NotificationManagerCompat.from(context).cancel(videoCallNotificationIdForThread(threadId))
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
+    fun cancelIncomingLivePtt(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        try {
+            NotificationManagerCompat.from(context).cancel(livePttNotificationIdForThread(threadId))
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
+    fun cancelInviteNotification(context: Context, inviteId: String) {
+        if (inviteId.isBlank()) return
+        try {
+            NotificationManagerCompat.from(context).cancel(inviteNotificationId(inviteId))
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
     fun cancelThreadNotification(context: Context, threadId: String) {
         if (threadId.isBlank()) return
         recentNotifiedMessagesByThread.remove(threadId)
@@ -992,6 +1085,9 @@ object DirectMessageNotificationHelper {
             NotificationManagerCompat.from(context).cancel(notificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(alertNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(groupAlertNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(voiceCallNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(videoCallNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(livePttNotificationIdForThread(threadId))
         } catch (_: SecurityException) {
             // Ignored if permission was revoked
         }
@@ -999,6 +1095,9 @@ object DirectMessageNotificationHelper {
 
     fun cancelAllNotifications(context: Context) {
         recentNotifiedMessagesByThread.clear()
+        notifiedFriendAddKeys.clear()
+        notifiedVoiceCallIdByThreadId.clear()
+        notifiedInviteKeys.clear()
         try {
             NotificationManagerCompat.from(context).cancelAll()
         } catch (_: SecurityException) {
@@ -1040,62 +1139,18 @@ object DirectMessageNotificationHelper {
         val ageMs = System.currentTimeMillis() - thread.lastAlertAtMillis
         if (ageMs > ALERT_FRESHNESS_WINDOW_MS) return
 
-        // Vibrate phone directly (covers both foreground & background with crisp waveform)
-        vibrateAttentionPattern(context)
-
-        // Emit in-app pulsing dialog when the app is open
+        // Emit in-app pulsing dialog when the app is open (no OS phone notification —
+        // OS notifications are strictly limited to friend adds, DMs, phone calls, video calls, and PTT).
         if (VoxStageNotificationState.isAppInForeground) {
+            vibrateAttentionPattern(context)
             playShortRingSound(context)
             _friendAlertEvents.tryEmit(thread)
-        }
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
-
-        val senderName = thread.lastAlertSenderName.ifBlank {
-            thread.otherName(currentUserId).ifBlank { "Your friend" }
-        }
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_DM_THREAD_ID, thread.id)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            alertNotificationIdForThread(thread.id),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ALERT)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFFFF6D00.toInt())
-            .setContentTitle("$senderName wants your attention!")
-            .setContentText("Tap to jump into your private chat with $senderName.")
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(ringtoneUri)
-            .setVibrate(ALERT_VIBRATION_PATTERN)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .addAction(0, context.getString(R.string.action_open_chat), pendingIntent)
-            .build()
-
-        try {
-            NotificationManagerCompat.from(context).notify(
-                alertNotificationIdForThread(thread.id),
-                notification
-            )
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for friend alert", sec)
         }
     }
 
     /**
-     * Triggers an urgent high-priority phone notification (with sound + vibration + heads-up card)
-     * and foreground Urgent Alert dialog whenever a Group DM Admin sends an Urgent Group Alert.
+     * Triggers an in-app Urgent Group Alert dialog when the app is open.
+     * Does NOT post an OS phone notification (strictly limited to friend adds, DMs, calls, video calls, and PTT).
      */
     fun notifyGroupUrgentAlertIfNew(
         context: Context,
@@ -1134,72 +1189,17 @@ object DirectMessageNotificationHelper {
         val ageMs = System.currentTimeMillis() - thread.lastGroupAlertAtMillis
         if (ageMs > GROUP_ALERT_FRESHNESS_WINDOW_MS) return
 
-        // Always vibrate the phone with the urgent waveform
-        vibrateAttentionPattern(context)
-
-        // Emit in-app urgent alert dialog & play alert chime when app is open
+        // Emit in-app urgent alert dialog when app is open (no OS phone notification)
         if (VoxStageNotificationState.isAppInForeground) {
+            vibrateAttentionPattern(context)
             playShortRingSound(context)
             _groupUrgentAlertEvents.tryEmit(thread)
-        }
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
-
-        val groupTitle = thread.displayTitle(currentUserId).ifBlank { "Group DM" }
-        val senderName = thread.lastGroupAlertSenderName.ifBlank { "Group Admin" }
-        val alertTitle = thread.lastGroupAlertTitle.ifBlank { "Urgent Group Alert" }
-        val alertBody = thread.lastGroupAlertMessage.ifBlank { "Tap to open $groupTitle immediately." }
-
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_DM_THREAD_ID, thread.id)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            groupAlertNotificationIdForThread(thread.id),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val urgentSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        val contentTitle = "🚨 $alertTitle · $groupTitle"
-        val fullMessage = "$senderName: $alertBody"
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_GROUP_URGENT_ALERT)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFFFF3B5C.toInt())
-            .setContentTitle(contentTitle)
-            .setContentText(fullMessage)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(contentTitle)
-                    .bigText(fullMessage)
-            )
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(urgentSoundUri)
-            .setVibrate(ALERT_VIBRATION_PATTERN)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .addAction(0, context.getString(R.string.action_open_chat), pendingIntent)
-            .build()
-
-        try {
-            NotificationManagerCompat.from(context).notify(
-                groupAlertNotificationIdForThread(thread.id),
-                notification
-            )
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for urgent group alert", sec)
         }
     }
 
     /**
-     * Posts a high-priority heads-up security notification to the App Owner whenever another
-     * staff member or admin attempts to remove them as admin or edit/restrict their account.
+     * Routes owner protection alerts to the in-app Chat tab Notification Bell
+     * (keeping phone OS notifications strictly limited to friend adds, DMs, calls, video calls, PTT, and background invites).
      */
     fun showOwnerProtectionNotification(
         context: Context,
@@ -1212,58 +1212,29 @@ object DirectMessageNotificationHelper {
         if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, ownerUserId, alertId)) return
         DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, ownerUserId, alertId)
 
-        vibrateAttentionPattern(context)
-        if (VoxStageNotificationState.isAppInForeground) {
-            playShortRingSound(context)
-        }
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
-
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val notifId = 49_500 + (alertId.hashCode() and 0x0FFF)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notifId,
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val urgentSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-
         val safeTitle = title.ifBlank { "App Owner Protection Alert" }
         val safeBody = message.ifBlank { "A staff member attempted to edit or remove your App Owner account." }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_GROUP_URGENT_ALERT)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFFFF3B5C.toInt())
-            .setContentTitle(safeTitle)
-            .setContentText(safeBody)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(safeTitle)
-                    .bigText(safeBody)
-            )
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(urgentSoundUri)
-            .setVibrate(ALERT_VIBRATION_PATTERN)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for owner protection alert", sec)
+        val event = PostActivityNotificationEvent(
+            id = "owner_prot_$alertId",
+            postId = "",
+            actorId = "system_security",
+            actorName = "Security",
+            title = safeTitle,
+            body = safeBody,
+            badgeEmoji = "🛡️",
+            isPicture = false,
+            timestampMillis = System.currentTimeMillis()
+        )
+        val existing = _recentPostActivities.value
+        if (existing.none { it.id == event.id }) {
+            _recentPostActivities.value = (listOf(event) + existing).take(40)
+            _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
         }
     }
 
     /**
-     * Posts a high-priority heads-up notification to App Admins when Support Staff
-     * requests an Admin to resolve an open report or requests Admin ban approval.
+     * Routes admin escalation alerts to the in-app Chat tab Notification Bell
+     * (keeping phone OS notifications strictly limited to friend adds, DMs, calls, video calls, PTT, and background invites).
      */
     fun showAdminEscalationNotification(
         context: Context,
@@ -1277,52 +1248,23 @@ object DirectMessageNotificationHelper {
         if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, adminUserId, dedupeKey)) return
         DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, adminUserId, dedupeKey)
 
-        vibrateAttentionPattern(context)
-        if (VoxStageNotificationState.isAppInForeground) {
-            playShortRingSound(context)
-        }
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
-
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val notifId = 50_500 + (dedupeKey.hashCode() and 0x0FFF)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notifId,
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val alertSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-
         val safeTitle = title.ifBlank { "Staff Requested Admin Review" }
         val safeBody = message.ifBlank { "A Support Staff member requested Admin assistance on an open report." }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_GROUP_URGENT_ALERT)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFFFF3B5C.toInt())
-            .setContentTitle(safeTitle)
-            .setContentText(safeBody)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(safeTitle)
-                    .bigText(safeBody)
-            )
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(alertSoundUri)
-            .setVibrate(ALERT_VIBRATION_PATTERN)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for admin escalation alert", sec)
+        val event = PostActivityNotificationEvent(
+            id = dedupeKey,
+            postId = "",
+            actorId = "system_admin",
+            actorName = "Admin Review",
+            title = safeTitle,
+            body = safeBody,
+            badgeEmoji = "⚖️",
+            isPicture = false,
+            timestampMillis = System.currentTimeMillis()
+        )
+        val existing = _recentPostActivities.value
+        if (existing.none { it.id == event.id }) {
+            _recentPostActivities.value = (listOf(event) + existing).take(40)
+            _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
         }
     }
 
@@ -1856,6 +1798,8 @@ object DirectMessageNotificationHelper {
         friendUserId: String,
         friendDisplayName: String
     ) {
+        // Strictly excluded from OS phone notifications per user notification preferences.
+        // Only emit subtle in-app foreground event if enabled.
         if (currentUserId.isBlank() || friendUserId.isBlank() || friendUserId == currentUserId) return
         if (!DirectMessageNotificationPrefs.isFriendOnlineNotifyEnabled(context)) return
 
@@ -1879,41 +1823,12 @@ object DirectMessageNotificationHelper {
         if (VoxStageNotificationState.isAppInForeground) {
             _friendOnlineEvents.tryEmit(friendUserId to safeName)
         }
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
-
-        val notifId = FRIEND_ONLINE_NOTIFICATION_ID_BASE + (friendUserId.hashCode() and 0x0FFF)
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_USER_PROFILE_ID, friendUserId)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notifId,
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ONLINE)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFF10B981.toInt())
-            .setContentTitle("$safeName is now online")
-            .setContentText("Tap to view $safeName's profile or send a message.")
-            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for friend online alert", sec)
-        }
     }
 
+    /**
+     * Routes all post likes, story likes, reactions, picture likes, reel likes, and comments
+     * exclusively to the in-app Notification Bell at the top of the Chat tab (NO OS phone notifications).
+     */
     fun notifyPostActivity(
         context: Context,
         currentUserId: String,
@@ -1924,7 +1839,7 @@ object DirectMessageNotificationHelper {
         _postActivityEnabled.value = enabled
         if (!enabled) return
 
-        // Record in recent activity feed for the Chat tab bell panel (deduplicated by id)
+        // Record in recent activity feed for the Chat tab Notification Bell panel (deduplicated by id)
         val existing = _recentPostActivities.value
         if (existing.any { it.id == event.id }) return
         _recentPostActivities.value = (listOf(event) + existing).take(40)
@@ -1933,14 +1848,45 @@ object DirectMessageNotificationHelper {
         if (VoxStageNotificationState.isAppInForeground) {
             _postActivityEvents.tryEmit(event)
         }
+    }
+
+    /**
+     * Posts an OS phone notification for a new incoming friend request or accepted friend add.
+     */
+    fun notifyFriendAddIfNew(
+        context: Context,
+        currentUserId: String,
+        friendshipId: String,
+        otherUserId: String,
+        otherDisplayName: String,
+        isAccepted: Boolean
+    ) {
+        if (currentUserId.isBlank() || otherUserId.isBlank() || otherUserId == currentUserId) return
+        val dedupeKey = "${currentUserId}_${friendshipId}_${if (isAccepted) "acc" else "req"}"
+        if (!notifiedFriendAddKeys.add(dedupeKey)) return
 
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
-        val notifId = POST_ACTIVITY_NOTIFICATION_ID_BASE + (event.id.hashCode() and 0x0FFF)
+        val resolvedName = FriendCustomizationPrefs.resolveDisplayName(
+            context = context,
+            friendUserId = otherUserId,
+            fallbackName = otherDisplayName.trim().ifBlank { "Someone" }
+        )
+        val title = if (isAccepted) {
+            "Friend Request Accepted"
+        } else {
+            "New Friend Request"
+        }
+        val body = if (isAccepted) {
+            "$resolvedName accepted your friend request."
+        } else {
+            "$resolvedName wants to add you as a friend."
+        }
+        val notifId = FRIEND_ADD_NOTIFICATION_ID_BASE + (dedupeKey.hashCode() and 0x0FFF)
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_USER_PROFILE_ID, currentUserId)
+            putExtra(EXTRA_OPEN_USER_PROFILE_ID, otherUserId)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -1949,15 +1895,15 @@ object DirectMessageNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_POST_ACTIVITY)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ADD)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF0088FF.toInt())
-            .setContentTitle(event.title)
-            .setContentText(event.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))
+            .setContentTitle(title)
+            .setContentText(body)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
@@ -1965,7 +1911,277 @@ object DirectMessageNotificationHelper {
         try {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for post activity alert", sec)
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for friend add", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority OS phone notification for an incoming voice phone call
+     * when the app is backgrounded or the device screen is locked.
+     */
+    fun notifyIncomingVoiceCallIfNew(
+        context: Context,
+        thread: DirectThread,
+        currentUserId: String
+    ) {
+        if (thread.id.isBlank() || !thread.isIncomingVoiceCallRingingFor(currentUserId)) return
+        val callId = thread.voiceCallId.ifBlank { "${thread.id}_${thread.voiceCallStartedAtMillis}" }
+        val prevCallId = notifiedVoiceCallIdByThreadId[thread.id]
+        if (prevCallId == callId) return
+        notifiedVoiceCallIdByThreadId[thread.id] = callId
+
+        // When the app is open & unlocked, MainActivity already displays the live ringing call card
+        if (isAppOpenAndUnlocked(context)) return
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val callerUid = thread.voiceCallCallerId.ifBlank { thread.otherUserId(currentUserId) }
+        val baseCallerName = thread.voiceCallCallerName.ifBlank { thread.otherName(currentUserId).ifBlank { "Incoming Call" } }
+        val callerName = FriendCustomizationPrefs.resolveDisplayName(context, callerUid, baseCallerName)
+        val subtitle = if (thread.isGroup) {
+            "Incoming group voice call · ${thread.displayTitle(currentUserId)}"
+        } else {
+            "Incoming VOX voice call — tap to answer"
+        }
+
+        val notifId = voiceCallNotificationIdForThread(thread.id)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DM_THREAD_ID, thread.id)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_CALLS)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF10B981.toInt())
+            .setContentTitle("📞 $callerName")
+            .setContentText(subtitle)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(ringtoneUri)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
+            .setOngoing(true)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000L)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Open Call", pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for incoming voice call", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority OS phone notification when someone starts a live video call in a DM.
+     */
+    fun notifyIncomingVideoCallIfNew(
+        context: Context,
+        thread: DirectThread,
+        currentUserId: String,
+        broadcasterUid: String
+    ) {
+        if (thread.id.isBlank() || broadcasterUid.isBlank() || broadcasterUid == currentUserId) return
+        if (thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
+
+        val readingThisChatNow = isAppOpenAndUnlocked(context) &&
+            !VoxStageNotificationState.isLockScreenOpen &&
+            VoxStageNotificationState.activeDmThreadId == thread.id
+        if (readingThisChatNow) return
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val baseName = if (thread.isGroup) {
+            thread.participantNamesById[broadcasterUid].orEmpty().ifBlank { thread.displayTitle(currentUserId) }
+        } else {
+            thread.otherName(currentUserId).ifBlank { "Friend" }
+        }
+        val callerName = FriendCustomizationPrefs.resolveDisplayName(context, broadcasterUid, baseName)
+        val body = if (thread.isGroup) {
+            "$callerName started live video in ${thread.displayTitle(currentUserId)}"
+        } else {
+            "$callerName started a live video call — tap to view"
+        }
+
+        val notifId = videoCallNotificationIdForThread(thread.id)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DM_THREAD_ID, thread.id)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_CALLS)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("📹 Video Call · $callerName")
+            .setContentText(body)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(ringtoneUri)
+            .setVibrate(ALERT_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setTimeoutAfter(45_000L)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Join Video", pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for incoming video call", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority OS phone notification when a friend activates Live Push-to-Talk
+     * while the user is not viewing that DM.
+     */
+    fun notifyIncomingLivePttIfNew(
+        context: Context,
+        thread: DirectThread,
+        currentUserId: String,
+        peerUid: String
+    ) {
+        if (thread.id.isBlank() || peerUid.isBlank() || peerUid == currentUserId) return
+        if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
+        if (thread.isPttDndEnabledFor(currentUserId)) return
+
+        val readingThisChatNow = isAppOpenAndUnlocked(context) &&
+            !VoxStageNotificationState.isLockScreenOpen &&
+            VoxStageNotificationState.activeDmThreadId == thread.id
+        if (readingThisChatNow) return
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val baseName = if (thread.isGroup) {
+            thread.participantNamesById[peerUid].orEmpty().ifBlank { thread.displayTitle(currentUserId) }
+        } else {
+            thread.otherName(currentUserId).ifBlank { "Friend" }
+        }
+        val peerName = FriendCustomizationPrefs.resolveDisplayName(context, peerUid, baseName)
+        val body = if (thread.isGroup) {
+            "$peerName started Live PTT in ${thread.displayTitle(currentUserId)}"
+        } else {
+            "$peerName turned on Live Push-to-Talk — tap to join"
+        }
+
+        val notifId = livePttNotificationIdForThread(thread.id)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DM_THREAD_ID, thread.id)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF10B981.toInt())
+            .setContentTitle("📡 Live PTT · $peerName")
+            .setContentText(body)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVibrate(BEEP_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setTimeoutAfter(30_000L)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for live PTT notification", sec)
+        }
+    }
+
+    /**
+     * Routes DM Invites and Room Invites:
+     * - App open & unlocked -> shows an in-app popup dialog.
+     * - App in background or screen locked -> sends a phone OS notification.
+     */
+    fun notifyInviteIfNew(
+        context: Context,
+        currentUserId: String,
+        event: IncomingInvitePopupEvent
+    ) {
+        if (currentUserId.isBlank() || event.id.isBlank()) return
+        val dedupeKey = "${currentUserId}_${event.id}"
+        if (!notifiedInviteKeys.add(dedupeKey)) return
+
+        if (isAppOpenAndUnlocked(context)) {
+            _incomingInviteEvents.tryEmit(event)
+            return
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (event.isRoomInvite && event.targetRoomId.isNotBlank()) {
+                putExtra(EXTRA_OPEN_ROOM_ID, event.targetRoomId)
+            } else if (event.targetThreadId.isNotBlank()) {
+                putExtra(EXTRA_DM_THREAD_ID, event.targetThreadId)
+            }
+        }
+        val notifId = inviteNotificationId(event.id)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val contentTitle = if (event.isRoomInvite) {
+            "Room Invite · ${event.title.ifBlank { "Chat Room" }}"
+        } else {
+            "DM Invite · ${event.title.ifBlank { event.inviterName.ifBlank { "Direct Message" } }}"
+        }
+        val contentText = event.body.ifBlank {
+            if (event.isRoomInvite) "You were invited to join a chat room."
+            else "You were invited to a direct message."
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_INVITES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(contentTitle)
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for invite notification", se)
         }
     }
 
@@ -1986,15 +2202,21 @@ class DirectMessageNotificationMonitor(
     private var activeUserId: String? = null
     private var threadsRegistration: ListenerRegistration? = null
     private var friendshipsRegistration: ListenerRegistration? = null
+    private var roomTransferRegistration: ListenerRegistration? = null
     private var directoryRegistration: ListenerRegistration? = null
     private var myPostsRegistration: ListenerRegistration? = null
     private var myReelsRegistration: ListenerRegistration? = null
+    private var userBlocksRegistration: ListenerRegistration? = null
     private var initialSnapshotProcessed: Boolean = false
     private var friendshipsInitialized: Boolean = false
     private var directoryInitialized: Boolean = false
     private var myPostsInitialized: Boolean = false
     private var myReelsInitialized: Boolean = false
     private var acceptedFriendIds: Set<String> = emptySet()
+    private var mutuallyBlockedUserIds: Set<String> = emptySet()
+    private val seenIncomingFriendRequestIds = mutableSetOf<String>()
+    private val seenVideoBroadcastersByThreadId = mutableMapOf<String, Set<String>>()
+    private val seenPttEnabledByThreadId = mutableMapOf<String, Set<String>>()
     private val lastOnlineSeenAtMs = mutableMapOf<String, Long>()
     private val latestDirectoryEntries = mutableMapOf<String, DirectoryEntry>()
     private val seenPostLikesByPostId = mutableMapOf<String, Set<String>>()
@@ -2026,12 +2248,16 @@ class DirectMessageNotificationMonitor(
         threadsRegistration = null
         friendshipsRegistration?.remove()
         friendshipsRegistration = null
+        roomTransferRegistration?.remove()
+        roomTransferRegistration = null
         directoryRegistration?.remove()
         directoryRegistration = null
         myPostsRegistration?.remove()
         myPostsRegistration = null
         myReelsRegistration?.remove()
         myReelsRegistration = null
+        userBlocksRegistration?.remove()
+        userBlocksRegistration = null
         activeUserId = uid
         initialSnapshotProcessed = false
         friendshipsInitialized = false
@@ -2039,6 +2265,10 @@ class DirectMessageNotificationMonitor(
         myPostsInitialized = false
         myReelsInitialized = false
         acceptedFriendIds = emptySet()
+        mutuallyBlockedUserIds = emptySet()
+        seenIncomingFriendRequestIds.clear()
+        seenVideoBroadcastersByThreadId.clear()
+        seenPttEnabledByThreadId.clear()
         lastOnlineSeenAtMs.clear()
         latestDirectoryEntries.clear()
         seenPostLikesByPostId.clear()
@@ -2061,6 +2291,19 @@ class DirectMessageNotificationMonitor(
         try {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
+            userBlocksRegistration = db.collection("userBlocks")
+                .whereArrayContains("userIds", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    val blockedSet = mutableSetOf<String>()
+                    snapshot.documents.forEach { doc ->
+                        val blockerId = doc.getString("blockerId").orEmpty()
+                        val blockedId = doc.getString("blockedId").orEmpty()
+                        if (blockerId == uid && blockedId.isNotBlank()) blockedSet += blockedId
+                        if (blockedId == uid && blockerId.isNotBlank()) blockedSet += blockerId
+                    }
+                    mutuallyBlockedUserIds = blockedSet
+                }
             threadsRegistration = db.collection("directThreads")
                 .whereArrayContains("participantIds", uid)
                 .addSnapshotListener { snapshot, error ->
@@ -2080,6 +2323,15 @@ class DirectMessageNotificationMonitor(
                         var newestIncomingMs = 0L
                         snapshot.documents.forEach { doc ->
                             val thread = doc.toObject(DirectThread::class.java) ?: return@forEach
+                            seenVideoBroadcastersByThreadId[thread.id] = thread.videoBroadcasterIds.toSet()
+                            seenPttEnabledByThreadId[thread.id] = thread.pttEnabledUserIds.toSet()
+                            if (thread.isIncomingVoiceCallRingingFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
                             if (thread.lastMessageSenderId.isNotBlank() &&
                                 thread.lastMessageSenderId != uid &&
                                 thread.lastMessageText.isNotBlank() &&
@@ -2218,6 +2470,15 @@ class DirectMessageNotificationMonitor(
                     }
 
                     for (change in snapshot.documentChanges) {
+                        if (change.type == DocumentChange.Type.REMOVED) {
+                            val removedId = change.document.id
+                            seenVideoBroadcastersByThreadId.remove(removedId)
+                            seenPttEnabledByThreadId.remove(removedId)
+                            DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, removedId)
+                            DirectMessageNotificationHelper.cancelIncomingVideoCall(appContext, removedId)
+                            DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, removedId)
+                            continue
+                        }
                         if (change.type == DocumentChange.Type.ADDED ||
                             change.type == DocumentChange.Type.MODIFIED
                         ) {
@@ -2235,6 +2496,123 @@ class DirectMessageNotificationMonitor(
                                     currentUserId = uid
                                 )
                             }
+
+                            // 1. Incoming Voice Phone Call notification
+                            if (thread.isIncomingVoiceCallRingingFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            } else {
+                                DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, thread.id)
+                            }
+
+                            // 2. Incoming Video Call notification
+                            val prevBroadcasters = seenVideoBroadcastersByThreadId[thread.id] ?: emptySet()
+                            val currBroadcasters = thread.videoBroadcasterIds.toSet()
+                            seenVideoBroadcastersByThreadId[thread.id] = currBroadcasters
+                            val newPeerBroadcasters = (currBroadcasters - prevBroadcasters)
+                                .filter { it.isNotBlank() && it != uid }
+                            if (newPeerBroadcasters.isNotEmpty()) {
+                                DirectMessageNotificationHelper.notifyIncomingVideoCallIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid,
+                                    broadcasterUid = newPeerBroadcasters.first()
+                                )
+                            } else if (currBroadcasters.none { it.isNotBlank() && it != uid }) {
+                                DirectMessageNotificationHelper.cancelIncomingVideoCall(appContext, thread.id)
+                            }
+
+                            // 3. Incoming Live PTT activation notification
+                            val prevPttUsers = seenPttEnabledByThreadId[thread.id] ?: emptySet()
+                            val currPttUsers = thread.pttEnabledUserIds.toSet()
+                            seenPttEnabledByThreadId[thread.id] = currPttUsers
+                            val newPeerPttUsers = (currPttUsers - prevPttUsers)
+                                .filter { it.isNotBlank() && it != uid }
+                            if (newPeerPttUsers.isNotEmpty() && !thread.isPttEnabledFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingLivePttIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid,
+                                    peerUid = newPeerPttUsers.first()
+                                )
+                            } else if (currPttUsers.none { it.isNotBlank() && it != uid } || thread.isPttEnabledFor(uid)) {
+                                DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, thread.id)
+                            }
+
+                            // 4. New DM Invite / Group DM Invite routing
+                            //    (Popup when app is open; OS phone notification when app is in background)
+                            var handledAsDmInvite = false
+                            if (change.type == DocumentChange.Type.ADDED &&
+                                !thread.voxOfficial &&
+                                !thread.hasAnyBlock() &&
+                                !thread.isUserKicked(uid)
+                            ) {
+                                val isNewGroupDmInvite = thread.isGroup &&
+                                    thread.lastMessageSenderId.isNotBlank() &&
+                                    thread.lastMessageSenderId != uid
+                                val isNewEmptyDirectDmInvite = !thread.isGroup &&
+                                    thread.lastMessageText.isBlank() &&
+                                    thread.userAId.isNotBlank() &&
+                                    thread.userAId != uid
+                                if (isNewGroupDmInvite || isNewEmptyDirectDmInvite) {
+                                    handledAsDmInvite = true
+                                    val inviterUid = if (isNewGroupDmInvite) thread.lastMessageSenderId else thread.userAId
+                                    if (inviterUid in mutuallyBlockedUserIds) {
+                                        continue
+                                    }
+                                    val baseInviterName = if (isNewGroupDmInvite) {
+                                        thread.participantNamesById[inviterUid].orEmpty().ifBlank { "Someone" }
+                                    } else {
+                                        thread.otherName(uid).ifBlank { "Someone" }
+                                    }
+                                    val inviterName = FriendCustomizationPrefs.resolveDisplayName(
+                                        context = appContext,
+                                        friendUserId = inviterUid,
+                                        fallbackName = baseInviterName
+                                    )
+                                    val inviteTitle = if (thread.isGroup) {
+                                        thread.displayTitle(uid).ifBlank { "Group DM" }
+                                    } else {
+                                        inviterName
+                                    }
+                                    val inviteBody = if (thread.isGroup) {
+                                        thread.lastMessageText.ifBlank { "$inviterName invited you to $inviteTitle." }
+                                    } else {
+                                        "$inviterName invited you to a private DM."
+                                    }
+                                    // Mark initial intro message notified so DM message notifier doesn't double-fire
+                                    if (thread.lastMessageSenderId.isNotBlank()) {
+                                        DirectMessageNotificationPrefs.setLastNotifiedKey(
+                                            context = appContext,
+                                            uid = uid,
+                                            threadId = thread.id,
+                                            key = DirectMessageNotificationPrefs.buildMessageKey(thread)
+                                        )
+                                    }
+                                    DirectMessageNotificationHelper.notifyInviteIfNew(
+                                        context = appContext,
+                                        currentUserId = uid,
+                                        event = IncomingInvitePopupEvent(
+                                            id = "dm_invite_${thread.id}",
+                                            isRoomInvite = false,
+                                            title = inviteTitle,
+                                            subtitle = "DM Invite",
+                                            body = inviteBody,
+                                            targetThreadId = thread.id,
+                                            inviterName = inviterName
+                                        )
+                                    )
+                                }
+                            }
+                            if (thread.lastMessageSenderId in mutuallyBlockedUserIds ||
+                                (!thread.isGroup && thread.otherUserId(uid) in mutuallyBlockedUserIds)
+                            ) {
+                                continue
+                            }
+
                             DirectMessageNotificationHelper.updateRecentDmFromThread(
                                 context = appContext,
                                 thread = thread,
@@ -2260,11 +2638,13 @@ class DirectMessageNotificationMonitor(
                                 thread = thread,
                                 currentUserId = uid
                             )
-                            DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
-                                context = appContext,
-                                thread = thread,
-                                currentUserId = uid
-                            )
+                            if (!handledAsDmInvite) {
+                                DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
                         }
                     }
                 }
@@ -2273,14 +2653,21 @@ class DirectMessageNotificationMonitor(
                 .whereArrayContains("userIds", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    val updatedFriends = snapshot.documents
+                    val allFriendships = snapshot.documents
                         .mapNotNull { it.toObject(Friendship::class.java) }
+                    val prevAcceptedFriends = acceptedFriendIds
+                    val updatedFriends = allFriendships
                         .filter { it.isAccepted() }
                         .mapNotNull { it.otherUserId(uid).takeIf { id -> id.isNotBlank() } }
                         .toSet()
                     acceptedFriendIds = updatedFriends
                     if (!friendshipsInitialized) {
                         friendshipsInitialized = true
+                        allFriendships.forEach { f ->
+                            if (f.isIncomingFor(uid) && f.id.isNotBlank()) {
+                                seenIncomingFriendRequestIds.add(f.id)
+                            }
+                        }
                         val nowMs = System.currentTimeMillis()
                         updatedFriends.forEach { friendUid ->
                             val entry = latestDirectoryEntries[friendUid]
@@ -2290,6 +2677,83 @@ class DirectMessageNotificationMonitor(
                                 lastOnlineSeenAtMs[friendUid] = nowMs
                             }
                         }
+                    } else {
+                        allFriendships.forEach { f ->
+                            val fid = f.id.ifBlank { "${f.requesterId}_${f.recipientId}" }
+                            val otherUid = f.otherUserId(uid)
+                            val otherName = f.otherName(uid).ifBlank {
+                                latestDirectoryEntries[otherUid]?.effectiveDisplayName().orEmpty()
+                            }.ifBlank { "Someone" }
+                            if (f.isIncomingFor(uid) && seenIncomingFriendRequestIds.add(fid)) {
+                                DirectMessageNotificationHelper.notifyFriendAddIfNew(
+                                    context = appContext,
+                                    currentUserId = uid,
+                                    friendshipId = fid,
+                                    otherUserId = otherUid,
+                                    otherDisplayName = otherName,
+                                    isAccepted = false
+                                )
+                            } else if (f.isAccepted() &&
+                                f.requesterId == uid &&
+                                otherUid.isNotBlank() &&
+                                otherUid !in prevAcceptedFriends
+                            ) {
+                                DirectMessageNotificationHelper.notifyFriendAddIfNew(
+                                    context = appContext,
+                                    currentUserId = uid,
+                                    friendshipId = fid,
+                                    otherUserId = otherUid,
+                                    otherDisplayName = otherName,
+                                    isAccepted = true
+                                )
+                            }
+                        }
+                    }
+                }
+
+            // Watch incoming Room Invites & Support DM Invites (roomTransfers/{uid}):
+            // App open -> in-app popup; App in background -> OS phone notification.
+            roomTransferRegistration = db.collection("roomTransfers")
+                .document(uid)
+                .addSnapshotListener { doc, error ->
+                    if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                    val transfer = doc.toObject(RoomTransfer::class.java) ?: return@addSnapshotListener
+                    if (transfer.consumed) return@addSnapshotListener
+                    val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
+                    val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
+                    val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
+                    if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
+                        val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
+                        DirectMessageNotificationHelper.notifyInviteIfNew(
+                            context = appContext,
+                            currentUserId = uid,
+                            event = IncomingInvitePopupEvent(
+                                id = "transfer_dm_${transfer.targetThreadId}_$tsKey",
+                                isRoomInvite = false,
+                                title = supportLabel,
+                                subtitle = "DM Invite",
+                                body = "$inviterName invited you to chat with $supportLabel$note",
+                                targetThreadId = transfer.targetThreadId,
+                                inviterName = inviterName,
+                                consumesRoomTransfer = true
+                            )
+                        )
+                    } else if (transfer.targetRoomId.isNotBlank()) {
+                        val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
+                        DirectMessageNotificationHelper.notifyInviteIfNew(
+                            context = appContext,
+                            currentUserId = uid,
+                            event = IncomingInvitePopupEvent(
+                                id = "transfer_room_${transfer.targetRoomId}_$tsKey",
+                                isRoomInvite = true,
+                                title = roomTitle,
+                                subtitle = "Room Invite",
+                                body = "$inviterName invited you to join \"$roomTitle\"$note",
+                                targetRoomId = transfer.targetRoomId,
+                                inviterName = inviterName,
+                                consumesRoomTransfer = true
+                            )
+                        )
                     }
                 }
 
@@ -2463,20 +2927,25 @@ class DirectMessageNotificationMonitor(
                                 .collection("comments")
                                 .get()
                                 .addOnSuccessListener { commentSnap ->
-                                    val latest = commentSnap.documents
-                                        .mapNotNull { it.toObject(PostComment::class.java) }
-                                        .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                                    val latestPair = commentSnap.documents
+                                        .mapNotNull { cDoc ->
+                                            val parsed = cDoc.toObject(PostComment::class.java) ?: return@mapNotNull null
+                                            cDoc.id to parsed
+                                        }
+                                        .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
                                         ?: return@addOnSuccessListener
+                                    val (commentDocId, latest) = latestPair
                                     if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
                                     val commenterName = latest.authorName.trim().ifBlank {
                                         latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
                                     }.ifBlank { "Someone" }
                                     val commentPreview = latest.text.trim().take(120)
+                                    val resolvedCommentId = latest.id.ifBlank { commentDocId.ifBlank { nowMs.toString() } }
                                     DirectMessageNotificationHelper.notifyPostActivity(
                                         context = appContext,
                                         currentUserId = uid,
                                         event = PostActivityNotificationEvent(
-                                            id = "post_comment_${pid}_${latest.id.ifBlank { nowMs.toString() }}",
+                                            id = "post_comment_${pid}_$resolvedCommentId",
                                             postId = pid,
                                             actorId = latest.authorId,
                                             actorName = commenterName,
@@ -2555,20 +3024,25 @@ class DirectMessageNotificationMonitor(
                                 .collection("comments")
                                 .get()
                                 .addOnSuccessListener { commentSnap ->
-                                    val latest = commentSnap.documents
-                                        .mapNotNull { it.toObject(ReelComment::class.java) }
-                                        .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+                                    val latestPair = commentSnap.documents
+                                        .mapNotNull { cDoc ->
+                                            val parsed = cDoc.toObject(ReelComment::class.java) ?: return@mapNotNull null
+                                            cDoc.id to parsed
+                                        }
+                                        .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
                                         ?: return@addOnSuccessListener
+                                    val (commentDocId, latest) = latestPair
                                     if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
                                     val commenterName = latest.authorName.trim().ifBlank {
                                         latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
                                     }.ifBlank { "Someone" }
                                     val commentPreview = latest.text.trim().take(120)
+                                    val resolvedCommentId = latest.id.ifBlank { commentDocId.ifBlank { nowMs.toString() } }
                                     DirectMessageNotificationHelper.notifyPostActivity(
                                         context = appContext,
                                         currentUserId = uid,
                                         event = PostActivityNotificationEvent(
-                                            id = "reel_comment_${rid}_${latest.id.ifBlank { nowMs.toString() }}",
+                                            id = "reel_comment_${rid}_$resolvedCommentId",
                                             postId = rid,
                                             actorId = latest.authorId,
                                             actorName = commenterName,
@@ -2630,15 +3104,8 @@ class DirectMessageNotificationMonitor(
                     for (doc in snapshot.documents) {
                         val thread = doc.toObject(DirectThread::class.java) ?: continue
                         if (thread.hasAnyBlock() || thread.isUserKicked(uid)) continue
-                        if (thread.isGroup && thread.lastGroupAlertAtMillis > 0L && thread.lastGroupAlertSenderId != uid) {
-                            DirectMessageNotificationHelper.notifyGroupUrgentAlertIfNew(
-                                context = appContext,
-                                thread = thread,
-                                currentUserId = uid
-                            )
-                        }
-                        if (thread.lastAlertAtMillis > 0L && thread.lastAlertSenderId != uid) {
-                            DirectMessageNotificationHelper.notifyFriendAttentionAlertIfNew(
+                        if (thread.isIncomingVoiceCallRingingFor(uid)) {
+                            DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
                                 context = appContext,
                                 thread = thread,
                                 currentUserId = uid

@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -70,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,12 +84,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ChatRoom
 import com.example.data.RoomCategory
@@ -149,6 +155,12 @@ fun LobbyScreen(
     safetyBadgeCount: Int = 0,
     onOpenSafety: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(currentUserId) {
+        com.example.notifications.UserFavoritesPrefs.ensureLoaded(context, currentUserId)
+    }
+    val pinnedRoomIds by com.example.notifications.UserFavoritesPrefs.pinnedRoomIds.collectAsStateWithLifecycle()
+
     var showCreateSheet by remember { mutableStateOf(false) }
     var roomBeingEdited by remember { mutableStateOf<ChatRoom?>(null) }
     var roomPendingClose by remember { mutableStateOf<ChatRoom?>(null) }
@@ -168,7 +180,7 @@ fun LobbyScreen(
     val invisibleActive = staffCapabilities.effectiveCanEnterInvisible && (userProfile?.invisibleModePreferred == true)
 
     val activeState = if (showOnlyMyRooms) myRoomsState else publicRoomsState
-    val filteredRooms = remember(activeState, searchQuery, selectedCategory, staffCapabilities.isStaff) {
+    val filteredRooms = remember(activeState, searchQuery, selectedCategory, staffCapabilities.isStaff, pinnedRoomIds) {
         val list = (activeState as? UiState.Success)?.data.orEmpty()
         list.filter { room ->
             if (room.isOfficialVoxChatRoom() && room.hiddenFromLobby && !staffCapabilities.isStaff) {
@@ -181,7 +193,13 @@ fun LobbyScreen(
                 room.topic.contains(q, ignoreCase = true) ||
                 room.hostName.contains(q, ignoreCase = true)
             matchesCategory && matchesQuery
-        }.sortedWith(compareByDescending<ChatRoom> { it.isOfficialVoxChatRoom() })
+        }.sortedWith(
+            compareByDescending<ChatRoom> { it.isOfficialVoxChatRoom() }
+                .thenByDescending { it.id in pinnedRoomIds }
+                .thenByDescending { it.participantCount }
+                .thenByDescending { if (it.videoEnabled) 1 else 0 }
+                .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+        )
     }
 
     Box(
@@ -582,15 +600,43 @@ fun LobbyScreen(
                             )
                         }
                     } else {
-                        items(filteredRooms, key = { it.id }) { room ->
+                        fun isRoomHighEnergy(r: ChatRoom): Boolean =
+                            r.participantCount >= 2L ||
+                                r.adminMicPriorityActive ||
+                                (r.videoEnabled && r.participantCount >= 1L)
+
+                        val pinnedRoomsList = filteredRooms.filter { it.id in pinnedRoomIds }
+                        val pinnedRoomIdSet = pinnedRoomsList.map { it.id }.toSet()
+                        val activeRoomsList = filteredRooms.filter {
+                            it.id !in pinnedRoomIdSet && (it.isOfficialVoxChatRoom() || isRoomHighEnergy(it))
+                        }
+                        val activeRoomIdSet = activeRoomsList.map { it.id }.toSet()
+                        val otherRoomsList = filteredRooms.filter {
+                            it.id !in pinnedRoomIdSet && it.id !in activeRoomIdSet
+                        }
+                        val showRoomSectionHeaders = pinnedRoomsList.isNotEmpty() ||
+                            (activeRoomsList.isNotEmpty() && otherRoomsList.isNotEmpty())
+
+                        @Composable
+                        fun renderRoomItem(room: ChatRoom) {
                             val isBouncedOut = !staffCapabilities.isAdmin && room.isBouncedOut(currentUserId)
                             val isBannedFromRoom = !staffCapabilities.isAdmin && room.bannedUserIds.contains(currentUserId)
+                            val isPinnedRoom = room.id in pinnedRoomIds
                             LiveRoomCard(
                                 room = room,
                                 isHost = room.hostId == currentUserId,
                                 canManageRoom = room.canEditOrCloseRoom(currentUserId, staffCapabilities.tier),
                                 isBouncedOut = isBouncedOut,
                                 bounceRemainingLabel = room.remainingBounceLabel(currentUserId),
+                                isPinned = isPinnedRoom,
+                                isActiveEnergy = isRoomHighEnergy(room),
+                                onTogglePin = {
+                                    com.example.notifications.UserFavoritesPrefs.togglePinnedRoom(
+                                        context = context,
+                                        userId = currentUserId,
+                                        roomId = room.id
+                                    )
+                                },
                                 onClick = {
                                     if (!isBouncedOut && !isBannedFromRoom &&
                                         room.requiresPinForUser(currentUserId, staffCapabilities.tier)
@@ -603,6 +649,54 @@ fun LobbyScreen(
                                 onEditRoomClick = { roomBeingEdited = room },
                                 onCloseRoomClick = { roomPendingClose = room }
                             )
+                        }
+
+                        if (pinnedRoomsList.isNotEmpty()) {
+                            item(key = "rooms_section_pinned") {
+                                LobbySectionLabel(
+                                    title = "Pinned Rooms",
+                                    count = pinnedRoomsList.size,
+                                    accentColor = ModAmber,
+                                    isStar = true,
+                                    testTag = "lobby_section_pinned"
+                                )
+                            }
+                            items(pinnedRoomsList, key = { "pinned_${it.id}" }) { room ->
+                                renderRoomItem(room)
+                            }
+                        }
+
+                        if (activeRoomsList.isNotEmpty()) {
+                            if (showRoomSectionHeaders) {
+                                item(key = "rooms_section_active") {
+                                    LobbySectionLabel(
+                                        title = "Active Now",
+                                        count = activeRoomsList.size,
+                                        accentColor = SafetyEmerald,
+                                        showLiveDot = true,
+                                        testTag = "lobby_section_active"
+                                    )
+                                }
+                            }
+                            items(activeRoomsList, key = { "active_${it.id}" }) { room ->
+                                renderRoomItem(room)
+                            }
+                        }
+
+                        if (otherRoomsList.isNotEmpty()) {
+                            if (showRoomSectionHeaders) {
+                                item(key = "rooms_section_recent") {
+                                    LobbySectionLabel(
+                                        title = "Recent & Open",
+                                        count = otherRoomsList.size,
+                                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        testTag = "lobby_section_recent"
+                                    )
+                                }
+                            }
+                            items(otherRoomsList, key = { it.id }) { room ->
+                                renderRoomItem(room)
+                            }
                         }
                     }
                 }
@@ -701,12 +795,69 @@ fun LobbyScreen(
 }
 
 @Composable
+private fun LobbySectionLabel(
+    title: String,
+    count: Int,
+    accentColor: Color,
+    showLiveDot: Boolean = false,
+    isStar: Boolean = false,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (showLiveDot) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        } else if (isStar) {
+            Icon(
+                imageVector = Icons.Rounded.Star,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.7.sp
+            ),
+            color = accentColor
+        )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = accentColor.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun LiveRoomCard(
     room: ChatRoom,
     isHost: Boolean,
     canManageRoom: Boolean,
     isBouncedOut: Boolean,
     bounceRemainingLabel: String,
+    isPinned: Boolean = false,
+    isActiveEnergy: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onClick: () -> Unit,
     onEditRoomClick: () -> Unit,
     onCloseRoomClick: () -> Unit
@@ -720,10 +871,12 @@ private fun LiveRoomCard(
         tonalElevation = 1.dp,
         shadowElevation = 2.dp,
         border = BorderStroke(
-            width = if (isOfficial) 1.5.dp else 1.dp,
+            width = if (isOfficial || isPinned || isActiveEnergy) 1.5.dp else 1.dp,
             color = when {
                 isBouncedOut -> LiveCoral.copy(alpha = 0.55f)
                 isOfficial -> SnapBlue.copy(alpha = 0.65f)
+                isPinned -> ModAmber.copy(alpha = 0.68f)
+                isActiveEnergy -> SafetyEmerald.copy(alpha = 0.55f)
                 isHost -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
             }
@@ -836,6 +989,19 @@ private fun LiveRoomCard(
                                 text = "HIDDEN",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = ModAmber,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (isActiveEnergy && !isOfficial) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = SafetyEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "ACTIVE",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = SafetyEmerald,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
@@ -973,6 +1139,21 @@ private fun LiveRoomCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
+
+            // One-tap Pin / Star favorite room control
+            IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("room_pin_button_${room.id}")
+            ) {
+                Icon(
+                    imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = if (isPinned) "Unpin ${room.displayTitle()}" else "Pin ${room.displayTitle()}",
+                    tint = if (isPinned) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
             // Room Admin / App Admin compact controls or clean entry arrow

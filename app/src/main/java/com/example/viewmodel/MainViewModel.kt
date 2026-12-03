@@ -2652,6 +2652,75 @@ class MainViewModel(
         }
     }
 
+    fun sendQuickStoryReplyToAuthor(
+        authorUserId: String,
+        authorName: String,
+        authorColorHex: String,
+        authorTier: StaffTier,
+        storyCaptionSnippet: String,
+        replyText: String,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        val cleanReply = replyText.trim()
+        if (cleanReply.isEmpty() || authorUserId.isBlank() || authorUserId == currentUserId) {
+            onResult(false, null)
+            return
+        }
+        val me = effectiveMyProfile()
+        val realTier = staffCapabilities.value.tier
+        val snippet = storyCaptionSnippet.replace(Regex("\\s+"), " ").trim().take(48)
+        val formattedText = if (snippet.isNotBlank()) {
+            "↩ Story (\"$snippet\"): $cleanReply"
+        } else {
+            "↩ Replied to your Story: $cleanReply"
+        }.take(DirectMessage.maxMessageLengthFor(realTier))
+
+        viewModelScope.launch {
+            val existingThread = (directThreadsState.value as? UiState.Success)?.data
+                ?.firstOrNull { !it.isGroup && !it.voxOfficial && it.otherUserId(currentUserId) == authorUserId }
+            val resolvedThread = existingThread ?: run {
+                val openRes = repository.openOrCreateDirectThread(
+                    myProfile = me,
+                    myTier = realTier,
+                    otherUserId = authorUserId,
+                    otherName = authorName,
+                    otherColorHex = authorColorHex,
+                    otherTier = authorTier
+                )
+                val threadId = openRes.getOrElse { err ->
+                    val msg = err.message ?: "Could not open chat with $authorName"
+                    _snackbarEvents.tryEmit(msg)
+                    onResult(false, msg)
+                    return@launch
+                }
+                val meFirst = currentUserId <= authorUserId
+                DirectThread(
+                    id = threadId,
+                    participantIds = if (meFirst) listOf(currentUserId, authorUserId) else listOf(authorUserId, currentUserId),
+                    isGroup = false,
+                    userAId = if (meFirst) currentUserId else authorUserId,
+                    userAName = if (meFirst) me.effectiveDisplayName() else authorName,
+                    userBId = if (meFirst) authorUserId else currentUserId,
+                    userBName = if (meFirst) authorName else me.effectiveDisplayName()
+                )
+            }
+            repository.sendDirectMessage(
+                thread = resolvedThread,
+                senderName = me.effectiveDisplayName(),
+                senderTier = realTier,
+                text = formattedText,
+                displayedSenderTier = me.displayedStaffTier(realTier)
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Story reply sent to $authorName")
+                onResult(true, null)
+            }.onFailure { err ->
+                val msg = err.message ?: "Could not send story reply"
+                _snackbarEvents.tryEmit(msg)
+                onResult(false, msg)
+            }
+        }
+    }
+
     fun markDirectThreadRead(
         thread: DirectThread,
         sendReadReceipt: Boolean = true
@@ -2705,6 +2774,7 @@ class MainViewModel(
             _snackbarEvents.tryEmit("Only Administrators can update app configuration.")
             return
         }
+        val currentCfg = appConfigState.value
         viewModelScope.launch {
             repository.updateAppConfig(
                 bannerTitle = bannerTitle,
@@ -2712,11 +2782,61 @@ class MainViewModel(
                 bannerEnabled = bannerEnabled,
                 trialLoginsEnabled = trialLoginsEnabled,
                 hiddenTabs = hiddenTabs,
-                adminName = currentActorName()
+                adminName = currentActorName(),
+                globalVipProUntilMillis = currentCfg.globalVipProUntilMillis,
+                globalVipProGrantedHours = currentCfg.globalVipProGrantedHours,
+                globalVipProGrantedByName = currentCfg.globalVipProGrantedByName,
+                globalVipProNote = currentCfg.globalVipProNote
             ).onSuccess {
                 _snackbarEvents.tryEmit("Saved app configuration settings")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not update app settings")
+            }
+        }
+    }
+
+    fun grantGlobalVipProToAllUsers(
+        hours: Int,
+        note: String = ""
+    ) {
+        if (!staffCapabilities.value.isAdmin) {
+            _snackbarEvents.tryEmit("Only Administrators can grant VIP Pro perks to all users.")
+            return
+        }
+        if (hours !in 1..8760) {
+            _snackbarEvents.tryEmit("Enter a duration between 1 and 8,760 hours.")
+            return
+        }
+        val currentCfg = appConfigState.value
+        viewModelScope.launch {
+            repository.grantGlobalVipProEvent(
+                currentConfig = currentCfg,
+                hours = hours,
+                note = note,
+                adminName = currentActorName()
+            ).onSuccess {
+                val label = if (hours == 1) "1 hour" else "$hours hours"
+                _snackbarEvents.tryEmit("VIP Pro (All Perks) unlocked for ALL users for $label!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not grant global VIP Pro perks")
+            }
+        }
+    }
+
+    fun endGlobalVipProForAllUsers() {
+        if (!staffCapabilities.value.isAdmin) {
+            _snackbarEvents.tryEmit("Only Administrators can end the VIP Pro giveaway.")
+            return
+        }
+        val currentCfg = appConfigState.value
+        viewModelScope.launch {
+            repository.endGlobalVipProEvent(
+                currentConfig = currentCfg,
+                adminName = currentActorName()
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Global VIP Pro giveaway ended — users reverted to their previous tiers.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not end global VIP Pro giveaway")
             }
         }
     }

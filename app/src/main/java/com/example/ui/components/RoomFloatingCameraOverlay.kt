@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragIndicator
@@ -556,6 +557,7 @@ fun FloatingResizableCameraWindow(
     onFlipCamera: () -> Unit,
     onDockBackToStage: () -> Unit,
     onClose: () -> Unit,
+    onFloatOverOtherApps: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -722,6 +724,25 @@ fun FloatingResizableCameraWindow(
                                 }
                             }
                         }
+                        if (onFloatOverOtherApps != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xB30A0D16),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable(onClick = onFloatOverOtherApps)
+                                    .testTag("floating_camera_pip_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Float video over other apps",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                         Surface(
                             shape = CircleShape,
                             color = Color(0xB30A0D16),
@@ -850,3 +871,109 @@ fun FloatingResizableCameraWindow(
         }
     }
 }
+
+/**
+ * Full-bleed live video layout shown when VOX enters Android Picture-in-Picture mode while a
+ * floating video is active, so the user can watch or stay on camera while using other apps.
+ */
+@Composable
+fun PipFullBleedFloatingVideoOverlay(
+    entry: RoomVideoStreamEntry,
+    liveKitRoom: Room,
+    selfPreviewEntry: RoomVideoStreamEntry? = null,
+    modifier: Modifier = Modifier
+) {
+    val track = entry.activeVideoTrack
+    val showSelfPip = !entry.isSelf && selfPreviewEntry != null && selfPreviewEntry.activeVideoTrack != null
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0E17))
+            .testTag("pip_floating_video_overlay_${entry.userId}")
+    ) {
+        if (track != null) {
+            LiveKitVideoView(
+                room = liveKitRoom,
+                videoTrack = track,
+                mirror = entry.mirror,
+                scalingType = livekit.org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF151E34), Color(0xFF090D16))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Live video…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+            }
+        }
+
+        // Compact top-left LIVE + name indicator
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xA6070A12),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(LiveCoral)
+                )
+                Text(
+                    text = if (entry.isSelf) "${entry.displayName} (You)" else entry.displayName,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Tiny self-preview inset when viewing a peer while own camera is also live
+        if (showSelfPip && selfPreviewEntry != null) {
+            val selfTrack = selfPreviewEntry.activeVideoTrack
+            if (selfTrack != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0A0E17),
+                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .width(44.dp)
+                        .height(58.dp)
+                ) {
+                    LiveKitVideoView(
+                        room = liveKitRoom,
+                        videoTrack = selfTrack,
+                        mirror = selfPreviewEntry.mirror,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
+

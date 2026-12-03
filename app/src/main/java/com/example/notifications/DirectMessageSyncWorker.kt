@@ -50,22 +50,6 @@ class DirectMessageSyncWorker(
             val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(applicationContext, currentUid)
             for (doc in snapshot.documents) {
                 val thread = doc.toObject(DirectThread::class.java) ?: continue
-                if (thread.isGroup && thread.lastGroupAlertAtMillis > 0L && thread.lastGroupAlertSenderId != currentUid) {
-                    if (baselineSeeded) {
-                        DirectMessageNotificationHelper.notifyGroupUrgentAlertIfNew(
-                            context = applicationContext,
-                            thread = thread,
-                            currentUserId = currentUid
-                        )
-                    } else {
-                        DirectMessageNotificationPrefs.setLastGroupAlertMillis(
-                            context = applicationContext,
-                            uid = currentUid,
-                            threadId = thread.id,
-                            alertMillis = thread.lastGroupAlertAtMillis
-                        )
-                    }
-                }
                 if (!dmNotifsEnabled) continue
                 if (!thread.isUnreadFor(currentUid) ||
                     thread.lastMessageSenderId.isBlank() ||
@@ -90,6 +74,53 @@ class DirectMessageSyncWorker(
             }
             if (!baselineSeeded) {
                 DirectMessageNotificationPrefs.markBaselineSeeded(applicationContext, currentUid)
+            }
+
+            // Also check pending Room Invites / Support DM Invites while app is backgrounded
+            runCatching {
+                val transferSnap = db.collection("roomTransfers")
+                    .document(currentUid)
+                    .get()
+                    .await()
+                val transfer = transferSnap.toObject(com.example.data.RoomTransfer::class.java)
+                if (transfer != null && !transfer.consumed) {
+                    val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
+                    val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
+                    val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
+                    if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
+                        val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
+                        DirectMessageNotificationHelper.notifyInviteIfNew(
+                            context = applicationContext,
+                            currentUserId = currentUid,
+                            event = IncomingInvitePopupEvent(
+                                id = "transfer_dm_${transfer.targetThreadId}_$tsKey",
+                                isRoomInvite = false,
+                                title = supportLabel,
+                                subtitle = "DM Invite",
+                                body = "$inviterName invited you to chat with $supportLabel$note",
+                                targetThreadId = transfer.targetThreadId,
+                                inviterName = inviterName,
+                                consumesRoomTransfer = true
+                            )
+                        )
+                    } else if (transfer.targetRoomId.isNotBlank()) {
+                        val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
+                        DirectMessageNotificationHelper.notifyInviteIfNew(
+                            context = applicationContext,
+                            currentUserId = currentUid,
+                            event = IncomingInvitePopupEvent(
+                                id = "transfer_room_${transfer.targetRoomId}_$tsKey",
+                                isRoomInvite = true,
+                                title = roomTitle,
+                                subtitle = "Room Invite",
+                                body = "$inviterName invited you to join \"$roomTitle\"$note",
+                                targetRoomId = transfer.targetRoomId,
+                                inviterName = inviterName,
+                                consumesRoomTransfer = true
+                            )
+                        )
+                    }
+                }
             }
             Result.success()
         } catch (err: Exception) {

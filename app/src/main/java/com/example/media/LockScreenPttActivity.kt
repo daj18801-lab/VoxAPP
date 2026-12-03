@@ -1715,7 +1715,12 @@ class LockScreenPttActivity : ComponentActivity() {
                     else -> realTier
                 }
 
-                val formattedReplyText = cleanText.take(DirectMessage.maxMessageLengthFor(realTier))
+                val maxLen = DirectMessage.maxMessageLengthFor(realTier)
+                val formattedReplyText = if (!isQuickText && !cleanText.startsWith("🎙")) {
+                    "🎙️ $cleanText".take(maxLen)
+                } else {
+                    cleanText.take(maxLen)
+                }
 
                 val msgRef = threadRef.collection("messages").document()
                 val msgPayload = mapOf(
@@ -1757,18 +1762,19 @@ class LockScreenPttActivity : ComponentActivity() {
                 batch.update(threadRef, threadUpdates)
                 batch.commit().await()
                 DirectMessageNotificationHelper.cancelThreadNotification(appContext, targetDm.threadId)
+                formattedReplyText
             }
 
             launch(Dispatchers.Main.immediate) {
                 isSendingReply = false
-                outcome.onSuccess {
+                outcome.onSuccess { sentDisplayText ->
                     LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
                     replyFeedbackIsError = false
-                    replyFeedbackMessage = "Sent to $targetLabel: \"$cleanText\""
+                    replyFeedbackMessage = "Sent to $targetLabel: \"$sentDisplayText\""
                     liveTranscript = ""
                     applySentMessageToRecentDm(
                         threadId = targetDm.threadId,
-                        spokenText = cleanText,
+                        spokenText = sentDisplayText,
                         fallbackDm = targetDm
                     )
                 }.onFailure { err ->

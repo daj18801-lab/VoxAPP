@@ -3967,6 +3967,9 @@ private fun ProMembershipCard(
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit
 ) {
+    val globalVipUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
+    val isGlobalVipEventActive = globalVipUntilMs > System.currentTimeMillis()
+    val ownBaseTier = userProfile?.ownBaseProTier(staffCapabilities.tier) ?: ProTier.FREE
     val isProSubscriber = userProfile?.isProSubscriberOnly() == true
     val hasProAccess = userProfile?.isProActive(staffCapabilities.tier) == true
     val activeTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
@@ -4051,6 +4054,21 @@ private fun ProMembershipCard(
                                 .testTag("lifetime_pro_badge")
                         )
                     }
+                } else if (isGlobalVipEventActive && ownBaseTier != ProTier.VIP_PRO) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = ModAmber.copy(alpha = 0.20f),
+                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "ALL PERKS · ${com.example.data.GlobalVipProEventState.remainingLabel()}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = ModAmber,
+                            modifier = Modifier
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .testTag("global_vip_pro_active_badge")
+                        )
+                    }
                 } else if (isProSubscriber) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -4076,6 +4094,14 @@ private fun ProMembershipCard(
                         )
                     }
                 }
+            }
+
+            if (isGlobalVipEventActive) {
+                com.example.ui.components.GlobalVipProEventBannerCard(
+                    untilMillis = globalVipUntilMs,
+                    note = com.example.data.GlobalVipProEventState.currentNote(),
+                    isOwnTierAlreadyVipOrStaff = staffCapabilities.isStaff || ownBaseTier == ProTier.VIP_PRO
+                )
             }
 
             if (staffCapabilities.isSupport && !staffCapabilities.isAdmin) {
@@ -4435,7 +4461,7 @@ private fun ProMembershipCard(
                             .testTag("vip_pro_subscribe_play_button")
                     ) {
                         Text(
-                            text = if (activeTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
+                            text = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

@@ -45,6 +45,7 @@ fun LiveKitVideoView(
         modifier = modifier,
         factory = { context ->
             TextureViewRenderer(context).apply {
+                keepScreenOn = (videoTrack != null)
                 runCatching {
                     room.initVideoRenderer(this)
                     setScalingType(scalingType)
@@ -62,6 +63,7 @@ fun LiveKitVideoView(
             }
         },
         update = { view ->
+            view.keepScreenOn = (videoTrack != null)
             runCatching {
                 view.setScalingType(scalingType)
                 view.setMirror(mirror)
@@ -79,6 +81,7 @@ fun LiveKitVideoView(
             }
         },
         onRelease = { view ->
+            view.keepScreenOn = false
             val prev = boundTrackHolder[0]
             if (prev != null) {
                 runCatching { prev.removeRenderer(view) }

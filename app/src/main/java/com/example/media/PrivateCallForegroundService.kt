@@ -54,6 +54,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
@@ -97,6 +98,7 @@ class PrivateCallForegroundService : Service() {
     private var partialWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLockRenewJob: Job? = null
+    private val isPttModeFlow = MutableStateFlow(false)
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -329,6 +331,7 @@ class PrivateCallForegroundService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notificationBuilder.build(), serviceType)
             isRunning = true
             isPttMode = pttMode
+            isPttModeFlow.value = pttMode
             activeThreadId = currentThreadId
         } catch (err: Exception) {
             Log.w(TAG, "Unable to enter microphone foreground service", err)
@@ -478,11 +481,12 @@ class PrivateCallForegroundService : Service() {
         return stream == AudioManager.STREAM_VOICE_CALL ||
             stream == AudioManager.STREAM_MUSIC ||
             stream == STREAM_BLUETOOTH_SCO ||
-            stream == AudioManager.STREAM_RING
+            stream == AudioManager.STREAM_RING ||
+            stream == AudioManager.STREAM_NOTIFICATION
     }
 
     private fun canSafelyAdjustStream(audioManager: AudioManager, stream: Int): Boolean {
-        if (stream == AudioManager.STREAM_RING) {
+        if (stream == AudioManager.STREAM_RING || stream == AudioManager.STREAM_NOTIFICATION) {
             return audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
         }
         return true
@@ -588,11 +592,12 @@ class PrivateCallForegroundService : Service() {
                 LivePttSessionManager.isAppInBackground,
                 LivePttSessionManager.isVolumeDownPttEnabled,
                 LivePttSessionManager.activeThreadId,
-                LivePttSessionManager.isLockScreenVolumeAdjustActive
-            ) { inBackground, volumeDownEnabled, threadId, volumeAdjustActive ->
-                inBackground && volumeDownEnabled && !threadId.isNullOrBlank() && !volumeAdjustActive
+                LivePttSessionManager.isLockScreenVolumeAdjustActive,
+                isPttModeFlow
+            ) { inBackground, volumeDownEnabled, threadId, volumeAdjustActive, pttActive ->
+                inBackground && volumeDownEnabled && !threadId.isNullOrBlank() && !volumeAdjustActive && pttActive
             }.collect { shouldCaptureVolumeDown ->
-                if (shouldCaptureVolumeDown && isPttMode) {
+                if (shouldCaptureVolumeDown) {
                     activateBackgroundVolumePttMonitor()
                 } else {
                     deactivateBackgroundVolumePttMonitor()
@@ -628,7 +633,10 @@ class PrivateCallForegroundService : Service() {
                             0
                         }
                         val maxVol = audioManager.getStreamMaxVolume(stream)
-                        if (currentVol <= minVol && maxVol > minVol && stream != AudioManager.STREAM_RING) {
+                        if (currentVol <= minVol && maxVol > minVol &&
+                            stream != AudioManager.STREAM_RING &&
+                            stream != AudioManager.STREAM_NOTIFICATION
+                        ) {
                             // Nudge 1 step above floor only while background Volume Down PTT is armed
                             // so pressing Volume Down always produces a detectable drop; restored on stop.
                             val bumpedVol = minVol + 1
@@ -677,7 +685,7 @@ class PrivateCallForegroundService : Service() {
         volumeLockGuardJob = serviceScope.launch {
             while (isActive && isBackgroundVolumeDownPttHeld) {
                 restoreAllDroppedStreamsSilently(extendHoldIfDropped = true)
-                delay(16L)
+                delay(10L)
             }
         }
     }
@@ -1238,6 +1246,7 @@ class PrivateCallForegroundService : Service() {
         serviceScope.cancel()
         isRunning = false
         isPttMode = false
+        isPttModeFlow.value = false
         activeThreadId = null
         super.onDestroy()
     }
@@ -1250,6 +1259,7 @@ class PrivateCallForegroundService : Service() {
         }
         isRunning = false
         isPttMode = false
+        isPttModeFlow.value = false
         activeThreadId = null
     }
 
@@ -1280,7 +1290,8 @@ class PrivateCallForegroundService : Service() {
             AudioManager.STREAM_VOICE_CALL,
             AudioManager.STREAM_MUSIC,
             STREAM_BLUETOOTH_SCO,
-            AudioManager.STREAM_RING
+            AudioManager.STREAM_RING,
+            AudioManager.STREAM_NOTIFICATION
         )
 
         private const val COLOR_STANDBY_EMERALD = 0xFF10B981.toInt()

@@ -570,6 +570,10 @@
         "bannerEnabled": { "type": "boolean", "description": "Whether the news/updates banner is visible on the login screen." },
         "trialLoginsEnabled": { "type": "boolean", "description": "Whether 1-day trial logins are permitted by the administrator." },
         "hiddenTabs": { "type": "array", "items": { "type": "string" }, "description": "Optional list of hidden bottom navigation tab keys (e.g. 'rooms', 'discover', 'chats', 'profile'). Defaults to ['rooms']." },
+        "globalVipProUntilMillis": { "type": "integer", "description": "Epoch milliseconds until which all non-sub-account users temporarily receive VIP Pro perks (0 = inactive)." },
+        "globalVipProGrantedHours": { "type": "integer", "description": "Duration in hours chosen by the administrator for the active/last global VIP Pro All-Perks giveaway." },
+        "globalVipProGrantedByName": { "type": "string", "description": "Display name of the administrator who started the global VIP Pro giveaway." },
+        "globalVipProNote": { "type": "string", "description": "Optional short note shown to users during the global VIP Pro All-Perks giveaway (0-160 chars)." },
         "updatedByName": { "type": "string", "description": "Display name of the administrator who last updated config." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1077,6 +1081,18 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "proTier", "limitType", "dateKey", "limitLabel", "usedMinutes", "limitMinutes", "createdAt"]
+    },
+    "UserBlock": {
+      "title": "UserBlock",
+      "description": "Bidirectional user block edge keyed by {blockerId}_{blockedId} enabling mutual invisibility in Discovery and Chat Rooms while remaining private to the two users involved.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "description": "Firebase Auth UID of the user who initiated the block." },
+        "blockedId": { "type": "string", "description": "Firebase Auth UID of the blocked user." },
+        "userIds": { "type": "array", "description": "Exact 2-element list [blockerId, blockedId] for participant-scoped queries." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["blockerId", "blockedId", "userIds", "createdAt"]
     }
   },
   "firestore": {
@@ -1262,6 +1278,10 @@
     "/usageLimitHits/{hitId}": {
       "schema": { "$ref": "#/entities/UsageLimitHit" },
       "description": "Deterministic once-per-user-per-limitType-per-day ({uid}_{limitType}_{YYYY-MM-DD}) limit-hit analytics records readable by Admins."
+    },
+    "/userBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/UserBlock" },
+      "description": "Bidirectional user block records ({blockerId}_{blockedId}) readable only by the two participants so blocked users cannot see each other in Discovery or Chat Rooms."
     }
   }
 }

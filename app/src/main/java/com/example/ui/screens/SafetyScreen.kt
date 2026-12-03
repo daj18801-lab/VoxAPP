@@ -182,6 +182,7 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Speed
 import com.example.data.UsageLimitHit
 import com.example.media.UsageQuotaManager
+import com.example.ui.components.GlobalVipProGiveawayAdminCard
 import com.example.ui.components.GrantUnlimitedPassDialog
 import com.example.ui.components.LimitCategoryFilter
 import com.example.ui.components.LimitHitRangeFilter
@@ -240,6 +241,8 @@ fun SafetyScreen(
     onAdminEditAlert: (alertId: String, title: String, message: String, severity: AlertSeverity, reopenForUser: Boolean) -> Unit,
     onAdminDeleteAlert: (alertId: String) -> Unit,
     onUpdateAppConfig: (bannerTitle: String, bannerMessage: String, bannerEnabled: Boolean, trialLoginsEnabled: Boolean, hiddenTabs: List<String>) -> Unit = { _, _, _, _, _ -> },
+    onGrantGlobalVipPro: (hours: Int, note: String) -> Unit = { _, _ -> },
+    onEndGlobalVipPro: () -> Unit = {},
     onSendUserToRoom: (targetUserId: String, targetName: String, targetRoom: ChatRoom, fromRoomId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
     directoryEntries: List<DirectoryEntry> = emptyList(),
     onSendUserToSupportChat: (
@@ -2234,6 +2237,14 @@ fun SafetyScreen(
                     }
 
                     4 -> {
+                        item(key = "admin_global_vip_pro_giveaway_perks_tab") {
+                            GlobalVipProGiveawayAdminCard(
+                                appConfig = appConfig,
+                                onGrantGlobalVipPro = onGrantGlobalVipPro,
+                                onEndGlobalVipPro = onEndGlobalVipPro,
+                                collapsible = false
+                            )
+                        }
                         item(key = "admin_billing_refunds_section") {
                             RefundsManagementSection(
                                 isAdmin = true,
@@ -2267,6 +2278,7 @@ fun SafetyScreen(
                     6 -> {
                         item(key = "admin_app_quick_nav") {
                             val appSections = listOf(
+                                Triple("global_vip_pro", "All Perks", Icons.Rounded.CardGiftcard),
                                 Triple("vox_chat", "VOX CHAT", Icons.Rounded.Forum),
                                 Triple("login_banner", "Login & Trials", Icons.Rounded.Campaign),
                                 Triple("app_tabs", "App Tabs", Icons.Rounded.Tune)
@@ -2319,6 +2331,20 @@ fun SafetyScreen(
                                     }
                                 }
                             }
+                        }
+
+                        item(key = "admin_global_vip_pro_giveaway_app_tab") {
+                            val isExpanded = expandedAppSection == "global_vip_pro"
+                            GlobalVipProGiveawayAdminCard(
+                                appConfig = appConfig,
+                                onGrantGlobalVipPro = onGrantGlobalVipPro,
+                                onEndGlobalVipPro = onEndGlobalVipPro,
+                                collapsible = true,
+                                expanded = isExpanded,
+                                onToggleExpanded = {
+                                    expandedAppSection = if (isExpanded) null else "global_vip_pro"
+                                }
+                            )
                         }
 
                         item(key = "admin_vox_chat_control_card") {
@@ -5533,12 +5559,12 @@ private fun AdminUserStaffControlsDialog(
     onDismiss: () -> Unit,
     onOpenUserFileNotes: () -> Unit,
     onEdit: () -> Unit,
-    onSuspend: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSuspend: () -> Unit,
     onOpenFeatureRestrictions: () -> Unit,
     onAlert: () -> Unit,
     onSendToRoom: () -> Unit,
     onSendToSupport: () -> Unit,
-    onToggleMessagingDisabled: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleMessagingDisabled: () -> Unit,
     onRevokeBusiness: () -> Unit,
     onSetStaffTier: (StaffTier) -> Unit
 ) {
@@ -5552,83 +5578,153 @@ private fun AdminUserStaffControlsDialog(
             liveProfileOverride = profile
         )
     }
-    val actions = buildList<Triple<String, Pair<ImageVector, Color>, () -> Unit>> {
+
+    data class AdminMenuAction(
+        val label: String,
+        val icon: ImageVector,
+        val tint: Color,
+        val testTag: String,
+        val onClick: () -> Unit
+    )
+
+    val inspectActions = buildList {
         if (staffQuickActions != null && quickSnapshot != null) {
             add(
-                Triple(
-                    "Activity Peek",
-                    Icons.Rounded.VisibilityOff to VoiceCyan,
-                    {
-                        onDismiss()
-                        staffQuickActions.openActivityLimitPeek(quickSnapshot)
-                    }
-                )
+                AdminMenuAction(
+                    label = "Activity Peek",
+                    icon = Icons.Rounded.VisibilityOff,
+                    tint = VoiceCyan,
+                    testTag = "admin_menu_activity_peek"
+                ) {
+                    onDismiss()
+                    staffQuickActions.openActivityLimitPeek(quickSnapshot)
+                }
             )
         }
         if (staffQuickActions != null && quickSnapshot != null && staffQuickActions.isAdmin) {
             add(
-                Triple(
-                    "History Lookup",
-                    Icons.Rounded.History to usernameColor(StaffTier.ADMIN),
-                    {
-                        onDismiss()
-                        staffQuickActions.openAdminHistoryLookup(quickSnapshot)
-                    }
+                AdminMenuAction(
+                    label = "History Lookup",
+                    icon = Icons.Rounded.History,
+                    tint = usernameColor(StaffTier.ADMIN),
+                    testTag = "admin_menu_history_lookup"
+                ) {
+                    onDismiss()
+                    staffQuickActions.openAdminHistoryLookup(quickSnapshot)
+                }
+            )
+        }
+        add(
+            AdminMenuAction(
+                label = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
+                icon = Icons.Rounded.Folder,
+                tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                testTag = "admin_menu_notes",
+                onClick = onOpenUserFileNotes
+            )
+        )
+    }
+
+    val moderationActions = buildList {
+        if (!isPrimaryOwner) {
+            add(
+                AdminMenuAction(
+                    label = "Features / Timers",
+                    icon = Icons.Rounded.Tune,
+                    tint = ModAmber,
+                    testTag = "admin_menu_features_timers",
+                    onClick = onOpenFeatureRestrictions
                 )
             )
         }
         add(
-            Triple(
-                if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
-                Icons.Rounded.Folder to (if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary),
-                onOpenUserFileNotes
+            AdminMenuAction(
+                label = "Alert User",
+                icon = Icons.Rounded.NotificationsActive,
+                tint = ModAmber,
+                testTag = "admin_menu_alert_user",
+                onClick = onAlert
             )
         )
         if (!isPrimaryOwner && staffQuickActions != null && quickSnapshot != null) {
             add(
-                Triple(
-                    "Reset Session",
-                    Icons.Rounded.PowerSettingsNew to LiveCoral,
-                    {
-                        onDismiss()
-                        staffQuickActions.openForceDisconnectSession(quickSnapshot)
-                    }
-                )
+                AdminMenuAction(
+                    label = "Reset Session",
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    tint = LiveCoral,
+                    testTag = "admin_menu_reset_session"
+                ) {
+                    onDismiss()
+                    staffQuickActions.openForceDisconnectSession(quickSnapshot)
+                }
             )
-        }
-        add(Triple("Rename / Edit", Icons.Rounded.Edit to MaterialTheme.colorScheme.onSurface, onEdit))
-        add(Triple("Alert User", Icons.Rounded.NotificationsActive to ModAmber, onAlert))
-        add(Triple("Send to Room", Icons.Rounded.SwapHoriz to VoiceCyan, onSendToRoom))
-        add(Triple("Send to Support", Icons.Rounded.SupportAgent to SafetyEmerald, onSendToSupport))
-        if (!isPrimaryOwner) {
-            add(Triple("Suspend", Icons.Rounded.Timer to LiveCoral, onSuspend))
-            add(Triple("Features / Timers", Icons.Rounded.Tune to ModAmber, onOpenFeatureRestrictions))
-            add(
-                Triple(
-                    if (profile.disableMessaging) "Enable Msg" else "Disable Msg",
-                    Icons.Rounded.Block to (if (profile.disableMessaging) SafetyEmerald else LiveCoral),
-                    onToggleMessagingDisabled
-                )
-            )
-        }
-        add(
-            Triple(
-                if (tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
-                Icons.Rounded.AdminPanelSettings to usernameColor(StaffTier.ADMIN),
-                { onSetStaffTier(if (tier == StaffTier.ADMIN) StaffTier.USER else StaffTier.ADMIN) }
-            )
-        )
-        add(
-            Triple(
-                if (tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
-                Icons.Rounded.SupportAgent to usernameColor(StaffTier.SUPPORT),
-                { onSetStaffTier(if (tier == StaffTier.SUPPORT) StaffTier.USER else StaffTier.SUPPORT) }
-            )
-        )
-        if (isBusinessAccount) {
-            add(Triple("Remove Business", Icons.Rounded.Business to LiveCoral, onRevokeBusiness))
         }
     }
+
+    val accountMoveActions = listOf(
+        AdminMenuAction(
+            label = "Rename / Edit",
+            icon = Icons.Rounded.Edit,
+            tint = MaterialTheme.colorScheme.onSurface,
+            testTag = "admin_menu_rename_edit",
+            onClick = onEdit
+        ),
+        AdminMenuAction(
+            label = "Send to Room",
+            icon = Icons.Rounded.SwapHoriz,
+            tint = VoiceCyan,
+            testTag = "admin_menu_send_to_room",
+            onClick = onSendToRoom
+        ),
+        AdminMenuAction(
+            label = "Send to Support",
+            icon = Icons.Rounded.SupportAgent,
+            tint = SafetyEmerald,
+            testTag = "admin_menu_send_to_support",
+            onClick = onSendToSupport
+        )
+    )
+
+    val roleActions = buildList {
+        add(
+            AdminMenuAction(
+                label = if (tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
+                icon = Icons.Rounded.AdminPanelSettings,
+                tint = usernameColor(StaffTier.ADMIN),
+                testTag = "admin_menu_toggle_admin"
+            ) {
+                onSetStaffTier(if (tier == StaffTier.ADMIN) StaffTier.USER else StaffTier.ADMIN)
+            }
+        )
+        add(
+            AdminMenuAction(
+                label = if (tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
+                icon = Icons.Rounded.SupportAgent,
+                tint = usernameColor(StaffTier.SUPPORT),
+                testTag = "admin_menu_toggle_support"
+            ) {
+                onSetStaffTier(if (tier == StaffTier.SUPPORT) StaffTier.USER else StaffTier.SUPPORT)
+            }
+        )
+        if (isBusinessAccount) {
+            add(
+                AdminMenuAction(
+                    label = "Remove Business",
+                    icon = Icons.Rounded.Business,
+                    tint = LiveCoral,
+                    testTag = "admin_menu_remove_business",
+                    onClick = onRevokeBusiness
+                )
+            )
+        }
+    }
+
+    val actionSections = listOf(
+        "Inspect & Files" to inspectActions,
+        "Restrictions & Alerts" to moderationActions,
+        "Account & Move" to accountMoveActions,
+        "Staff Roles" to roleActions
+    ).filter { it.second.isNotEmpty() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -5667,42 +5763,71 @@ private fun AdminUserStaffControlsDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .testTag("admin_user_staff_controls_dialog"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                actions.chunked(2).forEach { rowActions ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                actionSections.forEach { (sectionTitle, sectionActions) ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        rowActions.forEach { (label, iconTint, onClick) ->
-                            val (icon, tint) = iconTint
-                            OutlinedButton(
-                                onClick = onClick,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = tint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = tint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                text = sectionTitle.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 2.dp)
+                            )
+                            sectionActions.chunked(2).forEach { rowActions ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowActions.forEach { action ->
+                                        OutlinedButton(
+                                            onClick = action.onClick,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, action.tint.copy(alpha = 0.42f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag(action.testTag)
+                                        ) {
+                                            Icon(
+                                                imageVector = action.icon,
+                                                contentDescription = action.label,
+                                                tint = action.tint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = action.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = action.tint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                    if (rowActions.size == 1 && sectionActions.size > 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
-                        }
-                        if (rowActions.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -5718,7 +5843,10 @@ private fun AdminUserStaffControlsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("admin_user_staff_controls_close")
+            ) {
                 Text("Close")
             }
         }
