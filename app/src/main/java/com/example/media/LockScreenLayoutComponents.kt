@@ -100,6 +100,7 @@ internal data class LockScreenStageUiState(
     val hasLivePttConnection: Boolean,
     val isLocalPttVttOnlyMode: Boolean,
     val isConnected: Boolean,
+    val isConnecting: Boolean,
     val isTransmitting: Boolean,
     val isDictating: Boolean,
     val isSendingReply: Boolean,
@@ -141,6 +142,7 @@ internal data class LockScreenStageActions(
     val onToggleShowRecentDm: () -> Unit,
     val onClose: () -> Unit,
     val onConnectPttLive: (String, String) -> Unit,
+    val onDisconnectPttLive: () -> Unit,
     val onSendBeep: () -> Unit,
     val onToggleVolumeAdjustMode: () -> Unit,
     val onStepPhoneVolume: (Int) -> Unit,
@@ -276,6 +278,78 @@ internal fun LockScreenPttTouchTarget(
 }
 
 @Composable
+internal fun LockScreenConnectPttIconButton(
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    shape: Shape = CircleShape,
+    idleContainerColor: Color = Color(0xFF10B981).copy(alpha = 0.18f),
+    idleBorderColor: Color = Color(0xFF34D399).copy(alpha = 0.55f),
+    modifier: Modifier = Modifier
+) {
+    val candidate = state.connectPttCandidate
+    val switchedTarget = state.hasLivePttConnection &&
+        candidate != null &&
+        !state.effectivePttThreadId.isNullOrBlank() &&
+        candidate.first != state.effectivePttThreadId
+    val isConnectedToTarget = state.hasLivePttConnection && !switchedTarget
+    val containerColor = when {
+        isConnectedToTarget -> Color(0xFF10B981).copy(alpha = 0.28f)
+        switchedTarget -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
+        else -> idleContainerColor
+    }
+    val borderColor = when {
+        isConnectedToTarget -> Color(0xFF34D399).copy(alpha = 0.85f)
+        switchedTarget -> Color(0xFF38BDF8).copy(alpha = 0.72f)
+        else -> idleBorderColor
+    }
+    val tintColor = when {
+        isConnectedToTarget -> Color(0xFF6EE7B7)
+        switchedTarget -> Color(0xFF7DD3FC)
+        else -> Color(0xFF34D399)
+    }
+    val description = when {
+        state.isConnecting -> "Connecting PTT Live"
+        isConnectedToTarget -> "Disconnect PTT Live"
+        switchedTarget && candidate != null -> "Switch PTT Live to ${candidate.second}"
+        candidate != null -> "Connect PTT Live with ${candidate.second}"
+        else -> "Connect PTT Live"
+    }
+
+    Surface(
+        onClick = {
+            if (isConnectedToTarget) {
+                actions.onDisconnectPttLive()
+            } else {
+                actions.onConnectPttLive(candidate?.first.orEmpty(), candidate?.second.orEmpty())
+            }
+        },
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .size(48.dp)
+            .testTag("lock_screen_connect_ptt_icon_button")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (state.isConnecting) {
+                CircularProgressIndicator(
+                    color = tintColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Radio,
+                    contentDescription = description,
+                    tint = tintColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CleanStudioGlassLockScreenStage(
     context: Context,
     state: LockScreenStageUiState,
@@ -325,7 +399,10 @@ internal fun CleanStudioGlassLockScreenStage(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = Color.White.copy(alpha = 0.11f),
-                    border = BorderStroke(1.dp, glassBorderBrush)
+                    border = BorderStroke(1.dp, glassBorderBrush),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -343,7 +420,9 @@ internal fun CleanStudioGlassLockScreenStage(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
-                            letterSpacing = 1.1.sp
+                            letterSpacing = 1.1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -355,6 +434,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White.copy(alpha = 0.90f),
                                 letterSpacing = 0.7.sp,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -365,6 +445,13 @@ internal fun CleanStudioGlassLockScreenStage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    LockScreenConnectPttIconButton(
+                        state = state,
+                        actions = actions,
+                        shape = CircleShape,
+                        idleContainerColor = Color.White.copy(alpha = 0.11f),
+                        idleBorderColor = Color.White.copy(alpha = 0.28f)
+                    )
                     Surface(
                         onClick = actions.onToggleShowRecentDm,
                         shape = CircleShape,
@@ -782,7 +869,10 @@ internal fun ExecutiveCompactLockScreenStage(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = slateCardBg,
-                border = BorderStroke(1.dp, slateBorder)
+                border = BorderStroke(1.dp, slateBorder),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -800,7 +890,9 @@ internal fun ExecutiveCompactLockScreenStage(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
-                        letterSpacing = 0.9.sp
+                        letterSpacing = 0.9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -811,6 +903,7 @@ internal fun ExecutiveCompactLockScreenStage(
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF7DD3FC),
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -821,6 +914,13 @@ internal fun ExecutiveCompactLockScreenStage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                LockScreenConnectPttIconButton(
+                    state = state,
+                    actions = actions,
+                    shape = RoundedCornerShape(12.dp),
+                    idleContainerColor = slateCardBg,
+                    idleBorderColor = slateBorder
+                )
                 Surface(
                     onClick = actions.onToggleShowRecentDm,
                     shape = RoundedCornerShape(12.dp),

@@ -3566,6 +3566,43 @@ data class UserActivityLimitPeek(
     fun storiesRemainingThisWeek(): Int? = storiesWeeklyLimit?.let { (it - storiesUsedThisWeek).coerceAtLeast(0) }
 }
 
+data class UserActivePttSession(
+    val threadId: String,
+    val title: String,
+    val isGroup: Boolean,
+    val participantCount: Int,
+    val activePttMemberNames: List<String>,
+    val isLiveRoomAudio: Boolean
+)
+
+data class UserActiveVoiceCallSession(
+    val sourceType: String,
+    val targetId: String,
+    val title: String,
+    val stateLabel: String,
+    val isGroup: Boolean
+)
+
+data class UserActiveVideoSession(
+    val sourceType: String,
+    val targetId: String,
+    val title: String,
+    val stateLabel: String,
+    val isGroup: Boolean
+)
+
+data class UserCurrentSessionsSnapshot(
+    val targetUserId: String,
+    val pttSessions: List<UserActivePttSession> = emptyList(),
+    val voiceCallSessions: List<UserActiveVoiceCallSession> = emptyList(),
+    val videoCallSessions: List<UserActiveVideoSession> = emptyList(),
+    val loadedAtMillis: Long = System.currentTimeMillis()
+) {
+    val totalCount: Int
+        get() = pttSessions.size + voiceCallSessions.size + videoCallSessions.size
+}
+
+
 
 
 

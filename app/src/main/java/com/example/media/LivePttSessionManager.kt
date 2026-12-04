@@ -169,6 +169,24 @@ object LivePttSessionManager {
     private val _pttSuspendedUntilMillis = MutableStateFlow(0L)
     val pttSuspendedUntilMillis: StateFlow<Long> = _pttSuspendedUntilMillis.asStateFlow()
 
+    data class OwnerInvisiblePttMonitorState(
+        val threadId: String,
+        val title: String,
+        val isConnecting: Boolean = false,
+        val isConnected: Boolean = false,
+        val isMuted: Boolean = false,
+        val activeSpeakerName: String? = null,
+        val errorMessage: String? = null
+    )
+
+    private val _ownerInvisibleMonitorState = MutableStateFlow<OwnerInvisiblePttMonitorState?>(null)
+    val ownerInvisibleMonitorState: StateFlow<OwnerInvisiblePttMonitorState?> = _ownerInvisibleMonitorState.asStateFlow()
+
+    @Volatile
+    private var ownerMonitorManager: LiveKitRoomManager? = null
+    private var ownerMonitorSpeakerJob: Job? = null
+    private var ownerMonitorConnectedJob: Job? = null
+
     private const val PTT_RAPID_PRESS_THRESHOLD = 4
     private const val PTT_RAPID_PRESS_WINDOW_MS = 5_000L
     private const val PTT_SPAM_WARNING_TTL_MS = 30L * 60L * 1000L
@@ -177,6 +195,8 @@ object LivePttSessionManager {
 
     @Volatile
     private var isPttSpamExemptAdmin: Boolean = false
+    @Volatile
+    private var isStaffOrAdminUnlimitedPtt: Boolean = false
     @Volatile
     private var lastObservedServerPttSuspensionUntil: Long = 0L
     @Volatile
@@ -321,14 +341,24 @@ object LivePttSessionManager {
      * When Staff or Admin lifts a PTT suspension, this immediately unlocks PTT Live and resets
      * any prior rapid-tap warning state.
      */
+    fun hasStaffUnlimitedPtt(): Boolean = isStaffOrAdminUnlimitedPtt || isPttSpamExemptAdmin
+
+    fun hasAnotherActivePttSession(targetThreadId: String): Boolean {
+        val activeTid = _activeThreadId.value
+        val active = _isConnected.value || _isConnecting.value
+        return active && !activeTid.isNullOrBlank() && activeTid != targetThreadId
+    }
+
     fun syncPttRestrictionState(
         context: Context,
         userId: String,
         serverSuspendedUntilMillis: Long,
-        isAdmin: Boolean
+        isAdmin: Boolean,
+        isStaffOrAdmin: Boolean = isAdmin
     ) {
         val appContext = context.applicationContext
         isPttSpamExemptAdmin = isAdmin
+        isStaffOrAdminUnlimitedPtt = isStaffOrAdmin || isAdmin
         if (isAdmin) {
             _pttSuspendedUntilMillis.value = 0L
             lastObservedServerPttSuspensionUntil = 0L
@@ -629,7 +659,10 @@ object LivePttSessionManager {
     var suppressInCommModeForBgVolumePtt: Boolean = false
 
     fun shouldUseNormalModeForBackgroundVolumePtt(): Boolean =
-        suppressInCommModeForBgVolumePtt && _isAppInBackground.value && _isVolumeDownPttEnabled.value
+        suppressInCommModeForBgVolumePtt &&
+            _isAppInBackground.value &&
+            _isVolumeDownPttEnabled.value &&
+            !_isLockScreenVolumeAdjustActive.value
 
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
         _isLockScreenVolumeAdjustActive.value = active
@@ -2121,6 +2154,10 @@ object LivePttSessionManager {
             ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
         if (!primaryTid.isNullOrBlank()) {
             _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value + primaryTid
+            if (_isPttSilentMode.value) {
+                _isPttSilentMode.value = false
+                DirectMessageNotificationPrefs.setPttSilentModeEnabled(appContext, false)
+            }
         }
         _pendingFloatingClosePrompt.value = null
         _floatingButtonDockedThreadId.value = null
@@ -2315,6 +2352,26 @@ object LivePttSessionManager {
                         }
                     }
 
+                    val hadThreadDnd = _isPttSilentMode.value || _threadDndActiveForMe.value
+                    if (hadThreadDnd) {
+                        runCatching {
+                            val freshSnap = threadRef.get().await()
+                            val currentDnd = (freshSnap.get("pttDndUserIds") as? List<*>)
+                                ?.mapNotNull { it as? String }
+                                .orEmpty()
+                            if (currentDnd.contains(uid)) {
+                                threadRef.update(
+                                    mapOf(
+                                        "pttDndUserIds" to currentDnd.filter { it != uid },
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed clearing pttDndUserIds on ${target.id}", err)
+                        }
+                    }
+
                     val effectiveGroupAdmin = target.groupAdminId.ifBlank {
                         target.userAId.ifBlank { target.participantIds.firstOrNull().orEmpty() }
                     }
@@ -2485,9 +2542,20 @@ object LivePttSessionManager {
         } else {
             _isLoudspeakerEnabled.value = false
         }
-        val manager = liveKitManager ?: return false
-        manager.setAudioOutputRoute(route)
-        return _isConnected.value || _isConnecting.value
+        var handled = false
+        val ownerMonitor = ownerMonitorManager
+        if (ownerMonitor != null) {
+            ownerMonitor.setAudioOutputRoute(route)
+            handled = true
+        }
+        val manager = liveKitManager
+        if (manager != null) {
+            manager.setAudioOutputRoute(route)
+            if (_isConnected.value || _isConnecting.value) {
+                handled = true
+            }
+        }
+        return handled
     }
 
     fun toggleLoudspeaker(context: Context) {
@@ -2511,6 +2579,28 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isPttSilentMode.value = silent
         DirectMessageNotificationPrefs.setPttSilentModeEnabled(appContext, silent)
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() }
+        if (silent) {
+            if (!activeTid.isNullOrBlank()) {
+                _threadDndActiveForMe.value = true
+                threadPttPolicyById[activeTid]?.let { prev ->
+                    threadPttPolicyById[activeTid] = prev.copy(myDndActive = true)
+                }
+                syncSelfThreadListFieldInFirestore(appContext, activeTid, "pttDndUserIds", true)
+            }
+        } else {
+            _isLockScreenDndEnabled.value = false
+            DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, false)
+            _threadDndActiveForMe.value = false
+            threadPttPolicyById.entries.forEach { (tid, policy) ->
+                if (policy.myDndActive) {
+                    threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+                }
+            }
+            if (!activeTid.isNullOrBlank()) {
+                clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = activeTid)
+            }
+        }
         recomputeRemoteAudioMute()
         if (silent && _isTransmitting.value && !_isVoiceToTextOnlyTransmitting.value) {
             scope.launch { liveKitManager?.setMicEnabled(false) }
@@ -3233,6 +3323,13 @@ object LivePttSessionManager {
             }
 
             syncAudioPrefs(appContext)
+            if (_isPttSilentMode.value || _isLockScreenDndEnabled.value) {
+                _threadDndActiveForMe.value = true
+                threadPttPolicyById[threadId]?.let { prev ->
+                    threadPttPolicyById[threadId] = prev.copy(myDndActive = true)
+                }
+                syncSelfThreadListFieldInFirestore(appContext, threadId, "pttDndUserIds", true)
+            }
             val manager = LiveKitRoomManager(appContext, forceLoudspeaker = true)
             manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
@@ -3659,6 +3756,13 @@ object LivePttSessionManager {
             checkLivePttAntiSpam(appContext, uid, targetThreadId)
             return
         }
+        if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(targetThreadId)) {
+            val activeLabel = _activePeerName.value.ifBlank { "another chat" }
+            _limitReachedEvents.tryEmit(
+                "You are already in a PTT session ($activeLabel). Regular users can only be in 1 PTT session at a time."
+            )
+            return
+        }
         val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
         if (!pttAllowed) {
             _limitReachedEvents.tryEmit(
@@ -3759,6 +3863,12 @@ object LivePttSessionManager {
             checkLivePttAntiSpam(appContext, uid, cleanThreadId)
             return Result.failure(IllegalStateException("PTT Live is temporarily suspended on your account."))
         }
+        if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(cleanThreadId)) {
+            val activeLabel = _activePeerName.value.ifBlank { "another chat" }
+            val msg = "You are already in a PTT session ($activeLabel). Regular users can only be in 1 PTT session at a time."
+            _limitReachedEvents.tryEmit(msg)
+            return Result.failure(IllegalStateException(msg))
+        }
         val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
         if (!pttAllowed) {
             val msg = pttLimitReason
@@ -3837,6 +3947,30 @@ object LivePttSessionManager {
                 }
                 if (thread.requiresAdminPttSelection() && !thread.isPttAllowedInGroup(uid, isAppAdmin = isPttSpamExemptAdmin)) {
                     return@runCatching
+                }
+                if (!hasStaffUnlimitedPtt()) {
+                    val myThreads = db.collection("directThreads")
+                        .whereArrayContains("participantIds", uid)
+                        .get()
+                        .await()
+                        .toObjects(DirectThread::class.java)
+                    val conflict = myThreads.firstOrNull { other ->
+                        other.id != threadId &&
+                            !other.hasAnyBlock() &&
+                            !other.isUserKicked(uid) &&
+                            !other.groupDisabled &&
+                            other.pttEnabledUserIds.contains(uid)
+                    }
+                    if (conflict != null) {
+                        val otherTitle = conflict.displayTitle(uid).ifBlank { "another chat" }
+                        _limitReachedEvents.tryEmit(
+                            "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                        )
+                        if (_activeThreadId.value == threadId) {
+                            disconnect(appContext)
+                        }
+                        return@runCatching
+                    }
                 }
                 // Update each self-list field in a separate update to obey Firestore's strict per-field rules
                 if (!thread.pttEnabledUserIds.contains(uid)) {
@@ -3964,11 +4098,132 @@ object LivePttSessionManager {
      * paused-call snapshots, and foreground service) during full app shutdown without
      * restarting the lock-screen standby foreground service.
      */
+    /**
+     * Starts an invisible, strictly read-only LiveKit audio listen-in session for the App Owner
+     * on `"dm_<threadId>"` using an audit identity, never enabling the microphone and making zero Firestore writes.
+     */
+    fun startOwnerInvisiblePttListenIn(
+        context: Context,
+        threadId: String,
+        title: String,
+        ownerUserId: String
+    ) {
+        val appContext = context.applicationContext
+        val cleanThreadId = threadId.trim()
+        val cleanOwnerUid = ownerUserId.trim()
+        if (cleanThreadId.isBlank() || cleanOwnerUid.isBlank()) return
+        val cleanTitle = title.trim().ifBlank { "PTT Live Session" }
+        scope.launch {
+            stopOwnerInvisiblePttListenInInternal()
+            // Avoid dual LiveKit AudioSwitchHandler contention if the owner has their own personal PTT open
+            if (_activeThreadId.value != null && _activeThreadId.value != cleanThreadId) {
+                disconnectInternal(appContext, stopService = true, allowLockScreenStandby = false)
+            }
+            _ownerInvisibleMonitorState.value = OwnerInvisiblePttMonitorState(
+                threadId = cleanThreadId,
+                title = cleanTitle,
+                isConnecting = true,
+                isConnected = false,
+                isMuted = false
+            )
+            AudioOutputRouteManager.ensureInitialized(appContext)
+            val route = AudioOutputRouteManager.currentRoute.value
+            val monitorManager = LiveKitRoomManager(
+                appContext = appContext,
+                forceLoudspeaker = (route == AudioOutputRoute.SPEAKER)
+            )
+            monitorManager.setAudioOutputRoute(route)
+            monitorManager.setRemoteAudioVolumeGain(1.0)
+            monitorManager.setRemoteAudioMuted(false)
+            ownerMonitorManager = monitorManager
+
+            ownerMonitorSpeakerJob?.cancel()
+            ownerMonitorSpeakerJob = scope.launch {
+                monitorManager.remoteActiveSpeakerName.collect { speaker ->
+                    val cur = _ownerInvisibleMonitorState.value ?: return@collect
+                    if (cur.threadId == cleanThreadId) {
+                        _ownerInvisibleMonitorState.value = cur.copy(
+                            activeSpeakerName = speaker?.takeIf { it.isNotBlank() }
+                        )
+                    }
+                }
+            }
+
+            ownerMonitorConnectedJob?.cancel()
+            ownerMonitorConnectedJob = scope.launch {
+                monitorManager.isConnected.collect { connected ->
+                    val cur = _ownerInvisibleMonitorState.value ?: return@collect
+                    if (cur.threadId == cleanThreadId) {
+                        _ownerInvisibleMonitorState.value = cur.copy(
+                            isConnected = connected,
+                            isConnecting = if (connected) false else cur.isConnecting
+                        )
+                    }
+                }
+            }
+
+            val auditIdentity = "vox_owner_audit_${cleanOwnerUid.take(12)}_${System.currentTimeMillis() % 10000L}"
+            val result = monitorManager.connectToRoom(
+                roomName = "dm_$cleanThreadId",
+                participantIdentity = auditIdentity,
+                participantName = ""
+            )
+            if (ownerMonitorManager !== monitorManager) return@launch
+            result.onSuccess {
+                runCatching { monitorManager.setMicEnabled(false) }
+                monitorManager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
+                monitorManager.setRemoteAudioMuted(_ownerInvisibleMonitorState.value?.isMuted == true)
+                val cur = _ownerInvisibleMonitorState.value
+                if (cur != null && cur.threadId == cleanThreadId) {
+                    _ownerInvisibleMonitorState.value = cur.copy(
+                        isConnecting = false,
+                        isConnected = true,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Owner invisible PTT listen-in failed for $cleanThreadId", err)
+                val errorText = err.message ?: "Could not connect invisible audio monitor."
+                stopOwnerInvisiblePttListenInInternal()
+                _limitReachedEvents.tryEmit(errorText)
+            }
+        }
+    }
+
+    fun setOwnerInvisiblePttMonitorMuted(muted: Boolean) {
+        val cur = _ownerInvisibleMonitorState.value ?: return
+        _ownerInvisibleMonitorState.value = cur.copy(isMuted = muted)
+        ownerMonitorManager?.setRemoteAudioMuted(muted)
+    }
+
+    fun toggleOwnerInvisiblePttMonitorMute() {
+        val cur = _ownerInvisibleMonitorState.value ?: return
+        setOwnerInvisiblePttMonitorMuted(!cur.isMuted)
+    }
+
+    fun stopOwnerInvisiblePttListenIn() {
+        scope.launch {
+            stopOwnerInvisiblePttListenInInternal()
+        }
+    }
+
+    private fun stopOwnerInvisiblePttListenInInternal() {
+        ownerMonitorSpeakerJob?.cancel()
+        ownerMonitorSpeakerJob = null
+        ownerMonitorConnectedJob?.cancel()
+        ownerMonitorConnectedJob = null
+        val manager = ownerMonitorManager
+        ownerMonitorManager = null
+        runCatching { manager?.disconnect() }
+        _ownerInvisibleMonitorState.value = null
+    }
+
     fun disconnectAllForAppClose(context: Context) {
         val appContext = context.applicationContext
         pausedPttSnapshot = null
         _isAllPttPausedForVoiceCall.value = false
         _suppressedForCallThreadId.value = null
+        stopOwnerInvisiblePttListenInInternal()
         disconnectInternal(appContext, stopService = true, allowLockScreenStandby = false)
     }
 

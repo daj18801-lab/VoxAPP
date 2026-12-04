@@ -345,21 +345,24 @@ class LiveKitRoomManager(
     }
 
     private fun enforceEarpieceRoute() {
-        runCatching {
-            val earpieceDevice = audioHandler.availableAudioDevices.firstOrNull {
-                it is AudioDevice.Earpiece
+        val keepNormal = LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+        if (!keepNormal) {
+            runCatching {
+                val earpieceDevice = audioHandler.availableAudioDevices.firstOrNull {
+                    it is AudioDevice.Earpiece
+                }
+                if (earpieceDevice != null) {
+                    audioHandler.selectDevice(earpieceDevice)
+                }
+            }.onFailure {
+                Log.w(TAG, "AudioSwitchHandler earpiece selection failed: ${it.message}")
             }
-            if (earpieceDevice != null) {
-                audioHandler.selectDevice(earpieceDevice)
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioSwitchHandler earpiece selection failed: ${it.message}")
         }
 
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = appContext,
             route = AudioOutputRoute.EARPIECE,
-            forceInCommunicationMode = true
+            forceInCommunicationMode = !keepNormal
         )
     }
 
@@ -368,21 +371,24 @@ class LiveKitRoomManager(
      * Essential for walkie-talkie Push-to-Talk sessions.
      */
     fun enforceLoudspeakerRoute() {
-        runCatching {
-            val speakerDevice = audioHandler.availableAudioDevices.firstOrNull {
-                it is AudioDevice.Speakerphone
+        val keepNormal = LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+        if (!keepNormal) {
+            runCatching {
+                val speakerDevice = audioHandler.availableAudioDevices.firstOrNull {
+                    it is AudioDevice.Speakerphone
+                }
+                if (speakerDevice != null) {
+                    audioHandler.selectDevice(speakerDevice)
+                }
+            }.onFailure {
+                Log.w(TAG, "AudioSwitchHandler speaker selection failed: ${it.message}")
             }
-            if (speakerDevice != null) {
-                audioHandler.selectDevice(speakerDevice)
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioSwitchHandler speaker selection failed: ${it.message}")
         }
 
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = appContext,
             route = AudioOutputRoute.SPEAKER,
-            forceInCommunicationMode = true
+            forceInCommunicationMode = !keepNormal
         )
     }
 
@@ -486,6 +492,9 @@ class LiveKitRoomManager(
                             }
                             syncRemoteVideoTracksFromRoom()
                         }
+                        if (LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
+                            applyCurrentAudioOutputRoute()
+                        }
                     }
                     is RoomEvent.TrackUnpublished -> {
                         if (event.participant == room.localParticipant &&
@@ -502,7 +511,7 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.TrackSubscribed -> {
-                        if (forceLoudspeaker) {
+                        if (forceLoudspeaker || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
                             applyCurrentAudioOutputRoute()
                         }
                         if (event.track is RemoteAudioTrack) {
@@ -527,6 +536,9 @@ class LiveKitRoomManager(
                     }
                     is RoomEvent.ParticipantConnected -> {
                         syncRemoteVideoTracksFromRoom()
+                        if (LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
+                            applyCurrentAudioOutputRoute()
+                        }
                     }
                     is RoomEvent.ParticipantDisconnected -> {
                         syncRemoteVideoTracksFromRoom()
@@ -536,6 +548,9 @@ class LiveKitRoomManager(
                         applyRemoteAudioMuteState()
                         syncRemoteVideoTracksFromRoom()
                         resolveLocalCameraTrack()?.let { _localVideoTrack.value = it }
+                        if (forceLoudspeaker || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
+                            applyCurrentAudioOutputRoute()
+                        }
                     }
                     is RoomEvent.ActiveSpeakersChanged -> {
                         val localId = room.localParticipant.identity?.value
@@ -545,6 +560,9 @@ class LiveKitRoomManager(
                         _remoteActiveSpeakerId.value = remoteSpeaker?.identity?.value
                         _remoteActiveSpeakerName.value = remoteSpeaker?.let { sp ->
                             sp.name?.takeIf { it.isNotBlank() } ?: sp.identity?.value ?: "Partner"
+                        }
+                        if (LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
+                            applyCurrentAudioOutputRoute()
                         }
                     }
                     is RoomEvent.Disconnected -> {
@@ -631,8 +649,18 @@ class LiveKitRoomManager(
         return runCatching {
             if (_localVideoTrack.value == null) applyMediaQualityPriority()
             room.localParticipant.setMicrophoneEnabled(true)
-            if (forceLoudspeaker) {
+            val keepNormalBg = LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+            if (forceLoudspeaker || keepNormalBg) {
                 applyCurrentAudioOutputRoute()
+                if (keepNormalBg) {
+                    scope.launch {
+                        for (delayMs in longArrayOf(60L, 180L, 400L)) {
+                            delay(delayMs)
+                            if (!LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) break
+                            applyCurrentAudioOutputRoute()
+                        }
+                    }
+                }
             }
             true
         }.onFailure {

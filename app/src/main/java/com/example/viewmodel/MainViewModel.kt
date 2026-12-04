@@ -68,6 +68,7 @@ import com.example.data.UsageLimitHit
 import com.example.data.UsageLimitType
 import com.example.data.UserActivityLimitPeek
 import com.example.data.UserAlert
+import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserFollow
 import com.example.data.UserModerationFile
@@ -1272,19 +1273,49 @@ class MainViewModel(
     fun addUserToPrivateChat(
         currentThread: DirectThread,
         addedUser: DirectoryEntry,
+        preservePttSession: Boolean = false,
+        appContext: android.content.Context? = null,
         onOpenThread: (String) -> Unit
     ) {
         viewModelScope.launch {
+            val myProfile = effectiveMyProfile()
+            val isAdmin = staffCapabilities.value.isAdmin
             repository.addUserToDirectChatOrCreateGroup(
                 currentThread = currentThread,
-                myProfile = effectiveMyProfile(),
+                myProfile = myProfile,
                 myTier = staffCapabilities.value.tier,
-                addedUser = addedUser
+                addedUser = addedUser,
+                preservePttSession = preservePttSession
             ).onSuccess { nextThreadId ->
-                val verb = if (currentThread.isGroup) {
-                    "Added ${addedUser.displayName} to the group chat"
-                } else {
-                    "Created group chat with ${addedUser.displayName}!"
+                if (preservePttSession && appContext != null && nextThreadId != currentThread.id) {
+                    val myName = myProfile.effectiveDisplayName().ifBlank { "Member" }
+                    val newTitle = "${myName.take(20)}, ${currentThread.otherName(currentUserId).take(20)} & ${addedUser.effectiveDisplayName().take(20)}"
+                    if (currentThread.isPttEnabledFor(currentUserId)) {
+                        runCatching {
+                            repository.setDirectThreadPttEnabled(
+                                thread = currentThread,
+                                enabled = false,
+                                isAppAdmin = isAdmin
+                            )
+                        }
+                    }
+                    com.example.media.LivePttSessionManager.ensureConnected(
+                        context = appContext,
+                        threadId = nextThreadId,
+                        peerName = newTitle,
+                        myUserId = currentUserId,
+                        myDisplayName = myName
+                    )
+                }
+                val verb = when {
+                    preservePttSession && currentThread.isGroup ->
+                        "Added ${addedUser.displayName} to PTT session"
+                    preservePttSession ->
+                        "Added ${addedUser.displayName} — group PTT session ready!"
+                    currentThread.isGroup ->
+                        "Added ${addedUser.displayName} to the group chat"
+                    else ->
+                        "Created group chat with ${addedUser.displayName}!"
                 }
                 _snackbarEvents.tryEmit(verb)
                 if (nextThreadId != currentThread.id) {
@@ -1356,6 +1387,7 @@ class MainViewModel(
     ) {
         val profile = effectiveMyProfile()
         val isAdmin = staffCapabilities.value.isAdmin
+        val isStaffOrAdmin = staffCapabilities.value.isStaff
         val nowMs = System.currentTimeMillis()
         if (!isAdmin && profile.isFeatureRestricted(RestrictableFeature.PTT, nowMs)) {
             _snackbarEvents.tryEmit(
@@ -1372,15 +1404,40 @@ class MainViewModel(
             _snackbarEvents.tryEmit("Only speakers selected by the Group DM Admin can use PTT in this group.")
             return
         }
+        if (!isStaffOrAdmin) {
+            val activeElsewhere = (directThreadsState.value as? UiState.Success)?.data.orEmpty().firstOrNull { other ->
+                other.id != thread.id &&
+                    !other.hasAnyBlock() &&
+                    !other.isUserKicked(currentUserId) &&
+                    !other.groupDisabled &&
+                    other.isPttEnabledFor(currentUserId)
+            }
+            if (activeElsewhere != null) {
+                val otherTitle = activeElsewhere.displayTitle(currentUserId).ifBlank { "another chat" }
+                _snackbarEvents.tryEmit(
+                    "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                )
+                return
+            }
+            if (com.example.media.LivePttSessionManager.hasAnotherActivePttSession(thread.id)) {
+                val activeTitle = com.example.media.LivePttSessionManager.activePeerName.value.ifBlank { "another chat" }
+                _snackbarEvents.tryEmit(
+                    "You are already in a PTT session ($activeTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                )
+                return
+            }
+        }
         val title = thread.displayTitle(currentUserId)
         val myName = profile.effectiveDisplayName().ifBlank { "Member" }
         viewModelScope.launch {
             repository.setDirectThreadPttEnabled(
                 thread = thread,
                 enabled = true,
-                isAppAdmin = isAdmin
+                isAppAdmin = isAdmin,
+                isStaffOrAdmin = isStaffOrAdmin
             ).onSuccess {
-                val hasOtherListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId)
+                val hasOtherListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId) ||
+                    thread.isOtherPttEnabled(currentUserId)
                 if (hasOtherListener && !thread.isPttVoiceToTextEnabledFor(currentUserId)) {
                     com.example.media.LivePttSessionManager.ensureConnected(
                         context = context,
@@ -5173,6 +5230,47 @@ class MainViewModel(
                 _snackbarEvents.tryEmit(err.message ?: "Could not clear banner")
             }
         }
+    }
+
+    suspend fun loadUserCurrentSessions(targetUserId: String): Result<UserCurrentSessionsSnapshot> {
+        val caps = realStaffCapabilities.value
+        if (!caps.isAdmin) {
+            return Result.failure(IllegalStateException("Admin privileges required to inspect user sessions."))
+        }
+        return repository.loadUserCurrentSessions(targetUserId)
+    }
+
+    suspend fun loadUserDirectThreadsInvisible(targetUserId: String): Result<List<DirectThread>> {
+        if (!isCurrentUserAppOwner()) {
+            return Result.failure(SecurityException("Only the App Owner can view DMs invisibly."))
+        }
+        return repository.loadUserDirectThreadsInvisible(targetUserId)
+    }
+
+    suspend fun loadDirectThreadMessagesInvisible(threadId: String): Result<List<DirectMessage>> {
+        if (!isCurrentUserAppOwner()) {
+            return Result.failure(SecurityException("Only the App Owner can view DM chat history invisibly."))
+        }
+        return repository.loadDirectThreadMessagesInvisible(threadId)
+    }
+
+    fun startOwnerInvisiblePttListenIn(
+        context: android.content.Context,
+        threadId: String,
+        title: String
+    ) {
+        if (!isCurrentUserAppOwner()) {
+            _snackbarEvents.tryEmit("Only the App Owner can listen in on PTT sessions invisibly.")
+            return
+        }
+        val uid = currentUserId
+        if (uid.isBlank() || threadId.isBlank()) return
+        com.example.media.LivePttSessionManager.startOwnerInvisiblePttListenIn(
+            context = context.applicationContext,
+            threadId = threadId,
+            title = title,
+            ownerUserId = uid
+        )
     }
 
     private companion object {

@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -119,6 +120,7 @@ fun PersistentActiveSessionPill(
     allowHoldToTransmit: Boolean = false,
     onHoldToTransmitChanged: ((Boolean) -> Unit)? = null,
     showSpeakerToggle: Boolean = false,
+    onAddUser: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
@@ -250,9 +252,9 @@ fun PersistentActiveSessionPill(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     // Main pill body:
                     // - Quick tap -> open session / DM
@@ -411,15 +413,43 @@ fun PersistentActiveSessionPill(
                         }
                     }
 
+                    // Quick Add User to PTT Session (+ icon)
+                    if (current.kind == ActiveSessionPillKind.PTT_LIVE && onAddUser != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onAddUser)
+                                .testTag("persistent_pill_add_user_button")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(SafetyEmerald.copy(alpha = 0.24f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Add user to PTT session",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
                     // Speaker / Audio output route toggle (Speaker <-> Earpiece <-> Bluetooth)
                     if (showSpeakerToggle) {
                         AudioOutputSwitcherButton(
                             testTag = "persistent_pill_speaker_button",
                             isAudioSessionActive = true,
                             onDarkSurface = true,
-                            circleSize = 32.dp,
-                            touchWidth = 40.dp,
-                            iconSize = 17.dp
+                            circleSize = 30.dp,
+                            touchWidth = 36.dp,
+                            iconSize = 16.dp
                         )
                     }
 
@@ -432,12 +462,12 @@ fun PersistentActiveSessionPill(
                     val muteContentDesc = if (current.isMicControl) {
                         if (current.isMuted) "Unmute microphone" else "Mute microphone"
                     } else {
-                        if (current.isMuted) "Unmute audio" else "Mute audio"
+                        if (current.isMuted) "Unmute audio" else "Mute audio (receive voice-to-text only)"
                     }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .width(40.dp)
+                            .width(36.dp)
                             .height(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onToggleMute)
@@ -446,7 +476,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (current.isMuted) ModAmber.copy(alpha = 0.28f)
@@ -457,7 +487,7 @@ fun PersistentActiveSessionPill(
                                 imageVector = muteIcon,
                                 contentDescription = muteContentDesc,
                                 tint = if (current.isMuted) ModAmber else Color.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -466,7 +496,7 @@ fun PersistentActiveSessionPill(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .width(40.dp)
+                            .width(36.dp)
                             .height(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onEndSession)
@@ -475,7 +505,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .background(LiveCoral)
                         ) {
@@ -483,7 +513,7 @@ fun PersistentActiveSessionPill(
                                 imageVector = Icons.Rounded.CallEnd,
                                 contentDescription = "End active session",
                                 tint = Color.White,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

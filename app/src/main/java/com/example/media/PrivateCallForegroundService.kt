@@ -94,6 +94,7 @@ class PrivateCallForegroundService : Service() {
     private var bannerTitleView: TextView? = null
     private var bannerLiveBadge: TextView? = null
     private var bannerSubtitleView: TextView? = null
+    private var bannerAddUserBtn: ImageView? = null
     private var bannerSpeakerBtn: ImageView? = null
     private var bannerMuteBtn: ImageView? = null
     private var bannerCardBg: GradientDrawable? = null
@@ -124,6 +125,8 @@ class PrivateCallForegroundService : Service() {
     private var backgroundVolumeModeJob: Job? = null
     private var volumeModeGuardJob: Job? = null
     private val isBackgroundVolumeDownHeldFlow = MutableStateFlow(false)
+    private var initialMonitorRingerMode: Int = AudioManager.RINGER_MODE_NORMAL
+    private var modeChangedListener: Any? = null
     private var partialWakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLockRenewJob: Job? = null
@@ -533,7 +536,17 @@ class PrivateCallForegroundService : Service() {
 
     private fun canSafelyAdjustStream(audioManager: AudioManager, stream: Int): Boolean {
         if (stream == AudioManager.STREAM_RING || stream == AudioManager.STREAM_NOTIFICATION) {
-            return audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
+            if (audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL) return true
+            // If an OEM fallback dropped STREAM_RING from 1 -> 0 (into vibrate) while monitoring,
+            // allow silent restoration back to the pre-hold baseline when Notification Policy permits.
+            val hadNormalRingerBaseline = initialMonitorRingerMode == AudioManager.RINGER_MODE_NORMAL &&
+                (baselineVolumeByStream[stream] ?: 0) > 0
+            if (!hadNormalRingerBaseline) return false
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+            val dndBlocking = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                nm != null &&
+                nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            return !dndBlocking
         }
         return true
     }
@@ -545,6 +558,7 @@ class PrivateCallForegroundService : Service() {
     ) {
         if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
         if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return
+        if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return
 
         val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
         if (!canSafelyAdjustStream(audioManager, stream)) return
@@ -569,6 +583,12 @@ class PrivateCallForegroundService : Service() {
                 // so the volume never drops, and trigger/hold Push-to-Talk.
                 restoringUntilMsByStream[stream] = nowMs + 450L
                 runCatching {
+                    if (stream == AudioManager.STREAM_RING &&
+                        initialMonitorRingerMode == AudioManager.RINGER_MODE_NORMAL &&
+                        audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
+                    ) {
+                        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    }
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
                 if (nowMs - lastVolumeDownPulseMs >= 30L || !isBackgroundVolumeDownPttHeld) {
@@ -612,6 +632,12 @@ class PrivateCallForegroundService : Service() {
                 if (currentVol < baseline) {
                     droppedAny = true
                     restoringUntilMsByStream[stream] = nowMs + 450L
+                    if (stream == AudioManager.STREAM_RING &&
+                        initialMonitorRingerMode == AudioManager.RINGER_MODE_NORMAL &&
+                        audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
+                    ) {
+                        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    }
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
             }
@@ -668,6 +694,7 @@ class PrivateCallForegroundService : Service() {
             lastVolumeDownPulseMs = 0L
 
             if (audioManager != null) {
+                initialMonitorRingerMode = audioManager.ringerMode
                 val nowMs = SystemClock.elapsedRealtime()
                 for (stream in MONITORED_VOLUME_STREAMS) {
                     if (!canSafelyAdjustStream(audioManager, stream)) continue
@@ -697,8 +724,9 @@ class PrivateCallForegroundService : Service() {
                 }
             }
 
-            startBackgroundVolumeMediaSession()
             startBackgroundVolumeModeCoordinator()
+            startBackgroundVolumeMediaSession()
+            registerBackgroundAudioModeGuard()
 
             val filter = IntentFilter(ACTION_VOLUME_CHANGED)
             ContextCompat.registerReceiver(
@@ -733,6 +761,13 @@ class PrivateCallForegroundService : Service() {
         releaseBackgroundVolumeMediaSession()
         runCatching {
             val session = MediaSession(this, "VoxLivePttVolumeSession")
+            @Suppress("DEPRECATION")
+            runCatching {
+                session.setFlags(
+                    MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                        MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                )
+            }
             session.setMediaButtonReceiver(null)
             session.setCallback(object : MediaSession.Callback() {}, mainHandler)
             session.setMetadata(
@@ -779,22 +814,68 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
+    private fun registerBackgroundAudioModeGuard() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        unregisterBackgroundAudioModeGuard()
+        runCatching {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+            val listener = AudioManager.OnModeChangedListener { mode ->
+                if (mode != AudioManager.MODE_NORMAL &&
+                    LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+                ) {
+                    val route = AudioOutputRouteManager.currentRoute.value
+                    if (route != AudioOutputRoute.BLUETOOTH) {
+                        mainHandler.post {
+                            enforceNormalAudioModeNow(route)
+                            backgroundVolumeMediaSession?.let { sess ->
+                                runCatching { if (!sess.isActive) sess.isActive = true }
+                            }
+                        }
+                    }
+                }
+            }
+            audioManager.addOnModeChangedListener(mainExecutor, listener)
+            modeChangedListener = listener
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register OnModeChangedListener", err)
+        }
+    }
+
+    private fun unregisterBackgroundAudioModeGuard() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val listener = modeChangedListener as? AudioManager.OnModeChangedListener ?: return
+        modeChangedListener = null
+        runCatching {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
+            audioManager?.removeOnModeChangedListener(listener)
+        }
+    }
+
     private fun startBackgroundVolumeModeCoordinator() {
         backgroundVolumeModeJob?.cancel()
         backgroundVolumeModeJob = serviceScope.launch {
             combine(
-                isBackgroundVolumeDownHeldFlow,
-                LivePttSessionManager.remoteSpeakingName,
                 AudioOutputRouteManager.currentRoute,
+                LivePttSessionManager.isConnected,
                 LivePttSessionManager.isTransmitting
-            ) { held, remoteSpeaking, route, transmitting ->
-                val preferNormal = route != AudioOutputRoute.BLUETOOTH &&
-                    (held || route == AudioOutputRoute.SPEAKER || remoteSpeaking.isNullOrBlank() || transmitting)
+            ) { route, _, _ ->
+                // Keep AudioManager in MODE_NORMAL whenever Volume Down PTT is armed in background
+                // for non-Bluetooth routes so Android routes hardware Volume Down to our MediaSession
+                // VolumeProvider instead of turning down STREAM_VOICE_CALL.
+                val preferNormal = route != AudioOutputRoute.BLUETOOTH
                 preferNormal to route
             }.collect { (preferNormal, route) ->
                 LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
                 if (preferNormal) {
                     enforceNormalAudioModeNow(route)
+                    backgroundVolumeMediaSession?.let { sess ->
+                        runCatching { if (!sess.isActive) sess.isActive = true }
+                    }
+                    for (settleDelay in longArrayOf(60L, 180L, 420L)) {
+                        delay(settleDelay)
+                        if (!LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) break
+                        enforceNormalAudioModeNow(AudioOutputRouteManager.currentRoute.value)
+                    }
                 } else {
                     LivePttSessionManager.reapplyAudioRouteIfConnected()
                 }
@@ -917,6 +998,7 @@ class PrivateCallForegroundService : Service() {
 
     private fun deactivateBackgroundVolumePttMonitor() {
         releaseBackgroundVolumeDownPttIfHeld()
+        unregisterBackgroundAudioModeGuard()
         backgroundVolumeModeJob?.cancel()
         backgroundVolumeModeJob = null
         releaseBackgroundVolumeMediaSession()
@@ -1194,12 +1276,44 @@ class PrivateCallForegroundService : Service() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
-        // 1. Speaker / Audio output toggle
+        // 1. Add user to PTT session (+)
+        val addUserBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_overlay_add_user)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            contentDescription = "Add user to PTT session"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x3810B981)
+            }
+            setOnClickListener {
+                triggerShortHaptic()
+                val tid = LivePttSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
+                    ?: currentThreadId
+                val addIntent = Intent(this@PrivateCallForegroundService, MainActivity::class.java).apply {
+                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (tid.isNotBlank()) {
+                        putExtra(EXTRA_ADD_USER_PTT_THREAD_ID, tid)
+                    }
+                }
+                runCatching { startActivity(addIntent) }
+            }
+        }
+        bannerAddUserBtn = addUserBtn
+        root.addView(
+            addUserBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+        )
+
+        // 2. Speaker / Audio output toggle
         val speakerBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_speaker_on)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             contentDescription = "Toggle speaker output"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1213,15 +1327,15 @@ class PrivateCallForegroundService : Service() {
         bannerSpeakerBtn = speakerBtn
         root.addView(
             speakerBtn,
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(4) }
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
 
-        // 2. Mute toggle
+        // 3. Mute toggle
         val muteBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_volume_unmuted)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             contentDescription = "Mute or unmute PTT audio"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1229,22 +1343,23 @@ class PrivateCallForegroundService : Service() {
             }
             setOnClickListener {
                 triggerShortHaptic()
-                val nextSilent = !LivePttSessionManager.isPttSilentMode.value
-                LivePttSessionManager.setPttSilentMode(this@PrivateCallForegroundService, nextSilent)
+                val currentlyMuted = LivePttSessionManager.isPttSilentMode.value ||
+                    LivePttSessionManager.threadDndActiveForMe.value
+                LivePttSessionManager.setPttSilentMode(this@PrivateCallForegroundService, !currentlyMuted)
             }
         }
         bannerMuteBtn = muteBtn
         root.addView(
             muteBtn,
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(5) }
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
 
-        // 3. Hang Up button
+        // 4. Hang Up button
         val hangUpBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_call_end)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             contentDescription = "Hang up Live PTT"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1264,7 +1379,7 @@ class PrivateCallForegroundService : Service() {
         }
         root.addView(
             hangUpBtn,
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(5) }
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1402,10 +1517,14 @@ class PrivateCallForegroundService : Service() {
     private fun startObservingBannerVisualState() {
         bannerStateJob?.cancel()
         bannerStateJob = serviceScope.launch {
+            val effectiveSilentFlow = combine(
+                LivePttSessionManager.isPttSilentMode,
+                LivePttSessionManager.threadDndActiveForMe
+            ) { silent, threadDnd -> silent || threadDnd }
             val streamA = combine(
                 LivePttSessionManager.isTransmitting,
                 LivePttSessionManager.remoteSpeakingName,
-                LivePttSessionManager.isPttSilentMode,
+                effectiveSilentFlow,
                 LivePttSessionManager.isVolumeDownPttEnabled
             ) { tx, speaker, silent, volDown ->
                 arrayOf<Any?>(tx, speaker, silent, volDown)
@@ -1452,7 +1571,7 @@ class PrivateCallForegroundService : Service() {
                     text = when {
                         state.transmitting -> "LIVE TRANSMITTING · Release to stop"
                         !state.remoteSpeaker.isNullOrBlank() -> "${state.remoteSpeaker} talking · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
-                        state.silent -> "PTT audio muted · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
+                        state.silent -> "Muted · Voice-to-Text only · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
                         state.listenOnly -> "Listening live · Tap to open"
                         !state.volumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
                         else -> "PTT Live · Vol Down · Tap to open"
@@ -1525,6 +1644,7 @@ class PrivateCallForegroundService : Service() {
         bannerTitleView = null
         bannerLiveBadge = null
         bannerSubtitleView = null
+        bannerAddUserBtn = null
         bannerSpeakerBtn = null
         bannerMuteBtn = null
         bannerCardBg = null
@@ -2021,6 +2141,7 @@ class PrivateCallForegroundService : Service() {
         private const val EXTRA_IS_PTT_MODE = "extra_is_ptt_mode"
         private const val EXTRA_PTT_TRANSMITTING = "extra_ptt_transmitting"
         private const val EXTRA_SHOW_FLOATING_OVERLAY = "extra_show_floating_overlay"
+        const val EXTRA_ADD_USER_PTT_THREAD_ID = "extra_add_user_ptt_thread_id"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"

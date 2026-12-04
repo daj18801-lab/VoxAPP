@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
@@ -153,6 +154,7 @@ import com.example.data.SuspensionRequest
 import com.example.data.SuspensionRequestStatus
 import com.example.data.UiState
 import com.example.data.UserAlert
+import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
 import com.example.data.UserProfile
@@ -167,6 +169,8 @@ import com.example.ui.components.FeatureRestrictionsDialog
 import com.example.ui.components.FlaggedReturningDevicesCard
 import com.example.ui.components.GrantAppPerkDialog
 import com.example.ui.components.IssueRefundDialog
+import com.example.ui.components.OwnerInvisibleDmHistoryDialog
+import com.example.ui.components.OwnerInvisibleDmListDialog
 import com.example.ui.components.PendingSuspensionRequestsCard
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.RefundsManagementSection
@@ -178,8 +182,11 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.SupportRequestSuspensionCard
 import com.example.ui.components.SupportStaffPerkAuditSection
 import com.example.ui.components.SuspensionAppealsAndActiveCard
+import com.example.ui.components.UserCurrentSessionsDialog
 import com.example.ui.components.UserFileNotesDialog
 import com.example.ui.components.UserModerationFilesCard
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.media.LivePttSessionManager
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Speed
 import com.example.data.UsageLimitHit
@@ -411,7 +418,17 @@ fun SafetyScreen(
         onDone: (Boolean) -> Unit
     ) -> Unit = { _, _, _, _, _, onDone -> onDone(false) },
     onClearGlobalChatNotice: () -> Unit = {},
-    onOpenUserProfile: (String) -> Unit = {}
+    onOpenUserProfile: (String) -> Unit = {},
+    onLoadUserCurrentSessions: suspend (userId: String) -> Result<UserCurrentSessionsSnapshot> = {
+        Result.failure(IllegalStateException("Sessions inspection unavailable"))
+    },
+    onStartOwnerInvisiblePttListenIn: (threadId: String, title: String) -> Unit = { _, _ -> },
+    onLoadUserDirectThreadsInvisible: suspend (userId: String) -> Result<List<DirectThread>> = {
+        Result.failure(IllegalStateException("DM viewer unavailable"))
+    },
+    onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = {
+        Result.failure(IllegalStateException("DM history unavailable"))
+    }
 ) {
     val rawReports = (reportsState as? UiState.Success)?.data.orEmpty()
     val reports = remember(rawReports, staffCapabilities.isStaff, currentUserId) {
@@ -510,6 +527,9 @@ fun SafetyScreen(
     var restrictingFlaggedDevice by remember { mutableStateOf<BannedDevice?>(null) }
     var loadedRestrictionProfile by remember { mutableStateOf<UserProfile?>(null) }
     var isLoadingRestrictionProfile by remember { mutableStateOf(false) }
+    var sessionsInspectTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var ownerDmListTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var ownerDmHistorySelection by remember { mutableStateOf<Pair<UserProfile, DirectThread>?>(null) }
 
     val adminTabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
     val supportTabHistory = remember { mutableStateListOf<Int>() }
@@ -554,6 +574,9 @@ fun SafetyScreen(
         confirmBanDeviceReport != null ||
         featureRestrictionsTarget != null ||
         restrictingFlaggedDevice != null ||
+        sessionsInspectTarget != null ||
+        ownerDmListTarget != null ||
+        ownerDmHistorySelection != null ||
         expandedAppSection != null ||
         blockedUsersExpanded ||
         userSearch.isNotEmpty() ||
@@ -567,6 +590,9 @@ fun SafetyScreen(
 
     BackHandler(enabled = hasOpenSafetyDialogOrFilter || canStepSafetyTabBack || onBack != null) {
         when {
+            ownerDmHistorySelection != null -> ownerDmHistorySelection = null
+            ownerDmListTarget != null -> ownerDmListTarget = null
+            sessionsInspectTarget != null -> sessionsInspectTarget = null
             restrictingFlaggedDevice != null -> restrictingFlaggedDevice = null
             featureRestrictionsTarget != null -> featureRestrictionsTarget = null
             confirmBanDeviceReport != null -> confirmBanDeviceReport = null
@@ -4432,9 +4458,20 @@ fun SafetyScreen(
             tier = userTier,
             isBusinessAccount = isBiz,
             isPrimaryOwner = isOwnerTarget,
+            isViewerAppOwner = isAppOwner,
             staffPerkGrants = if (userTier == StaffTier.SUPPORT) perkGrants else emptyList(),
             fileReportCount = existingModFile?.reportCount ?: 0,
             onDismiss = { userControlsPopupTarget = null },
+            onOpenCurrentSessions = {
+                userControlsPopupTarget = null
+                sessionsInspectTarget = freshUser
+            },
+            onOpenOwnerInvisibleDms = if (isAppOwner) {
+                {
+                    userControlsPopupTarget = null
+                    ownerDmListTarget = freshUser
+                }
+            } else null,
             onOpenUserFileNotes = {
                 userControlsPopupTarget = null
                 inspectingModerationFile = existingModFile ?: UserModerationFile(
@@ -4524,6 +4561,51 @@ fun SafetyScreen(
                 }
             }
         )
+    }
+
+    sessionsInspectTarget?.let { targetUser ->
+        val freshTarget = profileByUid[targetUser.userId] ?: targetUser
+        val ownerMonitorState by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
+        UserCurrentSessionsDialog(
+            targetUser = freshTarget,
+            isAppOwner = isAppOwner,
+            activeOwnerMonitorThreadId = ownerMonitorState?.threadId,
+            onLoadSessions = onLoadUserCurrentSessions,
+            onListenInPtt = { threadId, title ->
+                onStartOwnerInvisiblePttListenIn(threadId, title)
+            },
+            onStopListenIn = { LivePttSessionManager.stopOwnerInvisiblePttListenIn() },
+            onDismiss = { sessionsInspectTarget = null }
+        )
+    }
+
+    ownerDmListTarget?.let { targetUser ->
+        if (isAppOwner && ownerDmHistorySelection == null) {
+            val freshTarget = profileByUid[targetUser.userId] ?: targetUser
+            OwnerInvisibleDmListDialog(
+                targetUser = freshTarget,
+                onLoadThreads = onLoadUserDirectThreadsInvisible,
+                onSelectThread = { thread ->
+                    ownerDmHistorySelection = freshTarget to thread
+                },
+                onDismiss = { ownerDmListTarget = null }
+            )
+        }
+    }
+
+    ownerDmHistorySelection?.let { (targetUser, thread) ->
+        if (isAppOwner) {
+            OwnerInvisibleDmHistoryDialog(
+                targetUser = targetUser,
+                thread = thread,
+                onLoadMessages = onLoadDirectThreadMessagesInvisible,
+                onBackToThreads = { ownerDmHistorySelection = null },
+                onDismiss = {
+                    ownerDmHistorySelection = null
+                    ownerDmListTarget = null
+                }
+            )
+        }
     }
 
     inspectingModerationFile?.let { file ->
@@ -5685,9 +5767,12 @@ private fun AdminUserStaffControlsDialog(
     tier: StaffTier,
     isBusinessAccount: Boolean,
     isPrimaryOwner: Boolean,
+    isViewerAppOwner: Boolean,
     staffPerkGrants: List<PerkGrant>,
     fileReportCount: Int,
     onDismiss: () -> Unit,
+    onOpenCurrentSessions: () -> Unit,
+    onOpenOwnerInvisibleDms: (() -> Unit)?,
     onOpenUserFileNotes: () -> Unit,
     onEdit: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSuspend: () -> Unit,
@@ -5727,6 +5812,26 @@ private fun AdminUserStaffControlsDialog(
     )
 
     val inspectActions = buildList {
+        add(
+            AdminMenuAction(
+                label = "Current Sessions",
+                icon = Icons.Rounded.GraphicEq,
+                tint = SafetyEmerald,
+                testTag = "admin_menu_current_sessions",
+                onClick = onOpenCurrentSessions
+            )
+        )
+        if (isViewerAppOwner && onOpenOwnerInvisibleDms != null) {
+            add(
+                AdminMenuAction(
+                    label = "View DMs (Invisible)",
+                    icon = Icons.Rounded.VisibilityOff,
+                    tint = VoiceCyan,
+                    testTag = "admin_menu_owner_view_dms",
+                    onClick = onOpenOwnerInvisibleDms
+                )
+            )
+        }
         if (staffQuickActions != null && quickSnapshot != null) {
             add(
                 AdminMenuAction(

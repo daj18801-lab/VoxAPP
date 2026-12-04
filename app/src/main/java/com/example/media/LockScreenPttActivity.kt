@@ -801,6 +801,17 @@ class LockScreenPttActivity : ComponentActivity() {
                     onConnectPttLive = { threadId, peerName ->
                         connectPttLiveForTarget(threadId, peerName)
                     },
+                    onDisconnectPttLive = { threadId ->
+                        LivePttSessionManager.triggerPttHaptic(this)
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = this,
+                            threadId = threadId,
+                            disconnectAllDmThreads = false,
+                            notifyDmUsers = true
+                        )
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = "Disconnected from PTT Live."
+                    },
                     onClose = { dismissLockScreenUntilNextScreenOff() }
                 )
                 val observedLoudspeaker by LivePttSessionManager.isLoudspeakerEnabled.collectAsStateWithLifecycle()
@@ -1984,6 +1995,7 @@ private fun LockScreenPttContent(
     onStepPhoneVolume: (Int) -> Unit,
     onSetPhoneVolumePercent: (Int) -> Unit,
     onConnectPttLive: (threadId: String, peerName: String) -> Unit,
+    onDisconnectPttLive: (threadId: String?) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2556,6 +2568,7 @@ private fun LockScreenPttContent(
             hasLivePttConnection = hasLivePttConnection,
             isLocalPttVttOnlyMode = isLocalPttVttOnlyMode,
             isConnected = isConnected,
+            isConnecting = isConnecting,
             isTransmitting = isTransmitting,
             isDictating = isDictating,
             isSendingReply = isSendingReply,
@@ -2596,6 +2609,7 @@ private fun LockScreenPttContent(
             onToggleShowRecentDm = onToggleShowRecentDm,
             onClose = onClose,
             onConnectPttLive = onConnectPttLive,
+            onDisconnectPttLive = { onDisconnectPttLive(effectivePttThreadId) },
             onSendBeep = {
                 LivePttSessionManager.sendPttBeep(
                     context = context,
@@ -2649,7 +2663,10 @@ private fun LockScreenPttContent(
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.Black.copy(alpha = 0.34f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 8.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2667,7 +2684,9 @@ private fun LockScreenPttContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
-                                letterSpacing = 1.sp
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -2676,6 +2695,13 @@ private fun LockScreenPttContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        LockScreenConnectPttIconButton(
+                            state = stageUiState,
+                            actions = stageActions,
+                            shape = CircleShape,
+                            idleContainerColor = Color.Black.copy(alpha = 0.36f),
+                            idleBorderColor = Color(0xFF34D399).copy(alpha = 0.55f)
+                        )
                         FilledTonalIconButton(
                             onClick = onToggleShowRecentDm,
                             modifier = Modifier

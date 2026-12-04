@@ -1242,6 +1242,7 @@ fun DirectChatScreen(
         !(isGroupDisabledByStaff && !isAppStaff)
     val isMutualPttActive = canMyAccountUsePtt && isMyPttEnabled && (
         hasOtherLiveListener ||
+            isOtherPttEnabled ||
             (isGroupAdmin && isMyPttEnabled)
         )
     val watchingVideoUserId by viewModel.watchingVideoUserId.collectAsStateWithLifecycle()
@@ -1678,7 +1679,12 @@ fun DirectChatScreen(
     val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) || isLockScreenDndOn
     val isMyGroupDndOn = isGroup && isMyThreadDndOn
     val isPttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
-    val isVttOnlyPttMode = isMyPttVttOn || (isMyPttEnabled && isPttSilentMode)
+    val hasAnyLivePeer = thread?.hasAnyLiveAudioListenerOtherThan(viewModel.currentUserId) == true
+    val forceVttBecausePeerMuted = isMyPttEnabled &&
+        thread != null &&
+        thread.isOtherPttEnabled(viewModel.currentUserId) &&
+        !hasAnyLivePeer
+    val isVttOnlyPttMode = isMyPttVttOn || forceVttBecausePeerMuted || (isMyPttEnabled && isPttSilentMode)
     val isAnyThreadVttActive = thread?.shouldAutoTranscribePttFrom(viewModel.currentUserId) == true || isPttSilentMode
 
     val suppressTypingBroadcast = isInvisibleOwnerMode ||
@@ -1947,6 +1953,16 @@ fun DirectChatScreen(
             return
         }
         if (next) {
+            val isUnlimitedStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+            if (!isUnlimitedStaffOrAdmin && LivePttSessionManager.hasAnotherActivePttSession(viewModel.threadId)) {
+                val activeLabel = LivePttSessionManager.activePeerName.value.ifBlank { "another chat" }
+                scope.launch {
+                    snackbarHostState.showTopMessage(
+                        "You are already in a PTT session ($activeLabel). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                    )
+                }
+                return
+            }
             val (pttQuotaOk, pttQuotaMsg) = com.example.media.UsageQuotaManager.canUsePttLive(triggerPrompt = true)
             if (!pttQuotaOk) {
                 scope.launch {
@@ -1965,7 +1981,11 @@ fun DirectChatScreen(
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
-        viewModel.setPttEnabled(next, isAdmin = myStaffTier == StaffTier.ADMIN)
+        viewModel.setPttEnabled(
+            enabled = next,
+            isAdmin = myStaffTier == StaffTier.ADMIN,
+            isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+        )
     }
 
     val density = LocalDensity.current
@@ -4210,6 +4230,8 @@ fun DirectChatScreen(
                                                                 "LIVE (${pttElapsedSec}s/${pttMaxSec}s) · $otherName…"
                                                             isMyPttVttOn ->
                                                                 "TAP OR HOLD · VOICE-TO-TEXT ONLY"
+                                                            forceVttBecausePeerMuted ->
+                                                                "TAP OR HOLD · PEER MUTED (VOICE-TO-TEXT)"
                                                             !hasOtherLiveListener ->
                                                                 "HOLD TO TALK · Waiting for $otherName PTT"
                                                             isInCall && isMicActive ->

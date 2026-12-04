@@ -1120,7 +1120,11 @@ class DirectChatViewModel(
         }
     }
 
-    fun setPttEnabled(enabled: Boolean, isAdmin: Boolean = false) {
+    fun setPttEnabled(
+        enabled: Boolean,
+        isAdmin: Boolean = false,
+        isStaffOrAdmin: Boolean = isAdmin
+    ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (enabled) {
             LivePttSessionManager.clearPendingDisableForThread(threadId)
@@ -1148,7 +1152,8 @@ class DirectChatViewModel(
             repository.setDirectThreadPttEnabled(
                 thread = thread,
                 enabled = enabled,
-                isAppAdmin = isAdmin
+                isAppAdmin = isAdmin,
+                isStaffOrAdmin = isStaffOrAdmin
             )
                 .onSuccess {
                     if (enabled) {

@@ -160,7 +160,7 @@ service cloud.firestore {
     }
 
     function canAdminModify(uid) {
-      return isSignedIn() && (isBootstrappedEmail() || (isTargetAdmin(request.auth.uid) && !isTargetAppOwner(uid)));
+      return isSignedIn() && canAdmMod(uid);
     }
 
     // Admin always allowed invisible mode; Support allowed ONLY if Admin granted canEnterInvisible == true
@@ -226,11 +226,13 @@ service cloud.firestore {
       );
     }
 
+    function callerMsgProfileDataOk(d) {
+      return isProfileAllowed(d, false, false, false, false) && !d.get('disableMessaging', false);
+    }
+
     function callerMsgProfileOk() {
       let up = /databases/$(database)/documents/users/$(request.auth.uid);
-      return (!exists(up) ||
-              (isProfileAllowed(get(up).data, false, false, false, false) &&
-               !get(up).data.get('disableMessaging', false))) &&
+      return (!exists(up) || callerMsgProfileDataOk(get(up).data)) &&
              !isModFileSuspended(request.auth.uid);
     }
 
@@ -459,8 +461,8 @@ service cloud.firestore {
              (!('spotlightFrameColorHex' in d) || isValidHexColor(d.spotlightFrameColorHex)) &&
              (!('referralCode' in d) || isValidReferralCode(d.referralCode)) &&
              (!('dmPolicy' in d) || d.dmPolicy in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED']) &&
-             (d.get('age13Verified', false) == false || (d.get('age13Verified', false) == true && isAge13VerifiedProfile(d))) &&
-             (d.get('adultVerified', false) == false || (d.get('adultVerified', false) == true && isAdultVerifiedProfile(d))) &&
+             (!d.get('age13Verified', false) || isAge13VerifiedProfile(d)) &&
+             (!d.get('adultVerified', false) || isAdultVerifiedProfile(d)) &&
              (!('birthYear' in d) || (d.birthYear is int && (d.birthYear == 0 || (d.birthYear >= 1900 && d.birthYear <= request.time.year())))) &&
              (!('sex' in d) || d.sex in ['UNSPECIFIED', 'MALE', 'FEMALE']) &&
              (!('age' in d) || (d.age is int && (d.age == 0 || (d.age >= 13 && d.age <= 120)))) &&
@@ -560,9 +562,6 @@ service cloud.firestore {
              d.linksBlocked is bool &&
              d.roomLocked is bool &&
              d.stageMicLocked is bool &&
-             isOptBool(d, 'adminMicPriorityActive') &&
-             isOptBool(d, 'officialVoxChat') &&
-             isOptBool(d, 'hiddenFromLobby') &&
              (d.get('pinLocked', false) is bool) &&
              isOptInt(d, 'maxPrivateUsers', 100) &&
              d.slowModeSeconds in [0, 3, 10, 30] &&
@@ -571,10 +570,7 @@ service cloud.firestore {
              isBoundedStringList(d.moderatorIds, 20) &&
              d.hostId in d.moderatorIds &&
              isBoundedStringList(d.bannedUserIds, 100) &&
-             isOptMap(d, 'bannedNamesByUserId', 100) &&
              isOptMap(d, 'bouncedUntilByUserId', 100) &&
-             isOptMap(d, 'bouncedNamesByUserId', 100) &&
-             isOptMap(d, 'bouncedDevicesByHash', 100) &&
              (d.get('roomPinCode', '') == '' || d.roomPinCode.matches('^[0-9]{4}$')) &&
              (!d.get('pinLocked', false) || d.get('roomPinCode', '').size() == 4) &&
              isBoundedStringList(d.mutedUserIds, 100) &&
@@ -680,7 +676,6 @@ service cloud.firestore {
                'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds'
              ]) &&
              isStr(d.displayName, 1, 40) && isStr(d.handle, 2, 30) &&
-             isOptStr0(d, 'bio', 200) &&
              isValidHexColor(d.avatarColorHex) &&
              isOptStr0(d, 'photoBase64', 140000) &&
              d.staffTier in ['USER', 'SUPPORT', 'ADMIN'] &&
@@ -704,14 +699,10 @@ service cloud.firestore {
                 pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
                 (!isSub && isGlobalVipProEventActive())))) &&
              isSub is bool &&
-             isOptStr0(d, 'parentCompanyOwnerId', 128) &&
-             isOptBool(d, 'doNotDisturb') &&
-             isOptBool(d, 'priorityChirpOptIn') &&
              isOptNonNeg(d, 'profileBoostedUntilMillis') &&
              isOptNonNeg(d, 'spotlightFrameUntilMillis') &&
              (sfHex == '' || isValidHexColor(sfHex)) &&
              isValidReferralCode(d.get('referralCode', '')) &&
-             isOptInt(d, 'postCount', 100000) &&
              isOptList(d, 'acceptedFriendIds', 200) &&
              d.get('dmPolicy', 'OPEN') in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED'] &&
              d.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
@@ -834,12 +825,11 @@ service cloud.firestore {
              d.participantIds is list &&
              d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
              isOptBool(d, 'voxOfficial') && isOptBool(d, 'isGroup') &&
-             isOptStr0(d, 'groupName', 60) && isOptStr0(d, 'groupAdminId', 128) &&
+             isOptStr0(d, 'groupAdminId', 128) &&
              isOptList(d, 'groupSupportIds', 50) && isOptStr0(d, 'companyOwnerId', 128) &&
-             isOptList(d, 'groupSupervisorIds', 50) && isOptBool(d, 'groupAdminTalking') &&
-             isOptList(d, 'pttAllowedUserIds', 51) && isOptMap(d, 'participantNamesById', 51) &&
-             isOptList(d, 'blockedByUserIds', 50) && isOptList(d, 'pttEnabledUserIds', 51) &&
-             isOptList(d, 'videoBroadcasterIds', 51) &&
+             isOptList(d, 'groupSupervisorIds', 50) &&
+             isOptList(d, 'pttAllowedUserIds', 51) &&
+             isOptList(d, 'blockedByUserIds', 50) &&
              d.get('voiceCallState', '') == '' &&
              d.get('disappearingDurationSec', 0) in [0, 30, 300, 3600, 43200, 86400] &&
              isStr(d.userAId, 1, 128) && isStr(d.userBId, 1, 128) &&
@@ -1071,21 +1061,24 @@ service cloud.firestore {
       );
     }
 
+    function isSubThreadMatch(u, threadId) {
+      return isSubAccountProfile(u) && u.get('companyThreadId', '') == threadId;
+    }
+
     function canSubAccountJoinCompanyThread(threadId, oldData) {
       let up = /databases/$(database)/documents/users/$(request.auth.uid);
       return isThreadGroup(oldData) &&
              ('companyOwnerId' in oldData) && oldData.companyOwnerId.size() >= 1 &&
              !isBannedFromGroupDm(oldData, request.auth.uid) &&
              exists(up) &&
-             isSubAccountProfile(get(up).data) &&
-             get(up).data.get('companyThreadId', '') == threadId;
+             isSubThreadMatch(get(up).data, threadId);
     }
 
-    function canUseGroupPtt(threadData, uid) {
+    function canUseGroupPttWithAdm(threadData, uid, adm) {
       return !isThreadGroup(threadData) ||
              threadData.participantIds.size() <= 15 ||
              effectiveGroupAdminId(threadData) == uid ||
-             isTargetAdmin(uid) ||
+             adm ||
              (('pttAllowedUserIds' in threadData) && (uid in threadData.pttAllowedUserIds));
     }
 
@@ -1145,12 +1138,7 @@ service cloud.firestore {
              d.pointsDelta is int && d.grossCents is int &&
              d.creatorShareCents == 0 && d.platformShareCents is int &&
              isOptStr0(d, 'playOrderId', 128) &&
-             isOptStr0(d, 'playProductId', 64) &&
              isOptBool(d, 'refunded') &&
-             isOptNonNeg(d, 'refundedAtMillis') &&
-             isOptStr0(d, 'refundedById', 128) &&
-             isOptStr0(d, 'refundedByName', 40) &&
-             isOptStr0(d, 'refundReason', 300) &&
              isTs(d.createdAt) && (
                (d.type == 'BUY_POINTS' && d.pointsDelta >= 2 && d.pointsDelta <= 500 && d.grossCents == d.pointsDelta * 100 && d.platformShareCents == 0 && d.creatorId == '' && noPost) ||
                (platAll && noCreator && noPost && (
@@ -1185,11 +1173,8 @@ service cloud.firestore {
              ]) &&
              isStr0(d.bannerTitle, 80) && isStr0(d.bannerMessage, 400) &&
              d.bannerEnabled is bool && d.trialLoginsEnabled is bool &&
-             isOptList(d, 'hiddenTabs', 6) &&
              isOptNonNeg(d, 'globalVipProUntilMillis') &&
              isOptInt(d, 'globalVipProGrantedHours', 8760) &&
-             isOptStr0(d, 'globalVipProGrantedByName', 40) &&
-             isOptStr0(d, 'globalVipProNote', 160) &&
              isStr0(d.updatedByName, 40) &&
              isTs(d.updatedAt);
     }
@@ -1372,16 +1357,20 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == true);
     }
 
+    function isInviterRefDataOk(d, inviterUid) {
+      return d.inviterId == inviterUid && d.bonusClaimed == false;
+    }
+
     function isValidInviterReferralCredit(inviterUid, newData, oldData, diffKeys) {
       let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+      let rp = /databases/$(database)/documents/referrals/$(request.auth.uid);
       return diffKeys.hasOnly(['pointsBalance', 'referralEarnedPoints', 'updatedAt']) &&
              hasVerifiedEmail() &&
              ptsDelta == 2 &&
              (existingInt(newData, 'referralEarnedPoints') - existingInt(oldData, 'referralEarnedPoints')) == 2 &&
-             exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.inviterId == inviterUid &&
-             get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == false &&
-             getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == true;
+             exists(rp) &&
+             isInviterRefDataOk(get(rp).data, inviterUid) &&
+             getAfter(rp).data.bonusClaimed == true;
     }
 
     function isValidReferralRecord(data, inviteeId) {
@@ -1426,7 +1415,7 @@ service cloud.firestore {
               newData.reactionsByEmoji.size() <= 8);
     }
 
-    function canToggleMessageReactionWithRoom(room, newData, oldData) {
+    function canToggleMessageReactionWithRoom(room, newData, oldData, adm) {
       let up = /databases/$(database)/documents/users/$(request.auth.uid);
       return oldData.deletedByMod == false &&
              room.status == 'LIVE' &&
@@ -1434,7 +1423,7 @@ service cloud.firestore {
              newData.reactionsByEmoji.size() <= 8 &&
              newData.reactionsByEmoji.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
              newData.diff(oldData).affectedKeys().hasOnly(['reactionsByEmoji', 'updatedAt']) && (
-               isAdm() || (
+               adm || (
                  (!exists(up) || isProfileAllowed(get(up).data, false, false, false, false)) &&
                  !isModFileSuspended(request.auth.uid) &&
                  !(request.auth.uid in room.bannedUserIds) &&
@@ -1533,7 +1522,7 @@ service cloud.firestore {
         (okActor && (
           (('pttEnabledUserIds' in dk) &&
            dk.hasOnly(['pttEnabledUserIds', 'updatedAt']) &&
-           ((isSelfListToggle(n, o, 'pttEnabledUserIds') && (!(request.auth.uid in n.pttEnabledUserIds) || canUseGroupPtt(o, request.auth.uid))) ||
+           ((isSelfListToggle(n, o, 'pttEnabledUserIds') && (!(request.auth.uid in n.pttEnabledUserIds) || canUseGroupPttWithAdm(o, request.auth.uid, st == 'ADMIN'))) ||
             (st == 'ADMIN' && ((n.pttEnabledUserIds.size() == o.participantIds.size() && n.pttEnabledUserIds.hasAll(o.participantIds)) || n.pttEnabledUserIds.size() == 0)))) ||
           (('lastAlertAtMillis' in dk) && !isGrp &&
            dk.hasOnly(['lastAlertSenderId', 'lastAlertSenderName', 'lastAlertAtMillis', 'updatedAt']) &&
@@ -1621,7 +1610,8 @@ service cloud.firestore {
              );
     }
 
-    function canUpdateDmMsgBody(n, o, dk) {
+    function canUpdateDmMsgRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
       return isDirectThreadUpdateBase(n, o) &&
              canUpdateDirectThreadMessaging(
@@ -1630,78 +1620,35 @@ service cloud.firestore {
              );
     }
 
-    function canUpdateDmMsgRule(n, o) {
+    function canUpdateDmPinOrCallRule(n, o) {
       let dk = n.diff(o).affectedKeys();
-      return dk.hasOnly([
-               'userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier',
-               'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'readTimestampsByUserId',
-               'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay',
-               'lastMessageDayByUserId', 'typingByUserId',
-               'staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds',
-               'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary',
-               'updatedAt'
-             ]) &&
-             canUpdateDmMsgBody(n, o, dk);
-    }
-
-    function canUpdateDmPinOrCallBody(n, o, dk) {
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
       let staff = st in ['ADMIN', 'SUPPORT'];
       let isGrp = isThreadGroup(o);
       let inPart = request.auth.uid in o.participantIds;
       let featActor = inPart || st == 'ADMIN' || (isGrp && st == 'SUPPORT' && isGroupStaffAccessOpen(o));
       return isDirectThreadUpdateBase(n, o) && (
-        (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId']) &&
-         canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
-        canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor)
-      );
-    }
-
-    function canUpdateDmPinOrCallRule(n, o) {
-      let dk = n.diff(o).affectedKeys();
-      return dk.hasAny([
-               'bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId',
-               'pttMicOverrideAtMillis', 'voiceCallState', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
-               'disappearingDurationSec', 'lastBeepAtMillis',
-               'readReceiptsDisabledByUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
-               'pttListenOnlyUserIds', 'videoBroadcasterIds', 'priorityChirpOptInUserIds'
-             ]) &&
-             canUpdateDmPinOrCallBody(n, o, dk);
-    }
-
-    function canUpdateDmCtrlBody(threadId, n, o, dk) {
-      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
-      let isGrp = isThreadGroup(o);
-      let featActor = (request.auth.uid in o.participantIds) || st == 'ADMIN' || (isGrp && st == 'SUPPORT' && isGroupStaffAccessOpen(o));
-      return isDirectThreadUpdateBase(n, o) &&
-             canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor);
+               (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId']) &&
+                canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
+               canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor)
+             );
     }
 
     function canUpdateDmCtrlRule(threadId, n, o) {
       let dk = n.diff(o).affectedKeys();
-      return dk.hasAny([
-               'pttEnabledUserIds', 'lastAlertAtMillis', 'blockedByUserIds', 'kickedUserIds',
-               'participantIds', 'groupName', 'participantNamesById'
-             ]) &&
-             canUpdateDmCtrlBody(threadId, n, o, dk);
-    }
-
-    function canUpdateDmGrpModBody(n, o, dk) {
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      let isGrp = isThreadGroup(o);
+      let inPart = request.auth.uid in o.participantIds;
+      let featActor = inPart || st == 'ADMIN' || (isGrp && st == 'SUPPORT' && isGroupStaffAccessOpen(o));
       return isDirectThreadUpdateBase(n, o) &&
-             canUpdateDirectThreadGroupMod(n, o, dk, st, true, request.auth.uid in o.participantIds);
+             canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor);
     }
 
     function canUpdateDmGrpModRule(n, o) {
       let dk = n.diff(o).affectedKeys();
-      return isThreadGroup(o) &&
-             dk.hasAny([
-               'groupName', 'groupAdminTalking', 'anonymousModeDisabled', 'lastGroupAlertAtMillis',
-               'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'pttEnabledUserIds',
-               'participantIds', 'participantNamesById', 'mutedUserIds', 'bouncedUntilByUserId',
-               'bouncedNamesByUserId', 'bannedUserIds', 'bannedNamesByUserId', 'groupDisabled'
-             ]) &&
-             canUpdateDmGrpModBody(n, o, dk);
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return isDirectThreadUpdateBase(n, o) &&
+             canUpdateDirectThreadGroupMod(n, o, dk, st, isThreadGroup(o), request.auth.uid in o.participantIds);
     }
 
 
@@ -1718,7 +1665,7 @@ service cloud.firestore {
                   !isMutedInGroupDm(threadData, request.auth.uid) &&
                   !isBannedFromGroupDm(threadData, request.auth.uid) &&
                   !isBouncedInGroupDm(threadData, request.auth.uid) &&
-                  (!('audioBase64' in msgData) || msgData.audioBase64.size() == 0 || canUseGroupPtt(threadData, request.auth.uid)))
+                  (!('audioBase64' in msgData) || msgData.audioBase64.size() == 0 || canUseGroupPttWithAdm(threadData, request.auth.uid, adm)))
                : (!hasAnyThreadBlock(threadData) && canMessageUser(otherOneOnOneUid(threadData), adm)));
     }
 
@@ -1754,14 +1701,18 @@ service cloud.firestore {
              (!('forceSessionResetReason' in dk) || isStr0(d.forceSessionResetReason, 200));
     }
 
+    function isSubClaimMatch(sub, d) {
+      return sub.claimedUserId == request.auth.uid &&
+             sub.ownerId == d.parentCompanyOwnerId &&
+             sub.companyThreadId == d.companyThreadId;
+    }
+
     function isValidSubAccountUserClaim(d) {
       let p = /databases/$(database)/documents/companySubAccounts/$(d.subAccountId);
       return d.companySubAccount == true &&
              isValidId(d.subAccountId) &&
              exists(p) &&
-             get(p).data.claimedUserId == request.auth.uid &&
-             get(p).data.ownerId == d.parentCompanyOwnerId &&
-             get(p).data.companyThreadId == d.companyThreadId;
+             isSubClaimMatch(get(p).data, d);
     }
 
     function canUpdateSelfBasicUserDoc(n, o, dk, staff, adm) {
@@ -1889,43 +1840,26 @@ service cloud.firestore {
              callerPaidPointsWithStaff(15, staff);
     }
 
-    function canSelfBasicUserUpdateRule(n, o) {
+    function canSelfUpdateUserIdentityRule(n, o) {
       let dk = n.diff(o).affectedKeys();
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
       return canUpdateUserBase(n, o) &&
-             isValidUserIdentityDiff(n, dk) &&
-             canUpdateSelfBasicUserDoc(n, o, dk, st in ['ADMIN', 'SUPPORT'], st == 'ADMIN');
-    }
-
-    function canSelfGrowthOrSafetyUpdateRule(userId, n, o) {
-      let dk = n.diff(o).affectedKeys();
-      return canUpdateUserBase(n, o) && (
-               (dk.hasAny(['spamViolationTimestamps', 'featureSuspensions', 'companySubAccount']) &&
-                isValidUserIdentityDiff(n, dk) &&
-                canSelfUpdateUserSafetyOrSub(n, o, dk)) ||
-               (dk.hasAny(['lastLoginDayKey', 'referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
-                isValidUserEconomyFieldDiff(n, dk) &&
-                canSelfUpdateUserGrowth(userId, n, o, dk))
+             isValidUserIdentityDiff(n, dk) && (
+               canUpdateSelfBasicUserDoc(n, o, dk, st in ['ADMIN', 'SUPPORT'], st == 'ADMIN') ||
+               canSelfUpdateUserSafetyOrSub(n, o, dk)
              );
     }
 
-    function canSelfWalletOrPerksUpdate(n, o, dk) {
+    function canSelfUpdateUserEconomyRule(userId, n, o) {
+      let dk = n.diff(o).affectedKeys();
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
       let staff = st in ['ADMIN', 'SUPPORT'];
-      return isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
-             isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN');
-    }
-
-    function canSelfExtraUserUpdateRule(n, o) {
-      let dk = n.diff(o).affectedKeys();
       return canUpdateUserBase(n, o) &&
-             isValidUserEconomyFieldDiff(n, dk) &&
-             dk.hasAny([
-               'pointsBalance', 'totalSpentCents', 'proMember', 'proTier',
-               'profileBoostedUntilMillis', 'ownedPttThemes', 'ownedPttChirps',
-               'spotlightFrameUntilMillis', 'profileViewersUnlockedUntilMillis'
-             ]) &&
-             canSelfWalletOrPerksUpdate(n, o, dk);
+             isValidUserEconomyFieldDiff(n, dk) && (
+               canSelfUpdateUserGrowth(userId, n, o, dk) ||
+               isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
+               isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN')
+             );
     }
 
     function canOtherCreditUserUpdateRule(userId, n, o) {
@@ -1964,15 +1898,11 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        request.auth.uid == userId &&
-                       canSelfBasicUserUpdateRule(incoming(), existing());
+                       canSelfUpdateUserIdentityRule(incoming(), existing());
 
       allow update: if isSignedIn() &&
                        request.auth.uid == userId &&
-                       canSelfGrowthOrSafetyUpdateRule(userId, incoming(), existing());
-
-      allow update: if isSignedIn() &&
-                       request.auth.uid == userId &&
-                       canSelfExtraUserUpdateRule(incoming(), existing());
+                       canSelfUpdateUserEconomyRule(userId, incoming(), existing());
 
       allow update: if isSignedIn() &&
                        request.auth.uid != userId &&
@@ -1984,12 +1914,43 @@ service cloud.firestore {
       allow delete: if isSignedIn() && (request.auth.uid == userId || canAdmMod(userId));
     }
 
+    function isInviteClaimMatch(inv, d) {
+      return inv.email == request.auth.token.email &&
+             d.staffTier == inv.staffTier &&
+             (d.staffTier == 'ADMIN' || !d.get('canEnterInvisible', false) || inv.get('canEnterInvisible', false) == true);
+    }
+
     function isValidInviteRoleClaim(d) {
       let p = /databases/$(database)/documents/staffInvites/$(d.inviteId);
       return 'inviteId' in d && isValidId(d.inviteId) && hasVerifiedEmail() && exists(p) &&
-             get(p).data.email == request.auth.token.email &&
-             d.staffTier == get(p).data.staffTier &&
-             (d.staffTier == 'ADMIN' || !d.get('canEnterInvisible', false) || get(p).data.get('canEnterInvisible', false) == true);
+             isInviteClaimMatch(get(p).data, d);
+    }
+
+    function canCreateStaffRole(userId, d) {
+      let boot = isBootstrappedEmail();
+      return d.userId == userId &&
+             (d.email != 'daj18801@gmail.com' || boot) &&
+             isValidStaffRole(d) && (
+               boot || staffTierOf(request.auth.uid) == 'ADMIN' ||
+               (request.auth.uid == userId && isValidInviteRoleClaim(d))
+             );
+    }
+
+    function canUpdateStaffRole(inc, old) {
+      let boot = isBootstrappedEmail();
+      return (boot || staffTierOf(request.auth.uid) == 'ADMIN') &&
+             (old.email != 'daj18801@gmail.com' || boot) &&
+             inc.staffTier in ['ADMIN', 'SUPPORT'] &&
+             isStr(inc.displayName, 1, 40) &&
+             (!('canEnterInvisible' in inc) || inc.canEnterInvisible is bool) &&
+             isTs(inc.updatedAt) &&
+             changedOnly(['email', 'displayName', 'staffTier', 'canEnterInvisible', 'updatedAt']);
+    }
+
+    function canDeleteStaffRole(old) {
+      let boot = isBootstrappedEmail();
+      return (boot || staffTierOf(request.auth.uid) == 'ADMIN') &&
+             (old.email != 'daj18801@gmail.com' || boot);
     }
 
     // --- 1b. STAFF ROLES (Admin & Support Registry) ---
@@ -1998,26 +1959,11 @@ service cloud.firestore {
 
       allow list: if isAdmin();
 
-      allow create: if isSignedIn() &&
-                       incoming().userId == userId &&
-                       (incoming().email != 'daj18801@gmail.com' || isBootstrappedEmail()) &&
-                       isValidStaffRole(incoming()) && (
-                         isAdm() ||
-                         (request.auth.uid == userId && isValidInviteRoleClaim(incoming()))
-                       );
+      allow create: if isSignedIn() && canCreateStaffRole(userId, incoming());
 
-      allow update: if isAdmin() &&
-                       (existing().email != 'daj18801@gmail.com' || isBootstrappedEmail()) &&
-                       incoming().staffTier in ['ADMIN', 'SUPPORT'] &&
-                       isStr(incoming().displayName, 1, 40) &&
-                       (!('canEnterInvisible' in incoming()) || incoming().canEnterInvisible is bool) &&
-                       isTs(incoming().updatedAt) &&
-                       changedOnly([
-                         'email', 'displayName', 'staffTier', 'canEnterInvisible', 'updatedAt'
-                       ]);
+      allow update: if isSignedIn() && canUpdateStaffRole(incoming(), existing());
 
-      allow delete: if isAdmin() &&
-                       (existing().email != 'daj18801@gmail.com' || isBootstrappedEmail());
+      allow delete: if isSignedIn() && canDeleteStaffRole(existing());
     }
 
     // --- 1c. STAFF INVITES (Email-based Admin & Support Staff Invitations) ---
@@ -2043,6 +1989,15 @@ service cloud.firestore {
     }
 
     // --- 1d. USER ALERTS (Admin & Support Alerts; Editable & Deletable by Admin) ---
+    function canCreateUserAlert(d) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return d.senderId == request.auth.uid &&
+             d.acknowledged == false &&
+             ((d.senderTier == 'ADMIN' && st == 'ADMIN') ||
+              (d.senderTier == 'SUPPORT' && st in ['ADMIN', 'SUPPORT'])) &&
+             isValidUserAlert(d);
+    }
+
     match /userAlerts/{alertId} {
       allow read: if isSignedIn() && (
                      resource == null ||
@@ -2051,13 +2006,7 @@ service cloud.firestore {
                      isAdmin()
                    );
 
-      allow create: if isSignedIn() &&
-                       isOkPath(alertId) &&
-                       incoming().senderId == request.auth.uid &&
-                       incoming().acknowledged == false &&
-                       ((incoming().senderTier == 'ADMIN' && isAdm()) ||
-                        (incoming().senderTier == 'SUPPORT' && isStaff())) &&
-                       isValidUserAlert(incoming());
+      allow create: if isSignedIn() && isOkPath(alertId) && canCreateUserAlert(incoming());
 
       allow update: if isSignedIn() &&
                        isTs(incoming().updatedAt) && (
@@ -2341,9 +2290,14 @@ service cloud.firestore {
                          roomExists(roomId) &&
                          canUpdateParticipant(roomId, participantId, incoming(), existing());
 
-        allow delete: if isSignedIn() &&
-                         (request.auth.uid == participantId ||
-                          (isRoomHostOrMod(roomId) && (!isTargetAdmin(participantId) || isAdm())));
+        function canDeleteRoomParticipant(rId, pId) {
+          let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+          return request.auth.uid == pId ||
+                 ((isRoomHostOrModOnly(rId) || st in ['ADMIN', 'SUPPORT']) &&
+                  (st == 'ADMIN' || !isTargetAdmin(pId)));
+        }
+
+        allow delete: if isSignedIn() && canDeleteRoomParticipant(roomId, participantId);
       }
 
       // --- 2b. ROOM MESSAGES SUBCOLLECTION ---
@@ -2371,12 +2325,13 @@ service cloud.firestore {
         }
 
         function canUpdateRoomMessage(rId, inc, old) {
+          let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
           let room = roomDoc(rId).data;
-          return ((room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds || isStaff()) &&
+          return ((room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds || (st in ['ADMIN', 'SUPPORT'])) &&
                   inc.deletedByMod == true &&
                   isStr0(inc.text, 500) &&
                   changedOnly(['text', 'deletedByMod', 'updatedAt'])) ||
-                 canToggleMessageReactionWithRoom(room, inc, old);
+                 canToggleMessageReactionWithRoom(room, inc, old, st == 'ADMIN');
         }
 
         allow create: if isSignedIn() &&
@@ -2549,14 +2504,14 @@ service cloud.firestore {
 
     function canStaffGetDirectThread(d) {
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
-      return (st == 'ADMIN' && !isPrivateBizThread(d)) ||
-             (st in ['ADMIN', 'SUPPORT'] && isGroupStaffAccessOpen(d));
+      return st == 'ADMIN' ||
+             (st == 'SUPPORT' && isGroupStaffAccessOpen(d));
     }
 
-    function canStaffReadDmMsg(threadId, coId) {
+    function canStaffReadDmMsg(threadId) {
       let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
-      return (st == 'ADMIN' && coId == '') ||
-             (st in ['ADMIN', 'SUPPORT'] && isGroupStaffAccessOpen(get(/databases/$(database)/documents/directThreads/$(threadId)).data));
+      return st == 'ADMIN' ||
+             (st == 'SUPPORT' && isGroupStaffAccessOpen(get(/databases/$(database)/documents/directThreads/$(threadId)).data));
     }
 
     // --- 6. DIRECT PRIVATE MESSAGE & GROUP CHAT THREADS ---
@@ -2571,7 +2526,8 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
                      request.auth.uid in resource.data.participantIds ||
                      resource.data.companyOwnerId == request.auth.uid ||
-                     (isStaff() && (resource.data.staffHelpRequested == true || resource.data.reportStaffAccessOpen == true || resource.data.voxOfficial == true))
+                     isAdm() ||
+                     (isSup() && (resource.data.staffHelpRequested == true || resource.data.reportStaffAccessOpen == true || resource.data.voxOfficial == true))
                    );
 
       allow create: if isSignedIn() && canCreateDirectThread(incoming());
@@ -2589,11 +2545,19 @@ service cloud.firestore {
                         existing().get('companyOwnerId', '') == request.auth.uid ||
                         isAdm());
 
+      function canUpdateOfficialVoxDmMsg(tId, inc, old) {
+        let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+        return get(/databases/$(database)/documents/directThreads/$(tId)).data.get('voxOfficial', false) == true &&
+               isStr(inc.text, 1, 500) &&
+               ((st == 'ADMIN' && changedOnly(['text', 'senderName']) && isStr(inc.senderName, 1, 40)) ||
+                (st == 'SUPPORT' && old.senderId == request.auth.uid && old.senderTier != 'ADMIN' && changedOnly(['text'])));
+      }
+
       match /messages/{messageId} {
         allow read: if isSignedIn() && (
                        request.auth.uid in resource.data.participantIds ||
                        resource.data.companyOwnerId == request.auth.uid ||
-                       canStaffReadDmMsg(threadId, resource.data.get('companyOwnerId', ''))
+                       canStaffReadDmMsg(threadId)
                      );
 
         allow create: if isSignedIn() &&
@@ -2610,10 +2574,7 @@ service cloud.firestore {
                            (changedOnly(['hiddenByUserIds']) &&
                             canHideDirectMessageForSelf(incoming(), existing()))
                          )) ||
-                         (get(/databases/$(database)/documents/directThreads/$(threadId)).data.get('voxOfficial', false) == true &&
-                          isStr(incoming().text, 1, 500) &&
-                          ((isAdm() && changedOnly(['text', 'senderName']) && isStr(incoming().senderName, 1, 40)) ||
-                           (isSup() && existing().senderId == request.auth.uid && existing().senderTier != 'ADMIN' && changedOnly(['text']))))
+                         canUpdateOfficialVoxDmMsg(threadId, incoming(), existing())
                        );
 
         allow delete: if isSignedIn() &&
@@ -2630,6 +2591,19 @@ service cloud.firestore {
     }
 
     // --- 6b. PAID PRIVATE MESSAGE ACCESS PASSES ($5 to app owner; recipient earns +1 usable point; kickable by recipient) ---
+    function canUpdateDmAccessPass(inc, old) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return isTs(inc.updatedAt) && (
+               ((old.recipientId == request.auth.uid || st == 'ADMIN') &&
+                inc.active == false &&
+                inc.kicked == true &&
+                changedOnly(['active', 'kicked', 'updatedAt'])) ||
+               ((st in ['ADMIN', 'SUPPORT']) &&
+                inc.active == false &&
+                changedOnly(['active', 'updatedAt']))
+             );
+    }
+
     match /dmAccessPasses/{passId} {
       allow read: if isSignedIn() && (
                      resource == null ||
@@ -2640,22 +2614,12 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        incoming().senderId == request.auth.uid &&
-                       incoming().senderId != incoming().recipientId &&
                        passId == incoming().senderId + '_' + incoming().recipientId &&
                        incoming().active == true &&
                        incoming().kicked == false &&
                        isValidDmAccessPass(incoming());
 
-      allow update: if isSignedIn() &&
-                       isTs(incoming().updatedAt) && (
-                         ((existing().recipientId == request.auth.uid || isAdm()) &&
-                          incoming().active == false &&
-                          incoming().kicked == true &&
-                          changedOnly(['active', 'kicked', 'updatedAt'])) ||
-                         (isStaff() &&
-                          incoming().active == false &&
-                          changedOnly(['active', 'updatedAt']))
-                       );
+      allow update: if isSignedIn() && canUpdateDmAccessPass(incoming(), existing());
 
       allow delete: if isSignedIn() &&
                        (existing().recipientId == request.auth.uid || isAdm());
@@ -2753,7 +2717,6 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        incoming().subscriberId == request.auth.uid &&
-                       incoming().subscriberId != incoming().creatorId &&
                        subId == incoming().subscriberId + '_' + incoming().creatorId &&
                        incoming().active == true &&
                        isAdultVerifiedCaller() &&
@@ -2891,10 +2854,9 @@ service cloud.firestore {
       allow read: if true;
 
       allow create: if isSignedIn() &&
-                       followId.size() >= 4 && followId.size() <= 260 &&
+                       isValidUserFollow(incoming()) &&
                        followId == request.auth.uid + '__' + incoming().followingId &&
-                       incoming().followerId == request.auth.uid &&
-                       isValidUserFollow(incoming());
+                       incoming().followerId == request.auth.uid;
 
       allow delete: if isSignedIn() &&
                        (existing().followerId == request.auth.uid || isAdm());
@@ -2928,8 +2890,6 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        inviteeId == request.auth.uid &&
-                       incoming().inviteeId == request.auth.uid &&
-                       incoming().inviterId != request.auth.uid &&
                        incoming().bonusClaimed == false &&
                        exists(/databases/$(database)/documents/userDirectory/$(incoming().inviterId)) &&
                        isValidReferralRecord(incoming(), inviteeId);
@@ -2998,13 +2958,7 @@ service cloud.firestore {
              isStr0(data.suspensionReason, 240) && isStr0(data.lastWarningMessage, 300) &&
              isNonNeg(data.lastWarningAtMillis) && isNonNeg(data.lastWarningAcknowledgedAtMillis) &&
              isStr0(data.lastReportId, 128) &&
-             isOptStr0(data, 'lastResolvedById', 128) &&
-             isOptStr0(data, 'lastResolvedByName', 40) &&
-             isOptStr0(data, 'lastResolutionNote', 300) &&
              isOptBool(data, 'deletedAccount') &&
-             isOptNonNeg(data, 'deletedAtMillis') &&
-             isOptStr0(data, 'deletedDeviceHash', 128) &&
-             isOptStr0(data, 'deletedHandle', 40) &&
              isOptStr0(data, 'deletedFileDecision', 32) &&
              isTs(data.updatedAt);
     }
@@ -3020,13 +2974,16 @@ service cloud.firestore {
              isTs(data.createdAt);
     }
 
+    function isEscalationReportMatch(rp, userId) {
+      return rp.reporterId == request.auth.uid && rp.targetUserId == userId;
+    }
+
     function isValidReporterStrikeEscalation(newData, oldData, userId) {
       let newCount = newData.reportCount;
       let reportPath = /databases/$(database)/documents/safetyReports/$(newData.lastReportId);
       let now = request.time.toMillis();
       let sameSusp = newData.suspendedUntilMillis == oldData.suspendedUntilMillis &&
                      newData.suspendedUntilInvestigationResolved == oldData.suspendedUntilInvestigationResolved;
-      let rp = getAfter(reportPath).data;
       return request.auth.uid != userId &&
              !isTargetAdmin(userId) &&
              newCount == oldData.reportCount + 1 &&
@@ -3035,8 +2992,7 @@ service cloud.firestore {
              newData.lastReportId != oldData.lastReportId &&
              !exists(reportPath) &&
              existsAfter(reportPath) &&
-             rp.reporterId == request.auth.uid &&
-             rp.targetUserId == userId &&
+             isEscalationReportMatch(getAfter(reportPath).data, userId) &&
              newData.lastWarningAcknowledgedAtMillis == oldData.lastWarningAcknowledgedAtMillis &&
              newData.investigationActive == true && (
                (newCount == 1 && newData.investigationStatus == 'INVESTIGATING' && sameSusp) ||
@@ -3192,22 +3148,17 @@ service cloud.firestore {
     match /reportRateLimits/{userId} {
       allow read: if isSignedIn() && (isStaff() || request.auth.uid == userId);
 
-      allow create: if isSignedIn() &&
-                       isOkPath(userId) &&
-                       request.auth.uid == userId &&
-                       isValidReportRateLimit(incoming(), userId) &&
-                       incoming().recentTargetTimestamps.size() == 1 &&
-                       isBackedBySafetyReport(incoming().lastReportId, incoming().lastTargetUserId, false);
-
-      allow update: if isSignedIn() &&
-                       isOkPath(userId) &&
-                       request.auth.uid == userId &&
-                       isValidReportRateLimit(incoming(), userId) &&
-                       incoming().lastReportId != existing().lastReportId &&
-                       isBackedBySafetyReport(incoming().lastReportId, incoming().lastTargetUserId, false) &&
-                       (!(incoming().lastTargetUserId in existing().recentTargetTimestamps) ||
-                        existing().recentTargetTimestamps[incoming().lastTargetUserId] <= request.time.toMillis() - 3600000) &&
-                       areOldRateLimitEntriesPreserved(existing().recentTargetTimestamps, incoming().recentTargetTimestamps, request.time.toMillis() - 3600000);
+      allow create, update: if isSignedIn() &&
+                               isOkPath(userId) &&
+                               request.auth.uid == userId &&
+                               isValidReportRateLimit(incoming(), userId) &&
+                               isBackedBySafetyReport(incoming().lastReportId, incoming().lastTargetUserId, false) &&
+                               (resource == null
+                                 ? incoming().recentTargetTimestamps.size() == 1
+                                 : (incoming().lastReportId != existing().lastReportId &&
+                                    (!(incoming().lastTargetUserId in existing().recentTargetTimestamps) ||
+                                     existing().recentTargetTimestamps[incoming().lastTargetUserId] <= request.time.toMillis() - 3600000) &&
+                                    areOldRateLimitEntriesPreserved(existing().recentTargetTimestamps, incoming().recentTargetTimestamps, request.time.toMillis() - 3600000)));
     }
 
     // --- 20. SUPPORT SUSPENSION & BUSINESS ACTION REQUESTS PENDING ADMIN REVIEW ---
@@ -3340,12 +3291,18 @@ service cloud.firestore {
              isTs(d.createdAt) && isTs(d.updatedAt);
     }
 
+    function canModifyAdminNotif(old) {
+      let boot = isBootstrappedEmail();
+      return isSignedIn() &&
+             (boot || staffTierOf(request.auth.uid) == 'ADMIN') &&
+             (old.type != 'OWNER_PROTECTION_ALERT' || boot);
+    }
+
     match /adminNotifications/{notifId} {
       allow read: if isAdmin();
-      allow delete: if isAdmin() && (existing().type != 'OWNER_PROTECTION_ALERT' || isBootstrappedEmail());
+      allow delete: if canModifyAdminNotif(existing());
       allow create: if isSignedIn() && isOkPath(notifId) && isValidAdminNotification(incoming());
-      allow update: if isAdmin() &&
-                       (existing().type != 'OWNER_PROTECTION_ALERT' || isBootstrappedEmail()) &&
+      allow update: if canModifyAdminNotif(existing()) &&
                        incoming().read is bool &&
                        isTs(incoming().updatedAt) &&
                        changedOnly(['read', 'updatedAt']);
@@ -3363,30 +3320,20 @@ service cloud.firestore {
              ]);
     }
 
-    function isValidBannedDevice(data, deviceHash) {
-      return hasBannedDeviceKeys(data) &&
-             data.deviceHash == deviceHash &&
-             isStr(data.deviceHash, 16, 128) &&
+    function isValidBannedDeviceBody(data) {
+      return isStr(data.deviceHash, 16, 128) &&
              isStr(data.bannedUserId, 1, 128) &&
              isStr(data.bannedUserName, 1, 40) &&
              isStr0(data.reason, 240) &&
              isStr(data.bannedByUid, 1, 128) &&
              isStr(data.bannedByName, 1, 40) &&
-             data.active is bool &&
              isOptBool(data, 'reportedDeviceFlag') &&
-             isOptBool(data, 'deletedAccountFlagged') &&
-             isOptNonNeg(data, 'priorReportCount') &&
              isOptStr0(data, 'returningUserId', 128) &&
-             isOptStr0(data, 'returningUserName', 40) &&
              isOptBool(data, 'returningFlagActive') &&
              isOptNonNeg(data, 'suspendedUntilMillis') &&
              isOptBool(data, 'bounceEvasionFlag') &&
              isOptStr0(data, 'staffReviewStatus', 32) &&
-             isOptStr0(data, 'reviewedByUid', 128) &&
-             isOptStr0(data, 'reviewedByName', 40) &&
-             isOptStr0(data, 'reviewNote', 240) &&
-             isTs(data.createdAt) &&
-             isTs(data.updatedAt);
+             isTs(data.createdAt);
     }
 
     function callerHasModerationReports() {
@@ -3432,7 +3379,11 @@ service cloud.firestore {
       allow list: if isAdminOrSupport();
 
       allow create: if isSignedIn() &&
-                       isValidBannedDevice(incoming(), deviceHash) &&
+                       hasBannedDeviceKeys(incoming()) &&
+                       incoming().deviceHash == deviceHash &&
+                       incoming().active is bool &&
+                       isTs(incoming().updatedAt) &&
+                       isValidBannedDeviceBody(incoming()) &&
                        (isStaff() || canSelfCreateDeviceRecord(incoming()));
 
       allow update: if isSignedIn() &&
@@ -3449,10 +3400,6 @@ service cloud.firestore {
     // --- 26. COMPANY SUB-ACCOUNTS (VIP Pro / Business Employee Sub-Names) ---
     function isGroupStaffAccessOpen(d) {
       return (isThreadGroup(d) && d.get('staffHelpRequested', false)) || d.get('reportStaffAccessOpen', false);
-    }
-
-    function isPrivateBizThread(d) {
-      return d.get('companyOwnerId', '').size() >= 1 && !d.get('staffHelpRequested', false) && !d.get('reportStaffAccessOpen', false);
     }
 
     function canPostDmToThread(t, m, adm, staff) {
@@ -3478,7 +3425,7 @@ service cloud.firestore {
       return (m.senderTier == 'USER' ||
               (m.senderTier == 'ADMIN' && adm) ||
               (m.senderTier == 'SUPPORT' && staff)) &&
-             (adm || ((!hasU || (isProfileAllowed(u, false, false, false, false) && !u.get('disableMessaging', false))) && !isModFileSuspended(request.auth.uid))) &&
+             (adm || ((!hasU || callerMsgProfileDataOk(u)) && !isModFileSuspended(request.auth.uid))) &&
              (!('imageBase64' in m) || m.imageBase64.size() == 0 || !hasU || isUnderPicLimit(u)) &&
              isValidDirectMessage(m, staff) &&
              exists(tp) &&
@@ -3488,10 +3435,6 @@ service cloud.firestore {
     function hasValidSubModFields(d) {
       return isOptBool(d, 'banned') &&
              isOptNonNeg(d, 'suspendedUntilMillis') &&
-             isOptStr0(d, 'moderationReason', 240) &&
-             isOptNonNeg(d, 'lastBuzzAtMillis') &&
-             isOptStr0(d, 'lastBuzzMessage', 200) &&
-             isOptStr0(d, 'lastBuzzByName', 40) &&
              isOptBool(d, 'pttEnabled') &&
              isOptBool(d, 'messagingEnabled') &&
              isOptBool(d, 'micEnabled') &&
@@ -3554,21 +3497,18 @@ service cloud.firestore {
       return isAdm() ||
              ownerId == request.auth.uid ||
              (exists(tp) &&
-              ('groupSupervisorIds' in get(tp).data) &&
-              request.auth.uid in get(tp).data.groupSupervisorIds);
+              request.auth.uid in get(tp).data.get('groupSupervisorIds', []));
     }
 
     match /companyCodes/{codeId} {
       allow get: if isSignedIn();
       allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdm());
-      allow create: if isSignedIn() &&
-                       incoming().ownerId == request.auth.uid &&
-                       isVipProOrAdminCaller() &&
-                       isValidCompanyCode(incoming(), codeId);
-      allow update: if isSignedIn() &&
-                       (existing().ownerId == request.auth.uid || isAdm()) &&
-                       incoming().ownerId == existing().ownerId &&
-                       isValidCompanyCode(incoming(), codeId);
+      allow create, update: if isSignedIn() &&
+                               isValidCompanyCode(incoming(), codeId) &&
+                               (resource == null
+                                 ? (incoming().ownerId == request.auth.uid && isVipProOrAdminCaller())
+                                 : ((existing().ownerId == request.auth.uid || isAdm()) &&
+                                    incoming().ownerId == existing().ownerId));
       allow delete: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdm());
     }
 

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -61,6 +62,8 @@ import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +95,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -169,6 +173,62 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+
+@Composable
+private fun ChatsTopBarIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    badgeCount: Int,
+    containerColor: Color,
+    iconTint: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier.size(48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            modifier = Modifier.size(40.dp)
+        ) {
+            IconButton(
+                onClick = onClick,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag(tag)
+            ) {
+                if (badgeCount > 0) {
+                    BadgedBox(
+                        badge = {
+                            Badge(
+                                containerColor = LiveCoral,
+                                contentColor = Color.White
+                            ) {
+                                Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = contentDescription,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = contentDescription,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -302,8 +362,6 @@ fun ChatsHomeScreen(
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableIntStateOf(0) }
     val filterHistory = remember { mutableStateListOf<Int>() }
     fun selectChatsFilter(nextFilter: Int) {
@@ -420,9 +478,7 @@ fun ChatsHomeScreen(
         banningReportUser != null ||
         suspendingReportUser != null ||
         restrictingReportUser != null ||
-        showWelcomeGuide ||
-        searchOpen ||
-        searchQuery.isNotEmpty()
+        showWelcomeGuide
 
     BackHandler(enabled = hasAnyOpenOverlay || filterHistory.isNotEmpty() || canNavigateBackTab) {
         when {
@@ -459,10 +515,6 @@ fun ChatsHomeScreen(
             suspendingReportUser != null -> suspendingReportUser = null
             restrictingReportUser != null -> restrictingReportUser = null
             showWelcomeGuide -> showWelcomeGuide = false
-            searchOpen || searchQuery.isNotEmpty() -> {
-                searchOpen = false
-                searchQuery = ""
-            }
             filterHistory.isNotEmpty() -> {
                 selectedFilter = filterHistory.removeAt(filterHistory.lastIndex)
             }
@@ -566,32 +618,14 @@ fun ChatsHomeScreen(
         }
     }
 
-    val filteredThreads = remember(allThreads, searchQuery, currentUserId, isSubAccount) {
-        if (isSubAccount) return@remember allThreads
-        val q = searchQuery.trim()
-        if (q.isEmpty()) return@remember allThreads
-        allThreads.filter { thread ->
-            val title = thread.displayTitle(currentUserId)
-            val membersSummary = thread.memberNamesSummary()
-            title.contains(q, ignoreCase = true) ||
-                membersSummary.contains(q, ignoreCase = true) ||
-                thread.lastMessageText.contains(q, ignoreCase = true)
-        }
-    }
+    val filteredThreads = allThreads
 
     val otherDirectoryUsers = remember(directoryEntries, currentUserId) {
         directoryEntries.filter { it.userId != currentUserId }
     }
-    val staffMembers = remember(directoryEntries, searchQuery, nowMillis) {
-        val q = searchQuery.trim()
+    val staffMembers = remember(directoryEntries, nowMillis) {
         directoryEntries
             .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
-            .filter { entry ->
-                q.isEmpty() ||
-                    entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
-                    entry.bio.contains(q, ignoreCase = true)
-            }
             .sortedWith(
                 compareBy<DirectoryEntry> { if (it.tierEnum() == StaffTier.ADMIN) 0 else 1 }
                     .thenByDescending {
@@ -600,17 +634,7 @@ fun ChatsHomeScreen(
                     .thenBy { it.displayName.lowercase() }
             )
     }
-    val filteredSupportTickets = remember(supportTickets, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) supportTickets
-        else supportTickets.filter { ticket ->
-            ticket.subject.contains(q, ignoreCase = true) ||
-                ticket.effectiveMessage().contains(q, ignoreCase = true) ||
-                ticket.categoryEnum().label.contains(q, ignoreCase = true) ||
-                ticket.requesterName.contains(q, ignoreCase = true) ||
-                ticket.assignedStaffName.contains(q, ignoreCase = true)
-        }
-    }
+    val filteredSupportTickets = supportTickets
     val openTicketCount = remember(supportTickets) {
         supportTickets.count { it.statusEnum() != SupportTicketStatus.RESOLVED }
     }
@@ -632,14 +656,10 @@ fun ChatsHomeScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -677,7 +697,7 @@ fun ChatsHomeScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.VisibilityOff,
                                             contentDescription = "Ghost entry active",
-                                            tint = androidx.compose.ui.graphics.Color.White,
+                                            tint = Color.White,
                                             modifier = Modifier.size(11.dp)
                                         )
                                     }
@@ -741,241 +761,54 @@ fun ChatsHomeScreen(
                                 }
                             }
                         } else {
-                            TopBarSafetyShieldButton(
-                                badgeCount = safetyBadgeCount,
-                                onClick = onOpenSafety
-                            )
-                        }
-                    }
-
-                    if (!isSubAccount) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                Surface(
-                                    onClick = {
-                                        searchOpen = !searchOpen
-                                        if (!searchOpen) searchQuery = ""
+                                ChatsTopBarIconButton(
+                                    icon = Icons.Rounded.Add,
+                                    contentDescription = "Add friends",
+                                    badgeCount = incomingRequestCount,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.primary,
+                                    tag = "chats_add_friend_button",
+                                    onClick = onOpenFriendsTab
+                                )
+                                ChatsTopBarIconButton(
+                                    icon = Icons.Rounded.HelpOutline,
+                                    contentDescription = "Open guide menu",
+                                    badgeCount = 0,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    iconTint = MaterialTheme.colorScheme.primary,
+                                    tag = "chats_open_guide_button",
+                                    onClick = { showWelcomeGuide = true }
+                                )
+                                ChatsTopBarIconButton(
+                                    icon = Icons.Rounded.Notifications,
+                                    contentDescription = "Notifications",
+                                    badgeCount = unreadPostActivityCount,
+                                    containerColor = if (postActivityNotifEnabled) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (searchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("chats_search_toggle")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                                            contentDescription = "Search chats",
-                                            tint = if (searchOpen) Color.White else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (searchOpen) "Close" else "Search",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (searchOpen) Color.White else MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    iconTint = if (postActivityNotifEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    tag = "chats_post_activity_notif_toggle",
+                                    onClick = {
+                                        com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
+                                        showPostActivityNotifSheet = true
                                     }
-                                }
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    Surface(
-                                        onClick = onOpenFriendsTab,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("chats_add_friend_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PersonAdd,
-                                                contentDescription = "Friends and requests",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Friends",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    if (incomingRequestCount > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(LiveCoral),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = if (incomingRequestCount > 9) "9+" else "$incomingRequestCount",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    Surface(
-                                        onClick = {
-                                            com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
-                                            showPostActivityNotifSheet = true
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (postActivityNotifEnabled) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("chats_post_activity_notif_toggle")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (postActivityNotifEnabled) {
-                                                    Icons.Rounded.NotificationsActive
-                                                } else {
-                                                    Icons.Rounded.NotificationsOff
-                                                },
-                                                contentDescription = if (postActivityNotifEnabled) {
-                                                    "Post and picture notifications on"
-                                                } else {
-                                                    "Post and picture notifications off"
-                                                },
-                                                tint = if (postActivityNotifEnabled) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Alerts",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (postActivityNotifEnabled) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    if (unreadPostActivityCount > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(LiveCoral),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = if (unreadPostActivityCount > 9) "9+" else "$unreadPostActivityCount",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = { showWelcomeGuide = true },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("chats_open_guide_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.HelpOutline,
-                                            contentDescription = "Quick guide and tips",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Guide",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                                )
+                                TopBarSafetyShieldButton(
+                                    badgeCount = safetyBadgeCount,
+                                    onClick = onOpenSafety
+                                )
                             }
                         }
-                    }
-                }
-
-                    if (!isSubAccount && searchOpen) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it.take(40) },
-                            placeholder = { Text("Search private chats…") },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp)
-                                .padding(bottom = 10.dp)
-                                .testTag("chats_search_input")
-                        )
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1837,21 +1670,7 @@ fun ChatsHomeScreen(
                         pendingBanUserIds = pendingBanRequestUserIds,
                         suspendedUserIds = suspendedUserIds
                     )
-                    val q = searchQuery.trim()
-                    val filteredReportedUsers = if (q.isEmpty()) {
-                        groupedReportedUsers
-                    } else {
-                        groupedReportedUsers.filter { item ->
-                            val dirHandle = directoryByUid[item.targetUserId]?.handle.orEmpty()
-                            item.displayName.contains(q, ignoreCase = true) ||
-                                dirHandle.contains(q, ignoreCase = true) ||
-                                item.reports.any { r ->
-                                    r.details.contains(q, ignoreCase = true) ||
-                                        r.category.contains(q, ignoreCase = true) ||
-                                        r.reporterName.contains(q, ignoreCase = true)
-                                }
-                        }
-                    }
+                    val filteredReportedUsers = groupedReportedUsers
 
                     item(key = "open_reports_dm_banner") {
                         Surface(
@@ -1912,12 +1731,12 @@ fun ChatsHomeScreen(
                                         modifier = Modifier.size(36.dp)
                                     )
                                     Text(
-                                        text = if (q.isNotEmpty()) "No Matching Reported Users" else "No Open Safety Reports",
+                                        text = "No Open Safety Reports",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (q.isNotEmpty()) "Try a different search term." else "All open user reports are clear right now.",
+                                        text = "All open user reports are clear right now.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

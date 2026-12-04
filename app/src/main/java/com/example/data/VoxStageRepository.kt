@@ -6050,7 +6050,8 @@ class VoxStageRepository(
         currentThread: DirectThread,
         myProfile: UserProfile,
         myTier: StaffTier,
-        addedUser: DirectoryEntry
+        addedUser: DirectoryEntry,
+        preservePttSession: Boolean = false
     ): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -6082,9 +6083,18 @@ class VoxStageRepository(
                     otherUid to otherName,
                     addedUser.userId to addedName
                 )
+                val preservedPttUsers = if (preservePttSession) {
+                    (currentThread.pttEnabledUserIds + uid).filter { it in members }.distinct()
+                } else {
+                    emptyList()
+                }
                 val title = "$myName, $otherName & $addedName".take(60)
                 val groupRef = db.collection("directThreads").document()
-                val introText = "$myName added $addedName · Group chat created"
+                val introText = if (preservePttSession) {
+                    "$myName added $addedName to the PTT session · Group chat created"
+                } else {
+                    "$myName added $addedName · Group chat created"
+                }
                 groupRef.set(
                     mapOf(
                         "participantIds" to members,
@@ -6093,7 +6103,7 @@ class VoxStageRepository(
                         "groupAdminId" to uid,
                         "groupSupportIds" to emptyList<String>(),
                         "pttAllowedUserIds" to emptyList<String>(),
-                        "pttEnabledUserIds" to emptyList<String>(),
+                        "pttEnabledUserIds" to preservedPttUsers,
                         "pttListenOnlyUserIds" to emptyList<String>(),
                         "pttVoiceToTextUserIds" to emptyList<String>(),
                         "participantNamesById" to namesMap,
@@ -6131,6 +6141,16 @@ class VoxStageRepository(
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+                if (preservePttSession && currentThread.pttEnabledUserIds.contains(uid)) {
+                    runCatching {
+                        db.collection("directThreads").document(currentThread.id).update(
+                            mapOf(
+                                "pttEnabledUserIds" to currentThread.pttEnabledUserIds.filter { it != uid },
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                 }
                 Result.success(groupRef.id)
             } else {
@@ -8818,7 +8838,8 @@ class VoxStageRepository(
     suspend fun setDirectThreadPttEnabled(
         thread: DirectThread,
         enabled: Boolean,
-        isAppAdmin: Boolean = false
+        isAppAdmin: Boolean = false,
+        isStaffOrAdmin: Boolean = isAppAdmin
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -8829,6 +8850,28 @@ class VoxStageRepository(
             if (enabled && !isAppAdmin && thread.requiresAdminPttSelection()) {
                 require(thread.isPttAllowedInGroup(uid, isAppAdmin = false)) {
                     "Only members selected by the Group DM Administrator can enable Push-to-Talk when a group has more than 15 users."
+                }
+            }
+            if (enabled && !isStaffOrAdmin) {
+                val myThreads = db.collection("directThreads")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                    .toObjects(DirectThread::class.java)
+                val otherActive = myThreads.firstOrNull { other ->
+                    other.id != thread.id &&
+                        !other.hasAnyBlock() &&
+                        !other.isUserKicked(uid) &&
+                        !other.groupDisabled &&
+                        other.pttEnabledUserIds.contains(uid)
+                }
+                if (otherActive != null) {
+                    val otherTitle = otherActive.displayTitle(uid).ifBlank { "another chat" }
+                    return Result.failure(
+                        IllegalStateException(
+                            "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                        )
+                    )
                 }
             }
             val currentList = thread.pttEnabledUserIds
@@ -17934,7 +17977,239 @@ class VoxStageRepository(
             Result.failure(e)
         }
     }
+
+    /**
+     * Read-only Admin snapshot of a target user's currently active PTT sessions,
+     * Voice Call sessions, and Video Call sessions across DMs and Live Rooms.
+     */
+    suspend fun loadUserCurrentSessions(targetUserId: String): Result<UserCurrentSessionsSnapshot> {
+        val cleanUid = targetUserId.trim()
+        if (cleanUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing user ID."))
+        }
+        val path = "directThreads"
+        return try {
+            requireUserId()
+            val nowMs = System.currentTimeMillis()
+            coroutineScope {
+                val dmThreadsDef = async {
+                    db.collection("directThreads")
+                        .whereArrayContains("participantIds", cleanUid)
+                        .get()
+                        .await()
+                        .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                val liveRoomsDef = async {
+                    runCatching {
+                        db.collection("rooms")
+                            .whereEqualTo("status", RoomStatus.LIVE.name)
+                            .limit(30)
+                            .get()
+                            .await()
+                            .toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    }.getOrDefault(emptyList())
+                }
+
+                val dmThreads = dmThreadsDef.await()
+                val liveRooms = liveRoomsDef.await()
+
+                val pttSessions = mutableListOf<UserActivePttSession>()
+                val voiceCallSessions = mutableListOf<UserActiveVoiceCallSession>()
+                val videoCallSessions = mutableListOf<UserActiveVideoSession>()
+
+                dmThreads.forEach { t ->
+                    if (t.id.isBlank() || t.hasAnyBlock() || t.isUserKicked(cleanUid)) return@forEach
+                    val title = t.displayTitle(cleanUid).ifBlank {
+                        if (t.isGroup) "Group DM" else "Direct Message"
+                    }
+
+                    // 1. Active PTT live session
+                    val userInPtt = t.isPttEnabledFor(cleanUid) || t.isPttListenOnlyEnabledFor(cleanUid)
+                    if (!t.groupDisabled && userInPtt) {
+                        val activeMemberIds = (t.pttEnabledUserIds + t.pttListenOnlyUserIds).distinct()
+                        val memberNames = activeMemberIds.map { memberId ->
+                            t.participantNamesById[memberId]?.takeIf { it.isNotBlank() }
+                                ?: when (memberId) {
+                                    t.userAId -> t.userAName.takeIf { it.isNotBlank() }
+                                    t.userBId -> t.userBName.takeIf { it.isNotBlank() }
+                                    else -> null
+                                }
+                                ?: "Member"
+                        }.distinct()
+                        pttSessions += UserActivePttSession(
+                            threadId = t.id,
+                            title = title,
+                            isGroup = t.isGroup,
+                            participantCount = t.participantIds.size.coerceAtLeast(activeMemberIds.size),
+                            activePttMemberNames = memberNames,
+                            isLiveRoomAudio = t.pttEnabledUserIds.isNotEmpty()
+                        )
+                    }
+
+                    // 2. Active / Ringing DM Voice Call session
+                    val voiceActive = t.isVoiceCallActiveSignal() &&
+                        (t.voiceCallAcceptedByIds.contains(cleanUid) ||
+                            t.voiceCallCallerId == cleanUid ||
+                            (!t.isGroup && t.participantIds.contains(cleanUid) &&
+                                !t.voiceCallDeclinedByIds.contains(cleanUid)))
+                    val voiceRinging = t.voiceCallState == DirectThread.VOICE_CALL_RINGING &&
+                        t.voiceCallId.isNotBlank() &&
+                        (t.voiceCallStartedAtMillis <= 0L ||
+                            (nowMs - t.voiceCallStartedAtMillis) <= DirectThread.VOICE_CALL_RING_TIMEOUT_MS) &&
+                        (t.voiceCallCallerId == cleanUid ||
+                            (t.participantIds.contains(cleanUid) && !t.voiceCallDeclinedByIds.contains(cleanUid)))
+                    if (voiceActive || voiceRinging) {
+                        val stateLabel = when {
+                            voiceActive -> "In Live DM Call"
+                            t.voiceCallCallerId == cleanUid -> "Calling (Ringing)"
+                            else -> "Incoming Call Ringing"
+                        }
+                        voiceCallSessions += UserActiveVoiceCallSession(
+                            sourceType = "DM_CALL",
+                            targetId = t.id,
+                            title = title,
+                            stateLabel = stateLabel,
+                            isGroup = t.isGroup
+                        )
+                    }
+
+                    // 3. Active DM Video broadcast session
+                    if (t.isBroadcastingVideo(cleanUid)) {
+                        videoCallSessions += UserActiveVideoSession(
+                            sourceType = "DM_VIDEO",
+                            targetId = t.id,
+                            title = title,
+                            stateLabel = "Camera Live in ${if (t.isGroup) "Group DM" else "DM"}",
+                            isGroup = t.isGroup
+                        )
+                    }
+                }
+
+                // 4. Live Room stage mic / camera participation
+                val roomParticipants = liveRooms.map { room ->
+                    async {
+                        val p = runCatching {
+                            db.collection("rooms")
+                                .document(room.id)
+                                .collection("participants")
+                                .document(cleanUid)
+                                .get()
+                                .await()
+                                .toObject(RoomParticipant::class.java)
+                        }.getOrNull()
+                        room to p
+                    }
+                }.awaitAll()
+
+                roomParticipants.forEach { (room, participant) ->
+                    if (participant != null) {
+                        val roomTitle = room.title.ifBlank { "Live Room" }
+                        if (participant.micActive) {
+                            voiceCallSessions += UserActiveVoiceCallSession(
+                                sourceType = "ROOM",
+                                targetId = room.id,
+                                title = roomTitle,
+                                stateLabel = "Live Room Mic (${participant.role})",
+                                isGroup = true
+                            )
+                        }
+                        if (participant.camActive) {
+                            videoCallSessions += UserActiveVideoSession(
+                                sourceType = "ROOM",
+                                targetId = room.id,
+                                title = roomTitle,
+                                stateLabel = "Live Room Video (${participant.role})",
+                                isGroup = true
+                            )
+                        }
+                    }
+                }
+
+                Result.success(
+                    UserCurrentSessionsSnapshot(
+                        targetUserId = cleanUid,
+                        pttSessions = pttSessions,
+                        voiceCallSessions = voiceCallSessions,
+                        videoCallSessions = videoCallSessions,
+                        loadedAtMillis = nowMs
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Strictly read-only, App-Owner-only invisible fetch of all DM threads involving [targetUserId].
+     * Performs zero writes, read-receipt updates, or presence side effects.
+     */
+    suspend fun loadUserDirectThreadsInvisible(targetUserId: String): Result<List<DirectThread>> {
+        if (!isCurrentUserAppOwner()) {
+            return Result.failure(SecurityException("Only the App Owner can view DMs invisibly."))
+        }
+        val cleanUid = targetUserId.trim()
+        if (cleanUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing user ID."))
+        }
+        val path = "directThreads"
+        return try {
+            requireUserId()
+            val threads = db.collection("directThreads")
+                .whereArrayContains("participantIds", cleanUid)
+                .get()
+                .await()
+                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            Result.success(threads)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Strictly read-only, App-Owner-only invisible fetch of DM chat history for [threadId].
+     * Performs zero writes or read-receipt updates.
+     */
+    suspend fun loadDirectThreadMessagesInvisible(
+        threadId: String,
+        limitCount: Long = 150L
+    ): Result<List<DirectMessage>> {
+        if (!isCurrentUserAppOwner()) {
+            return Result.failure(SecurityException("Only the App Owner can view DM chat history invisibly."))
+        }
+        val cleanThreadId = threadId.trim()
+        if (cleanThreadId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Missing thread ID."))
+        }
+        val path = "directThreads/$cleanThreadId/messages"
+        return try {
+            requireUserId()
+            val messages = db.collection("directThreads")
+                .document(cleanThreadId)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(20L, 250L))
+                .get()
+                .await()
+                .toObjects(DirectMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+            Result.success(messages)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
 }
+
 
 
 
