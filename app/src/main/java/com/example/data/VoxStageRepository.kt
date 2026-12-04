@@ -5452,6 +5452,57 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun editRoomMessage(
+        roomId: String,
+        message: ChatMessage,
+        newText: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (roomId.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message."))
+        }
+        if (message.senderId != uid) {
+            return Result.failure(IllegalStateException("You can only edit your own messages."))
+        }
+        if (message.deletedByMod || message.messageTypeEnum() != MessageType.TEXT) {
+            return Result.failure(IllegalStateException("This message cannot be edited."))
+        }
+        val cleanText = newText.trim().take(ChatMessage.maxMessageLengthFor(actorTier))
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Message cannot be empty."))
+        }
+        val path = "rooms/$roomId/messages/${message.id}"
+        return try {
+            val roomRef = db.collection("rooms").document(roomId)
+            roomRef.collection("messages").document(message.id).update(
+                mapOf(
+                    "text" to cleanText,
+                    "edited" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val roomSnap = runCatching { roomRef.get().await() }.getOrNull()
+            if (roomSnap != null && roomSnap.getString("pinnedMessageId").orEmpty() == message.id) {
+                runCatching {
+                    roomRef.update(
+                        mapOf(
+                            "pinnedMessageText" to cleanText.take(300),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- MODERATION AUDIT LOGS ---
 
     fun observeModLogs(roomId: String): Flow<List<ModerationLog>> = flow {
@@ -7719,7 +7770,7 @@ class VoxStageRepository(
             require(post.id.isNotBlank()) { "Content reference is missing." }
             val targetUid = (comment?.authorId ?: post.authorId).trim()
             val safeTargetName = (comment?.authorName ?: post.authorName).trim().ifBlank { "Member" }.take(40)
-            require(targetUid.isNotBlank() && targetUid != uid) { "You cannot report your own content." }
+            require(targetUid.isNotBlank()) { "Content author is missing." }
             val safeReporterName = reporterName.trim().ifBlank { "Member" }.take(40)
             val safeType = contentTypeLabel.trim().ifBlank {
                 when {
@@ -7817,6 +7868,42 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editPostComment(
+        postId: String,
+        comment: PostComment,
+        newText: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (postId.isBlank() || comment.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid comment."))
+        }
+        if (comment.authorId != uid) {
+            return Result.failure(IllegalStateException("You can only edit your own comments."))
+        }
+        val cleanText = newText.trim().take(500)
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Comment cannot be empty."))
+        }
+        val commentRef = db.collection("profilePosts").document(postId)
+            .collection("comments").document(comment.id)
+        val path = commentRef.path
+        return try {
+            commentRef.update(
+                mapOf(
+                    "text" to cleanText,
+                    "edited" to true
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -9453,6 +9540,62 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun editDirectMessage(
+        thread: DirectThread,
+        message: DirectMessage,
+        newText: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (thread.id.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message."))
+        }
+        if (message.senderId != uid) {
+            return Result.failure(IllegalStateException("You can only edit your own messages."))
+        }
+        if (message.messageType != DirectMessage.TYPE_TEXT) {
+            return Result.failure(IllegalStateException("This message cannot be edited."))
+        }
+        val cleanText = newText.trim().take(DirectMessage.maxMessageLengthFor(actorTier))
+        if (cleanText.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Message cannot be empty."))
+        }
+        val threadRef = db.collection("directThreads").document(thread.id)
+        val msgRef = threadRef.collection("messages").document(message.id)
+        val path = msgRef.path
+        return try {
+            msgRef.update(
+                mapOf(
+                    "text" to cleanText,
+                    "edited" to true
+                )
+            ).await()
+            val oldSnippet = message.text.trim().take(40)
+            if (!thread.voxOfficial &&
+                !thread.hasAnyBlock() &&
+                thread.lastMessageSenderId == uid &&
+                oldSnippet.isNotBlank() &&
+                thread.lastMessageText.contains(oldSnippet)
+            ) {
+                runCatching {
+                    threadRef.update(
+                        mapOf(
+                            "lastMessageText" to cleanText.replace('\n', ' ').take(300),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     /**
      * Sweeps the user's non-official DM threads and deletes messages older than 12 hours
      * (or past their custom disappearing timer) from Firestore to save server storage.
@@ -10374,6 +10517,7 @@ class VoxStageRepository(
 
         val updates = LinkedHashMap<String, Any>()
         updates["text"] = cleanText
+        updates["edited"] = true
         val effectiveSenderName = if (actorTier == StaffTier.ADMIN && !newSenderName.isNullOrBlank()) {
             newSenderName.trim().take(40).also { updates["senderName"] = it }
         } else {

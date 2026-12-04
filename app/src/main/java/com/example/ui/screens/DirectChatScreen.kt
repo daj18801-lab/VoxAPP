@@ -183,6 +183,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -309,6 +310,7 @@ fun DirectChatScreen(
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
     onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
     onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
+    onEditStoryComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
     onReportStoryContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onQuickReplyToStoryAuthor: ((
@@ -408,6 +410,7 @@ fun DirectChatScreen(
     var actionTargetMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var editingVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
+    var editingOwnMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var deletingVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var reportTargetMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var lastScreenshotNotifiedMs by remember { mutableLongStateOf(0L) }
@@ -6137,9 +6140,13 @@ fun DirectChatScreen(
                     }
                 }
             },
-            onReportPhoto = if (!isOwnPhoto && targetPhotoMsg.senderId.isNotBlank()) {
+            onReportPhoto = if (targetPhotoMsg.senderId.isNotBlank()) {
                 {
-                    reportTargetUser = targetPhotoMsg.senderId to targetPhotoMsg.senderName.ifBlank { "Member" }
+                    if (isOwnPhoto) {
+                        reportTargetMessage = targetPhotoMsg
+                    } else {
+                        reportTargetUser = targetPhotoMsg.senderId to targetPhotoMsg.senderName.ifBlank { "Member" }
+                    }
                 }
             } else null,
             onDeleteOwnPhoto = if (isOwnPhoto) {
@@ -6239,6 +6246,7 @@ fun DirectChatScreen(
             onAddStoryComment = onAddStoryComment,
             onReplyStoryComment = onReplyStoryComment,
             onToggleStoryCommentReaction = onToggleStoryCommentReaction,
+            onEditStoryComment = onEditStoryComment,
             onDeleteStoryComment = onDeleteStoryComment,
             onReportContent = onReportStoryContent,
             sourceScreen = "dm",
@@ -7426,6 +7434,34 @@ fun DirectChatScreen(
                         }
 
                         if (isOwnMessage) {
+                            if (targetMsg.messageType == DirectMessage.TYPE_TEXT) {
+                                Button(
+                                    onClick = {
+                                        actionTargetMessage = null
+                                        editingOwnMessage = targetMsg
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("dm_edit_own_message_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit message",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Edit Message",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
                             Button(
                                 onClick = {
                                     actionTargetMessage = null
@@ -7452,6 +7488,32 @@ fun DirectChatScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (isPinnedTarget) "Unpin Message to Delete" else "Delete My Message",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    actionTargetMessage = null
+                                    reportTargetMessage = targetMsg
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("dm_report_own_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Report message",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Report Message",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
@@ -7625,6 +7687,74 @@ fun DirectChatScreen(
                 TextButton(
                     onClick = { editingVoxMessage = null },
                     enabled = !isSavingVoxEdit
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    editingOwnMessage?.let { editMsg ->
+        var editDraft by remember(editMsg.id) { mutableStateOf(editMsg.text) }
+        var isSavingOwnEdit by remember(editMsg.id) { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSavingOwnEdit) editingOwnMessage = null },
+            modifier = Modifier.testTag("dm_edit_own_message_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = SnapBlue
+                )
+            },
+            title = {
+                Text(
+                    text = "Edit Message",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = { editDraft = it.take(DirectMessage.maxMessageLengthFor(myStaffTier)) },
+                    label = { Text("Message") },
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_edit_own_message_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSavingOwnEdit = true
+                        viewModel.editOwnMessage(
+                            message = editMsg,
+                            newText = editDraft,
+                            actorTier = myStaffTier
+                        ) {
+                            isSavingOwnEdit = false
+                            editingOwnMessage = null
+                        }
+                    },
+                    enabled = editDraft.trim().isNotEmpty() &&
+                        editDraft.trim() != editMsg.text.trim() &&
+                        !isSavingOwnEdit,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SnapBlue,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("dm_confirm_edit_own_message_button")
+                ) {
+                    Text(if (isSavingOwnEdit) "Saving…" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editingOwnMessage = null },
+                    enabled = !isSavingOwnEdit
                 ) {
                     Text("Cancel")
                 }
@@ -8574,6 +8704,14 @@ private fun SnapChatMessageBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (message.edited) {
+                    Text(
+                        text = "· edited",
+                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("dm_message_edited_badge_${message.id}")
+                    )
+                }
                 if (isPinned) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -8623,7 +8761,7 @@ private fun SnapChatMessageBlock(
                     }
                 }
             }
-        } else if (isPinned || message.isDisappearing() || revealGroupedTimestamp) {
+        } else if (isPinned || message.isDisappearing() || message.edited || revealGroupedTimestamp) {
             Row(
                 modifier = Modifier.padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -8634,6 +8772,14 @@ private fun SnapChatMessageBlock(
                         text = formatTimestampShort(message.createdAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (message.edited) {
+                    Text(
+                        text = if (revealGroupedTimestamp) "· edited" else "edited",
+                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("dm_message_edited_badge_${message.id}")
                     )
                 }
                 if (isPinned) {

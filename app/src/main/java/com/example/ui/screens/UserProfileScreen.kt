@@ -151,6 +151,7 @@ fun UserProfileScreen(
     onBoostPost: (ProfilePost, onInsufficientPoints: () -> Unit) -> Unit,
     onObservePostComments: (String) -> Flow<List<PostComment>>,
     onAddPostComment: (ProfilePost, String, () -> Unit) -> Unit,
+    onEditPostComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeletePostComment: (String, String) -> Unit,
     onSharePostToFeed: (ProfilePost, String, () -> Unit) -> Unit,
     onExternalSharePost: (ProfilePost) -> Unit,
@@ -1306,6 +1307,11 @@ fun UserProfileScreen(
                         contentTypeLabel = "Comment",
                         comment = comment
                     )
+                }
+            },
+            onEditComment = onEditPostComment?.let { editHandler ->
+                { comment, newText, onSaved ->
+                    editHandler(post.id, comment, newText, onSaved)
                 }
             },
             onDeleteComment = { commentId ->

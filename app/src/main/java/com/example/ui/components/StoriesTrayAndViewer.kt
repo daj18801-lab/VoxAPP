@@ -893,6 +893,7 @@ fun FullScreenStoryViewerDialog(
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
     onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
     onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
+    onEditStoryComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
     onReportContent: ((
         post: ProfilePost,
@@ -1972,6 +1973,11 @@ fun FullScreenStoryViewerDialog(
                             contentTypeLabel = "Story Comment",
                             comment = comment
                         )
+                    }
+                },
+                onEditComment = onEditStoryComment?.let { editFn ->
+                    { comment, newText, onSaved ->
+                        editFn(latestStory.id, comment, newText, onSaved)
                     }
                 },
                 onDeleteComment = { commentId ->

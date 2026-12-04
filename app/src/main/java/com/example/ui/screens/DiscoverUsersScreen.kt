@@ -165,6 +165,7 @@ fun DiscoverUsersScreen(
     onBoostPost: (ProfilePost, onInsufficientPoints: () -> Unit) -> Unit,
     onObservePostComments: (String) -> Flow<List<PostComment>>,
     onAddPostComment: (ProfilePost, String, () -> Unit) -> Unit,
+    onEditPostComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeletePostComment: (String, String) -> Unit,
     onSharePostToFeed: (ProfilePost, String, () -> Unit) -> Unit,
     onExternalSharePost: (ProfilePost) -> Unit,
@@ -2362,6 +2363,11 @@ fun DiscoverUsersScreen(
                     )
                 }
             },
+            onEditComment = onEditPostComment?.let { editHandler ->
+                { comment, newText, onSaved ->
+                    editHandler(post.id, comment, newText, onSaved)
+                }
+            },
             onDeleteComment = { commentId ->
                 onDeletePostComment(post.id, commentId)
             },
@@ -2674,6 +2680,7 @@ fun DiscoverUsersScreen(
                 onAddStoryComment = onAddPostComment,
                 onReplyStoryComment = onReplyPostComment,
                 onToggleStoryCommentReaction = onTogglePostCommentReaction,
+                onEditStoryComment = onEditPostComment,
                 onDeleteStoryComment = onDeletePostComment,
                 onQuickReplyToStory = onQuickReplyToStoryAuthor,
                 onReportContent = onReportContent

@@ -3650,6 +3650,7 @@ private fun AuthenticatedVoxStageApp(
                                           onLikeStory = mainViewModel::toggleLikePost,
                                           onObserveStoryComments = mainViewModel::observePostComments,
                                           onAddStoryComment = mainViewModel::addPostComment,
+                                          onEditStoryComment = mainViewModel::editPostComment,
                                           onDeleteStoryComment = mainViewModel::deletePostComment,
                                           onEditStory = { story, encodedText ->
                                               mainViewModel.updateProfilePost(story, encodedText)
@@ -3894,6 +3895,7 @@ private fun AuthenticatedVoxStageApp(
                                         onBoostPost = mainViewModel::boostProfilePost,
                                         onObservePostComments = mainViewModel::observePostComments,
                                         onAddPostComment = mainViewModel::addPostComment,
+                                        onEditPostComment = mainViewModel::editPostComment,
                                         onDeletePostComment = mainViewModel::deletePostComment,
                                         onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
                                         onExternalSharePost = mainViewModel::recordExternalPostShare,
@@ -4102,6 +4104,7 @@ private fun AuthenticatedVoxStageApp(
                                         onBoostPost = mainViewModel::boostProfilePost,
                                         onObservePostComments = mainViewModel::observePostComments,
                                         onAddPostComment = mainViewModel::addPostComment,
+                                        onEditPostComment = mainViewModel::editPostComment,
                                         onDeletePostComment = mainViewModel::deletePostComment,
                                         onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
                                         onExternalSharePost = mainViewModel::recordExternalPostShare,
@@ -4500,6 +4503,7 @@ private fun AuthenticatedVoxStageApp(
                                                 mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
                                             },
                                             onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
+                                            onEditStoryComment = mainViewModel::editPostComment,
                                             onDeleteStoryComment = mainViewModel::deletePostComment,
                                             onReportStoryContent = mainViewModel::reportProfileContent,
                                             onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
@@ -4573,6 +4577,7 @@ private fun AuthenticatedVoxStageApp(
                                                 mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
                                             },
                                             onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
+                                            onEditStoryComment = mainViewModel::editPostComment,
                                             onDeleteStoryComment = mainViewModel::deletePostComment,
                                             onReportStoryContent = mainViewModel::reportProfileContent,
                                             onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
@@ -4642,6 +4647,7 @@ private fun AuthenticatedVoxStageApp(
                                             onBoostPost = mainViewModel::boostProfilePost,
                                             onObservePostComments = mainViewModel::observePostComments,
                                             onAddPostComment = mainViewModel::addPostComment,
+                                            onEditPostComment = mainViewModel::editPostComment,
                                             onDeletePostComment = mainViewModel::deletePostComment,
                                             onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
                                             onExternalSharePost = mainViewModel::recordExternalPostShare,
@@ -5962,6 +5968,7 @@ private fun AuthenticatedVoxStageApp(
                             mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
                         },
                         onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onEditPostComment = mainViewModel::editPostComment,
                         onDeletePostComment = mainViewModel::deletePostComment,
                         onEditPost = mainViewModel::updateProfilePost,
                         onDeletePost = { p ->
@@ -6064,6 +6071,7 @@ private fun AuthenticatedVoxStageApp(
                             mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
                         },
                         onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onEditStoryComment = mainViewModel::editPostComment,
                         onDeleteStoryComment = mainViewModel::deletePostComment,
                         onQuickReplyToStory = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
                             mainViewModel.sendQuickStoryReplyToAuthor(

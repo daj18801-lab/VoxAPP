@@ -343,6 +343,7 @@ fun ChatsHomeScreen(
     onLikeStory: (ProfilePost) -> Unit = {},
     onObserveStoryComments: (String) -> Flow<List<PostComment>> = { flowOf(emptyList()) },
     onAddStoryComment: (ProfilePost, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onEditStoryComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeleteStoryComment: (String, String) -> Unit = { _, _ -> },
     onEditStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onDeleteStory: (ProfilePost) -> Unit = {},
@@ -2405,6 +2406,7 @@ fun ChatsHomeScreen(
                 onAddStoryComment = onAddStoryComment,
                 onReplyStoryComment = onReplyStoryComment,
                 onToggleStoryCommentReaction = onToggleStoryCommentReaction,
+                onEditStoryComment = onEditStoryComment,
                 onDeleteStoryComment = onDeleteStoryComment,
                 onQuickReplyToStory = onQuickReplyToStoryAuthor,
                 onReportContent = onReportContent

@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">VOX</string>
-    <string name="auth_tagline">Live voice stages, video rooms, and real-time chat — protected by built-in moderation.</string>
+    <string name="auth_tagline">Push-to-Talk with friends &amp; groups, voice &amp; video calling, instant messaging, stories &amp; posts, DND &amp; mute modes, themes &amp; layouts, custom lock screen interface, floating PTT buttons — live action 24/7!</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
-    <string name="auth_feature_voice">Push-to-Talk &amp; Open Mic Stages</string>
-    <string name="auth_feature_video">Live CameraX Video Streaming</string>
-    <string name="auth_feature_safety">Auto-Mod, Slow Mode &amp; Host Shield</string>
+    <string name="auth_feature_voice">PTT, Floating Buttons &amp; Lock Screen</string>
+    <string name="auth_feature_video">Calls, Video &amp; Meet New People</string>
+    <string name="auth_feature_safety">Messaging, Stories, Themes &amp; 24/7 Live</string>
     <string name="nav_chats">Chats</string>
     <string name="nav_friends">Friends</string>
     <string name="nav_discover_people">Discover</string>

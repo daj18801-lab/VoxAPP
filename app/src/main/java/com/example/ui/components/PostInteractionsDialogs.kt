@@ -29,7 +29,9 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Flag
@@ -61,9 +63,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,6 +116,7 @@ fun PostCommentsDialog(
     onReplyComment: ((text: String, replyTo: PostComment, onSent: () -> Unit) -> Unit)? = null,
     onToggleCommentReaction: ((commentId: String, emoji: String) -> Unit)? = null,
     onReportComment: ((PostComment) -> Unit)? = null,
+    onEditComment: ((comment: PostComment, newText: String, onSaved: () -> Unit) -> Unit)? = null,
     onDeleteComment: (commentId: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -119,11 +125,16 @@ fun PostCommentsDialog(
     var isSending by remember { mutableStateOf(false) }
     var replyingToComment by remember { mutableStateOf<PostComment?>(null) }
     var reactionPickerCommentId by remember { mutableStateOf<String?>(null) }
+    var longPressCommentTarget by remember { mutableStateOf<PostComment?>(null) }
+    var editingCommentTarget by remember { mutableStateOf<PostComment?>(null) }
     val inputFocusRequester = remember { FocusRequester() }
     val haptic = LocalHapticFeedback.current
+    val clipboardManager = LocalClipboardManager.current
 
     val handleDialogDismiss: () -> Unit = {
         when {
+            editingCommentTarget != null -> editingCommentTarget = null
+            longPressCommentTarget != null -> longPressCommentTarget = null
             reactionPickerCommentId != null -> reactionPickerCommentId = null
             replyingToComment != null -> replyingToComment = null
             else -> onDismiss()
@@ -159,8 +170,8 @@ fun PostCommentsDialog(
                             append(if (post.isStory()) "Story" else "Post")
                             append(" by ")
                             append(post.authorName)
-                            if (comments.isNotEmpty() && onReportComment != null) {
-                                append(" · Long-press comment to report")
+                            if (comments.isNotEmpty()) {
+                                append(" · Long-press comment for options")
                             }
                         }
                         Text(
@@ -236,12 +247,10 @@ fun PostCommentsDialog(
                                         onClick = {
                                             if (isPickerExpanded) reactionPickerCommentId = null
                                         },
-                                        onLongClick = if (!isOwnComment && onReportComment != null) {
-                                            {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onReportComment(comment)
-                                            }
-                                        } else null
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            longPressCommentTarget = comment
+                                        }
                                     )
                                     .testTag("comment_item_${comment.id}")
                             ) {
@@ -288,6 +297,15 @@ fun PostCommentsDialog(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1
                                                 )
+                                                if (comment.edited) {
+                                                    Text(
+                                                        text = "· edited",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.testTag("comment_edited_badge_${comment.id}")
+                                                    )
+                                                }
                                             }
 
                                             if (comment.hasReplyTarget()) {
@@ -721,6 +739,209 @@ fun PostCommentsDialog(
                 }
             }
         }
+    }
+
+    longPressCommentTarget?.let { targetComment ->
+        val isOwnTarget = targetComment.authorId == currentUserId
+        val canDeleteTarget = isOwnTarget || post.authorId == currentUserId || isStaff
+        AlertDialog(
+            onDismissRequest = { longPressCommentTarget = null },
+            title = {
+                Text(
+                    text = "Comment Options",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${targetComment.authorName}: \"${targetComment.text.trim().take(100)}\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Button(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(targetComment.text.trim()))
+                            longPressCommentTarget = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("comment_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy comment",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Copy",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    if (isOwnTarget && onEditComment != null) {
+                        Button(
+                            onClick = {
+                                longPressCommentTarget = null
+                                editingCommentTarget = targetComment
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("comment_edit_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit comment",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                    if (canDeleteTarget) {
+                        Button(
+                            onClick = {
+                                longPressCommentTarget = null
+                                onDeleteComment(targetComment.id)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LiveCoral.copy(alpha = 0.14f),
+                                contentColor = LiveCoral
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("comment_delete_option_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete comment",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Delete",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                    if (onReportComment != null) {
+                        Button(
+                            onClick = {
+                                longPressCommentTarget = null
+                                onReportComment(targetComment)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("comment_report_option_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Flag,
+                                contentDescription = "Report comment",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Report",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { longPressCommentTarget = null }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    editingCommentTarget?.let { targetComment ->
+        var editDraft by remember(targetComment.id) { mutableStateOf(targetComment.text) }
+        var isSaving by remember(targetComment.id) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) editingCommentTarget = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Edit Comment",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = { editDraft = it.take(500) },
+                    label = { Text("Comment") },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("comment_edit_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSaving = true
+                        onEditComment?.invoke(targetComment, editDraft) {
+                            isSaving = false
+                            editingCommentTarget = null
+                        } ?: run {
+                            isSaving = false
+                            editingCommentTarget = null
+                        }
+                    },
+                    enabled = editDraft.trim().isNotEmpty() && !isSaving,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("comment_save_edit_button")
+                ) {
+                    Text(if (isSaving) "Saving…" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editingCommentTarget = null },
+                    enabled = !isSaving
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +24,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -117,6 +121,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.AdminNotification
 import com.example.data.AlertSeverity
@@ -158,9 +164,14 @@ import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
 import com.example.data.UserProfile
+import com.example.ui.components.AdminMembershipFilter
+import com.example.ui.components.AdminMembershipFilterBar
+import com.example.ui.components.AdminMembershipTallyBanner
+import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
 import com.example.ui.components.AdminSandboxControlCard
+import com.example.ui.components.resolveAdminMemberTier
 import com.example.ui.components.AppPerkGrantsSection
 import com.example.ui.components.BroadcastRoomsNoticeComposerCard
 import com.example.ui.components.BusinessAccountBadge
@@ -478,6 +489,7 @@ fun SafetyScreen(
     var inviteTier by remember { mutableStateOf(StaffTier.SUPPORT) }
     var inviteAllowInvisible by remember { mutableStateOf(false) }
     var userSearch by remember { mutableStateOf("") }
+    var userMembershipFilter by remember { mutableStateOf(AdminMembershipFilter.ALL) }
     var businessSearch by remember { mutableStateOf("") }
 
     // App Banner, Trial Login & Hidden App Tabs Editor State (synced with Firestore AppConfig)
@@ -579,6 +591,7 @@ fun SafetyScreen(
         ownerDmHistorySelection != null ||
         expandedAppSection != null ||
         blockedUsersExpanded ||
+        userMembershipFilter != AdminMembershipFilter.ALL ||
         userSearch.isNotEmpty() ||
         businessSearch.isNotEmpty()
 
@@ -621,6 +634,7 @@ fun SafetyScreen(
             expandedAppSection != null -> expandedAppSection = null
             blockedUsersExpanded -> blockedUsersExpanded = false
             userSearch.isNotEmpty() -> userSearch = ""
+            userMembershipFilter != AdminMembershipFilter.ALL -> userMembershipFilter = AdminMembershipFilter.ALL
             businessSearch.isNotEmpty() -> businessSearch = ""
             staffCapabilities.isAdmin && adminTabHistory.isNotEmpty() -> {
                 val (prevTab, prevSubTab) = adminTabHistory.removeAt(adminTabHistory.lastIndex)
@@ -700,12 +714,46 @@ fun SafetyScreen(
         }
     }
 
-    val filteredUsers = remember(allUsers, userSearch, staffTierByUid) {
+    val membershipCounts = remember(allUsers, staffTierByUid, currentUserId, nowMillis) {
+        var free = 0
+        var voxPro = 0
+        var vipPro = 0
+        allUsers.forEach { user ->
+            val effStaffTier = if (user.userId == currentUserId) {
+                StaffTier.ADMIN
+            } else {
+                staffTierByUid[user.userId] ?: StaffTier.USER
+            }
+            if (!effStaffTier.isStaff()) {
+                when (resolveAdminMemberTier(user, effStaffTier, nowMillis)) {
+                    ProTier.FREE -> free++
+                    ProTier.PRO -> voxPro++
+                    ProTier.VIP_PRO, ProTier.BUSINESS -> vipPro++
+                }
+            }
+        }
+        Triple(free, voxPro, vipPro)
+    }
+
+    val filteredUsers = remember(allUsers, userSearch, userMembershipFilter, staffTierByUid, currentUserId, nowMillis) {
         val q = userSearch.trim()
-        if (q.isEmpty()) allUsers
-        else allUsers.filter {
-            it.displayName.contains(q, ignoreCase = true) ||
-                (staffTierByUid[it.userId] != StaffTier.ADMIN && it.handle.contains(q, ignoreCase = true))
+        allUsers.filter { user ->
+            val effStaffTier = if (user.userId == currentUserId) {
+                StaffTier.ADMIN
+            } else {
+                staffTierByUid[user.userId] ?: StaffTier.USER
+            }
+            val memberTier = resolveAdminMemberTier(user, effStaffTier, nowMillis)
+            val matchesMembership = when (userMembershipFilter) {
+                AdminMembershipFilter.ALL -> true
+                AdminMembershipFilter.FREE -> !effStaffTier.isStaff() && memberTier == ProTier.FREE
+                AdminMembershipFilter.VOX_PRO -> !effStaffTier.isStaff() && memberTier == ProTier.PRO
+                AdminMembershipFilter.VIP_PRO -> !effStaffTier.isStaff() && (memberTier == ProTier.VIP_PRO || memberTier == ProTier.BUSINESS)
+            }
+            val matchesQuery = q.isEmpty() ||
+                user.displayName.contains(q, ignoreCase = true) ||
+                (effStaffTier != StaffTier.ADMIN && user.handle.contains(q, ignoreCase = true))
+            matchesMembership && matchesQuery
         }
     }
 
@@ -1504,6 +1552,33 @@ fun SafetyScreen(
                     }
 
                     0 -> {
+                        item(key = "admin_users_monthly_revenue") {
+                            AdminMonthlyRevenueSectionCard(
+                                freeCount = membershipCounts.first,
+                                voxProCount = membershipCounts.second,
+                                vipProCount = membershipCounts.third,
+                                selectedFilter = userMembershipFilter,
+                                onSelectFilter = { picked ->
+                                    userMembershipFilter = if (userMembershipFilter == picked) {
+                                        AdminMembershipFilter.ALL
+                                    } else {
+                                        picked
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "admin_users_membership_filter_bar") {
+                            AdminMembershipFilterBar(
+                                selectedFilter = userMembershipFilter,
+                                allCount = allUsers.size,
+                                freeCount = membershipCounts.first,
+                                voxProCount = membershipCounts.second,
+                                vipProCount = membershipCounts.third,
+                                onSelectFilter = { userMembershipFilter = it }
+                            )
+                        }
+
                         item(key = "user_search") {
                             OutlinedTextField(
                                 value = userSearch,
@@ -1536,7 +1611,12 @@ fun SafetyScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Users (${filteredUsers.size})",
+                                            text = when (userMembershipFilter) {
+                                                AdminMembershipFilter.ALL -> "Users (${filteredUsers.size})"
+                                                AdminMembershipFilter.FREE -> "Free Members (${filteredUsers.size})"
+                                                AdminMembershipFilter.VOX_PRO -> "VOX Pro Users (${filteredUsers.size})"
+                                                AdminMembershipFilter.VIP_PRO -> "VIP Pro Users (${filteredUsers.size})"
+                                            },
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
@@ -1546,6 +1626,11 @@ fun SafetyScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+
+                                    AdminMembershipTallyBanner(
+                                        filter = userMembershipFilter,
+                                        matchingCount = filteredUsers.size
+                                    )
 
                                     if (filteredUsers.isEmpty()) {
                                         Text(
@@ -1574,11 +1659,13 @@ fun SafetyScreen(
                                                 val existingModFile = moderationFiles.firstOrNull { it.userId == user.userId }
                                                 val isBiz = directoryByUid[user.userId]?.isBusinessAccount(nowMillis) == true ||
                                                     user.isBusinessAccount(userTier, nowMillis)
+                                                val paidTier = resolveAdminMemberTier(user, userTier, nowMillis)
                                                 AdminUserDirectoryCard(
                                                     profile = user,
                                                     directoryEntry = directoryByUid[user.userId],
                                                     nowMillis = nowMillis,
                                                     tier = userTier,
+                                                    paidProTier = paidTier,
                                                     isBusinessAccount = isBiz,
                                                     isSelf = user.userId == currentUserId,
                                                     isPrimaryOwner = isOwnerTarget,
@@ -2367,6 +2454,19 @@ fun SafetyScreen(
                     }
 
                     4 -> {
+                        item(key = "admin_billing_total_monthly_revenue") {
+                            AdminMonthlyRevenueSectionCard(
+                                freeCount = membershipCounts.first,
+                                voxProCount = membershipCounts.second,
+                                vipProCount = membershipCounts.third,
+                                selectedFilter = null,
+                                cardTestTag = "admin_billing_monthly_revenue_card",
+                                onSelectFilter = { chosen ->
+                                    userMembershipFilter = chosen
+                                    navigateAdminTab(0)
+                                }
+                            )
+                        }
                         item(key = "admin_global_vip_pro_giveaway_perks_tab") {
                             GlobalVipProGiveawayAdminCard(
                                 appConfig = appConfig,
@@ -5163,57 +5263,127 @@ fun SafetyScreen(
         var attachAdminUsername by remember { mutableStateOf(false) }
         var isSendingMassDm by remember { mutableStateOf(false) }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { if (!isSendingMassDm) showMassVoxDmDialog = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Verified,
-                    contentDescription = null,
-                    tint = SnapBlue
-                )
-            },
-            title = {
-                Text(
-                    text = "Send VOX Private Message to All Users",
-                    fontWeight = FontWeight.ExtraBold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Delivers an official \"VOX\" private message into every user's Chats inbox. Users can react; only Support Staff and Admins can reply.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !massIsUrgent,
-                            onClick = { massIsUrgent = false },
-                            label = { Text("Update", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SnapBlue,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("admin_mass_dm_type_update")
-                        )
-                        FilterChip(
-                            selected = massIsUrgent,
-                            onClick = { massIsUrgent = true },
-                            label = { Text("Urgent Alert", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = LiveCoral,
-                                selectedLabelColor = Color.White
-                            ),
-                            modifier = Modifier.testTag("admin_mass_dm_type_alert")
-                        )
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .imePadding()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (!isSendingMassDm) showMassVoxDmDialog = false
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                        .testTag("admin_mass_dm_dialog")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = SnapBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Send VOX Private Message",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { if (!isSendingMassDm) showMassVoxDmDialog = false },
+                                enabled = !isSendingMassDm,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
                         Text(
-                            text = "Sender (tap to choose)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Sends to every user's Chats inbox · Only Staff & Admins can reply.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Type:",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilterChip(
+                                selected = !massIsUrgent,
+                                onClick = { massIsUrgent = false },
+                                label = { Text("Update", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SnapBlue,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("admin_mass_dm_type_update")
+                            )
+                            FilterChip(
+                                selected = massIsUrgent,
+                                onClick = { massIsUrgent = true },
+                                label = { Text("Urgent Alert", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = LiveCoral,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("admin_mass_dm_type_alert")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "From:",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             FilterChip(
                                 selected = !attachAdminUsername,
                                 onClick = { attachAdminUsername = false },
@@ -5235,7 +5405,9 @@ fun SafetyScreen(
                                 label = {
                                     Text(
                                         text = "VOX · $adminDisplayName",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -5245,67 +5417,67 @@ fun SafetyScreen(
                                 modifier = Modifier.testTag("admin_mass_dm_sender_username")
                             )
                         }
-                        Text(
-                            text = if (attachAdminUsername) {
-                                "Your Admin username will be attached: VOX · $adminDisplayName"
-                            } else {
-                                "Will send officially from VOX without your username."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SnapBlue
+
+                        OutlinedTextField(
+                            value = massTitle,
+                            onValueChange = { massTitle = it.take(80) },
+                            label = { Text("Subject (optional)") },
+                            placeholder = { Text("e.g., VOX App Update") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_mass_dm_title_input")
                         )
-                    }
-                    OutlinedTextField(
-                        value = massTitle,
-                        onValueChange = { massTitle = it.take(80) },
-                        label = { Text("Subject (optional)") },
-                        placeholder = { Text("e.g., VOX App Update or Important Alert") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_mass_dm_title_input")
-                    )
-                    OutlinedTextField(
-                        value = massBody,
-                        onValueChange = { massBody = it.take(400) },
-                        label = { Text("Private message to every user") },
-                        placeholder = { Text("Write your official VOX update or alert…") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_mass_dm_body_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        isSendingMassDm = true
-                        onSendMassVoxDm(massTitle, massBody, massIsUrgent, attachAdminUsername) {
-                            isSendingMassDm = false
-                            showMassVoxDmDialog = false
+
+                        OutlinedTextField(
+                            value = massBody,
+                            onValueChange = { massBody = it.take(400) },
+                            label = { Text("Private message to every user") },
+                            placeholder = { Text("Write your official VOX update or alert…") },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_mass_dm_body_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { showMassVoxDmDialog = false },
+                                enabled = !isSendingMassDm,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Button(
+                                onClick = {
+                                    isSendingMassDm = true
+                                    onSendMassVoxDm(massTitle, massBody, massIsUrgent, attachAdminUsername) {
+                                        isSendingMassDm = false
+                                        showMassVoxDmDialog = false
+                                    }
+                                },
+                                enabled = massBody.trim().isNotEmpty() && !isSendingMassDm,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (massIsUrgent) LiveCoral else SnapBlue,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_confirm_send_mass_dm_button")
+                            ) {
+                                Text(if (isSendingMassDm) "Sending…" else "Send to All")
+                            }
                         }
-                    },
-                    enabled = massBody.trim().isNotEmpty() && !isSendingMassDm,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (massIsUrgent) LiveCoral else SnapBlue,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("admin_confirm_send_mass_dm_button")
-                ) {
-                    Text(if (isSendingMassDm) "Sending…" else "Send to All Users")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showMassVoxDmDialog = false },
-                    enabled = !isSendingMassDm
-                ) {
-                    Text("Cancel")
+                    }
                 }
             }
-        )
+        }
     }
 
     editingMassVoxMessage?.let { targetMassMsg ->
@@ -5580,6 +5752,7 @@ private fun AdminUserDirectoryCard(
     directoryEntry: DirectoryEntry?,
     nowMillis: Long,
     tier: StaffTier,
+    paidProTier: ProTier = ProTier.FREE,
     isBusinessAccount: Boolean = false,
     isSelf: Boolean,
     isPrimaryOwner: Boolean = false,
@@ -5660,12 +5833,35 @@ private fun AdminUserDirectoryCard(
                             ),
                             color = usernameColor(tier = tier, isBusiness = isBusinessAccount),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (!tier.isStaff() && isBusinessAccount) {
                             BusinessAccountBadge(tier = tier)
                         }
                         StaffTierBadge(tier = tier)
+                        if (!tier.isStaff()) {
+                            val (tierPillLabel, tierPillColor) = when (paidProTier) {
+                                ProTier.PRO -> "VOX PRO · ${ProTier.PRO.priceLabel}" to VoiceCyan
+                                ProTier.VIP_PRO, ProTier.BUSINESS -> "VIP PRO · ${ProTier.VIP_PRO.priceLabel}" to ModAmber
+                                ProTier.FREE -> "FREE" to MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = tierPillColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = tierPillLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = tierPillColor,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                     Text(
                         text = buildString {

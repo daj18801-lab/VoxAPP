@@ -607,7 +607,7 @@ service cloud.firestore {
                'roomId', 'senderId', 'senderName', 'senderRole', 'text',
                'messageType', 'flaggedByAutoMod', 'deletedByMod',
                'createdAt', 'updatedAt',
-               'senderTier', 'reactionsByEmoji', 'audioBase64', 'audioDurationSec'
+               'senderTier', 'reactionsByEmoji', 'audioBase64', 'audioDurationSec', 'edited'
              ]) &&
              isStr(d.roomId, 1, 128) && isStr(d.senderId, 1, 128) && isStr(d.senderName, 1, 40) &&
              d.senderRole in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER', 'SYSTEM'] &&
@@ -616,6 +616,7 @@ service cloud.firestore {
              d.messageType in ['TEXT', 'REACTION', 'MOD_NOTICE', 'JOIN_LEAVE'] &&
              d.flaggedByAutoMod is bool &&
              d.deletedByMod is bool &&
+             isOptBool(d, 'edited') &&
              rm is map && rm.size() <= 8 &&
              rm.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
              isOptStr0(d, 'audioBase64', 360000) &&
@@ -747,7 +748,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
                'postId', 'authorId', 'authorName', 'authorHandle', 'authorColorHex',
                'authorTier', 'text', 'createdAt',
-               'authorPhotoBase64', 'reactionsByUserId',
+               'authorPhotoBase64', 'reactionsByUserId', 'edited',
                'replyToCommentId', 'replyToAuthorId', 'replyToAuthorName', 'replyToText'
              ]) &&
              isStr(data.postId, 1, 128) && isStr(data.authorId, 1, 128) &&
@@ -756,6 +757,7 @@ service cloud.firestore {
              isOptStr0(data, 'authorPhotoBase64', 140000) &&
              data.authorTier in ['USER', 'SUPPORT', 'ADMIN'] &&
              isStr(data.text, 1, 500) &&
+             isOptBool(data, 'edited') &&
              isOptMap(data, 'reactionsByUserId', 500) &&
              isOptStr0(data, 'replyToCommentId', 128) &&
              isOptStr0(data, 'replyToAuthorId', 128) &&
@@ -926,7 +928,7 @@ service cloud.firestore {
       return d.keys().hasOnly([
                'threadId', 'participantIds', 'senderId', 'senderName', 'senderTier', 'text', 'createdAt',
                'companyOwnerId', 'imageBase64', 'audioBase64', 'audioDurationSec', 'expiresAtMillis',
-               'messageType', 'reactionsByUserId', 'hideSenderName', 'hiddenByUserIds'
+               'messageType', 'reactionsByUserId', 'hideSenderName', 'hiddenByUserIds', 'edited'
              ]) &&
              isStr(d.threadId, 1, 260) &&
              d.participantIds is list && d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
@@ -946,6 +948,7 @@ service cloud.firestore {
              isOptMap(d, 'reactionsByUserId', 51) &&
              isOptBool(d, 'hideSenderName') &&
              isOptList(d, 'hiddenByUserIds', 51) &&
+             isOptBool(d, 'edited') &&
              (d.text.size() >= 1 ||
               d.get('imageBase64', '').size() >= 1 ||
               d.get('audioBase64', '').size() >= 1) &&
@@ -2331,6 +2334,19 @@ service cloud.firestore {
                   inc.deletedByMod == true &&
                   isStr0(inc.text, 500) &&
                   changedOnly(['text', 'deletedByMod', 'updatedAt'])) ||
+                 (old.senderId == request.auth.uid &&
+                  old.deletedByMod == false &&
+                  old.messageType == 'TEXT' &&
+                  room.status == 'LIVE' &&
+                  inc.edited == true &&
+                  isStr(inc.text, 1, (st in ['ADMIN', 'SUPPORT']) ? 500 : 300) &&
+                  changedOnly(['text', 'edited', 'updatedAt']) &&
+                  (st == 'ADMIN' || (
+                    callerMsgProfileOk() &&
+                    !(request.auth.uid in room.bannedUserIds) &&
+                    !isBouncedFromRoom(room, request.auth.uid) &&
+                    !(request.auth.uid in room.mutedUserIds)
+                  ))) ||
                  canToggleMessageReactionWithRoom(room, inc, old, st == 'ADMIN');
         }
 
@@ -2380,7 +2396,7 @@ service cloud.firestore {
                 getAfter(rrl).data.lastTargetUserId == d.targetUserId && (
                   (roomExists(d.roomId) && roomDoc(d.roomId).data.hostId == d.roomHostId) ||
                   (exists(dt) && request.auth.uid in get(dt).data.participantIds && d.roomHostId == request.auth.uid) ||
-                  (exists(pp) && d.roomHostId == request.auth.uid && d.targetUserId != request.auth.uid)
+                  (exists(pp) && d.roomHostId == request.auth.uid)
                 ))
              );
     }
@@ -2549,8 +2565,9 @@ service cloud.firestore {
         let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
         return get(/databases/$(database)/documents/directThreads/$(tId)).data.get('voxOfficial', false) == true &&
                isStr(inc.text, 1, 500) &&
-               ((st == 'ADMIN' && changedOnly(['text', 'senderName']) && isStr(inc.senderName, 1, 40)) ||
-                (st == 'SUPPORT' && old.senderId == request.auth.uid && old.senderTier != 'ADMIN' && changedOnly(['text'])));
+               isOptBool(inc, 'edited') &&
+               ((st == 'ADMIN' && (changedOnly(['text', 'senderName']) || changedOnly(['text', 'senderName', 'edited'])) && isStr(inc.senderName, 1, 40)) ||
+                (st == 'SUPPORT' && old.senderId == request.auth.uid && old.senderTier != 'ADMIN' && (changedOnly(['text']) || changedOnly(['text', 'edited']))));
       }
 
       match /messages/{messageId} {
@@ -2572,7 +2589,12 @@ service cloud.firestore {
                             incoming().reactionsByUserId is map && incoming().reactionsByUserId.size() <= 20 &&
                             canToggleDirectMessageReaction(incoming(), existing())) ||
                            (changedOnly(['hiddenByUserIds']) &&
-                            canHideDirectMessageForSelf(incoming(), existing()))
+                            canHideDirectMessageForSelf(incoming(), existing())) ||
+                           (existing().senderId == request.auth.uid &&
+                            existing().get('messageType', 'TEXT') == 'TEXT' &&
+                            incoming().edited == true &&
+                            isStr(incoming().text, 1, isStaff() ? 500 : 300) &&
+                            changedOnly(['text', 'edited']))
                          )) ||
                          canUpdateOfficialVoxDmMsg(threadId, incoming(), existing())
                        );
@@ -2680,9 +2702,15 @@ service cloud.firestore {
                          exists(/databases/$(database)/documents/profilePosts/$(postId));
 
         allow update: if isSignedIn() &&
-                         changedOnly(['reactionsByUserId']) &&
-                         canTogglePostCommentReaction(incoming(), existing()) &&
-                         exists(/databases/$(database)/documents/profilePosts/$(postId));
+                         exists(/databases/$(database)/documents/profilePosts/$(postId)) && (
+                           (changedOnly(['reactionsByUserId']) &&
+                            canTogglePostCommentReaction(incoming(), existing())) ||
+                           (existing().authorId == request.auth.uid &&
+                            changedOnly(['text', 'edited']) &&
+                            incoming().edited == true &&
+                            isStr(incoming().text, 1, 500) &&
+                            callerPassesProfileChecks(false, false, false, false))
+                         );
 
         allow delete: if isSignedIn() &&
                          (existing().authorId == request.auth.uid ||

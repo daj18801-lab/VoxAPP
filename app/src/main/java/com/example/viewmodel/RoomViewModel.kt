@@ -1313,6 +1313,23 @@ class RoomViewModel(
         }
     }
 
+    fun editOwnMessage(message: ChatMessage, newText: String, onSaved: () -> Unit = {}) {
+        if (message.id.isBlank()) return
+        viewModelScope.launch {
+            repository.editRoomMessage(
+                roomId = roomId,
+                message = message,
+                newText = newText,
+                actorTier = _staffCapabilities.value.tier
+            ).onSuccess {
+                _events.tryEmit("Message updated")
+                onSaved()
+            }.onFailure { err ->
+                _events.tryEmit(err.message ?: "Could not edit message")
+            }
+        }
+    }
+
     fun submitReport(
         reporterName: String,
         targetUserId: String,

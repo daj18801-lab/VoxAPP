@@ -887,6 +887,29 @@ class DirectChatViewModel(
         }
     }
 
+    fun editOwnMessage(
+        message: DirectMessage,
+        newText: String,
+        actorTier: StaffTier,
+        onSaved: () -> Unit = {}
+    ) {
+        if (message.id.isBlank()) return
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.editDirectMessage(
+                thread = thread,
+                message = message,
+                newText = newText,
+                actorTier = actorTier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Message updated")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not edit message")
+            }
+        }
+    }
+
     fun sendVoxOfficialReply(
         text: String,
         senderName: String,

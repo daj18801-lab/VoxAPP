@@ -392,7 +392,7 @@ fun DmPhotoLongPressDialog(
                     Text("Share Photo", fontWeight = FontWeight.Bold)
                 }
 
-                if (!isOwnPhoto && onReportPhoto != null) {
+                if (onReportPhoto != null) {
                     OutlinedButton(
                         onClick = {
                             onDismiss()

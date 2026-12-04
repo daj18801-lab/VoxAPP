@@ -1228,6 +1228,7 @@ data class ChatMessage(
     val messageType: String = MessageType.TEXT.name,
     val flaggedByAutoMod: Boolean = false,
     val deletedByMod: Boolean = false,
+    val edited: Boolean = false,
     val reactionsByEmoji: Map<String, List<String>> = emptyMap(),
     val audioBase64: String = "",
     val audioDurationSec: Long = 0L,
@@ -1999,6 +2000,7 @@ data class DirectMessage(
     val reactionsByUserId: Map<String, String> = emptyMap(),
     val hideSenderName: Boolean = false,
     val hiddenByUserIds: List<String> = emptyList(),
+    val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
@@ -2312,6 +2314,7 @@ data class PostComment(
     val replyToAuthorId: String = "",
     val replyToAuthorName: String = "",
     val replyToText: String = "",
+    val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)

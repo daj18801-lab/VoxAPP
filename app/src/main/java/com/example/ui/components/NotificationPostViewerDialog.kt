@@ -62,6 +62,7 @@ fun NotificationPostViewerDialog(
     onAddPostComment: (ProfilePost, String, () -> Unit) -> Unit,
     onReplyPostComment: (ProfilePost, String, PostComment, () -> Unit) -> Unit,
     onTogglePostCommentReaction: (String, String, String) -> Unit,
+    onEditPostComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeletePostComment: (String, String) -> Unit,
     onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit,
     onDeletePost: (ProfilePost) -> Unit,
@@ -244,6 +245,11 @@ fun NotificationPostViewerDialog(
                     contentTypeLabel = "Comment",
                     comment = comment
                 )
+            },
+            onEditComment = onEditPostComment?.let { editHandler ->
+                { comment, newText, onSaved ->
+                    editHandler(post.id, comment, newText, onSaved)
+                }
             },
             onDeleteComment = { commentId ->
                 onDeletePostComment(post.id, commentId)

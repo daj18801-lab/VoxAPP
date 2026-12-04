@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CardMembership
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
@@ -275,7 +273,7 @@ fun ProfilePostCard(
     onToggleReaction: ((String) -> Unit)? = null,
     onLongPressReaction: ((emoji: String, userIds: List<String>) -> Unit)? = null,
     isStaffFreePerks: Boolean = false,
-    onToggleLike: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleLike: () -> Unit = {},
     onDelete: () -> Unit,
     canEdit: Boolean = false,
     onEdit: (() -> Unit)? = null,
@@ -284,7 +282,6 @@ fun ProfilePostCard(
     modifier: Modifier = Modifier
 ) {
     val tier = post.authorTierEnum()
-    val liked = post.isLikedBy(currentUserId)
     val isBoosted = post.isCurrentlyBoosted()
     val effectiveAvatarPhoto = latestAuthorPhotoBase64?.ifBlank { post.authorPhotoBase64 } ?: post.authorPhotoBase64
     val postImageBitmap = rememberBase64ImageBitmap(post.imageBase64)
@@ -619,52 +616,13 @@ fun ProfilePostCard(
                 }
             }
 
-            // Action Footer: Heart/Like · React · Comment · Share · Boost to Top
+            // Action Footer: React · Comment · Share · Boost to Top
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Heart / Like Pill (tap to toggle, long-press to see who liked)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (liked) {
-                        LiveCoral.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .combinedClickable(
-                            onClick = onToggleLike,
-                            onLongClick = {
-                                if (post.likedByUserIds.isNotEmpty()) {
-                                    onLongPressReaction?.invoke("❤️", post.likedByUserIds)
-                                }
-                            }
-                        )
-                        .testTag("like_post_${post.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (liked) "Remove heart" else "Heart post",
-                            tint = if (liked) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (post.likedByUserIds.isEmpty()) "Heart" else "${post.likedByUserIds.size}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (liked) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Quick Emoji React Pill
+                // Quick Emoji React Pill (includes ❤️, 👍, 😂, 😮, 😢, 🔥)
                 if (onToggleReaction != null) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -225,6 +226,7 @@ fun RoomScreen(
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
     onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
     onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
+    onEditStoryComment: ((String, PostComment, String, () -> Unit) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
     onReportStoryContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onQuickReplyToStoryAuthor: ((
@@ -295,6 +297,7 @@ fun RoomScreen(
     val clipboardManager = LocalClipboardManager.current
     var reactStripMessageId by remember(viewModel.roomId) { mutableStateOf<String?>(null) }
     var longPressMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<ActionTarget?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var longPressParticipant by remember { mutableStateOf<RoomParticipant?>(null) }
@@ -1919,6 +1922,7 @@ fun RoomScreen(
             onAddStoryComment = onAddStoryComment,
             onReplyStoryComment = onReplyStoryComment,
             onToggleStoryCommentReaction = onToggleStoryCommentReaction,
+            onEditStoryComment = onEditStoryComment,
             onDeleteStoryComment = onDeleteStoryComment,
             onReportContent = onReportStoryContent,
             sourceScreen = "room",
@@ -2270,6 +2274,34 @@ fun RoomScreen(
                     }
 
                     if (isOwnMessage) {
+                        if (targetMsg.messageTypeEnum() == MessageType.TEXT && !targetMsg.deletedByMod) {
+                            Button(
+                                onClick = {
+                                    longPressMessageTarget = null
+                                    editingMessageTarget = targetMsg
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("room_edit_own_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit my message",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Edit Message",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
                         Button(
                             onClick = {
                                 longPressMessageTarget = null
@@ -2293,6 +2325,39 @@ fun RoomScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Delete My Message",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                longPressMessageTarget = null
+                                val p = participants.firstOrNull { it.userId == targetMsg.senderId }
+                                reportTarget = ActionTarget(
+                                    userId = targetMsg.senderId,
+                                    displayName = targetMsg.senderName,
+                                    tier = p?.staffTierEnum() ?: targetMsg.senderTierEnum(),
+                                    participant = p,
+                                    message = targetMsg
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ModAmber.copy(alpha = 0.14f),
+                                contentColor = ModAmber
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("room_report_own_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Flag,
+                                contentDescription = "Report message",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Report Message",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -2397,6 +2462,67 @@ fun RoomScreen(
             confirmButton = {
                 TextButton(onClick = { longPressMessageTarget = null }) {
                     Text("Close")
+                }
+            }
+        )
+    }
+
+    editingMessageTarget?.let { editMsg ->
+        var editDraft by remember(editMsg.id) { mutableStateOf(editMsg.text) }
+        var isSavingEdit by remember(editMsg.id) { mutableStateOf(false) }
+        val maxLen = ChatMessage.maxMessageLengthFor(staffCapabilities.tier)
+
+        AlertDialog(
+            onDismissRequest = { if (!isSavingEdit) editingMessageTarget = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Edit Message",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editDraft,
+                    onValueChange = { editDraft = it.take(maxLen) },
+                    label = { Text("Message") },
+                    minLines = 2,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("room_edit_message_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSavingEdit = true
+                        viewModel.editOwnMessage(editMsg, editDraft) {
+                            isSavingEdit = false
+                            editingMessageTarget = null
+                        }
+                    },
+                    enabled = editDraft.trim().isNotEmpty() && !isSavingEdit,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("room_save_edit_message_button")
+                ) {
+                    Text(if (isSavingEdit) "Saving…" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editingMessageTarget = null },
+                    enabled = !isSavingEdit
+                ) {
+                    Text("Cancel")
                 }
             }
         )
@@ -3705,11 +3831,24 @@ private fun ChatMessageBubble(
                                 )
                             }
                         }
-                        Text(
-                            text = formatTimestampShort(message.createdAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (message.edited && !message.deletedByMod) {
+                                Text(
+                                    text = "edited ·",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("room_message_edited_badge_${message.id}")
+                                )
+                            }
+                            Text(
+                                text = formatTimestampShort(message.createdAt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                     if (hasVoiceClip) {
@@ -3776,6 +3915,16 @@ private fun ChatMessageBubble(
                                 fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
                                 color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
                                 else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (message.edited && !message.deletedByMod) {
+                            Text(
+                                text = "edited",
+                                style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .testTag("room_message_edited_badge_${message.id}")
                             )
                         }
                     }

@@ -1993,6 +1993,24 @@ class MainViewModel(
         }
     }
 
+    fun editPostComment(
+        postId: String,
+        comment: PostComment,
+        newText: String,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.editPostComment(postId, comment, newText)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Comment updated")
+                    onSaved()
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not edit comment")
+                }
+        }
+    }
+
     fun shareProfilePostToFeed(
         post: ProfilePost,
         note: String = "",

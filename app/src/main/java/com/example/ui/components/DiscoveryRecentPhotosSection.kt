@@ -29,9 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Stars
@@ -257,7 +256,12 @@ private fun DiscoveryPhotoTileCard(
             if (sex != UserSex.UNSPECIFIED) add(sex.label)
         }.joinToString(" · ")
     }
-    val likedByMe = post.isLikedBy(currentUserId)
+    val totalReactions = remember(post.reactionsByEmoji) {
+        post.reactionsByEmoji.values.sumOf { it.size }
+    }
+    val topReactionEmoji = remember(post.reactionsByEmoji) {
+        post.reactionsByEmoji.entries.maxByOrNull { it.value.size }?.key
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -340,14 +344,21 @@ private fun DiscoveryPhotoTileCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Icon(
-                            imageVector = if (likedByMe) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Likes",
-                            tint = if (likedByMe) LiveCoral else Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        if (topReactionEmoji != null && totalReactions > 0) {
+                            Text(
+                                text = topReactionEmoji,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AddReaction,
+                                contentDescription = "Reactions",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Text(
-                            text = "${post.likedByUserIds.size}",
+                            text = "$totalReactions",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )

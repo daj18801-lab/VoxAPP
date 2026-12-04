@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonOutline
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -240,7 +240,7 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "LIVE VOICE · CHATS · STORIES · ROOMS",
+                            text = "LIVE ACTION 24/7 · PTT · CALLS · CHATS",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -285,7 +285,7 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Talk, stream & hang out in real time",
+                            text = "PTT, calls, video, stories & 24/7 live rooms",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -378,21 +378,21 @@ fun AuthScreen(
                     icon = Icons.Rounded.Mic,
                     accent = MaterialTheme.colorScheme.primary,
                     title = stringResource(R.string.auth_feature_voice),
-                    subtitle = "Private messaging, Push-to-Talk, background calls, and voice stages."
+                    subtitle = "PTT with friends & groups, floating PTT buttons, custom lock screen interface, plus DND & mute modes."
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 FeatureHighlightRow(
                     icon = Icons.Rounded.Videocam,
                     accent = MaterialTheme.colorScheme.secondary,
                     title = stringResource(R.string.auth_feature_video),
-                    subtitle = "Jump into live camera chat rooms from a single tap on the Rooms tab."
+                    subtitle = "Phone calling & live video with friends and new people, plus live action 24/7."
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 FeatureHighlightRow(
-                    icon = Icons.Rounded.Security,
+                    icon = Icons.Rounded.AutoAwesome,
                     accent = ModAmber,
                     title = stringResource(R.string.auth_feature_safety),
-                    subtitle = "Role-coded Admin, Support & Room Admin controls with real-time moderation."
+                    subtitle = "Real-time messaging, stories & posts to meet new people, and custom themes & layouts."
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
