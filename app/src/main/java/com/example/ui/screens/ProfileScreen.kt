@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Mic
@@ -199,6 +200,8 @@ import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.usernameColor
 import com.example.widget.VoxPttWidgetHelper
 import com.example.ui.theme.AvatarAccentHexPalette
+import com.example.ui.theme.AppLayoutOption
+import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.LiveCoral
@@ -484,12 +487,19 @@ fun ProfileScreen(
     var nightModeEnabled by remember { mutableStateOf(userProfile?.nightModeEnabled ?: false) }
     LaunchedEffect(Unit) {
         AppThemePreferences.ensureLoaded(context)
+        AppLayoutPreferences.ensureLoaded(context)
     }
     val selectedAppTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
     val canUseCustomThemes = userProfile?.hasCustomAppThemes(staffCapabilities.tier) ?: staffCapabilities.isStaff
     val activeAppTheme = remember(selectedAppTheme, nightModeEnabled, canUseCustomThemes) {
         AppThemePreferences.resolveTheme(selectedAppTheme, nightModeEnabled, canUseCustomThemes)
     }
+    val selectedAppLayout by AppLayoutPreferences.selectedLayout.collectAsStateWithLifecycle()
+    val canUseCustomAppLayouts = userProfile?.canCustomizeAppLayout(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    val activeAppLayout = remember(selectedAppLayout, canUseCustomAppLayouts) {
+        AppLayoutPreferences.resolveLayout(selectedAppLayout, canUseCustomAppLayouts)
+    }
+    var showVipLayoutUpgradeDialog by remember { mutableStateOf(false) }
     var invisibleModePreferred by remember { mutableStateOf(userProfile?.invisibleModePreferred ?: false) }
     var selectedSex by remember { mutableStateOf(userProfile?.sexEnum() ?: UserSex.UNSPECIFIED) }
     var ageInput by remember {
@@ -2251,6 +2261,128 @@ fun ProfileScreen(
                                                         )
                                                         Text(
                                                             text = if (isLocked) "VOX Pro Theme" else if (option.isDark) "Dark · ${option.subtitle}" else "Light · ${option.subtitle}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (isLocked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Layers,
+                                                    contentDescription = "App Layout",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "App Layout",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (canUseCustomAppLayouts) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    ModAmber.copy(alpha = 0.16f)
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (canUseCustomAppLayouts) activeAppLayout.label else "VIP PRO",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (canUseCustomAppLayouts) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        ModAmber
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (canUseCustomAppLayouts) {
+                                                "VIP Pro & Staff exclusive — switch how VOX navigates across screens"
+                                            } else {
+                                                "Available for VIP Pro, Staff & Admins — unlock 5 custom app layouts"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            contentPadding = PaddingValues(vertical = 2.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("app_layout_picker_row")
+                                        ) {
+                                            items(AppLayoutOption.entries, key = { it.id }) { layoutOption ->
+                                                val isSelected = activeAppLayout == layoutOption
+                                                val isLocked = layoutOption.isVipOrStaffOnly && !canUseCustomAppLayouts
+                                                Surface(
+                                                    onClick = {
+                                                        if (isLocked) {
+                                                            showVipLayoutUpgradeDialog = true
+                                                        } else {
+                                                            AppLayoutPreferences.setLayout(context, layoutOption)
+                                                            Toast.makeText(
+                                                                context,
+                                                                "App layout switched to ${layoutOption.label}",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                                        alpha = if (isSelected) 0.92f else if (isLocked) 0.32f else 0.45f
+                                                    ),
+                                                    border = BorderStroke(
+                                                        width = if (isSelected) 2.dp else 1.dp,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        }
+                                                    ),
+                                                    modifier = Modifier
+                                                        .width(136.dp)
+                                                        .testTag("app_layout_option_${layoutOption.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        AppLayoutPreviewDiagram(
+                                                            option = layoutOption,
+                                                            isSelected = isSelected,
+                                                            isLocked = isLocked
+                                                        )
+                                                        Text(
+                                                            text = layoutOption.label,
+                                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            ),
+                                                            maxLines = 1
+                                                        )
+                                                        Text(
+                                                            text = if (isLocked) "VIP Pro / Staff" else layoutOption.subtitle,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = if (isLocked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                                                             maxLines = 1
@@ -4382,6 +4514,57 @@ fun ProfileScreen(
         )
     }
 
+    if (showVipLayoutUpgradeDialog) {
+        AlertDialog(
+            onDismissRequest = { showVipLayoutUpgradeDialog = false },
+            modifier = Modifier.testTag("app_layout_vip_upgrade_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Layers,
+                    contentDescription = "VIP Pro App Layouts",
+                    tint = ModAmber,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Custom App Layouts",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Text(
+                    text = "Floating Capsule, Side Rail, Top Tabs, and Minimal Zen layouts are exclusive to VIP Pro members, Support Staff, and Admins. Upgrade to VIP Pro to customize how VOX is laid out!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showVipLayoutUpgradeDialog = false
+                        onUpgradeToVipProPlay()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ModAmber,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier.testTag("app_layout_upgrade_vip_pro_button")
+                ) {
+                    Text("Upgrade to VIP Pro", fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showVipLayoutUpgradeDialog = false },
+                    modifier = Modifier.testTag("app_layout_upgrade_close_button")
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
     reportTarget?.let { target ->
         ReportContentDialog(
             contentTypeLabel = target.contentTypeLabel,
@@ -6069,4 +6252,235 @@ private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
         }
     }
 }
+
+@Composable
+private fun AppLayoutPreviewDiagram(
+    option: AppLayoutOption,
+    isSelected: Boolean,
+    isLocked: Boolean
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val canvasColor = MaterialTheme.colorScheme.surface
+    val itemPlaceholder = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(canvasColor)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .padding(5.dp)
+    ) {
+        when (option) {
+            AppLayoutOption.CLASSIC_DOCK -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accent.copy(alpha = 0.22f)),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (idx == 0) 6.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.45f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            AppLayoutOption.FLOATING_PILL -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(0.86f)
+                            .padding(bottom = 2.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent.copy(alpha = 0.28f))
+                            .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(999.dp)),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (idx == 0) 6.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.5f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            AppLayoutOption.SIDE_RAIL -> {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(12.dp)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(accent.copy(alpha = 0.24f)),
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (idx == 0) 6.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.5f))
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(itemPlaceholder)
+                    )
+                }
+            }
+
+            AppLayoutOption.TOP_SWITCHER -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent.copy(alpha = 0.22f)),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .width(if (idx == 0) 16.dp else 8.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.45f))
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(itemPlaceholder)
+                    )
+                }
+            }
+
+            AppLayoutOption.COMPACT_ZEN -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accent.copy(alpha = 0.16f)),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .width(if (idx == 0) 14.dp else 6.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.4f))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "${option.label} selected",
+                tint = accent,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(15.dp)
+            )
+        } else if (isLocked) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "VIP Pro or Staff layout",
+                        tint = ModAmber,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = "VIP",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = ModAmber
+                    )
+                }
+            }
+        }
+    }
+}
+
 

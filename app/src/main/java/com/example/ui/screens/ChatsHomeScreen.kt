@@ -31,8 +31,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -256,6 +260,10 @@ fun ChatsHomeScreen(
     onOpenBuyPoints: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onOpenFriendsTab: () -> Unit,
+    onSendFriendRequest: (DirectoryEntry) -> Unit = {},
+    onSendFriendRequestByHandle: (String) -> Unit = {},
+    onAcceptFriendRequest: (Friendship) -> Unit = {},
+    onDeclineOrRemoveFriendship: (Friendship) -> Unit = {},
     onOpenRoomsTab: () -> Unit,
     onOpenProfileTab: () -> Unit,
     safetyBadgeCount: Int = 0,
@@ -372,6 +380,7 @@ fun ChatsHomeScreen(
         }
     }
     var showNewChatSheet by remember { mutableStateOf(false) }
+    var showAddFriendsDialog by remember { mutableStateOf(false) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
     var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
@@ -772,7 +781,7 @@ fun ChatsHomeScreen(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     iconTint = MaterialTheme.colorScheme.primary,
                                     tag = "chats_add_friend_button",
-                                    onClick = onOpenFriendsTab
+                                    onClick = { showAddFriendsDialog = true }
                                 )
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.HelpOutline,
@@ -2207,6 +2216,49 @@ fun ChatsHomeScreen(
         }
     }
 
+    if (showAddFriendsDialog) {
+        Dialog(
+            onDismissRequest = { showAddFriendsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .widthIn(max = 380.dp)
+                    .testTag("chats_add_friends_dialog")
+            ) {
+                AddFriendsQuickWindowContent(
+                    friendships = friendships,
+                    directoryUsers = otherDirectoryUsers,
+                    currentUserId = currentUserId,
+                    viewerIsStaff = staffCapabilities.isStaff,
+                    nowMillis = nowMillis,
+                    onClose = { showAddFriendsDialog = false },
+                    onOpenFullFriends = {
+                        showAddFriendsDialog = false
+                        onOpenFriendsTab()
+                    },
+                    onSendFriendRequest = onSendFriendRequest,
+                    onSendFriendRequestByHandle = onSendFriendRequestByHandle,
+                    onAcceptFriendRequest = onAcceptFriendRequest,
+                    onDeclineOrRemoveFriendship = onDeclineOrRemoveFriendship,
+                    onStartChat = { uid, name, color, tier ->
+                        showAddFriendsDialog = false
+                        onStartChatWithUser(uid, name, color, tier)
+                    },
+                    onOpenUserProfile = { uid ->
+                        showAddFriendsDialog = false
+                        onOpenUserProfile(uid)
+                    }
+                )
+            }
+        }
+    }
+
     if (showQuickCreateSheet) {
         val quickCreateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -3100,8 +3152,8 @@ private fun SnapChatFeedRow(
                     modifier = Modifier.then(
                         if (isActiveVoiceOrPtt) {
                             Modifier
-                                .border(2.dp, SafetyEmerald, CircleShape)
-                                .padding(2.dp)
+                                .border(1.4.dp, SafetyEmerald, CircleShape)
+                                .padding(1.5.dp)
                         } else {
                             Modifier
                         }
@@ -3110,8 +3162,8 @@ private fun SnapChatFeedRow(
                     SpeakingAvatarCircle(
                         displayName = title,
                         colorHex = otherColorHex,
-                        speakingLevel = if (isActiveVoiceOrPtt || isUnread) 0.5f else 0f,
-                        micActive = isActiveVoiceOrPtt || isUnread,
+                        speakingLevel = if (isUnread) 0.5f else 0f,
+                        micActive = isUnread,
                         size = 50.dp,
                         photoBase64 = otherPhotoBase64,
                         userId = otherUidAvatar,
@@ -3234,40 +3286,36 @@ private fun SnapChatFeedRow(
                         }
                     }
                     if (isActiveVoiceCall || isActiveVideo) {
-                        val badgeColor = when {
+                        val statusColor = when {
                             isActiveVideo && !isActiveVoiceCall -> LiveCoral
                             else -> SafetyEmerald
                         }
-                        val badgeIcon = when {
+                        val statusIcon = when {
                             isActiveVoiceCall -> Icons.Rounded.Call
                             else -> Icons.Rounded.Videocam
                         }
-                        val badgeLabel = when {
-                            isActiveVoiceCall -> "IN CALL"
-                            else -> "VIDEO"
+                        val statusLabel = when {
+                            isActiveVoiceCall && isActiveVideo -> "Video · Call"
+                            isActiveVoiceCall -> "In Call"
+                            else -> "Live Video"
                         }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = badgeColor,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.testTag("chat_active_voice_ptt_badge_${thread.id}")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = badgeIcon,
-                                    contentDescription = badgeLabel,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White
-                                )
-                            }
+                            Icon(
+                                imageVector = statusIcon,
+                                contentDescription = statusLabel,
+                                tint = statusColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = statusColor,
+                                maxLines = 1
+                            )
                         }
                     } else if (hasFreshChirp) {
                         Surface(
@@ -3402,38 +3450,22 @@ private fun SnapChatFeedRow(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-            } else if (isActiveVoiceCall && onEndVoiceCall != null) {
-                IconButton(
-                    onClick = onEndVoiceCall,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("chat_row_end_call_${thread.id}")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = LiveCoral,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.CallEnd,
-                                contentDescription = "End voice call with $title",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
             } else {
                 IconButton(
                     onClick = onClick,
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = if (isUnread) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubble,
+                        imageVector = when {
+                            isActiveVideo -> Icons.Rounded.Videocam
+                            isActiveVoiceCall -> Icons.Rounded.Call
+                            isUnread -> Icons.Rounded.MarkChatUnread
+                            else -> Icons.Rounded.ChatBubble
+                        },
                         contentDescription = "Open chat with $title",
                         tint = when {
-                            isActiveVoiceCall || isActiveVideo -> SafetyEmerald
+                            isActiveVoiceCall -> SafetyEmerald
+                            isActiveVideo -> LiveCoral
                             isUnread -> SnapBlue
                             else -> MaterialTheme.colorScheme.outline
                         },
@@ -3526,8 +3558,10 @@ private fun NewPrivateChatSheetContent(
     val filteredOthers = remember(directoryUsers, friendIds, query) {
         val q = query.trim()
         directoryUsers.filter {
+            val resolvedName = it.effectiveDisplayName().ifBlank { it.displayName }
             !friendIds.contains(it.userId) &&
                 (q.isEmpty() ||
+                    resolvedName.contains(q, ignoreCase = true) ||
                     it.displayName.contains(q, ignoreCase = true) ||
                     (it.tierEnum() != StaffTier.ADMIN && it.handle.contains(q, ignoreCase = true)))
         }
@@ -3552,7 +3586,7 @@ private fun NewPrivateChatSheetContent(
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .testTag("close_new_chat_dialog_button")
             ) {
                 Icon(
@@ -3586,22 +3620,26 @@ private fun NewPrivateChatSheetContent(
                 .testTag("new_chat_search_input")
         )
 
-        LazyColumn(
-            modifier = Modifier.heightIn(max = 300.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (filteredFriends.isNotEmpty()) {
-                item(key = "sheet_friends_header") {
-                    Text(
-                        text = "Your Friends",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                itemsIndexed(filteredFriends, key = { idx, f -> "sf_${idx}_${f.id}" }) { _, f ->
+                Text(
+                    text = "Your Friends",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                filteredFriends.forEach { f ->
                     val uid = f.otherUserId(currentUserId)
-                    val name = f.otherName(currentUserId)
                     val handle = f.otherHandle(currentUserId)
+                    val dirName = directoryByUid[uid]?.effectiveDisplayName()?.ifBlank { null }
+                    val name = dirName ?: f.otherName(currentUserId).ifBlank {
+                        handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
+                    }
                     val color = f.otherColorHex(currentUserId)
                     val tier = f.otherTier(currentUserId)
                     NewChatPickerRow(
@@ -3621,17 +3659,18 @@ private fun NewPrivateChatSheetContent(
             }
 
             if (filteredOthers.isNotEmpty()) {
-                item(key = "sheet_everyone_header") {
-                    Text(
-                        text = "People on VOX",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                itemsIndexed(filteredOthers, key = { idx, entry -> "sd_${idx}_${entry.userId}" }) { _, entry ->
+                Text(
+                    text = "People on VOX",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                filteredOthers.forEach { entry ->
+                    val resolvedName = entry.effectiveDisplayName()
+                        .ifBlank { entry.displayName }
+                        .ifBlank { entry.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
                     NewChatPickerRow(
                         userId = entry.userId,
-                        name = entry.displayName,
+                        name = resolvedName,
                         handle = entry.handle,
                         colorHex = entry.avatarColorHex,
                         tier = entry.tierEnum(),
@@ -3641,20 +3680,369 @@ private fun NewPrivateChatSheetContent(
                         ),
                         dmPolicy = entry.dmPolicyEnum(),
                         onClick = {
-                            onSelectUser(entry.userId, entry.displayName, entry.avatarColorHex, entry.tierEnum())
+                            onSelectUser(entry.userId, resolvedName, entry.avatarColorHex, entry.tierEnum())
                         }
                     )
                 }
             }
 
             if (filteredFriends.isEmpty() && filteredOthers.isEmpty()) {
-                item(key = "sheet_none") {
-                    Text(
-                        text = "No matching users found yet. Invite friends to sign in with Google!",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp)
+                Text(
+                    text = "No matching users found yet. Invite friends to sign in with Google!",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddFriendsQuickWindowContent(
+    friendships: List<Friendship>,
+    directoryUsers: List<DirectoryEntry>,
+    currentUserId: String,
+    viewerIsStaff: Boolean,
+    nowMillis: Long,
+    onClose: () -> Unit,
+    onOpenFullFriends: () -> Unit,
+    onSendFriendRequest: (DirectoryEntry) -> Unit,
+    onSendFriendRequestByHandle: (String) -> Unit,
+    onAcceptFriendRequest: (Friendship) -> Unit,
+    onDeclineOrRemoveFriendship: (Friendship) -> Unit,
+    onStartChat: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit,
+    onOpenUserProfile: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val cleanQuery = query.trim().removePrefix("@")
+
+    val incomingRequests = remember(friendships, currentUserId) {
+        friendships.filter { it.isIncomingFor(currentUserId) }
+    }
+    val friendshipByOtherUid = remember(friendships, currentUserId) {
+        friendships.associateBy { it.otherUserId(currentUserId) }
+    }
+    val filteredUsers = remember(directoryUsers, query, friendshipByOtherUid) {
+        val q = query.trim().removePrefix("@")
+        directoryUsers
+            .filter { entry ->
+                val resolvedName = entry.effectiveDisplayName().ifBlank { entry.displayName }
+                q.isEmpty() ||
+                    resolvedName.contains(q, ignoreCase = true) ||
+                    entry.displayName.contains(q, ignoreCase = true) ||
+                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true))
+            }
+            .sortedWith(
+                compareBy<DirectoryEntry> { entry ->
+                    val f = friendshipByOtherUid[entry.userId]
+                    when {
+                        f == null -> 0
+                        f.isIncomingFor(currentUserId) -> 1
+                        f.isOutgoingFor(currentUserId) -> 2
+                        else -> 3
+                    }
+                }.thenBy { entry ->
+                    entry.effectiveDisplayName().ifBlank { entry.displayName }.lowercase()
+                }
+            )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Add Friends",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Browse usernames or search by @handle",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(
+                onClick = onOpenFullFriends,
+                modifier = Modifier.testTag("chats_add_friends_open_full_button")
+            ) {
+                Text("Friends Page", style = MaterialTheme.typography.labelMedium)
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("close_add_friends_dialog_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close add friends popup",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it.take(40) },
+            placeholder = {
+                Text(
+                    text = "Search username or @handle…",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("chats_add_friends_search_input")
+        )
+
+        if (cleanQuery.length >= 2 && !cleanQuery.contains(" ")) {
+            OutlinedButton(
+                onClick = {
+                    onSendFriendRequestByHandle(cleanQuery)
+                    query = ""
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("chats_add_friend_exact_handle_button")
+            ) {
+                Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Send Request to @$cleanQuery",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (incomingRequests.isNotEmpty() && cleanQuery.isEmpty()) {
+                Text(
+                    text = "Friend Requests (${incomingRequests.size})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                incomingRequests.forEach { req ->
+                    val otherUid = req.otherUserId(currentUserId)
+                    val tier = req.otherTier(currentUserId)
+                    val handle = req.otherHandle(currentUserId)
+                    val name = req.otherName(currentUserId).ifBlank {
+                        handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SpeakingAvatarCircle(
+                                displayName = name,
+                                colorHex = req.otherColorHex(currentUserId),
+                                speakingLevel = 0f,
+                                micActive = false,
+                                size = 36.dp,
+                                userId = otherUid
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = usernameColor(tier, userId = otherUid),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
+                                    Text(
+                                        text = "@$handle",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { onAcceptFriendRequest(req) },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("chats_dialog_accept_$otherUid")
+                            ) {
+                                Text("Accept", style = MaterialTheme.typography.labelSmall)
+                            }
+                            IconButton(
+                                onClick = { onDeclineOrRemoveFriendship(req) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Decline", tint = LiveCoral, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "Usernames (${filteredUsers.size})",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (filteredUsers.isEmpty()) {
+                Text(
+                    text = "No matching usernames found yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                filteredUsers.forEach { person ->
+                    val tier = person.tierEnum()
+                    val resolvedName = person.effectiveDisplayName()
+                        .ifBlank { person.displayName }
+                        .ifBlank { person.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
+                    val existingFriendship = friendshipByOtherUid[person.userId]
+                    val presenceStatus = person.displayedStatusFor(
+                        viewerIsStaff = viewerIsStaff,
+                        nowMillis = nowMillis
                     )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenUserProfile(person.userId) }
+                            .testTag("chats_add_friend_row_${person.userId}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SpeakingAvatarCircle(
+                                displayName = resolvedName,
+                                colorHex = person.avatarColorHex,
+                                speakingLevel = 0f,
+                                micActive = false,
+                                size = 38.dp,
+                                photoBase64 = person.photoBase64,
+                                userId = person.userId
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    PresenceStatusDot(status = presenceStatus)
+                                    Text(
+                                        text = resolvedName,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    StaffTierBadge(tier = tier)
+                                }
+                                if (tier != StaffTier.ADMIN && person.handle.isNotBlank()) {
+                                    Text(
+                                        text = "@${person.handle}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            when {
+                                existingFriendship == null -> {
+                                    Button(
+                                        onClick = { onSendFriendRequest(person) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("chats_dialog_add_${person.userId}")
+                                    ) {
+                                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Add", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                existingFriendship.isAccepted() -> {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onStartChat(person.userId, resolvedName, person.avatarColorHex, tier)
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("chats_dialog_chat_${person.userId}")
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Chat", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                existingFriendship.isIncomingFor(currentUserId) -> {
+                                    Button(
+                                        onClick = { onAcceptFriendRequest(existingFriendship) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Accept", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                else -> {
+                                    OutlinedButton(
+                                        onClick = { onDeclineOrRemoveFriendship(existingFriendship) },
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Sent", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3672,6 +4060,9 @@ private fun NewChatPickerRow(
     dmPolicy: DmPolicy = DmPolicy.OPEN,
     onClick: () -> Unit
 ) {
+    val displayLabel = name.ifBlank {
+        handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -3684,7 +4075,7 @@ private fun NewChatPickerRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpeakingAvatarCircle(
-                displayName = name,
+                displayName = displayLabel,
                 colorHex = colorHex,
                 speakingLevel = 0f,
                 micActive = false,
@@ -3699,7 +4090,7 @@ private fun NewChatPickerRow(
                 ) {
                     PresenceStatusDot(status = presenceStatus)
                     Text(
-                        text = name,
+                        text = displayLabel,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = usernameColor(tier, userId = userId),
                         maxLines = 1,

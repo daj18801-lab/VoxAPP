@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -339,18 +339,20 @@ fun AddUserToDirectThreadDialog(
                         modifier = Modifier.padding(vertical = 12.dp)
                     )
                 } else {
-                    LazyColumn(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 280.dp),
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(
-                            candidates,
-                            key = { idx, item -> "add_cand_${idx}_${item.userId}" }
-                        ) { _, candidate ->
-                            val label = candidate.effectiveDisplayName().ifBlank { candidate.displayName }
+                        candidates.forEach { candidate ->
                             val tier = candidate.tierEnum()
+                            val label = candidate.effectiveDisplayName()
+                                .ifBlank { candidate.displayName }
+                                .ifBlank {
+                                    candidate.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
+                                }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -492,16 +494,14 @@ fun RemoveUserFromDirectThreadDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                LazyColumn(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp),
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(
-                        removableMembers,
-                        key = { idx, uid -> "rm_mem_${idx}_$uid" }
-                    ) { _, memberUid ->
+                    removableMembers.forEach { memberUid ->
                         val entry = directoryByUid[memberUid]
                         val memberName = entry?.effectiveDisplayName()?.ifBlank { null }
                             ?: thread.participantNamesById[memberUid]?.ifBlank { null }

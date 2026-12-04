@@ -104,6 +104,9 @@ class LiveKitRoomManager(
     private val _remoteActiveSpeakerId = MutableStateFlow<String?>(null)
     val remoteActiveSpeakerId: StateFlow<String?> = _remoteActiveSpeakerId.asStateFlow()
 
+    private val _hasRemoteAudioTrack = MutableStateFlow(false)
+    val hasRemoteAudioTrack: StateFlow<Boolean> = _hasRemoteAudioTrack.asStateFlow()
+
     @Volatile
     private var audioOutputRoute: AudioOutputRoute = if (forceLoudspeaker) {
         AudioOutputRoute.SPEAKER
@@ -113,6 +116,9 @@ class LiveKitRoomManager(
 
     @Volatile
     private var hasExplicitRouteOverride: Boolean = forceLoudspeaker
+
+    @Volatile
+    private var audioRoutingEnabled: Boolean = true
 
     @Volatile
     private var remoteAudioMuted: Boolean = false
@@ -153,17 +159,22 @@ class LiveKitRoomManager(
     suspend fun connectToRoom(
         roomName: String,
         participantIdentity: String,
-        participantName: String
+        participantName: String,
+        enableAudioRouting: Boolean = true
     ): Result<Unit> = connectMutex.withLock {
         runCatching {
             lastRoomName = roomName
             lastParticipantIdentity = participantIdentity
             lastParticipantName = participantName
+            audioRoutingEnabled = enableAudioRouting
 
             if (_isConnected.value && room.state == Room.State.CONNECTED && connectedRoomName == roomName) {
-                syncDefaultRouteIfNeeded()
-                applyCurrentAudioOutputRoute()
+                if (audioRoutingEnabled) {
+                    syncDefaultRouteIfNeeded()
+                    applyCurrentAudioOutputRoute()
+                }
                 applyRemoteAudioMuteState()
+                syncRemoteAudioTrackPresence()
                 syncRemoteVideoTracksFromRoom()
                 return@runCatching
             }
@@ -175,6 +186,7 @@ class LiveKitRoomManager(
                     runCatching { room.disconnect() }
                     connectedRoomName = null
                     _isConnected.value = false
+                    _hasRemoteAudioTrack.value = false
                     delay(200L)
                 }
                 val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
@@ -191,32 +203,43 @@ class LiveKitRoomManager(
                 runCatching { room.disconnect() }
                 connectedRoomName = null
                 _isConnected.value = false
+                _hasRemoteAudioTrack.value = false
                 delay(320L)
                 performConnectAttempt()
                 if (!awaitRoomConnectedOrSettled(maxAttempts = 25)) {
                     _isConnected.value = false
                     connectedRoomName = null
+                    _hasRemoteAudioTrack.value = false
                     error("Live connection could not settle (state=${room.state})")
                 }
             }
 
             connectedRoomName = roomName
             _isConnected.value = true
-            syncDefaultRouteIfNeeded()
             applyRemoteAudioMuteState()
+            syncRemoteAudioTrackPresence()
             syncRemoteVideoTracksFromRoom()
-            applyCurrentAudioOutputRoute()
+            if (audioRoutingEnabled) {
+                syncDefaultRouteIfNeeded()
+                applyCurrentAudioOutputRoute()
+            } else {
+                releaseLoudspeakerRoute()
+            }
             // Re-sync shortly after connect so any already-published remote video tracks
             // and WebRTC audio routes are guaranteed to be attached.
             scope.launch {
                 delay(400L)
                 if (_isConnected.value) {
-                    applyCurrentAudioOutputRoute()
+                    if (audioRoutingEnabled) {
+                        applyCurrentAudioOutputRoute()
+                    }
                     applyRemoteAudioMuteState()
+                    syncRemoteAudioTrackPresence()
                     syncRemoteVideoTracksFromRoom()
                 }
                 delay(1_100L)
                 if (_isConnected.value) {
+                    syncRemoteAudioTrackPresence()
                     syncRemoteVideoTracksFromRoom()
                 }
             }
@@ -273,11 +296,33 @@ class LiveKitRoomManager(
     }
 
     /**
+     * Enables or releases Android communication audio routing without disconnecting video.
+     */
+    fun setAudioRoutingEnabled(enabled: Boolean) {
+        audioRoutingEnabled = enabled
+        if (enabled) {
+            if (_isConnected.value) {
+                syncDefaultRouteIfNeeded()
+                applyCurrentAudioOutputRoute()
+            }
+        } else {
+            releaseLoudspeakerRoute()
+        }
+    }
+
+    /**
      * Mutes or unmutes incoming remote LiveKit audio tracks (used for Lock-Screen PTT Silent Mode
-     * so voice audio stays silent while system alerts and PTT beeps still come through).
+     * and Video-Only mode so voice audio stays silent while video runs).
      */
     fun setRemoteAudioMuted(muted: Boolean) {
         remoteAudioMuted = muted
+        if (!muted) {
+            audioRoutingEnabled = true
+            if (_isConnected.value) {
+                syncDefaultRouteIfNeeded()
+                applyCurrentAudioOutputRoute()
+            }
+        }
         applyRemoteAudioMuteState()
     }
 
@@ -317,7 +362,7 @@ class LiveKitRoomManager(
     }
 
     private fun applyCurrentAudioOutputRoute() {
-        if (audioPausedForSpeech) return
+        if (!audioRoutingEnabled || audioPausedForSpeech) return
         when (audioOutputRoute) {
             AudioOutputRoute.SPEAKER -> enforceLoudspeakerRoute()
             AudioOutputRoute.EARPIECE -> enforceEarpieceRoute()
@@ -476,6 +521,17 @@ class LiveKitRoomManager(
         }
     }
 
+    private fun syncRemoteAudioTrackPresence() {
+        val hasAudio = runCatching {
+            room.remoteParticipants.values.any { participant ->
+                participant.audioTrackPublications.any { (pub, track) ->
+                    !pub.muted && (track is RemoteAudioTrack || pub.track is RemoteAudioTrack || pub.subscribed)
+                }
+            }
+        }.getOrDefault(false)
+        _hasRemoteAudioTrack.value = hasAudio
+    }
+
     private fun startObservingRoomEvents() {
         eventJob?.cancel()
         eventJob = scope.launch {
@@ -491,6 +547,7 @@ class LiveKitRoomManager(
                                 runCatching { remotePub.setSubscribed(true) }
                             }
                             syncRemoteVideoTracksFromRoom()
+                            syncRemoteAudioTrackPresence()
                         }
                         if (LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
                             applyCurrentAudioOutputRoute()
@@ -508,6 +565,7 @@ class LiveKitRoomManager(
                             }
                         } else if (event.participant != room.localParticipant) {
                             syncRemoteVideoTracksFromRoom()
+                            syncRemoteAudioTrackPresence()
                         }
                     }
                     is RoomEvent.TrackSubscribed -> {
@@ -520,12 +578,16 @@ class LiveKitRoomManager(
                                 runCatching { remoteAudio.rtcTrack.setEnabled(false) }
                                 runCatching { remoteAudio.rtcTrack.setVolume(0.0) }
                             }
+                            syncRemoteAudioTrackPresence()
                         }
                         if (event.track is RemoteVideoTrack) {
                             syncRemoteVideoTracksFromRoom()
                         }
                     }
                     is RoomEvent.TrackUnsubscribed -> {
+                        if (event.track is RemoteAudioTrack) {
+                            syncRemoteAudioTrackPresence()
+                        }
                         if (event.track is RemoteVideoTrack) {
                             syncRemoteVideoTracksFromRoom()
                         }
@@ -533,19 +595,23 @@ class LiveKitRoomManager(
                     is RoomEvent.TrackMuted,
                     is RoomEvent.TrackUnmuted -> {
                         syncRemoteVideoTracksFromRoom()
+                        syncRemoteAudioTrackPresence()
                     }
                     is RoomEvent.ParticipantConnected -> {
                         syncRemoteVideoTracksFromRoom()
+                        syncRemoteAudioTrackPresence()
                         if (LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
                             applyCurrentAudioOutputRoute()
                         }
                     }
                     is RoomEvent.ParticipantDisconnected -> {
                         syncRemoteVideoTracksFromRoom()
+                        syncRemoteAudioTrackPresence()
                     }
                     is RoomEvent.Reconnected -> {
                         _isConnected.value = true
                         applyRemoteAudioMuteState()
+                        syncRemoteAudioTrackPresence()
                         syncRemoteVideoTracksFromRoom()
                         resolveLocalCameraTrack()?.let { _localVideoTrack.value = it }
                         if (forceLoudspeaker || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) {
@@ -569,6 +635,7 @@ class LiveKitRoomManager(
                         if (forceLoudspeaker) releaseLoudspeakerRoute()
                         connectedRoomName = null
                         _isConnected.value = false
+                        _hasRemoteAudioTrack.value = false
                         _localVideoTrack.value = null
                         _remoteVideoTracks.value = emptyMap()
                         _remoteVideoStreams.value = emptyList()
@@ -647,8 +714,11 @@ class LiveKitRoomManager(
             return false
         }
         return runCatching {
+            audioRoutingEnabled = true
             if (_localVideoTrack.value == null) applyMediaQualityPriority()
             room.localParticipant.setMicrophoneEnabled(true)
+            syncDefaultRouteIfNeeded()
+            applyCurrentAudioOutputRoute()
             val keepNormalBg = LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
             if (forceLoudspeaker || keepNormalBg) {
                 applyCurrentAudioOutputRoute()
@@ -869,6 +939,7 @@ class LiveKitRoomManager(
             releaseLoudspeakerRoute()
         }
         _isConnected.value = false
+        _hasRemoteAudioTrack.value = false
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()
         _remoteVideoStreams.value = emptyList()

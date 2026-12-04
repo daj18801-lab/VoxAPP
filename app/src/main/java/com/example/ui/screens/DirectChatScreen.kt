@@ -266,6 +266,8 @@ import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
 import com.example.viewmodel.DirectChatViewModel
+import com.example.viewmodel.DmVideoJoinMode
+import com.example.viewmodel.PendingDmVideoJoinStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -350,8 +352,14 @@ fun DirectChatScreen(
     val localVideoTrack by viewModel.localVideoTrack.collectAsStateWithLifecycle()
     val remoteVideoTracks by viewModel.remoteVideoTracks.collectAsStateWithLifecycle()
     val pendingVideoAudioConsent by viewModel.pendingVideoAudioConsent.collectAsStateWithLifecycle()
+    val pendingPeerAudioJoinPrompt by viewModel.pendingPeerAudioJoinPrompt.collectAsStateWithLifecycle()
     var showDmPttBroadcastVideoDialog by remember { mutableStateOf(false) }
     var pendingDmPttViewVideoTarget by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+    var pendingPreJoinVideoChoice by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+    var pendingPreJoinMicRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val pendingExternalJoinReq by PendingDmVideoJoinStore.pending.collectAsStateWithLifecycle()
+    var dmStageExpanded by remember(viewModel.threadId) { mutableStateOf(false) }
+    var dmMiniPreviewUserId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(viewModel.threadId, initialInvisibleOwnerMode) {
         viewModel.initOwnerMonitorMode(initialInvisibleOwnerMode)
@@ -754,6 +762,35 @@ fun DirectChatScreen(
                     }
                 }
                 "VIDEO_AUDIO_ACCEPT" -> viewModel.acceptVideoCallAudioTransmit(myEffectiveName)
+                "PEER_AUDIO_JOIN_ACCEPT" -> viewModel.clearPendingPeerAudioJoinPromptAndAccept(myEffectiveName)
+                "PREJOIN_VIDEO_AND_AUDIO" -> {
+                    val req = pendingPreJoinMicRequest
+                    pendingPreJoinMicRequest = null
+                    if (req != null) {
+                        val (uid, name, modeFlag) = req
+                        if (modeFlag == "FLOAT") {
+                            com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId)
+                            dmMiniPreviewUserId = uid
+                            dmStageExpanded = true
+                        }
+                        dmMiniPreviewUserId = uid
+                        dmStageExpanded = true
+                        viewModel.startWatchingVideo(
+                            broadcasterUid = uid,
+                            broadcasterName = name,
+                            viewerName = myEffectiveName,
+                            viewerTier = myStaffTier,
+                            displayedTier = myDisplayedStaffTier,
+                            isAlreadyInPttLive = false,
+                            keepPttActive = false,
+                            joinMode = DmVideoJoinMode.VIDEO_AND_AUDIO
+                        )
+                    }
+                }
+                "PREJOIN_AUDIO_ONLY" -> {
+                    pendingPreJoinMicRequest = null
+                    viewModel.joinAudioOnlyOnThread(myEffectiveName)
+                }
                 else -> viewModel.toggleCallMic(myEffectiveName)
             }
         } else {
@@ -761,6 +798,34 @@ fun DirectChatScreen(
                 viewModel.declineVideoCallAudioTransmit(
                     customNotice = "Microphone permission denied — staying in listen-only mode."
                 )
+            } else if (action == "PEER_AUDIO_JOIN_ACCEPT") {
+                viewModel.clearPendingPeerAudioJoinPromptListenOnly()
+            } else if (action == "PREJOIN_VIDEO_AND_AUDIO") {
+                val req = pendingPreJoinMicRequest
+                pendingPreJoinMicRequest = null
+                if (req != null) {
+                    val (uid, name, _) = req
+                    dmMiniPreviewUserId = uid
+                    dmStageExpanded = true
+                    viewModel.startWatchingVideo(
+                        broadcasterUid = uid,
+                        broadcasterName = name,
+                        viewerName = myEffectiveName,
+                        viewerTier = myStaffTier,
+                        displayedTier = myDisplayedStaffTier,
+                        isAlreadyInPttLive = false,
+                        keepPttActive = false,
+                        joinMode = DmVideoJoinMode.VIDEO_ONLY
+                    )
+                }
+                scope.launch {
+                    snackbarHostState.showTopMessage("Microphone permission denied — watching video with audio off.")
+                }
+            } else if (action == "PREJOIN_AUDIO_ONLY") {
+                pendingPreJoinMicRequest = null
+                scope.launch {
+                    snackbarHostState.showTopMessage("Microphone permission is needed to join audio.")
+                }
             } else {
                 scope.launch {
                     snackbarHostState.showTopMessage(
@@ -952,30 +1017,25 @@ fun DirectChatScreen(
     }
 
     fun startDmVideoBroadcastNow(keepPttVideoOnly: Boolean) {
-        val canUseMicForVideo = !subMicDisabled && !(!myStaffTier.isAdmin() && userProfile.disableMic)
-        val shouldAutoConnectVoice = !keepPttVideoOnly && !isMicActive && canUseMicForVideo
+        // Never auto-broadcast audio when starting a video feed — keep audio off unless
+        // the user explicitly had a live voice call active or taps Voice Call separately.
+        val shouldAutoConnectVoice = false
 
         val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
 
-        if (camGranted && (!shouldAutoConnectVoice || micGranted)) {
+        if (camGranted) {
             viewModel.toggleCallVideo(
                 myName = myEffectiveName,
                 myTier = myStaffTier,
                 displayedTier = myDisplayedStaffTier,
-                autoConnectVoiceAudio = !keepPttVideoOnly && shouldAutoConnectVoice && micGranted,
+                autoConnectVoiceAudio = false,
                 keepPttActive = keepPttVideoOnly
             )
         } else {
-            val missing = buildList {
-                if (!camGranted) add(Manifest.permission.CAMERA)
-                if (shouldAutoConnectVoice && !micGranted) add(Manifest.permission.RECORD_AUDIO)
-            }
             pendingVideoAutoConnectVoice = shouldAutoConnectVoice
             pendingVideoKeepPttActive = keepPttVideoOnly
-            videoCallPermissionsLauncher.launch(missing.toTypedArray())
+            videoCallPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
         }
     }
 
@@ -1248,8 +1308,6 @@ fun DirectChatScreen(
     val watchingVideoUserId by viewModel.watchingVideoUserId.collectAsStateWithLifecycle()
     val globalFloatingVideo by com.example.media.GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
     val pendingGlobalDockTarget by com.example.media.GlobalFloatingVideoManager.pendingDockTarget.collectAsStateWithLifecycle()
-    var dmStageExpanded by remember(viewModel.threadId) { mutableStateOf(false) }
-    var dmMiniPreviewUserId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
     val dmFloatingCameraUserId = remember(globalFloatingVideo, viewModel.threadId) {
         globalFloatingVideo
             ?.takeIf {
@@ -1485,7 +1543,12 @@ fun DirectChatScreen(
         }
     }
 
-    fun openDmMiniVideoNow(uid: String, displayName: String, keepPttActive: Boolean) {
+    fun openDmMiniVideoNow(
+        uid: String,
+        displayName: String,
+        keepPttActive: Boolean,
+        joinMode: DmVideoJoinMode = if (isMicActive) DmVideoJoinMode.VIDEO_AND_AUDIO else if (isListenOnlyVoiceCall) DmVideoJoinMode.LISTEN_ONLY else DmVideoJoinMode.VIDEO_ONLY
+    ) {
         com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId)
         dmMiniPreviewUserId = uid
         dmStageExpanded = true
@@ -1497,14 +1560,20 @@ fun DirectChatScreen(
                 viewerTier = myStaffTier,
                 displayedTier = myDisplayedStaffTier,
                 isAlreadyInPttLive = keepPttActive,
-                keepPttActive = keepPttActive
+                keepPttActive = keepPttActive,
+                joinMode = joinMode
             )
         } else if (watchingVideoUserId != null) {
             viewModel.stopWatchingVideo()
         }
     }
 
-    fun popOutDmFloatingVideoNow(uid: String, displayName: String, keepPttActive: Boolean) {
+    fun popOutDmFloatingVideoNow(
+        uid: String,
+        displayName: String,
+        keepPttActive: Boolean,
+        joinMode: DmVideoJoinMode = if (isMicActive) DmVideoJoinMode.VIDEO_AND_AUDIO else if (isListenOnlyVoiceCall) DmVideoJoinMode.LISTEN_ONLY else DmVideoJoinMode.VIDEO_ONLY
+    ) {
         if (uid != viewModel.currentUserId && watchingVideoUserId != uid) {
             viewModel.startWatchingVideo(
                 broadcasterUid = uid,
@@ -1513,7 +1582,8 @@ fun DirectChatScreen(
                 viewerTier = myStaffTier,
                 displayedTier = myDisplayedStaffTier,
                 isAlreadyInPttLive = keepPttActive,
-                keepPttActive = keepPttActive
+                keepPttActive = keepPttActive,
+                joinMode = joinMode
             )
         } else if (uid == viewModel.currentUserId && watchingVideoUserId != null) {
             viewModel.stopWatchingVideo()
@@ -1542,6 +1612,25 @@ fun DirectChatScreen(
         )
         dmMiniPreviewUserId = null
         dmStageExpanded = true
+    }
+
+    LaunchedEffect(viewModel.threadId, pendingExternalJoinReq) {
+        val req = PendingDmVideoJoinStore.consumeForThread(viewModel.threadId) ?: return@LaunchedEffect
+        if (req.popOutFloating) {
+            popOutDmFloatingVideoNow(
+                uid = req.broadcasterUid,
+                displayName = req.broadcasterName,
+                keepPttActive = false,
+                joinMode = req.joinMode
+            )
+        } else {
+            openDmMiniVideoNow(
+                uid = req.broadcasterUid,
+                displayName = req.broadcasterName,
+                keepPttActive = false,
+                joinMode = req.joinMode
+            )
+        }
     }
 
     fun toggleDmVideoForUser(uid: String, displayName: String, fromUserList: Boolean = false) {
@@ -1579,6 +1668,10 @@ fun DirectChatScreen(
                         pendingDmPttViewVideoTarget = Triple(uid, displayName, false)
                         return
                     }
+                    if (!isInCall && !isMicActive && !isListenOnlyVoiceCall && watchingVideoUserId != uid) {
+                        pendingPreJoinVideoChoice = Triple(uid, displayName, false)
+                        return
+                    }
                 }
                 openDmMiniVideoNow(uid = uid, displayName = displayName, keepPttActive = false)
             }
@@ -1596,6 +1689,10 @@ fun DirectChatScreen(
             }
             if (isAnyPttLiveActive) {
                 pendingDmPttViewVideoTarget = Triple(uid, displayName, true)
+                return
+            }
+            if (!isInCall && !isMicActive && !isListenOnlyVoiceCall) {
+                pendingPreJoinVideoChoice = Triple(uid, displayName, true)
                 return
             }
         }
@@ -6276,6 +6373,171 @@ fun DirectChatScreen(
         )
     }
 
+    pendingPreJoinVideoChoice?.let { (targetUid, targetName, popOutFloating) ->
+        AlertDialog(
+            onDismissRequest = { pendingPreJoinVideoChoice = null },
+            modifier = Modifier.testTag("dm_prejoin_video_choice_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Join video or audio",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Join $targetName's Live Stream?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "$targetName started live video. Choose if you want to join Video, Audio, or both:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            pendingPreJoinVideoChoice = null
+                            if (popOutFloating) {
+                                popOutDmFloatingVideoNow(
+                                    uid = targetUid,
+                                    displayName = targetName,
+                                    keepPttActive = false,
+                                    joinMode = DmVideoJoinMode.VIDEO_ONLY
+                                )
+                            } else {
+                                openDmMiniVideoNow(
+                                    uid = targetUid,
+                                    displayName = targetName,
+                                    keepPttActive = false,
+                                    joinMode = DmVideoJoinMode.VIDEO_ONLY
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SnapBlue,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dm_prejoin_video_only_button")
+                    ) {
+                        Text("Join Video (Audio Off)", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = {
+                            pendingPreJoinVideoChoice = null
+                            if (subMicDisabled || (!myStaffTier.isAdmin() && userProfile.disableMic)) {
+                                scope.launch {
+                                    snackbarHostState.showTopMessage("Microphone access is disabled on your account.")
+                                }
+                                return@Button
+                            }
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (micGranted) {
+                                viewModel.joinAudioOnlyOnThread(myEffectiveName)
+                            } else {
+                                pendingPreJoinMicRequest = Triple(targetUid, targetName, "AUDIO")
+                                pendingMicAction = "PREJOIN_AUDIO_ONLY"
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dm_prejoin_audio_only_button")
+                    ) {
+                        Text("Join Audio Only", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = {
+                            pendingPreJoinVideoChoice = null
+                            if (subMicDisabled || (!myStaffTier.isAdmin() && userProfile.disableMic)) {
+                                if (popOutFloating) {
+                                    popOutDmFloatingVideoNow(
+                                        uid = targetUid,
+                                        displayName = targetName,
+                                        keepPttActive = false,
+                                        joinMode = DmVideoJoinMode.LISTEN_ONLY
+                                    )
+                                } else {
+                                    openDmMiniVideoNow(
+                                        uid = targetUid,
+                                        displayName = targetName,
+                                        keepPttActive = false,
+                                        joinMode = DmVideoJoinMode.LISTEN_ONLY
+                                    )
+                                }
+                                return@Button
+                            }
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (micGranted) {
+                                if (popOutFloating) {
+                                    popOutDmFloatingVideoNow(
+                                        uid = targetUid,
+                                        displayName = targetName,
+                                        keepPttActive = false,
+                                        joinMode = DmVideoJoinMode.VIDEO_AND_AUDIO
+                                    )
+                                } else {
+                                    openDmMiniVideoNow(
+                                        uid = targetUid,
+                                        displayName = targetName,
+                                        keepPttActive = false,
+                                        joinMode = DmVideoJoinMode.VIDEO_AND_AUDIO
+                                    )
+                                }
+                            } else {
+                                pendingPreJoinMicRequest = Triple(
+                                    targetUid,
+                                    targetName,
+                                    if (popOutFloating) "FLOAT" else "MINI"
+                                )
+                                pendingMicAction = "PREJOIN_VIDEO_AND_AUDIO"
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SafetyEmerald,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dm_prejoin_video_and_audio_button")
+                    ) {
+                        Text("Join Video & Audio", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingPreJoinVideoChoice = null },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_prejoin_cancel_button")
+                ) {
+                    Text("Not Now")
+                }
+            }
+        )
+    }
+
     pendingVideoAudioConsent?.let { prompt ->
         AlertDialog(
             onDismissRequest = { viewModel.declineVideoCallAudioTransmit() },
@@ -6349,6 +6611,96 @@ fun DirectChatScreen(
                         .testTag("dm_video_audio_reject_button")
                 ) {
                     Text("Listen Only")
+                }
+            }
+        )
+    }
+
+    pendingPeerAudioJoinPrompt?.let { audioPrompt ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPeerAudioJoinPromptKeepMuted() },
+            modifier = Modifier.testTag("dm_peer_audio_join_prompt_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Join audio on live video",
+                    tint = SafetyEmerald,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (audioPrompt.isBroadcasterSide) {
+                        "${audioPrompt.peerName} Joined With Audio"
+                    } else {
+                        "${audioPrompt.peerName} Turned On Audio"
+                    },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (audioPrompt.isBroadcasterSide) {
+                            "${audioPrompt.peerName} chose to join Audio on your live video. Do you want to enable audio too, listen only, or keep audio off?"
+                        } else {
+                            "${audioPrompt.peerName} turned on live audio during video. Choose if you want to talk + listen, listen only, or keep audio off:"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            if (subMicDisabled || (!myStaffTier.isAdmin() && userProfile.disableMic)) {
+                                viewModel.clearPendingPeerAudioJoinPromptListenOnly()
+                                return@Button
+                            }
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (micGranted) {
+                                viewModel.clearPendingPeerAudioJoinPromptAndAccept(myEffectiveName)
+                            } else {
+                                pendingMicAction = "PEER_AUDIO_JOIN_ACCEPT"
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SafetyEmerald,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dm_peer_audio_join_accept_button")
+                    ) {
+                        Text("Turn On Audio & Mic", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { viewModel.clearPendingPeerAudioJoinPromptListenOnly() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dm_peer_audio_join_listen_button")
+                    ) {
+                        Text("Listen Only (Audio On)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissPeerAudioJoinPromptKeepMuted() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_peer_audio_join_keep_off_button")
+                ) {
+                    Text("Keep Audio Off")
                 }
             }
         )

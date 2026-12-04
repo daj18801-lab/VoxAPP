@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.ChatBubble
@@ -1052,6 +1055,17 @@ fun FriendsScreen(
 
     if (showAddByHandleDialog) {
         val cleanHandle = exactHandleInput.trim().removePrefix("@").trim()
+        val matchingPeople = remember(directoryEntries, connectedUserIds, cleanHandle) {
+            directoryEntries.filter { entry ->
+                val resolvedName = entry.effectiveDisplayName().ifBlank { entry.displayName }
+                !connectedUserIds.contains(entry.userId) && (
+                    cleanHandle.isEmpty() ||
+                        resolvedName.contains(cleanHandle, ignoreCase = true) ||
+                        entry.displayName.contains(cleanHandle, ignoreCase = true) ||
+                        (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(cleanHandle, ignoreCase = true))
+                    )
+            }.take(30)
+        }
         AlertDialog(
             onDismissRequest = { showAddByHandleDialog = false },
             icon = {
@@ -1066,7 +1080,7 @@ fun FriendsScreen(
                     text = if (viewerIsAdult18Plus) {
                         "Add Relative or Family Friend"
                     } else {
-                        "Add Friend by @handle"
+                        "Add Friend"
                     }
                 )
             },
@@ -1074,9 +1088,9 @@ fun FriendsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (viewerIsAdult18Plus) {
-                            "Enter their exact @handle. If they are under 18, they must confirm you are a relative or family friend when accepting before you can communicate."
+                            "Search or pick a username below, or enter their exact @handle. If they are under 18, they must confirm you are a relative or family friend when accepting."
                         } else {
-                            "Enter the person's exact @handle to send them a friend request."
+                            "Pick a username below or enter someone's exact @handle to send a friend request."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1084,13 +1098,79 @@ fun FriendsScreen(
                     OutlinedTextField(
                         value = exactHandleInput,
                         onValueChange = { exactHandleInput = it.replace(" ", "").take(32) },
-                        label = { Text("Exact @handle") },
+                        label = { Text("Search or enter @handle") },
                         placeholder = { Text("@username") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("add_by_handle_input")
                     )
+                    if (matchingPeople.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            matchingPeople.forEach { person ->
+                                val tier = person.tierEnum()
+                                val resolvedName = person.effectiveDisplayName()
+                                    .ifBlank { person.displayName }
+                                    .ifBlank { person.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSendFriendRequest(person)
+                                            showAddByHandleDialog = false
+                                            exactHandleInput = ""
+                                        }
+                                        .testTag("handle_dialog_user_${person.userId}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SpeakingAvatarCircle(
+                                            displayName = resolvedName,
+                                            colorHex = person.avatarColorHex,
+                                            speakingLevel = 0f,
+                                            micActive = false,
+                                            size = 32.dp,
+                                            photoBase64 = person.photoBase64,
+                                            userId = person.userId
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = resolvedName,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (tier != StaffTier.ADMIN && person.handle.isNotBlank()) {
+                                                Text(
+                                                    text = "@${person.handle}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Add",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {

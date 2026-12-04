@@ -103,6 +103,9 @@ object PrivateVoiceCallSessionManager {
     private val _remoteActiveSpeakerName = MutableStateFlow<String?>(null)
     val remoteActiveSpeakerName: StateFlow<String?> = _remoteActiveSpeakerName.asStateFlow()
 
+    private val _hasRemoteAudioTrack = MutableStateFlow(false)
+    val hasRemoteAudioTrack: StateFlow<Boolean> = _hasRemoteAudioTrack.asStateFlow()
+
     /** Optional hook notified when a call ends externally (e.g., notification End Call button). */
     @Volatile
     var onCallEndedExternally: ((threadId: String) -> Unit)? = null
@@ -161,6 +164,11 @@ object PrivateVoiceCallSessionManager {
                 _remoteActiveSpeakerName.value = speaker
             }
         }
+        scope.launch {
+            roomManager.hasRemoteAudioTrack.collect { hasAudio ->
+                _hasRemoteAudioTrack.value = hasAudio
+            }
+        }
         endCallCollectorJob?.cancel()
         endCallCollectorJob = scope.launch {
             PrivateCallForegroundService.endCallEvents.collect { endedThreadId ->
@@ -215,7 +223,8 @@ object PrivateVoiceCallSessionManager {
         isExplicitVoiceCall: Boolean,
         isListenOnly: Boolean,
         startForegroundService: Boolean,
-        participantIdentityOverride: String? = null
+        participantIdentityOverride: String? = null,
+        initialRemoteAudioMuted: Boolean = false
     ): Result<Unit> = sessionMutex.withLock {
         val appContext = context.applicationContext
         val roomManager = ensureManager(appContext)
@@ -253,6 +262,7 @@ object PrivateVoiceCallSessionManager {
             roomManager.isConnected.value &&
             roomManager.room.state == Room.State.CONNECTED
 
+        val enableAudioRouting = markAsVoiceCall || !initialRemoteAudioMuted
         val safePeer = peerName.ifBlank { "Private Chat" }
         if (alreadyConnectedToSameThread) {
             _activePeerName.value = safePeer
@@ -262,6 +272,11 @@ object PrivateVoiceCallSessionManager {
                     _isExplicitVoiceCall.value = true
                 }
                 _isListenOnlyVoiceCall.value = isListenOnly && !_isMicActive.value
+                roomManager.setRemoteAudioMuted(initialRemoteAudioMuted)
+                roomManager.setAudioRoutingEnabled(enableAudioRouting)
+            } else if (!_isVoiceCallActive.value && !_isMicActive.value) {
+                roomManager.setRemoteAudioMuted(initialRemoteAudioMuted)
+                roomManager.setAudioRoutingEnabled(enableAudioRouting)
             }
             if (startForegroundService) {
                 startForegroundIfPermitted(appContext, threadId, safePeer)
@@ -302,10 +317,12 @@ object PrivateVoiceCallSessionManager {
         _activeThreadId.value = threadId
         _activePeerName.value = safePeer
         _isConnecting.value = true
+        roomManager.setRemoteAudioMuted(initialRemoteAudioMuted)
         val res = roomManager.connectToRoom(
             roomName = "dm_$threadId",
             participantIdentity = effectiveIdentity,
-            participantName = displayName.ifBlank { "Member" }
+            participantName = displayName.ifBlank { "Member" },
+            enableAudioRouting = enableAudioRouting
         )
         _isConnecting.value = false
 
@@ -372,7 +389,11 @@ object PrivateVoiceCallSessionManager {
     }
 
     fun setRemoteAudioMuted(context: Context, muted: Boolean) {
-        ensureManager(context).setRemoteAudioMuted(muted)
+        val mgr = ensureManager(context)
+        mgr.setRemoteAudioMuted(muted)
+        if (muted && !_isVoiceCallActive.value && !_isMicActive.value) {
+            mgr.setAudioRoutingEnabled(false)
+        }
     }
 
     /**
@@ -569,5 +590,6 @@ object PrivateVoiceCallSessionManager {
         _remoteVideoTracks.value = emptyMap()
         _remoteVideoStreams.value = emptyList()
         _remoteActiveSpeakerName.value = null
+        _hasRemoteAudioTrack.value = false
     }
 }

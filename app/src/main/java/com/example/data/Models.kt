@@ -842,6 +842,14 @@ data class UserProfile(
         return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
     }
 
+    fun canCustomizeAppLayout(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val eff = effectiveProTier(tier, nowMs)
+        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
+    }
+
     fun hasCustomAppThemes(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()

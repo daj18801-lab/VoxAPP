@@ -52,12 +52,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -88,6 +91,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhonelinkRing
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Warning
 import com.example.ui.theme.ModAmber
 import androidx.compose.material3.AlertDialog
@@ -126,6 +130,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -245,6 +250,8 @@ import com.example.ui.screens.ChatsHomeScreen
 import com.example.ui.screens.CompanyTeamConsoleScreen
 import com.example.ui.screens.DirectChatScreen
 import com.example.ui.screens.DiscoverUsersScreen
+import com.example.ui.theme.AppLayoutOption
+import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemePreferences
 import com.example.ui.screens.EmployeeWorkHubScreen
 import com.example.ui.screens.FriendsScreen
@@ -258,7 +265,10 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxStageTheme
 import com.example.viewmodel.DirectChatViewModel
+import com.example.viewmodel.DmVideoJoinMode
 import com.example.viewmodel.MainViewModel
+import com.example.viewmodel.PendingDmVideoJoinRequest
+import com.example.viewmodel.PendingDmVideoJoinStore
 import com.example.viewmodel.RoomViewModel
 import com.example.viewmodel.UserProfileViewModel
 import com.google.firebase.Firebase
@@ -1146,8 +1156,10 @@ private fun AuthenticatedVoxStageApp(
     val nightModeEnabled = userProfile?.nightModeEnabled ?: false
     LaunchedEffect(Unit) {
         AppThemePreferences.ensureLoaded(context)
+        AppLayoutPreferences.ensureLoaded(context)
     }
     val selectedAppTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
+    val selectedAppLayout by AppLayoutPreferences.selectedLayout.collectAsStateWithLifecycle()
     var globalVipProExpiryTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(appConfig.globalVipProUntilMillis, appConfig.globalVipProNote) {
         com.example.data.GlobalVipProEventState.updateFromConfig(appConfig)
@@ -1163,8 +1175,14 @@ private fun AuthenticatedVoxStageApp(
     val allowCustomAppThemes = remember(userProfile, staffCapabilities.tier, isGlobalVipProEventActive) {
         userProfile?.hasCustomAppThemes(staffCapabilities.tier) ?: staffCapabilities.isStaff
     }
+    val allowCustomAppLayouts = remember(userProfile, staffCapabilities.tier, isGlobalVipProEventActive) {
+        userProfile?.canCustomizeAppLayout(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    }
     val activeAppTheme = remember(selectedAppTheme, nightModeEnabled, allowCustomAppThemes) {
         AppThemePreferences.resolveTheme(selectedAppTheme, nightModeEnabled, allowCustomAppThemes)
+    }
+    val activeAppLayout = remember(selectedAppLayout, allowCustomAppLayouts) {
+        AppLayoutPreferences.resolveLayout(selectedAppLayout, allowCustomAppLayouts)
     }
     LaunchedEffect(activeAppTheme) {
         AppThemePreferences.setResolvedThemeCache(context, activeAppTheme)
@@ -2442,6 +2460,253 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    // App-wide incoming Live Video prompt: asks partner whether to join Video (Audio Off),
+    // Audio Only, or Video & Audio before connecting any audio or video streams.
+    val dismissedLiveVideoKeys = remember(currentUserId) { mutableStateListOf<String>() }
+    LaunchedEffect(allDirectThreads, currentUserId) {
+        val activeKeys = buildSet {
+            allDirectThreads.forEach { t ->
+                t.videoBroadcasterIds.forEach { uid ->
+                    if (uid.isNotBlank() && uid != currentUserId) {
+                        add("${t.id}:$uid")
+                    }
+                }
+            }
+        }
+        dismissedLiveVideoKeys.removeAll { it !in activeKeys }
+    }
+    val pendingExternalVideoJoinState by PendingDmVideoJoinStore.pending.collectAsStateWithLifecycle()
+    val incomingLiveVideoInvite = remember(
+        allDirectThreads,
+        currentUserId,
+        dismissedLiveVideoKeys.size,
+        isClearingOnLogin,
+        isSuspendedNow,
+        isReturningDeviceFlagged,
+        isCompanySubAccountLockedOut,
+        incomingVoiceCallThread,
+        isLockScreenOpen,
+        activePrivateCallThreadId,
+        isAnyPrivateVoiceCallActive,
+        isAnyPrivateCamActive,
+        isAnyPrivateSessionConnected,
+        globalFloatingVideoForWakeLock,
+        pendingExternalVideoJoinState
+    ) {
+        if (isClearingOnLogin ||
+            isSuspendedNow ||
+            isReturningDeviceFlagged ||
+            isCompanySubAccountLockedOut ||
+            incomingVoiceCallThread != null ||
+            isLockScreenOpen ||
+            pendingExternalVideoJoinState != null
+        ) {
+            null
+        } else {
+            var matched: Triple<DirectThread, String, String>? = null
+            for (thread in allDirectThreads) {
+                if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) continue
+                val broadcasterUid = thread.videoBroadcasterIds.firstOrNull { uid ->
+                    uid.isNotBlank() && uid != currentUserId
+                } ?: continue
+                val key = "${thread.id}:$broadcasterUid"
+                if (key in dismissedLiveVideoKeys) continue
+                val alreadyConnectedOnThread = activePrivateCallThreadId == thread.id &&
+                    (isAnyPrivateVoiceCallActive || isAnyPrivateCamActive || isAnyPrivateSessionConnected)
+                val alreadyFloatingOnThread =
+                    globalFloatingVideoForWakeLock?.sourceType == FloatingVideoSourceType.DM &&
+                        globalFloatingVideoForWakeLock?.sourceId == thread.id
+                if (alreadyConnectedOnThread || alreadyFloatingOnThread) continue
+                val baseName = if (thread.isGroup) {
+                    thread.participantNamesById[broadcasterUid]?.ifBlank { null }
+                        ?: thread.displayTitle(currentUserId)
+                } else {
+                    thread.otherName(currentUserId)
+                }.ifBlank { "VOX User" }
+                val resolvedName = com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                    context = context,
+                    friendUserId = broadcasterUid,
+                    fallbackName = baseName
+                )
+                matched = Triple(thread, broadcasterUid, resolvedName)
+                break
+            }
+            matched
+        }
+    }
+
+    var pendingVideoAudioOnlyThread by remember { mutableStateOf<DirectThread?>(null) }
+    var pendingVideoAndAudioInvite by remember { mutableStateOf<Triple<DirectThread, String, String>?>(null) }
+
+    fun connectVideoAudioOnlyNow(targetThread: DirectThread) {
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(targetThread.id)
+        if (!allowed) {
+            scope.launch {
+                snackbarHostState.showTopMessage(reason ?: "You can only be in 1 phone voice call at a time.")
+            }
+            return
+        }
+        val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+        if (!voiceQuotaOk) {
+            scope.launch {
+                snackbarHostState.showTopMessage(voiceQuotaMsg ?: "Voice call limit reached.")
+            }
+            return
+        }
+        val micRestricted = !staffCapabilities.isAdmin && userProfile?.disableMic == true
+        if (micRestricted) {
+            scope.launch {
+                snackbarHostState.showTopMessage("Microphone access is disabled on your account.")
+            }
+            return
+        }
+        val myName = userProfile?.effectiveDisplayName()?.ifBlank { initialDisplayName } ?: initialDisplayName
+        val peerTitle = targetThread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+        scope.launch {
+            LivePttSessionManager.pauseAllPttForVoiceCall(context)
+            val connectRes = PrivateVoiceCallSessionManager.connectForThread(
+                context = context,
+                threadId = targetThread.id,
+                peerName = peerTitle,
+                userId = currentUserId,
+                displayName = myName.ifBlank { "Member" },
+                markAsVoiceCall = true,
+                isExplicitVoiceCall = true,
+                isListenOnly = false,
+                startForegroundService = true,
+                initialRemoteAudioMuted = false
+            )
+            if (connectRes.isFailure) {
+                LivePttSessionManager.resumePausedPttAfterVoiceCall(context)
+                snackbarHostState.showTopMessage(
+                    connectRes.exceptionOrNull()?.message ?: "Could not connect audio."
+                )
+                return@launch
+            }
+            PrivateVoiceCallSessionManager.setRemoteAudioMuted(context, false)
+            PrivateVoiceCallSessionManager.setMicEnabled(
+                context = context,
+                threadId = targetThread.id,
+                peerName = peerTitle,
+                enabled = true,
+                markExplicitVoiceCall = true
+            )
+            val viewedTid = if (currentRoute == ROUTE_DM) backStackEntry?.arguments?.getString("threadId") else null
+            if (viewedTid != targetThread.id) {
+                navigateForward(dmRoute(targetThread.id))
+            }
+            snackbarHostState.showTopMessage("Joined $peerTitle with audio only.")
+        }
+    }
+
+    val videoAudioOnlyMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingVideoAudioOnlyThread
+        pendingVideoAudioOnlyThread = null
+        if (granted && target != null) {
+            connectVideoAudioOnlyNow(target)
+        } else if (!granted) {
+            scope.launch {
+                snackbarHostState.showTopMessage("Microphone permission is required to join audio.")
+            }
+        }
+    }
+
+    fun requestJoinVideoAudioOnly(targetThread: DirectThread, broadcasterUid: String) {
+        val key = "${targetThread.id}:$broadcasterUid"
+        if (key !in dismissedLiveVideoKeys) dismissedLiveVideoKeys.add(key)
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            connectVideoAudioOnlyNow(targetThread)
+        } else {
+            pendingVideoAudioOnlyThread = targetThread
+            videoAudioOnlyMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun openVideoWithModeFromPrompt(
+        targetThread: DirectThread,
+        broadcasterUid: String,
+        broadcasterName: String,
+        joinMode: DmVideoJoinMode
+    ) {
+        val key = "${targetThread.id}:$broadcasterUid"
+        if (key !in dismissedLiveVideoKeys) dismissedLiveVideoKeys.add(key)
+        PendingDmVideoJoinStore.request(
+            PendingDmVideoJoinRequest(
+                threadId = targetThread.id,
+                broadcasterUid = broadcasterUid,
+                broadcasterName = broadcasterName,
+                joinMode = joinMode,
+                popOutFloating = false
+            )
+        )
+        val viewedTid = if (currentRoute == ROUTE_DM) backStackEntry?.arguments?.getString("threadId") else null
+        if (viewedTid != targetThread.id) {
+            navigateForward(dmRoute(targetThread.id))
+        }
+    }
+
+    val videoAndAudioMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val invite = pendingVideoAndAudioInvite
+        pendingVideoAndAudioInvite = null
+        if (invite != null) {
+            val (t, bUid, bName) = invite
+            if (granted) {
+                openVideoWithModeFromPrompt(t, bUid, bName, DmVideoJoinMode.VIDEO_AND_AUDIO)
+            } else {
+                openVideoWithModeFromPrompt(t, bUid, bName, DmVideoJoinMode.VIDEO_ONLY)
+                scope.launch {
+                    snackbarHostState.showTopMessage("Mic permission denied — joining video with audio off.")
+                }
+            }
+        }
+    }
+
+    fun requestJoinVideoAndAudio(targetThread: DirectThread, broadcasterUid: String, broadcasterName: String) {
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(targetThread.id)
+        if (!allowed) {
+            scope.launch {
+                snackbarHostState.showTopMessage(reason ?: "You can only be in 1 phone voice call at a time.")
+            }
+            return
+        }
+        val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
+        if (!voiceQuotaOk) {
+            val key = "${targetThread.id}:$broadcasterUid"
+            if (key !in dismissedLiveVideoKeys) dismissedLiveVideoKeys.add(key)
+            scope.launch {
+                snackbarHostState.showTopMessage(voiceQuotaMsg ?: "Voice call limit reached — joining video with audio off.")
+            }
+            openVideoWithModeFromPrompt(targetThread, broadcasterUid, broadcasterName, DmVideoJoinMode.VIDEO_ONLY)
+            return
+        }
+        val micRestricted = !staffCapabilities.isAdmin && userProfile?.disableMic == true
+        if (micRestricted) {
+            scope.launch {
+                snackbarHostState.showTopMessage("Microphone is disabled — joining video with audio off.")
+            }
+            openVideoWithModeFromPrompt(targetThread, broadcasterUid, broadcasterName, DmVideoJoinMode.VIDEO_ONLY)
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            openVideoWithModeFromPrompt(targetThread, broadcasterUid, broadcasterName, DmVideoJoinMode.VIDEO_AND_AUDIO)
+        } else {
+            pendingVideoAndAudioInvite = Triple(targetThread, broadcasterUid, broadcasterName)
+            videoAndAudioMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     var lastAlertedPriorityChirpMs by remember(currentUserId) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(directThreadsState, currentUserId, isDndActive) {
         val threads = (directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
@@ -2794,20 +3059,28 @@ private fun AuthenticatedVoxStageApp(
                 )
             }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useRail = maxWidth >= 600.dp
-                val visibleStandardTopDestinations = remember(appConfig.hiddenTabs) {
-                    val filtered = topDestinations.filter { dest ->
-                        val tabKey = when (dest.route) {
-                            ROUTE_CHATS -> AppConfig.TAB_CHATS
-                            ROUTE_DISCOVER_USERS -> AppConfig.TAB_DISCOVER
-                            ROUTE_DISCOVER -> AppConfig.TAB_ROOMS
-                            ROUTE_PROFILE -> AppConfig.TAB_PROFILE
-                            else -> ""
+                val isWideViewport = maxWidth >= 600.dp
+                val useSideRail = showTopNav && (isWideViewport || activeAppLayout == AppLayoutOption.SIDE_RAIL)
+                val useTopTabs = showTopNav && !isWideViewport && activeAppLayout == AppLayoutOption.TOP_SWITCHER
+                val useBottomNav = showTopNav && !useSideRail && !useTopTabs
+                val activeNavDestinations = when {
+                    isSubAccount -> subAccountTopDestinations
+                    isBusinessAccount -> businessOwnerTopDestinations
+                    else -> {
+                        val filtered = topDestinations.filter { dest ->
+                            val tabKey = when (dest.route) {
+                                ROUTE_CHATS -> AppConfig.TAB_CHATS
+                                ROUTE_DISCOVER_USERS -> AppConfig.TAB_DISCOVER
+                                ROUTE_DISCOVER -> AppConfig.TAB_ROOMS
+                                ROUTE_PROFILE -> AppConfig.TAB_PROFILE
+                                else -> ""
+                            }
+                            tabKey.isEmpty() || !appConfig.isTabHidden(tabKey)
                         }
-                        tabKey.isEmpty() || !appConfig.isTabHidden(tabKey)
+                        filtered.ifEmpty { listOf(topDestinations.first()) }
                     }
-                    filtered.ifEmpty { listOf(topDestinations.first()) }
                 }
+                val visibleStandardTopDestinations = activeNavDestinations
 
                 // If the user is currently viewing a tab that Admin hid, redirect to the first visible tab.
                 LaunchedEffect(currentRoute, visibleStandardTopDestinations, isSubAccount, isBusinessAccount) {
@@ -2820,45 +3093,62 @@ private fun AuthenticatedVoxStageApp(
                     }
                 }
 
+                fun navBadgeCountFor(dest: TopDestination): Int = when (dest.route) {
+                    ROUTE_CHATS -> unreadChatsCount
+                    ROUTE_WORK_HUB -> unackWorkOrdersCount
+                    ROUTE_DISCOVER_USERS -> incomingRequestsCount
+                    ROUTE_FRIENDS -> if (isBusinessAccount) incomingRequestsCount else 0
+                    else -> 0
+                }
+
+                fun isNavDestSelected(dest: TopDestination): Boolean = currentRoute == dest.route ||
+                    (!isSubAccount && !isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_FRIENDS)
+
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
-                    bottomBar = {
-                        if (showTopNav && !useRail) {
-                            val activeDestinations = when {
-                                isSubAccount -> subAccountTopDestinations
-                                isBusinessAccount -> businessOwnerTopDestinations
-                                else -> visibleStandardTopDestinations
-                            }
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                androidx.compose.material3.HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                                    thickness = 0.8.dp
+                    topBar = {
+                        if (useTopTabs) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                tonalElevation = 4.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("top_switcher_nav_bar"),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                                 )
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 4.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    activeDestinations.forEach { dest ->
-                                        val selected = currentRoute == dest.route ||
-                                            (!isSubAccount && !isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_FRIENDS)
-                                        val badgeCount = when (dest.route) {
-                                            ROUTE_CHATS -> unreadChatsCount
-                                            ROUTE_WORK_HUB -> unackWorkOrdersCount
-                                            ROUTE_DISCOVER_USERS -> incomingRequestsCount
-                                            ROUTE_FRIENDS -> if (isBusinessAccount) incomingRequestsCount else 0
-                                            else -> 0
-                                        }
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { navigateToTopTab(dest.route) },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                            ),
-                                            icon = {
+                                    activeNavDestinations.forEach { dest ->
+                                        val selected = isNavDestSelected(dest)
+                                        val badgeCount = navBadgeCountFor(dest)
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable { navigateToTopTab(dest.route) }
+                                                .testTag(dest.testTag)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
                                                 if (badgeCount > 0) {
                                                     BadgedBox(
                                                         badge = {
@@ -2872,29 +3162,279 @@ private fun AuthenticatedVoxStageApp(
                                                     ) {
                                                         Icon(
                                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                            contentDescription = dest.label
+                                                            contentDescription = dest.label,
+                                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(18.dp)
                                                         )
                                                     }
                                                 } else {
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                        contentDescription = dest.label
+                                                        contentDescription = dest.label,
+                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
-                                            },
-                                            label = {
+                                                Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
                                                     text = dest.label,
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                                                     ),
+                                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                            },
-                                            modifier = Modifier.testTag(dest.testTag)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    bottomBar = {
+                        if (useBottomNav) {
+                            when (activeAppLayout) {
+                                AppLayoutOption.FLOATING_PILL -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .testTag("floating_pill_nav_bar"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            tonalElevation = 6.dp,
+                                            shadowElevation = 10.dp,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                activeNavDestinations.forEach { dest ->
+                                                    val selected = isNavDestSelected(dest)
+                                                    val badgeCount = navBadgeCountFor(dest)
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clickable { navigateToTopTab(dest.route) }
+                                                            .testTag(dest.testTag)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            if (badgeCount > 0) {
+                                                                BadgedBox(
+                                                                    badge = {
+                                                                        Badge(
+                                                                            containerColor = LiveCoral,
+                                                                            contentColor = Color.White
+                                                                        ) {
+                                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                        contentDescription = dest.label,
+                                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        modifier = Modifier.size(21.dp)
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                    contentDescription = dest.label,
+                                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(21.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = dest.label,
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                                ),
+                                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AppLayoutOption.COMPACT_ZEN -> {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 2.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("compact_zen_nav_bar")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .navigationBarsPadding()
+                                        ) {
+                                            androidx.compose.material3.HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                thickness = 0.6.dp
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 54.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                activeNavDestinations.forEach { dest ->
+                                                    val selected = isNavDestSelected(dest)
+                                                    val badgeCount = navBadgeCountFor(dest)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(
+                                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                                else Color.Transparent
+                                                            )
+                                                            .clickable { navigateToTopTab(dest.route) }
+                                                            .testTag(dest.testTag),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Column(
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            if (badgeCount > 0) {
+                                                                BadgedBox(
+                                                                    badge = {
+                                                                        Badge(
+                                                                            containerColor = LiveCoral,
+                                                                            contentColor = Color.White
+                                                                        ) {
+                                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                        contentDescription = dest.label,
+                                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        modifier = Modifier.size(22.dp)
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                    contentDescription = dest.label,
+                                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(22.dp)
+                                                                )
+                                                            }
+                                                            if (selected) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .width(16.dp)
+                                                                        .height(3.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(MaterialTheme.colorScheme.primary)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        androidx.compose.material3.HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                            thickness = 0.8.dp
                                         )
+                                        NavigationBar(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 4.dp
+                                        ) {
+                                            activeNavDestinations.forEach { dest ->
+                                                val selected = isNavDestSelected(dest)
+                                                val badgeCount = navBadgeCountFor(dest)
+                                                NavigationBarItem(
+                                                    selected = selected,
+                                                    onClick = { navigateToTopTab(dest.route) },
+                                                    colors = NavigationBarItemDefaults.colors(
+                                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                                    ),
+                                                    icon = {
+                                                        if (badgeCount > 0) {
+                                                            BadgedBox(
+                                                                badge = {
+                                                                    Badge(
+                                                                        containerColor = LiveCoral,
+                                                                        contentColor = Color.White
+                                                                    ) {
+                                                                        Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                                    }
+                                                                }
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                    contentDescription = dest.label
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Icon(
+                                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                contentDescription = dest.label
+                                                            )
+                                                        }
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = dest.label,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                            ),
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag(dest.testTag)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2910,26 +3450,21 @@ private fun AuthenticatedVoxStageApp(
                                 } else {
                                     0.dp
                                 },
-                                bottom = if (showTopNav && !useRail) innerPadding.calculateBottomPadding() else 0.dp
+                                bottom = if (showTopNav) innerPadding.calculateBottomPadding() else 0.dp
                             )
                     ) {
-                        if (showTopNav && useRail) {
-                            val activeDestinations = when {
-                                isSubAccount -> subAccountTopDestinations
-                                isBusinessAccount -> businessOwnerTopDestinations
-                                else -> visibleStandardTopDestinations
-                            }
-                            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                                activeDestinations.forEach { dest ->
-                                    val selected = currentRoute == dest.route ||
-                                        (!isSubAccount && !isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_FRIENDS)
-                                    val badgeCount = when (dest.route) {
-                                        ROUTE_CHATS -> unreadChatsCount
-                                        ROUTE_WORK_HUB -> unackWorkOrdersCount
-                                        ROUTE_DISCOVER_USERS -> incomingRequestsCount
-                                        ROUTE_FRIENDS -> if (isBusinessAccount) incomingRequestsCount else 0
-                                        else -> 0
-                                    }
+                        if (useSideRail) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .then(
+                                        if (!isWideViewport) Modifier.width(72.dp) else Modifier
+                                    )
+                                    .testTag("side_rail_nav_bar")
+                            ) {
+                                activeNavDestinations.forEach { dest ->
+                                    val selected = isNavDestSelected(dest)
+                                    val badgeCount = navBadgeCountFor(dest)
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { navigateToTopTab(dest.route) },
@@ -2960,7 +3495,9 @@ private fun AuthenticatedVoxStageApp(
                                         label = {
                                             Text(
                                                 text = dest.label,
-                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         modifier = Modifier.testTag(dest.testTag)
@@ -3015,6 +3552,12 @@ private fun AuthenticatedVoxStageApp(
                                         onOpenBuyPoints = ::openProfileBuyPoints,
                                         onOpenUserProfile = ::openUserProfile,
                                         onOpenFriendsTab = { navigateToTopTab(ROUTE_FRIENDS) },
+                                        onSendFriendRequest = mainViewModel::sendFriendRequest,
+                                        onSendFriendRequestByHandle = { handle ->
+                                            mainViewModel.sendFriendRequestByHandle(handle)
+                                        },
+                                        onAcceptFriendRequest = ::handleAcceptFriendRequest,
+                                        onDeclineOrRemoveFriendship = mainViewModel::removeOrDeclineFriendship,
                                         onOpenRoomsTab = { navigateToTopTab(ROUTE_DISCOVER) },
                                         onOpenProfileTab = { navigateToTopTab(ROUTE_PROFILE) },
                                         safetyBadgeCount = safetyBadgeCount,
@@ -5153,6 +5696,203 @@ private fun AuthenticatedVoxStageApp(
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // App-wide Incoming Live Video invite prompt (asks peer to choose Video vs Audio first)
+                val videoInvite = incomingLiveVideoInvite
+                if (videoInvite != null) {
+                    val (videoThread, broadcasterUid, broadcasterName) = videoInvite
+                    val videoKey = "${videoThread.id}:$broadcasterUid"
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.60f))
+                            .clickable(enabled = true, onClick = {})
+                            .padding(horizontal = 20.dp)
+                            .testTag("incoming_live_video_overlay"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(26.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                            tonalElevation = 10.dp,
+                            shadowElevation = 18.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 420.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(62.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = "Live video invite",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (videoThread.isGroup) {
+                                            "Live Group Video · ${videoThread.displayTitle(currentUserId)}"
+                                        } else {
+                                            "Started Live Video"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = broadcasterName,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Would you like to join Video, Audio, or both? Video starts with audio off unless you choose Audio.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(2.dp))
+
+                                Button(
+                                    onClick = {
+                                        val (callAllowed, blockReason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(videoThread.id)
+                                        if (!callAllowed) {
+                                            scope.launch {
+                                                snackbarHostState.showTopMessage(blockReason ?: "You can only be in 1 phone voice call at a time.")
+                                            }
+                                        } else {
+                                            openVideoWithModeFromPrompt(
+                                                targetThread = videoThread,
+                                                broadcasterUid = broadcasterUid,
+                                                broadcasterName = broadcasterName,
+                                                joinMode = DmVideoJoinMode.VIDEO_ONLY
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("incoming_video_join_video_only_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = "Join video with audio off",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Join Video (Audio Off)",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        requestJoinVideoAudioOnly(
+                                            targetThread = videoThread,
+                                            broadcasterUid = broadcasterUid
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SafetyEmerald,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("incoming_video_join_audio_only_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Join audio only",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Join Audio Only",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        requestJoinVideoAndAudio(
+                                            targetThread = videoThread,
+                                            broadcasterUid = broadcasterUid,
+                                            broadcasterName = broadcasterName
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("incoming_video_join_both_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Join video and audio",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Join Video & Audio",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = {
+                                        if (videoKey !in dismissedLiveVideoKeys) {
+                                            dismissedLiveVideoKeys.add(videoKey)
+                                        }
+                                        scope.launch {
+                                            snackbarHostState.showTopMessage("Declined live video from $broadcasterName.")
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("incoming_video_decline_button")
+                                ) {
+                                    Text(
+                                        text = "Decline",
+                                        color = LiveCoral,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }

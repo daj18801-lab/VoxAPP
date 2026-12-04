@@ -716,17 +716,12 @@ fun PriorityChirpPinnedInboxCard(
                             !activeVoiceOrPttLabel.isNullOrBlank() &&
                             !activeVoiceOrPttLabel.equals("PTT", ignoreCase = true)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = SafetyEmerald
-                            ) {
-                                Text(
-                                    text = activeVoiceOrPttLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                            Text(
+                                text = "· $activeVoiceOrPttLabel",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SafetyEmerald,
+                                maxLines = 1
+                            )
                         }
                     }
                     Text(
