@@ -712,12 +712,15 @@ fun DmHeaderCompactIconButton(
     testTag: String,
     enabled: Boolean = true,
     borderColor: Color? = null,
+    circleSize: androidx.compose.ui.unit.Dp = 32.dp,
+    touchWidth: androidx.compose.ui.unit.Dp = 34.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 17.dp,
     onClick: () -> Unit
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(width = 34.dp, height = 48.dp)
+            .size(width = touchWidth, height = 48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
@@ -726,14 +729,14 @@ fun DmHeaderCompactIconButton(
             shape = CircleShape,
             color = containerColor,
             border = borderColor?.let { BorderStroke(1.dp, it) },
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(circleSize)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = if (enabled) contentColor else contentColor.copy(alpha = 0.45f),
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(iconSize)
                 )
             }
         }

@@ -99,6 +99,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +125,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -500,6 +503,7 @@ fun ProfileScreen(
         AppLayoutPreferences.resolveLayout(selectedAppLayout, canUseCustomAppLayouts)
     }
     var showVipLayoutUpgradeDialog by remember { mutableStateOf(false) }
+    var showQuickLayoutDialog by remember { mutableStateOf(false) }
     var invisibleModePreferred by remember { mutableStateOf(userProfile?.invisibleModePreferred ?: false) }
     var selectedSex by remember { mutableStateOf(userProfile?.sexEnum() ?: UserSex.UNSPECIFIED) }
     var ageInput by remember {
@@ -674,7 +678,8 @@ fun ProfileScreen(
         showNeedPointsForBoostDialog ||
         showJoinCompanyDialog ||
         showWelcomeGuide ||
-        showQuickStatusMenu
+        showQuickStatusMenu ||
+        showQuickLayoutDialog
 
     BackHandler(enabled = hasAnyOpenOverlay || tabHistory.isNotEmpty() || canNavigateBackTab) {
         when {
@@ -691,6 +696,7 @@ fun ProfileScreen(
             showJoinCompanyDialog -> showJoinCompanyDialog = false
             showWelcomeGuide -> showWelcomeGuide = false
             showQuickStatusMenu -> showQuickStatusMenu = false
+            showQuickLayoutDialog -> showQuickLayoutDialog = false
             tabHistory.isNotEmpty() -> {
                 val (prevTab, prevSub) = tabHistory.removeAt(tabHistory.lastIndex)
                 selectedTab = prevTab
@@ -806,6 +812,40 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Surface(
+                            onClick = { showQuickLayoutDialog = true },
+                            shape = CircleShape,
+                            color = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.CLASSIC_DOCK) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.CLASSIC_DOCK) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(38.dp)
+                                .testTag("profile_top_layout_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = "Choose App Layout",
+                                    tint = if (canUseCustomAppLayouts) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        ModAmber
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                         Surface(
                             onClick = { showWelcomeGuide = true },
                             shape = CircleShape,
@@ -4563,6 +4603,162 @@ fun ProfileScreen(
                 }
             }
         )
+    }
+
+    if (showQuickLayoutDialog) {
+        Dialog(
+            onDismissRequest = { showQuickLayoutDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 520.dp)
+                    .testTag("app_layout_quick_dialog")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Layers,
+                            contentDescription = "App Layouts",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Choose App Layout",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (canUseCustomAppLayouts) {
+                                    "VIP Pro, Staff & Admin layouts — tap any style to switch immediately"
+                                } else {
+                                    "Custom navigation layouts are included with VIP Pro, Staff & Admin"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { showQuickLayoutDialog = false },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("app_layout_quick_close_button")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close app layouts")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 390.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(AppLayoutOption.entries, key = { "quick_layout_${it.id}" }) { layoutOption ->
+                            val isSelected = activeAppLayout == layoutOption
+                            val isLocked = layoutOption.isVipOrStaffOnly && !canUseCustomAppLayouts
+                            Surface(
+                                onClick = {
+                                    if (isLocked) {
+                                        showQuickLayoutDialog = false
+                                        showVipLayoutUpgradeDialog = true
+                                    } else {
+                                        AppLayoutPreferences.setLayout(context, layoutOption)
+                                        Toast.makeText(
+                                            context,
+                                            "App layout switched to ${layoutOption.label}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        showQuickLayoutDialog = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                    alpha = if (isSelected) 0.9f else if (isLocked) 0.35f else 0.5f
+                                ),
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_app_layout_option_${layoutOption.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(modifier = Modifier.width(86.dp)) {
+                                        AppLayoutPreviewDiagram(
+                                            option = layoutOption,
+                                            isSelected = isSelected,
+                                            isLocked = isLocked
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = layoutOption.label,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (isLocked) {
+                                                "${layoutOption.subtitle} · VIP Pro / Staff"
+                                            } else {
+                                                layoutOption.subtitle
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isLocked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Active layout",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else if (isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "VIP Pro or Staff required",
+                                            tint = ModAmber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     reportTarget?.let { target ->

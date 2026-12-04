@@ -541,6 +541,21 @@ class RoomViewModel(
         }
     }
 
+    private fun hasAnyLiveListenerInRoom(): Boolean {
+        val otherFirestoreParticipant = (participantsState.value as? UiState.Success)?.data
+            ?.any { it.userId != currentUserId } == true
+        val otherLiveKitParticipant = runCatching {
+            liveKitManager.room.remoteParticipants.values.any { participant ->
+                val identity = participant.identity?.value.orEmpty()
+                identity.isNotBlank() &&
+                    identity != currentUserId &&
+                    identity != "${currentUserId}_vid"
+            }
+        }.getOrDefault(false)
+        val roomCountIndicatesOther = ((roomState.value as? UiState.Success)?.data?.participantCount ?: 0L) > 1L
+        return otherFirestoreParticipant || otherLiveKitParticipant || roomCountIndicatesOther
+    }
+
     fun setMicLive(active: Boolean) {
         val room = (roomState.value as? UiState.Success)?.data
         val caps = _staffCapabilities.value
@@ -594,7 +609,7 @@ class RoomViewModel(
         if (active) {
             voiceMeterEngine.start(viewModelScope)
             startLevelSyncLoop()
-            if (_pushToTalkMode.value && !_isCurrentlyInvisible.value) {
+            if (_pushToTalkMode.value && !_isCurrentlyInvisible.value && !hasAnyLiveListenerInRoom()) {
                 runCatching {
                     if (roomPttClipRecorder.startRecording(maxDurationSeconds = VoiceNoteRecorder.PRO_MAX_DURATION_SECONDS)) {
                         roomPttClipStartedAtMs = System.currentTimeMillis()
@@ -611,7 +626,7 @@ class RoomViewModel(
             if (roomPttClipRecorder.isRecording) {
                 val elapsedMs = System.currentTimeMillis() - roomPttClipStartedAtMs
                 roomPttClipStartedAtMs = 0L
-                if (elapsedMs >= 450L) {
+                if (elapsedMs >= 450L && !hasAnyLiveListenerInRoom()) {
                     val activeRoom = room
                     val activeProfile = profile
                     val activeCaps = caps
@@ -619,6 +634,7 @@ class RoomViewModel(
                         val recorded = runCatching { roomPttClipRecorder.stopAndEncode() }.getOrNull()
                             ?: return@launch
                         if (recorded.audioBase64.isBlank()) return@launch
+                        if (hasAnyLiveListenerInRoom()) return@launch
                         val participants = (participantsState.value as? UiState.Success)?.data.orEmpty()
                         val rawRole = participants.firstOrNull { it.userId == currentUserId }?.roleEnum()
                         val myRole = when {

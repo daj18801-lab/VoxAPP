@@ -3457,6 +3457,8 @@ private fun AuthenticatedVoxStageApp(
                             NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
                                     .then(
                                         if (!isWideViewport) Modifier.width(72.dp) else Modifier
                                     )

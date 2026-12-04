@@ -5,6 +5,11 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -49,6 +54,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lock
@@ -189,13 +196,13 @@ private fun ChatsTopBarIconButton(
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(width = 38.dp, height = 48.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = CircleShape,
             color = containerColor,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(32.dp)
         ) {
             IconButton(
                 onClick = onClick,
@@ -210,7 +217,10 @@ private fun ChatsTopBarIconButton(
                                 containerColor = LiveCoral,
                                 contentColor = Color.White
                             ) {
-                                Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                Text(
+                                    text = if (badgeCount > 9) "9+" else "$badgeCount",
+                                    fontSize = 9.sp
+                                )
                             }
                         }
                     ) {
@@ -218,7 +228,7 @@ private fun ChatsTopBarIconButton(
                             imageVector = icon,
                             contentDescription = contentDescription,
                             tint = iconTint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 } else {
@@ -226,7 +236,7 @@ private fun ChatsTopBarIconButton(
                         imageVector = icon,
                         contentDescription = contentDescription,
                         tint = iconTint,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -404,6 +414,9 @@ fun ChatsHomeScreen(
     }
     var quickStartDismissed by remember(currentUserId) {
         mutableStateOf(com.example.ui.components.VoxQuickStartPrefs.isQuickStartCardDismissed(context, currentUserId))
+    }
+    var friendsStoriesCollapsed by remember(currentUserId) {
+        mutableStateOf(com.example.ui.components.VoxQuickStartPrefs.isFriendsStoriesCollapsed(context, currentUserId))
     }
     val postActivityNotifEnabled by com.example.notifications.DirectMessageNotificationHelper.postActivityEnabled
         .collectAsStateWithLifecycle()
@@ -772,7 +785,7 @@ fun ChatsHomeScreen(
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.Add,
@@ -814,7 +827,10 @@ fun ChatsHomeScreen(
                                 )
                                 TopBarSafetyShieldButton(
                                     badgeCount = safetyBadgeCount,
-                                    onClick = onOpenSafety
+                                    onClick = onOpenSafety,
+                                    circleSize = 32.dp,
+                                    iconSize = 16.dp,
+                                    touchWidth = 38.dp
                                 )
                             }
                         }
@@ -939,122 +955,187 @@ fun ChatsHomeScreen(
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)) {
+                            Column(
+                                modifier = Modifier.padding(
+                                    top = if (friendsStoriesCollapsed) 4.dp else 6.dp,
+                                    bottom = 8.dp
+                                )
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .padding(bottom = 8.dp),
+                                        .clickable {
+                                            val next = !friendsStoriesCollapsed
+                                            friendsStoriesCollapsed = next
+                                            com.example.ui.components.VoxQuickStartPrefs.setFriendsStoriesCollapsed(
+                                                context = context,
+                                                userId = currentUserId,
+                                                collapsed = next
+                                            )
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                        .testTag("chats_toggle_friends_stories_banner"),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Friends & Stories",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (onlineFriendsCount > 0) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = SafetyEmerald.copy(alpha = 0.14f)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Friends & Stories",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (onlineFriendsCount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = SafetyEmerald.copy(alpha = 0.14f)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(SafetyEmerald)
-                                                )
-                                                Text(
-                                                    text = "$onlineFriendsCount online",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = SafetyEmerald
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(SafetyEmerald)
+                                                    )
+                                                    Text(
+                                                        text = "$onlineFriendsCount online",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = SafetyEmerald
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    item(key = "add_friend_circle") {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(66.dp)
-                                                .clickable(onClick = onOpenFriendsTab)
-                                                .testTag("quick_strip_add_friend")
+
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(56.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PersonAdd,
-                                                    contentDescription = "Add Friends",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.height(5.dp))
                                             Text(
-                                                text = "Add Friend",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = if (friendsStoriesCollapsed) "Show" else "Hide",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Icon(
+                                                imageVector = if (friendsStoriesCollapsed) {
+                                                    Icons.Rounded.KeyboardArrowDown
+                                                } else {
+                                                    Icons.Rounded.KeyboardArrowUp
+                                                },
+                                                contentDescription = if (friendsStoriesCollapsed) {
+                                                    "Show Friends & Stories banner"
+                                                } else {
+                                                    "Hide Friends & Stories banner"
+                                                },
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
                                     }
-
-                                    itemsIndexed(
-                                        acceptedFriends,
-                                        key = { idx, friendship -> "friend_circle_${idx}_${friendship.id}" }
-                                    ) { _, friendship ->
-                                        val otherId = friendship.otherUserId(currentUserId)
-                                        val otherName = friendship.otherName(currentUserId)
-                                        val otherColor = friendship.otherColorHex(currentUserId)
-                                        val otherTier = friendship.otherTier(currentUserId)
-                                        val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
-                                        val hasStory = friendStoryIndex >= 0
-                                        val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
-                                        QuickFriendCircleItem(
-                                            userId = otherId,
-                                            name = otherName,
-                                            colorHex = otherColor,
-                                            photoBase64 = directoryPhotoByUid[otherId].orEmpty(),
-                                            tier = otherTier,
-                                            presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
-                                                viewerIsStaff = staffCapabilities.isStaff,
-                                                nowMillis = nowMillis
-                                            ) ?: PresenceStatus.OFFLINE,
-                                            hasStory = hasStory,
-                                            hasUnviewedStory = hasUnviewedStory,
-                                            onAvatarClick = {
-                                                if (hasStory) {
-                                                    viewingFriendsOnlyStories = false
-                                                    viewingStoryGroupIndex = friendStoryIndex
-                                                } else {
-                                                    onStartChatWithUser(otherId, otherName, otherColor, otherTier)
-                                                }
-                                            },
-                                            onClick = {
-                                                onStartChatWithUser(otherId, otherName, otherColor, otherTier)
-                                            }
-                                        )
-                                    }
                                 }
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                AnimatedVisibility(
+                                    visible = !friendsStoriesCollapsed,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut()
+                                ) {
+                                    Column {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 14.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            item(key = "add_friend_circle") {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .width(58.dp)
+                                                        .clickable(onClick = onOpenFriendsTab)
+                                                        .testTag("quick_strip_add_friend")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                                            .border(1.8.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PersonAdd,
+                                                            contentDescription = "Add Friends",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(4.dp))
+                                                    Text(
+                                                        text = "Add Friend",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            itemsIndexed(
+                                                acceptedFriends,
+                                                key = { idx, friendship -> "friend_circle_${idx}_${friendship.id}" }
+                                            ) { _, friendship ->
+                                                val otherId = friendship.otherUserId(currentUserId)
+                                                val otherName = friendship.otherName(currentUserId)
+                                                val otherColor = friendship.otherColorHex(currentUserId)
+                                                val otherTier = friendship.otherTier(currentUserId)
+                                                val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
+                                                val hasStory = friendStoryIndex >= 0
+                                                val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
+                                                QuickFriendCircleItem(
+                                                    userId = otherId,
+                                                    name = otherName,
+                                                    colorHex = otherColor,
+                                                    photoBase64 = directoryPhotoByUid[otherId].orEmpty(),
+                                                    tier = otherTier,
+                                                    presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                                                        viewerIsStaff = staffCapabilities.isStaff,
+                                                        nowMillis = nowMillis
+                                                    ) ?: PresenceStatus.OFFLINE,
+                                                    hasStory = hasStory,
+                                                    hasUnviewedStory = hasUnviewedStory,
+                                                    onAvatarClick = {
+                                                        if (hasStory) {
+                                                            viewingFriendsOnlyStories = false
+                                                            viewingStoryGroupIndex = friendStoryIndex
+                                                        } else {
+                                                            onStartChatWithUser(otherId, otherName, otherColor, otherTier)
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        onStartChatWithUser(otherId, otherName, otherColor, otherTier)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+                                }
 
                                 val showReportsPill = staffCapabilities.isStaff && !isSubAccount
                                 val isAllSelected = selectedFilter == 0
@@ -1071,11 +1152,11 @@ fun ChatsHomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         ChatsTopFilterPillButton(
@@ -1104,27 +1185,42 @@ fun ChatsHomeScreen(
                                                 .weight(1f)
                                                 .testTag("chats_filter_stories")
                                         )
+                                        if (!showReportsPill) {
+                                            ChatsTopFilterPillButton(
+                                                label = "Support",
+                                                selected = isSupportSelected,
+                                                badgeCount = openTicketCount,
+                                                accentColor = supportAccent,
+                                                highlighted = openTicketCount > 0,
+                                                icon = Icons.Rounded.SupportAgent,
+                                                iconContentDescription = "Support",
+                                                onClick = { selectChatsFilter(4) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("chats_filter_support")
+                                            )
+                                        }
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        ChatsTopFilterPillButton(
-                                            label = "Support",
-                                            selected = isSupportSelected,
-                                            badgeCount = openTicketCount,
-                                            accentColor = supportAccent,
-                                            highlighted = openTicketCount > 0,
-                                            icon = Icons.Rounded.SupportAgent,
-                                            iconContentDescription = "Support",
-                                            onClick = { selectChatsFilter(4) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("chats_filter_support")
-                                        )
-                                        if (showReportsPill) {
+                                    if (showReportsPill) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ChatsTopFilterPillButton(
+                                                label = "Support",
+                                                selected = isSupportSelected,
+                                                badgeCount = openTicketCount,
+                                                accentColor = supportAccent,
+                                                highlighted = openTicketCount > 0,
+                                                icon = Icons.Rounded.SupportAgent,
+                                                iconContentDescription = "Support",
+                                                onClick = { selectChatsFilter(4) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("chats_filter_support")
+                                            )
                                             ChatsTopFilterPillButton(
                                                 label = "Reports",
                                                 selected = isReportsSelected,
@@ -2104,8 +2200,8 @@ fun ChatsHomeScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -2116,26 +2212,26 @@ fun ChatsHomeScreen(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                    shadowElevation = 5.dp,
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(40.dp)
                         .testTag("chats_quick_create_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "Add post or 24-hour story",
                             tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Create",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
                     }
@@ -2147,26 +2243,26 @@ fun ChatsHomeScreen(
                     color = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.primary,
                     tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
+                    shadowElevation = 5.dp,
                     border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(40.dp)
                         .testTag("fab_new_private_chat")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChatBubble,
                             contentDescription = "Start new private chat",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "New Chat",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -2195,8 +2291,8 @@ fun ChatsHomeScreen(
                 tonalElevation = 6.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 320.dp)
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 520.dp)
                     .testTag("new_private_chat_dialog")
             ) {
                 NewPrivateChatSheetContent(
@@ -2227,8 +2323,8 @@ fun ChatsHomeScreen(
                 tonalElevation = 6.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
-                    .fillMaxWidth(0.90f)
-                    .widthIn(max = 380.dp)
+                    .fillMaxWidth(0.95f)
+                    .widthIn(max = 540.dp)
                     .testTag("chats_add_friends_dialog")
             ) {
                 AddFriendsQuickWindowContent(
@@ -2938,12 +3034,12 @@ private fun QuickFriendCircleItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(70.dp)
+            .width(60.dp)
             .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
-                .size(58.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .clickable(
                     onClickLabel = if (hasStory) "View $name's story" else "Message $name",
@@ -2951,12 +3047,12 @@ private fun QuickFriendCircleItem(
                 )
                 .then(
                     when {
-                        hasStory && hasUnviewedStory -> Modifier.border(2.8.dp, storyRingBrush, CircleShape)
-                        hasStory -> Modifier.border(2.2.dp, viewedRingColor, CircleShape)
-                        else -> Modifier.border(2.dp, SnapBlue, CircleShape)
+                        hasStory && hasUnviewedStory -> Modifier.border(2.4.dp, storyRingBrush, CircleShape)
+                        hasStory -> Modifier.border(2.dp, viewedRingColor, CircleShape)
+                        else -> Modifier.border(1.8.dp, SnapBlue, CircleShape)
                     }
                 )
-                .padding(3.dp)
+                .padding(2.5.dp)
                 .testTag(if (hasStory) "quick_friend_story_avatar_$userId" else "quick_friend_avatar_$userId"),
             contentAlignment = Alignment.Center
         ) {
@@ -2965,23 +3061,24 @@ private fun QuickFriendCircleItem(
                 colorHex = colorHex,
                 speakingLevel = 0f,
                 micActive = false,
-                size = 50.dp,
+                size = 42.dp,
                 photoBase64 = photoBase64,
                 userId = userId
             )
         }
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             PresenceStatusDot(
                 status = presenceStatus,
-                size = 8.dp
+                size = 7.dp
             )
             Text(
                 text = name.substringBefore(" "),
                 style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
                     fontWeight = if (hasUnviewedStory) FontWeight.ExtraBold else FontWeight.SemiBold
                 ),
                 color = usernameColor(tier, userId = userId),
@@ -3868,51 +3965,66 @@ private fun AddFriendsQuickWindowContent(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SpeakingAvatarCircle(
-                                displayName = name,
-                                colorHex = req.otherColorHex(currentUserId),
-                                speakingLevel = 0f,
-                                micActive = false,
-                                size = 36.dp,
-                                userId = otherUid
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = name,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = usernameColor(tier, userId = otherUid),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SpeakingAvatarCircle(
+                                    displayName = name,
+                                    colorHex = req.otherColorHex(currentUserId),
+                                    speakingLevel = 0f,
+                                    micActive = false,
+                                    size = 40.dp,
+                                    userId = otherUid
                                 )
-                                if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "@$handle",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        text = name,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = usernameColor(tier, userId = otherUid),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
+                                        Text(
+                                            text = "@$handle",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
-                            Button(
-                                onClick = { onAcceptFriendRequest(req) },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("chats_dialog_accept_$otherUid")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Accept", style = MaterialTheme.typography.labelSmall)
-                            }
-                            IconButton(
-                                onClick = { onDeclineOrRemoveFriendship(req) },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Decline", tint = LiveCoral, modifier = Modifier.size(16.dp))
+                                Button(
+                                    onClick = { onAcceptFriendRequest(req) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("chats_dialog_accept_$otherUid")
+                                ) {
+                                    Text("Accept", style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = { onDeclineOrRemoveFriendship(req) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Decline", style = MaterialTheme.typography.labelMedium, color = LiveCoral)
+                                }
                             }
                         }
                     }
@@ -3954,43 +4066,52 @@ private fun AddFriendsQuickWindowContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             SpeakingAvatarCircle(
                                 displayName = resolvedName,
                                 colorHex = person.avatarColorHex,
                                 speakingLevel = 0f,
                                 micActive = false,
-                                size = 38.dp,
+                                size = 40.dp,
                                 photoBase64 = person.photoBase64,
                                 userId = person.userId
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     PresenceStatusDot(status = presenceStatus)
                                     Text(
                                         text = resolvedName,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    StaffTierBadge(tier = tier)
                                 }
-                                if (tier != StaffTier.ADMIN && person.handle.isNotBlank()) {
-                                    Text(
-                                        text = "@${person.handle}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (tier != StaffTier.ADMIN && person.handle.isNotBlank()) {
+                                        Text(
+                                            text = "@${person.handle}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                    }
+                                    StaffTierBadge(tier = tier)
                                 }
                             }
                             when {
@@ -4219,14 +4340,14 @@ private fun ChatsTopFilterPillButton(
             width = 1.dp,
             color = if (highlighted) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = modifier.heightIn(min = 42.dp)
+        modifier = modifier.heightIn(min = 32.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
             if (icon != null) {
                 Icon(
@@ -4237,13 +4358,13 @@ private fun ChatsTopFilterPillButton(
                         highlighted -> accentColor
                         else -> MaterialTheme.colorScheme.primary
                     },
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(13.dp)
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 11.5.sp,
                     fontWeight = if (selected || highlighted) FontWeight.Bold else FontWeight.SemiBold
                 ),
                 color = when {
@@ -4267,11 +4388,11 @@ private fun ChatsTopFilterPillButton(
                     Text(
                         text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = if (selected || highlighted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                         maxLines = 1,
                         softWrap = false
                     )

@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DirectoryEntry
@@ -99,7 +100,10 @@ fun TopBarSafetyShieldButton(
     badgeCount: Int,
     onDarkBackground: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    circleSize: Dp = 44.dp,
+    iconSize: Dp = 21.dp,
+    touchWidth: Dp = 48.dp
 ) {
     val containerColor = if (onDarkBackground) {
         Color.Black.copy(alpha = 0.45f)
@@ -113,13 +117,13 @@ fun TopBarSafetyShieldButton(
     }
 
     Box(
-        modifier = modifier.size(48.dp),
+        modifier = modifier.size(width = touchWidth, height = 48.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = CircleShape,
             color = containerColor,
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(circleSize)
         ) {
             IconButton(
                 onClick = onClick,
@@ -142,7 +146,7 @@ fun TopBarSafetyShieldButton(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = "Open Safety Center",
                             tint = iconTint,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 } else {
@@ -150,7 +154,7 @@ fun TopBarSafetyShieldButton(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = "Open Safety Center",
                         tint = iconTint,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(iconSize)
                     )
                 }
             }

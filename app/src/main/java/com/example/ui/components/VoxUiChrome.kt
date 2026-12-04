@@ -117,6 +117,26 @@ object VoxQuickStartPrefs {
                 .apply()
         }
     }
+
+    fun isFriendsStoriesCollapsed(context: Context, userId: String): Boolean {
+        if (userId.isBlank()) return false
+        return runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("friends_stories_collapsed_$userId", false)
+        }.getOrDefault(false)
+    }
+
+    fun setFriendsStoriesCollapsed(context: Context, userId: String, collapsed: Boolean) {
+        if (userId.isBlank()) return
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("friends_stories_collapsed_$userId", collapsed)
+                .apply()
+        }
+    }
 }
 
 /**

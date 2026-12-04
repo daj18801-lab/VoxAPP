@@ -2350,106 +2350,12 @@ fun DirectChatScreen(
                                 }
                             }
 
-                            // Compact right-side action cluster: Voice Call, Video Call, Join PTT, Audio Output, User List, Chevron
+                            // Row 1 right cluster: User List + Expand Menu Chevron
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                if (!isVoxOfficial && !amIKicked && !isBlockedThread && thread != null) {
-                                    val isRingingOutgoingNow = isOutgoingRinging ||
-                                        thread.isOutgoingVoiceCallRingingFor(viewModel.currentUserId)
-                                    // 1. Compact Voice Call icon button
-                                    DmHeaderCompactIconButton(
-                                        icon = when {
-                                            isRingingOutgoingNow -> Icons.Rounded.CallEnd
-                                            isMicActive -> Icons.Rounded.Mic
-                                            else -> Icons.Rounded.Call
-                                        },
-                                        contentDescription = when {
-                                            isRingingOutgoingNow -> "Cancel Ringing Call"
-                                            isMicActive -> "Mute Voice Call"
-                                            else -> "Voice Call"
-                                        },
-                                        containerColor = when {
-                                            isRingingOutgoingNow -> LiveCoral
-                                            isMicActive && isGroupAdmin -> ModAmber
-                                            isMicActive -> SafetyEmerald
-                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        contentColor = if (isRingingOutgoingNow || isMicActive) Color.White else MaterialTheme.colorScheme.primary,
-                                        enabled = !isConnectingCall,
-                                        testTag = "dm_mic_call_button",
-                                        onClick = ::requestMicCallToggle
-                                    )
-
-                                    // 2. Compact Video Call icon button
-                                    DmHeaderCompactIconButton(
-                                        icon = Icons.Rounded.Videocam,
-                                        contentDescription = if (isCamActive) "Turn off Video Call" else "Video Call",
-                                        containerColor = if (isCamActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = if (isCamActive) Color.White else MaterialTheme.colorScheme.primary,
-                                        enabled = !isConnectingCall,
-                                        testTag = "dm_video_call_button",
-                                        onClick = ::requestVideoCallToggle
-                                    )
-
-                                    // 3. Compact Join PTT icon button
-                                    DmHeaderCompactIconButton(
-                                        icon = if (!canUseGroupPtt && !isMyPttEnabled) Icons.Rounded.MicOff else Icons.Rounded.RecordVoiceOver,
-                                        contentDescription = when {
-                                            isMutualPttActive -> "PTT Live — tap to leave"
-                                            isMyPttEnabled -> "PTT Ready — tap to turn off"
-                                            isOtherPttEnabled -> "Join PTT"
-                                            else -> "Join PTT"
-                                        },
-                                        containerColor = when {
-                                            !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.surfaceVariant
-                                            isMutualPttActive && isGroupAdmin -> ModAmber
-                                            isMutualPttActive -> SafetyEmerald
-                                            isMyPttEnabled -> SnapBlue
-                                            isOtherPttEnabled -> ModAmber.copy(alpha = 0.22f)
-                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        contentColor = when {
-                                            !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            isMutualPttActive || isMyPttEnabled -> Color.White
-                                            isOtherPttEnabled -> ModAmber
-                                            else -> MaterialTheme.colorScheme.primary
-                                        },
-                                        borderColor = if (isOtherPttEnabled && !isMyPttEnabled) ModAmber.copy(alpha = 0.65f) else null,
-                                        testTag = "dm_toggle_ptt_button",
-                                        onClick = ::toggleDmPtt
-                                    )
-
-                                    // 4. 1-Tap Audio Output Switcher (Speaker / Earpiece / Bluetooth)
-                                    AudioOutputSwitcherButton(
-                                        testTag = "dm_topbar_audio_output_button",
-                                        isAudioSessionActive = isInCall || isListenOnlyVoiceCall || isMutualPttActive || isRingingOutgoingNow,
-                                        circleSize = 31.dp,
-                                        touchWidth = 33.dp,
-                                        iconSize = 17.dp,
-                                        onRouteSwitched = { route ->
-                                            scope.launch {
-                                                snackbarHostState.showTopMessage("Audio output: ${route.label}")
-                                            }
-                                        }
-                                    )
-
-                                    // 4b. Easily accessible Volume Control Toggle whenever Volume Down PTT key is selected
-                                    if (isVolumeDownPttEnabled) {
-                                        DmHeaderCompactIconButton(
-                                            icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = if (showQuickVolumeControl) "Hide volume controls" else "Adjust volume",
-                                            containerColor = if (showQuickVolumeControl) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = if (showQuickVolumeControl) Color.White else VoiceCyan,
-                                            borderColor = VoiceCyan.copy(alpha = 0.55f),
-                                            testTag = "dm_volume_control_toggle_button",
-                                            onClick = { showQuickVolumeControl = !showQuickVolumeControl }
-                                        )
-                                    }
-                                }
-
-                                // 4. Compact User List button (icon + count badge) — also visible to Staff & Admins in Mass Messaging DMs
+                                // Compact User List button (icon + count badge) — also visible to Staff & Admins in Mass Messaging DMs
                                 if (thread != null && (!isVoxOfficial || isAppStaff)) {
                                     val memberCount = if (isVoxOfficial) {
                                         (directoryByUid.keys + thread.participantIds + viewModel.currentUserId)
@@ -2462,7 +2368,7 @@ fun DirectChatScreen(
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(width = 34.dp, height = 48.dp)
+                                            .size(width = 40.dp, height = 48.dp)
                                             .clip(CircleShape)
                                             .clickable { showUserListDrawer = true }
                                             .testTag("dm_open_user_list_button")
@@ -2471,14 +2377,14 @@ fun DirectChatScreen(
                                             Surface(
                                                 shape = CircleShape,
                                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(34.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Groups,
                                                         contentDescription = "Open user list ($memberCount)",
                                                         tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(17.dp)
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
@@ -2503,13 +2409,13 @@ fun DirectChatScreen(
                                     }
                                 }
 
-                                // 5. Expand / Collapse Chevron button
+                                // Expand / Collapse Chevron button
                                 if (!isVoxOfficial && !amIKicked && !isBlockedThread && thread != null) {
                                     val hasLiveAudio = isInCall || isMicActive || isCamActive || isMutualPttActive || isMyPttEnabled
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(width = 34.dp, height = 48.dp)
+                                            .size(width = 40.dp, height = 48.dp)
                                             .clip(CircleShape)
                                             .clickable { showTopActionsPanel = !showTopActionsPanel }
                                             .testTag("dm_toggle_top_actions_button")
@@ -2522,7 +2428,7 @@ fun DirectChatScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.primaryContainer
                                                 },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(34.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
@@ -2552,6 +2458,124 @@ fun DirectChatScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        // Row 2: Voice Call, Video Call, Join PTT, Audio Output, and Volume Control buttons
+                        if (!isVoxOfficial && !amIKicked && !isBlockedThread && thread != null) {
+                            val isRingingOutgoingNow = isOutgoingRinging ||
+                                thread.isOutgoingVoiceCallRingingFor(viewModel.currentUserId)
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                // 1. Voice Call icon button
+                                DmHeaderCompactIconButton(
+                                    icon = when {
+                                        isRingingOutgoingNow -> Icons.Rounded.CallEnd
+                                        isMicActive -> Icons.Rounded.Mic
+                                        else -> Icons.Rounded.Call
+                                    },
+                                    contentDescription = when {
+                                        isRingingOutgoingNow -> "Cancel Ringing Call"
+                                        isMicActive -> "Mute Voice Call"
+                                        else -> "Voice Call"
+                                    },
+                                    containerColor = when {
+                                        isRingingOutgoingNow -> LiveCoral
+                                        isMicActive && isGroupAdmin -> ModAmber
+                                        isMicActive -> SafetyEmerald
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (isRingingOutgoingNow || isMicActive) Color.White else MaterialTheme.colorScheme.primary,
+                                    enabled = !isConnectingCall,
+                                    circleSize = 36.dp,
+                                    touchWidth = 48.dp,
+                                    iconSize = 19.dp,
+                                    testTag = "dm_mic_call_button",
+                                    onClick = ::requestMicCallToggle
+                                )
+
+                                // 2. Video Call icon button
+                                DmHeaderCompactIconButton(
+                                    icon = Icons.Rounded.Videocam,
+                                    contentDescription = if (isCamActive) "Turn off Video Call" else "Video Call",
+                                    containerColor = if (isCamActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = if (isCamActive) Color.White else MaterialTheme.colorScheme.primary,
+                                    enabled = !isConnectingCall,
+                                    circleSize = 36.dp,
+                                    touchWidth = 48.dp,
+                                    iconSize = 19.dp,
+                                    testTag = "dm_video_call_button",
+                                    onClick = ::requestVideoCallToggle
+                                )
+
+                                // 3. Join PTT icon button
+                                DmHeaderCompactIconButton(
+                                    icon = if (!canUseGroupPtt && !isMyPttEnabled) Icons.Rounded.MicOff else Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = when {
+                                        isMutualPttActive -> "PTT Live — tap to leave"
+                                        isMyPttEnabled -> "PTT Ready — tap to turn off"
+                                        isOtherPttEnabled -> "Join PTT"
+                                        else -> "Join PTT"
+                                    },
+                                    containerColor = when {
+                                        !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.surfaceVariant
+                                        isMutualPttActive && isGroupAdmin -> ModAmber
+                                        isMutualPttActive -> SafetyEmerald
+                                        isMyPttEnabled -> SnapBlue
+                                        isOtherPttEnabled -> ModAmber.copy(alpha = 0.22f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = when {
+                                        !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        isMutualPttActive || isMyPttEnabled -> Color.White
+                                        isOtherPttEnabled -> ModAmber
+                                        else -> MaterialTheme.colorScheme.primary
+                                    },
+                                    borderColor = if (isOtherPttEnabled && !isMyPttEnabled) ModAmber.copy(alpha = 0.65f) else null,
+                                    circleSize = 36.dp,
+                                    touchWidth = 48.dp,
+                                    iconSize = 19.dp,
+                                    testTag = "dm_toggle_ptt_button",
+                                    onClick = ::toggleDmPtt
+                                )
+
+                                // 4. 1-Tap Audio Output Switcher (Speaker / Earpiece / Bluetooth)
+                                AudioOutputSwitcherButton(
+                                    testTag = "dm_topbar_audio_output_button",
+                                    isAudioSessionActive = isInCall || isListenOnlyVoiceCall || isMutualPttActive || isRingingOutgoingNow,
+                                    circleSize = 36.dp,
+                                    touchWidth = 48.dp,
+                                    iconSize = 19.dp,
+                                    onRouteSwitched = { route ->
+                                        scope.launch {
+                                            snackbarHostState.showTopMessage("Audio output: ${route.label}")
+                                        }
+                                    }
+                                )
+
+                                // 5. Easily accessible Volume Control Toggle whenever Volume Down PTT key is selected
+                                if (isVolumeDownPttEnabled) {
+                                    DmHeaderCompactIconButton(
+                                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = if (showQuickVolumeControl) "Hide volume controls" else "Adjust volume",
+                                        containerColor = if (showQuickVolumeControl) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = if (showQuickVolumeControl) Color.White else VoiceCyan,
+                                        borderColor = VoiceCyan.copy(alpha = 0.55f),
+                                        circleSize = 36.dp,
+                                        touchWidth = 48.dp,
+                                        iconSize = 19.dp,
+                                        testTag = "dm_volume_control_toggle_button",
+                                        onClick = { showQuickVolumeControl = !showQuickVolumeControl }
+                                    )
                                 }
                             }
                         }
@@ -4019,7 +4043,11 @@ fun DirectChatScreen(
                                 isMyPttEnabled &&
                                 !isVttOnlyPttMode &&
                                 (isThisThreadLivePttConnected || isThisThreadLivePttConnecting)
-                            val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt
+                            val hideBottomPttForVolumeDown = isVolumeDownPttEnabled &&
+                                isMyPttEnabled &&
+                                !isVttOnlyPttMode &&
+                                (isMutualPttActive || isThisThreadLivePttConnected || isThisThreadLivePttConnecting || isInCall)
+                            val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
                             val showLiveVttTranscript = (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
                                 (livePttTranscript.isNotBlank() || isVttOnlyPttMode || isThisThreadVttFinalizing)
                             val showBottomPttSection =
