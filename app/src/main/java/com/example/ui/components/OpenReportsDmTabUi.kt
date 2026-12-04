@@ -374,17 +374,19 @@ fun OpenReportUserLongPressMenuDialog(
                     }
                 )
 
-                ReportMenuActionRow(
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    label = "Send Message",
-                    subtitle = "Send an official notice or warning alert to user",
-                    tint = VoiceCyan,
-                    testTag = "open_report_action_send_message",
-                    onClick = {
-                        onDismiss()
-                        onSendMessage()
-                    }
-                )
+                if (isAdmin) {
+                    ReportMenuActionRow(
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        label = "Send Message",
+                        subtitle = "Send an official notice or warning alert to user",
+                        tint = VoiceCyan,
+                        testTag = "open_report_action_send_message",
+                        onClick = {
+                            onDismiss()
+                            onSendMessage()
+                        }
+                    )
+                }
 
                 ReportMenuActionRow(
                     icon = Icons.Rounded.Mail,

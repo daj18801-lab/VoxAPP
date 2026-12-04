@@ -30,6 +30,7 @@ import com.example.data.GlobalNoticeCategory
 import com.example.data.GlobalNoticeTarget
 import com.example.data.PerkGrant
 import com.example.data.PointTransaction
+import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ProfilePost
@@ -42,6 +43,7 @@ import com.example.data.ReelComment
 import com.example.data.ReferralRecord
 import com.example.data.RefundReport
 import com.example.data.RefundType
+import com.example.data.ReportCategory
 import com.example.data.ReportStatus
 import com.example.data.RestrictableFeature
 import com.example.data.RoomCategory
@@ -552,6 +554,9 @@ class MainViewModel(
     val safetyReportsState: StateFlow<UiState<List<SafetyReport>>> =
         isStaffFlow.flatMapLatest { isStaffNow ->
             repository.observeSafetyReports(currentUserId, isStaffNow)
+                .map { reports ->
+                    if (isStaffNow) reports else reports.filter { it.reporterId == currentUserId }
+                }
                 .map<List<SafetyReport>, UiState<List<SafetyReport>>> { UiState.Success(it) }
                 .catch { error ->
                     val root = unwrapFirestoreError(error)
@@ -1853,6 +1858,15 @@ class MainViewModel(
         text: String,
         onSent: () -> Unit = {}
     ) {
+        addPostCommentReply(post = post, text = text, replyTo = null, onSent = onSent)
+    }
+
+    fun addPostCommentReply(
+        post: ProfilePost,
+        text: String,
+        replyTo: PostComment?,
+        onSent: () -> Unit = {}
+    ) {
         val caps = staffCapabilities.value
         val currentProfile = (userProfileState.value as? UiState.Success)?.data
         if (!caps.isAdmin && currentProfile != null) {
@@ -1870,11 +1884,46 @@ class MainViewModel(
                 post = post,
                 myProfile = effectiveMyProfile(),
                 myTier = caps.tier,
-                text = text
+                text = text,
+                replyTo = replyTo
             ).onSuccess {
                 onSent()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not post comment")
+            }
+        }
+    }
+
+    fun togglePostCommentReaction(postId: String, commentId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.togglePostCommentReaction(postId, commentId, emoji)
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update reaction")
+                }
+        }
+    }
+
+    fun reportProfileContent(
+        post: ProfilePost,
+        contentTypeLabel: String,
+        category: ReportCategory,
+        extraDetails: String,
+        comment: PostComment? = null,
+        onReported: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.reportProfileContent(
+                post = post,
+                contentTypeLabel = contentTypeLabel,
+                reporterName = effectiveMyProfile().displayName,
+                category = category,
+                extraDetails = extraDetails,
+                comment = comment
+            ).onSuccess {
+                _snackbarEvents.tryEmit("$contentTypeLabel reported to moderators.")
+                onReported()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not submit report")
             }
         }
     }
@@ -2378,6 +2427,19 @@ class MainViewModel(
 
     suspend fun fetchUserProfileOnce(targetUserId: String): UserProfile? =
         repository.fetchUserProfileOnce(targetUserId).getOrNull()
+
+    suspend fun fetchProfilePostById(postId: String): ProfilePost? {
+        if (postId.isBlank()) return null
+        val fromMyPosts = (myPostsState.value as? UiState.Success)?.data.orEmpty()
+            .firstOrNull { it.id == postId }
+        if (fromMyPosts != null) return fromMyPosts
+        val fromStories = activeStoriesState.value.firstOrNull { it.id == postId }
+        if (fromStories != null) return fromStories
+        val fromRecent = (recentPostsState.value as? UiState.Success)?.data.orEmpty()
+            .firstOrNull { it.id == postId }
+        if (fromRecent != null) return fromRecent
+        return repository.fetchProfilePostById(postId).getOrNull()
+    }
 
     fun updateUserFeatureRestrictions(
         targetUserId: String,
@@ -3097,14 +3159,18 @@ class MainViewModel(
         }
     }
 
-    fun setAppearanceStatus(status: PresenceStatus) {
+    fun setAppearanceStatus(
+        status: PresenceStatus,
+        idleSinceMillis: Long = if (status == PresenceStatus.IDLE) System.currentTimeMillis() else 0L
+    ) {
         viewModelScope.launch {
             val profile = effectiveMyProfile()
             val realTier = realStaffCapabilities.value.tier
             repository.updateAppearanceStatus(
                 status = status,
                 currentProfile = profile,
-                currentStaffTier = realTier
+                currentStaffTier = realTier,
+                idleSinceMillis = idleSinceMillis
             )
                 .onSuccess {
                     val note = if (status == PresenceStatus.ONLINE) {
@@ -3740,8 +3806,10 @@ class MainViewModel(
         }
     }
 
-    fun observeUserFileNotes(targetUserId: String): Flow<List<UserFileNote>> =
-        repository.observeUserFileNotes(targetUserId)
+    fun observeUserFileNotes(targetUserId: String): Flow<List<UserFileNote>> {
+        if (!staffCapabilities.value.isStaff) return flowOf(emptyList())
+        return repository.observeUserFileNotes(targetUserId)
+    }
 
     /**
      * Staff & Admin action: drops a stuck audio, voice call, video call, room media, or PTT
@@ -5064,8 +5132,8 @@ class MainViewModel(
         onDone: (Boolean) -> Unit = {}
     ) {
         val caps = realStaffCapabilities.value
-        if (!caps.isStaff) {
-            _snackbarEvents.tryEmit("Only Admins and Support Staff can broadcast room/DM notices.")
+        if (!caps.isAdmin) {
+            _snackbarEvents.tryEmit("Only Admins can broadcast room/DM notices.")
             onDone(false)
             return
         }
@@ -5090,8 +5158,8 @@ class MainViewModel(
 
     fun clearGlobalChatNotice(onDone: () -> Unit = {}) {
         val caps = realStaffCapabilities.value
-        if (!caps.isStaff) {
-            _snackbarEvents.tryEmit("Only Admins and Support Staff can clear status notices.")
+        if (!caps.isAdmin) {
+            _snackbarEvents.tryEmit("Only Admins can clear status notices.")
             return
         }
         viewModelScope.launch {

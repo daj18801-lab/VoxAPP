@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.Log
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationMonitor
+import com.example.notifications.PresenceCoordinator
 import com.example.notifications.VoxStageNotificationState
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -34,6 +35,7 @@ class VoxStageApplication : Application() {
         try {
             DirectMessageNotificationHelper.ensureChannel(this)
             KeepAliveNotificationService.ensureKeepAliveChannel(this)
+            PresenceCoordinator.registerProcessReceiver(this)
         } catch (e: Exception) {
             Log.e("VoxStageApp", "Notification channel setup failed", e)
         }
@@ -45,6 +47,12 @@ class VoxStageApplication : Application() {
                 if (activity !is com.example.media.LockScreenPttActivity) {
                     startedActivityCount += 1
                     VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                    PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
+                } else {
+                    PresenceCoordinator.onScreenOrLockscreenOpened(
+                        context = this@VoxStageApplication,
+                        openedExplicitly = false
+                    )
                 }
                 startDmMonitorIfSignedIn()
             }
@@ -52,6 +60,12 @@ class VoxStageApplication : Application() {
             override fun onActivityResumed(activity: Activity) {
                 if (activity !is com.example.media.LockScreenPttActivity) {
                     VoxStageNotificationState.isAppInForeground = true
+                    PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
+                } else {
+                    PresenceCoordinator.onScreenOrLockscreenOpened(
+                        context = this@VoxStageApplication,
+                        openedExplicitly = false
+                    )
                 }
                 startDmMonitorIfSignedIn()
             }
@@ -62,6 +76,7 @@ class VoxStageApplication : Application() {
                 if (activity !is com.example.media.LockScreenPttActivity) {
                     startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                     VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                    PresenceCoordinator.evaluateAndSyncAsync(this@VoxStageApplication)
                 }
             }
 

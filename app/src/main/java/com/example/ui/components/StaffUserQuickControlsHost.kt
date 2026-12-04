@@ -433,7 +433,7 @@ class StaffUserQuickController(
     }
 
     fun openSendAlert(snapshot: StaffUserQuickSnapshot) {
-        if (!isStaff) return
+        if (!isAdmin) return
         if (checkOwnerProtection(snapshot, "Attempted to send a moderation alert to App Owner")) return
         alertingTarget = snapshot.userId to snapshot.displayName
     }
@@ -810,17 +810,19 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
         )
     }
 
-    // 5. Send Alert (Admin & Support)
-    controller.alertingTarget?.let { (targetUid, targetName) ->
-        SendOrEditAlertDialog(
-            existingAlert = null,
-            targetName = targetName,
-            onSave = { title, message, severity, _ ->
-                controller.onSendDirectAlert(targetUid, targetName, title, message, severity)
-                controller.alertingTarget = null
-            },
-            onDismiss = { controller.alertingTarget = null }
-        )
+    // 5. Send Alert (Admin only)
+    if (controller.isAdmin) {
+        controller.alertingTarget?.let { (targetUid, targetName) ->
+            SendOrEditAlertDialog(
+                existingAlert = null,
+                targetName = targetName,
+                onSave = { title, message, severity, _ ->
+                    controller.onSendDirectAlert(targetUid, targetName, title, message, severity)
+                    controller.alertingTarget = null
+                },
+                onDismiss = { controller.alertingTarget = null }
+            )
+        }
     }
 
     // 6. Send User to Room (Admin)

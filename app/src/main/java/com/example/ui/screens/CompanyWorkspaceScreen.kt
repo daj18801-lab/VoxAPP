@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -173,6 +175,14 @@ fun CompanyTeamConsoleScreen(
     val directoryByUid = remember(directoryEntries) { directoryEntries.associateBy { it.userId } }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    val tabHistory = remember { mutableStateListOf<Int>() }
+    fun selectCompanyTab(nextTab: Int) {
+        if (nextTab != selectedTab) {
+            tabHistory.add(selectedTab)
+            if (tabHistory.size > 12) tabHistory.removeAt(0)
+            selectedTab = nextTab
+        }
+    }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showBusinessUpgradeDialog by remember { mutableStateOf(false) }
     var showCodePinDialog by remember { mutableStateOf(false) }
@@ -183,6 +193,23 @@ fun CompanyTeamConsoleScreen(
     var fileNotesTarget by remember { mutableStateOf<CompanySubAccount?>(null) }
     var revokeTarget by remember { mutableStateOf<CompanySubAccount?>(null) }
     var reviewTarget by remember { mutableStateOf<Pair<EmployeeRequest, EmployeeRequestStatus>?>(null) }
+
+    BackHandler {
+        when {
+            reviewTarget != null -> reviewTarget = null
+            revokeTarget != null -> revokeTarget = null
+            fileNotesTarget != null -> fileNotesTarget = null
+            controlsTarget != null -> controlsTarget = null
+            workOrderTarget != null -> workOrderTarget = null
+            newlyCreatedSub != null -> newlyCreatedSub = null
+            showCodePinDialog -> showCodePinDialog = false
+            showBusinessUpgradeDialog -> showBusinessUpgradeDialog = false
+            showCreateDialog -> showCreateDialog = false
+            tabHistory.isNotEmpty() -> selectedTab = tabHistory.removeAt(tabHistory.lastIndex)
+            selectedTab != 0 -> selectedTab = 0
+            else -> onBack()
+        }
+    }
 
     val defaultCompanyName = remember(companyCode, companyThread, subAccounts, userProfile) {
         companyCode?.companyName?.takeIf { it.isNotBlank() }
@@ -273,26 +300,26 @@ fun CompanyTeamConsoleScreen(
                     TabRow(selectedTabIndex = selectedTab) {
                         Tab(
                             selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
+                            onClick = { selectCompanyTab(0) },
                             modifier = Modifier.testTag("company_tab_roster"),
                             text = { Text("Team (${activeSubs.size})", maxLines = 1) }
                         )
                         Tab(
                             selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
+                            onClick = { selectCompanyTab(1) },
                             modifier = Modifier.testTag("company_tab_orders"),
                             text = { Text("Orders ($openOrderCount)", maxLines = 1) }
                         )
                         Tab(
                             selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 },
+                            onClick = { selectCompanyTab(2) },
                             modifier = Modifier.testTag("company_tab_requests"),
                             text = { Text("Requests ($pendingReqCount)", maxLines = 1) }
                         )
                         if (canCreateSubAccounts) {
                             Tab(
                                 selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
+                                onClick = { selectCompanyTab(3) },
                                 modifier = Modifier.testTag("company_tab_sub_dms"),
                                 text = { Text("Sub DMs (${companySubAccountDms.size})", maxLines = 1) }
                             )
@@ -1242,10 +1269,29 @@ fun EmployeeWorkHubScreen(
         subject: String,
         details: String,
         urgent: Boolean
-    ) -> Unit
+    ) -> Unit,
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    val tabHistory = remember { mutableStateListOf<Int>() }
+    fun selectWorkTab(nextTab: Int) {
+        if (nextTab != selectedTab) {
+            tabHistory.add(selectedTab)
+            if (tabHistory.size > 12) tabHistory.removeAt(0)
+            selectedTab = nextTab
+        }
+    }
     var showSubmitRequestDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSubmitRequestDialog || tabHistory.isNotEmpty() || selectedTab != 0 || canNavigateBackTab) {
+        when {
+            showSubmitRequestDialog -> showSubmitRequestDialog = false
+            tabHistory.isNotEmpty() -> selectedTab = tabHistory.removeAt(tabHistory.lastIndex)
+            selectedTab != 0 -> selectedTab = 0
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
+        }
+    }
 
     val unackCount = remember(incomingWorkOrders) {
         incomingWorkOrders.count { it.statusEnum() == WorkOrderStatus.OPEN }
@@ -1353,7 +1399,7 @@ fun EmployeeWorkHubScreen(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = { selectWorkTab(0) },
                     modifier = Modifier.testTag("work_hub_tab_orders"),
                     text = {
                         Text(
@@ -1364,7 +1410,7 @@ fun EmployeeWorkHubScreen(
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = { selectWorkTab(1) },
                     modifier = Modifier.testTag("work_hub_tab_requests"),
                     text = { Text("My Requests (${myRequests.size})", maxLines = 1) }
                 )

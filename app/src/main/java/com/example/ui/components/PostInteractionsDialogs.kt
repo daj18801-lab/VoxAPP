@@ -3,10 +3,15 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,9 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
@@ -46,8 +56,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.PostComment
 import com.example.data.ProfilePost
 import com.example.data.StaffTier
+import com.example.ui.theme.LiveCoral
 import kotlinx.coroutines.flow.Flow
 
 fun launchSystemPostShare(context: Context, post: ProfilePost) {
@@ -83,6 +99,7 @@ fun launchSystemPostShare(context: Context, post: ProfilePost) {
     context.startActivity(Intent.createChooser(intent, "Share post"))
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PostCommentsDialog(
     post: ProfilePost,
@@ -91,15 +108,30 @@ fun PostCommentsDialog(
     isStaff: Boolean,
     onAuthorClick: ((String) -> Unit)? = null,
     onAddComment: (text: String, onSent: () -> Unit) -> Unit,
+    onReplyComment: ((text: String, replyTo: PostComment, onSent: () -> Unit) -> Unit)? = null,
+    onToggleCommentReaction: ((commentId: String, emoji: String) -> Unit)? = null,
+    onReportComment: ((PostComment) -> Unit)? = null,
     onDeleteComment: (commentId: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val comments by commentsFlow.collectAsState(initial = emptyList())
     var draftText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
+    var replyingToComment by remember { mutableStateOf<PostComment?>(null) }
+    var reactionPickerCommentId by remember { mutableStateOf<String?>(null) }
+    val inputFocusRequester = remember { FocusRequester() }
+    val haptic = LocalHapticFeedback.current
+
+    val handleDialogDismiss: () -> Unit = {
+        when {
+            reactionPickerCommentId != null -> reactionPickerCommentId = null
+            replyingToComment != null -> replyingToComment = null
+            else -> onDismiss()
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleDialogDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -108,7 +140,7 @@ fun PostCommentsDialog(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .heightIn(min = 300.dp, max = 560.dp)
+                .heightIn(min = 320.dp, max = 590.dp)
                 .testTag("post_comments_dialog")
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -123,8 +155,16 @@ fun PostCommentsDialog(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        val sub = buildString {
+                            append(if (post.isStory()) "Story" else "Post")
+                            append(" by ")
+                            append(post.authorName)
+                            if (comments.isNotEmpty() && onReportComment != null) {
+                                append(" · Long-press comment to report")
+                            }
+                        }
                         Text(
-                            text = "${if (post.isStory()) "Story" else "Post"} by ${post.authorName}",
+                            text = sub,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -171,78 +211,379 @@ fun PostCommentsDialog(
                     ) {
                         items(comments, key = { it.id }) { comment ->
                             val tier = comment.authorTierEnum()
-                            val canDeleteComment = comment.authorId == currentUserId ||
+                            val isOwnComment = comment.authorId == currentUserId
+                            val canDeleteComment = isOwnComment ||
                                 post.authorId == currentUserId ||
                                 isStaff
+                            val myReaction = comment.userReaction(currentUserId)
+                            val reactionCounts = comment.reactionCounts()
+                            val isPickerExpanded = reactionPickerCommentId == comment.id
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                color = if (replyingToComment?.id == comment.id) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                border = if (replyingToComment?.id == comment.id) {
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                } else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isPickerExpanded) reactionPickerCommentId = null
+                                        },
+                                        onLongClick = if (!isOwnComment && onReportComment != null) {
+                                            {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onReportComment(comment)
+                                            }
+                                        } else null
+                                    )
                                     .testTag("comment_item_${comment.id}")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    SpeakingAvatarCircle(
-                                        displayName = comment.authorName,
-                                        colorHex = comment.authorColorHex,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 34.dp,
-                                        photoBase64 = comment.authorPhotoBase64,
-                                        modifier = Modifier.then(
-                                            if (onAuthorClick != null) {
-                                                Modifier.clickable {
-                                                    onDismiss()
-                                                    onAuthorClick(comment.authorId)
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        SpeakingAvatarCircle(
+                                            displayName = comment.authorName,
+                                            colorHex = comment.authorColorHex,
+                                            speakingLevel = 0f,
+                                            micActive = false,
+                                            size = 34.dp,
+                                            photoBase64 = comment.authorPhotoBase64,
+                                            modifier = Modifier.then(
+                                                if (onAuthorClick != null) {
+                                                    Modifier.clickable {
+                                                        onDismiss()
+                                                        onAuthorClick(comment.authorId)
+                                                    }
+                                                } else {
+                                                    Modifier
                                                 }
-                                            } else {
-                                                Modifier
+                                            )
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = comment.authorName,
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = usernameColor(tier),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                StaffTierBadge(tier = tier)
+                                                Text(
+                                                    text = formatPostDateTime(comment.createdAt),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
                                             }
-                                        )
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
+
+                                            if (comment.hasReplyTarget()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 4.dp, bottom = 4.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                                        Text(
+                                                            text = "Replying to ${comment.replyToAuthorName.ifBlank { "Member" }}",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (comment.replyToText.isNotBlank()) {
+                                                            Text(
+                                                                text = comment.replyToText,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+
                                             Text(
-                                                text = comment.authorName,
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = usernameColor(tier),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = comment.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(top = 2.dp)
                                             )
-                                            StaffTierBadge(tier = tier)
                                         }
-                                        Text(
-                                            text = comment.text,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = formatPostDateTime(comment.createdAt),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (canDeleteComment) {
+                                            IconButton(
+                                                onClick = { onDeleteComment(comment.id) },
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .testTag("delete_comment_${comment.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Delete comment",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (canDeleteComment) {
-                                        IconButton(
-                                            onClick = { onDeleteComment(comment.id) },
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("delete_comment_${comment.id}")
+
+                                    // Existing reaction chips (1 tap on any chip toggles that emoji)
+                                    if (reactionCounts.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        FlowRow(
+                                            modifier = Modifier.padding(start = 42.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Delete comment",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            reactionCounts.forEach { (emoji, count) ->
+                                                val isMine = myReaction == emoji
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isMine) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surface
+                                                    },
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isMine) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clickable(enabled = onToggleCommentReaction != null) {
+                                                            onToggleCommentReaction?.invoke(comment.id, emoji)
+                                                        }
+                                                        .testTag("comment_reaction_chip_${comment.id}_$emoji")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = emoji,
+                                                            style = MaterialTheme.typography.labelSmall
+                                                        )
+                                                        Text(
+                                                            text = "$count",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (isMine) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 1-Tap React + Emoji Picker + 1-Tap Reply Action Row
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 42.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (onToggleCommentReaction != null) {
+                                            val quickEmoji = myReaction ?: "❤️"
+                                            Surface(
+                                                onClick = { onToggleCommentReaction(comment.id, quickEmoji) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (myReaction != null) {
+                                                    LiveCoral.copy(alpha = 0.14f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (myReaction != null) LiveCoral.copy(alpha = 0.55f)
+                                                    else MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 30.dp)
+                                                    .testTag("comment_quick_react_${comment.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    if (myReaction != null) {
+                                                        Text(
+                                                            text = myReaction,
+                                                            style = MaterialTheme.typography.labelSmall
+                                                        )
+                                                        Text(
+                                                            text = "Reacted",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = LiveCoral
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.FavoriteBorder,
+                                                            contentDescription = "React to comment",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                        Text(
+                                                            text = "React",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Surface(
+                                                onClick = {
+                                                    reactionPickerCommentId = if (isPickerExpanded) null else comment.id
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isPickerExpanded) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (isPickerExpanded) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 30.dp)
+                                                    .testTag("comment_more_reactions_${comment.id}")
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AddReaction,
+                                                        contentDescription = "Choose reaction emoji",
+                                                        tint = if (isPickerExpanded) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                replyingToComment = comment
+                                                reactionPickerCommentId = null
+                                                runCatching { inputFocusRequester.requestFocus() }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (replyingToComment?.id == comment.id) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (replyingToComment?.id == comment.id) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 30.dp)
+                                                .testTag("comment_reply_button_${comment.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                                    contentDescription = "Reply to ${comment.authorName}",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Reply",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+
+                                        if (!isOwnComment && onReportComment != null) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                            IconButton(
+                                                onClick = { onReportComment(comment) },
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .testTag("report_comment_${comment.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Flag,
+                                                    contentDescription = "Report comment",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (isPickerExpanded && onToggleCommentReaction != null) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier
+                                                .padding(start = 42.dp)
+                                                .testTag("comment_reaction_picker_${comment.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
+                                                    val isMine = myReaction == emoji
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (isMine) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clickable {
+                                                                onToggleCommentReaction(comment.id, emoji)
+                                                                reactionPickerCommentId = null
+                                                            }
+                                                            .testTag("comment_picker_${comment.id}_$emoji")
+                                                    ) {
+                                                        Text(
+                                                            text = emoji,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -260,6 +601,61 @@ fun PostCommentsDialog(
                     }
                 }
 
+                replyingToComment?.let { replyTarget ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("comment_replying_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Replying to ${replyTarget.authorName}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = replyTarget.text,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { replyingToComment = null },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("clear_reply_target_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cancel reply",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
@@ -270,7 +666,11 @@ fun PostCommentsDialog(
                     OutlinedTextField(
                         value = draftText,
                         onValueChange = { draftText = it.take(500) },
-                        placeholder = { Text("Write a comment…") },
+                        placeholder = {
+                            Text(
+                                text = replyingToComment?.let { "Reply to ${it.authorName}…" } ?: "Write a comment…"
+                            )
+                        },
                         singleLine = false,
                         maxLines = 3,
                         shape = RoundedCornerShape(18.dp),
@@ -282,6 +682,7 @@ fun PostCommentsDialog(
                         ),
                         modifier = Modifier
                             .weight(1f)
+                            .focusRequester(inputFocusRequester)
                             .testTag("comment_input_field")
                     )
                     Button(
@@ -289,9 +690,18 @@ fun PostCommentsDialog(
                             val clean = draftText.trim()
                             if (clean.isNotEmpty() && !isSending) {
                                 isSending = true
-                                onAddComment(clean) {
+                                val currentReply = replyingToComment
+                                val onSentDone: () -> Unit = {
                                     draftText = ""
+                                    replyingToComment = null
                                     isSending = false
+                                }
+                                if (currentReply != null && onReplyComment != null) {
+                                    onReplyComment(clean, currentReply, onSentDone)
+                                } else if (currentReply != null) {
+                                    onAddComment("@${currentReply.authorName} $clean", onSentDone)
+                                } else {
+                                    onAddComment(clean, onSentDone)
                                 }
                             }
                         },

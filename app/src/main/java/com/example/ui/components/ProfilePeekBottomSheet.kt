@@ -132,7 +132,7 @@ fun buildStoryGroupForTargetUser(
             ?: fallbackPhotoBase64,
         authorTier = directoryEntry?.tierEnum() ?: fallbackTier,
         stories = userStories,
-        isOnline = directoryEntry?.online == true,
+        isOnline = directoryEntry?.isCurrentlyOnline() == true,
         hasUnviewed = true,
         isFriendsOnly = userStories.any { it.isFriendsOnlyStory() } || (directoryEntry?.storyFriendsOnly == true)
     )
@@ -187,11 +187,15 @@ fun ProfilePeekBottomSheet(
     val isProActive = directoryEntry?.isProActive() == true
     val effectiveProTier = directoryEntry?.effectiveProTier() ?: ProTier.FREE
     val isBoosted = directoryEntry?.isProfileBoosted() == true
-    val presenceStatus = if (directoryEntry?.online == true) {
-        directoryEntry.appearanceStatusEnum()
-    } else {
-        PresenceStatus.OFFLINE
-    }
+    val nowMillis = rememberPresenceClockMillis(intervalMs = 15_000L)
+    val presenceStatus = directoryEntry?.displayedStatusFor(
+        viewerIsStaff = isViewerStaff,
+        nowMillis = nowMillis
+    ) ?: PresenceStatus.OFFLINE
+    val idleLastSeen = directoryEntry?.idleLastSeenText(
+        viewerIsStaff = isViewerStaff,
+        nowMillis = nowMillis
+    )
     val isDnd = directoryEntry?.doNotDisturb == true
 
     val friendAccepted = friendship?.isAccepted() == true
@@ -348,7 +352,14 @@ fun ProfilePeekBottomSheet(
                             )
                         }
                         Text(
-                            text = if (isDnd) "Do Not Disturb" else presenceStatus.label,
+                            text = when {
+                                isDnd -> "Do Not Disturb"
+                                presenceStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank() ->
+                                    "${presenceStatus.label} · $idleLastSeen"
+                                isViewerStaff && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !idleLastSeen.isNullOrBlank() ->
+                                    "Online (Appearing Idle · $idleLastSeen)"
+                                else -> presenceStatus.label
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = when {
                                 isDnd -> LiveCoral
@@ -356,7 +367,9 @@ fun ProfilePeekBottomSheet(
                                 presenceStatus == PresenceStatus.IDLE -> ModAmber
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("profile_peek_presence_label")
                         )
                     }
                 }

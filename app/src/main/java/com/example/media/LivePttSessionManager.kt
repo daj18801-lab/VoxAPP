@@ -617,8 +617,47 @@ object LivePttSessionManager {
     private val _isLockScreenVolumeAdjustActive = MutableStateFlow(false)
     val isLockScreenVolumeAdjustActive: StateFlow<Boolean> = _isLockScreenVolumeAdjustActive.asStateFlow()
 
+    /** True while LockScreenPttActivity is actively displayed so background/floating overlays never draw on the lock screen. */
+    private val _isLockScreenOpen = MutableStateFlow(com.example.notifications.VoxStageNotificationState.isLockScreenOpen)
+    val isLockScreenOpen: StateFlow<Boolean> = _isLockScreenOpen.asStateFlow()
+
+    /**
+     * Set by PrivateCallForegroundService when background Volume Down PTT needs AudioManager.MODE_NORMAL
+     * so an active MediaSession VolumeProvider intercepts hardware Volume Down without lowering phone volume.
+     */
+    @Volatile
+    var suppressInCommModeForBgVolumePtt: Boolean = false
+
+    fun shouldUseNormalModeForBackgroundVolumePtt(): Boolean =
+        suppressInCommModeForBgVolumePtt && _isAppInBackground.value && _isVolumeDownPttEnabled.value
+
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
         _isLockScreenVolumeAdjustActive.value = active
+    }
+
+    fun setLockScreenOpen(context: Context, open: Boolean) {
+        val appContext = context.applicationContext
+        com.example.notifications.VoxStageNotificationState.isLockScreenOpen = open
+        val changed = _isLockScreenOpen.value != open
+        _isLockScreenOpen.value = open
+        if (!changed) return
+        val tid = _activeThreadId.value
+        val hasLive = _isConnected.value || _isConnecting.value
+        if (open && _isTransmitting.value) {
+            // Do not leave banner hold transmission stuck if lock screen takes focus
+            setTransmitting(appContext, false, threadId = tid)
+        }
+        if (PrivateCallForegroundService.isPttMode) {
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
+        } else if (!open && !tid.isNullOrBlank() && hasLive) {
+            PrivateCallForegroundService.startPtt(
+                context = appContext,
+                threadId = tid,
+                peerName = _activePeerName.value,
+                isTransmitting = _isTransmitting.value,
+                showFloatingOverlay = shouldShowFloatingOverlayFor(tid)
+            )
+        }
     }
 
     /** True = Active DM thread requires auto voice-to-text (someone enabled VTT or DND in the thread). */
@@ -1073,23 +1112,31 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isVolumeDownPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, enabled)
+        val tid = _activeThreadId.value
+        val hasLive = _isConnected.value || _isConnecting.value
         if (!enabled) {
             handleHardwarePttKey(appContext, pressed = false)
-            if (!_isConnected.value &&
-                !_isConnecting.value &&
+            if (!hasLive &&
                 !_isLockScreenPttEnabled.value &&
                 PrivateCallForegroundService.isPttMode
             ) {
                 PrivateCallForegroundService.stop(appContext)
+            } else if (!tid.isNullOrBlank() && hasLive) {
+                PrivateCallForegroundService.startPtt(
+                    context = appContext,
+                    threadId = tid,
+                    peerName = _activePeerName.value,
+                    isTransmitting = _isTransmitting.value,
+                    showFloatingOverlay = shouldShowFloatingOverlayFor(tid)
+                )
+                PrivateCallForegroundService.refreshOverlayVisibility(appContext)
             }
         } else {
-            val tid = _activeThreadId.value
             val hasMic = ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             if (!tid.isNullOrBlank() && (hasMic || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
-                val hasLive = _isConnected.value || _isConnecting.value
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
                     threadId = tid,
@@ -1098,6 +1145,7 @@ object LivePttSessionManager {
                     showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
                 )
             }
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         }
         triggerPttHaptic(appContext)
     }
@@ -1931,10 +1979,49 @@ object LivePttSessionManager {
     }
 
     private fun shouldShowFloatingOverlayFor(threadId: String?): Boolean {
-        return !_isListenOnlyMode.value &&
-            _isFloatingPttEnabled.value &&
-            (threadId.isNullOrBlank() || _floatingButtonDockedThreadId.value != threadId)
+        return PttOverlayPolicy.shouldShowFloatingCircleButton(
+            threadId = threadId,
+            isVolumeDownPttEnabled = _isVolumeDownPttEnabled.value,
+            isListenOnlyMode = _isListenOnlyMode.value,
+            isFloatingPttEnabled = _isFloatingPttEnabled.value,
+            floatingButtonDockedThreadId = _floatingButtonDockedThreadId.value,
+            isLockScreenOpen = _isLockScreenOpen.value
+        )
     }
+
+    internal fun shouldShowFloatingCircleButton(
+        threadId: String?,
+        isVolumeDownPttEnabled: Boolean,
+        isListenOnlyMode: Boolean,
+        isFloatingPttEnabled: Boolean,
+        floatingButtonDockedThreadId: String?,
+        isLockScreenOpen: Boolean
+    ): Boolean = PttOverlayPolicy.shouldShowFloatingCircleButton(
+        threadId = threadId,
+        isVolumeDownPttEnabled = isVolumeDownPttEnabled,
+        isListenOnlyMode = isListenOnlyMode,
+        isFloatingPttEnabled = isFloatingPttEnabled,
+        floatingButtonDockedThreadId = floatingButtonDockedThreadId,
+        isLockScreenOpen = isLockScreenOpen
+    )
+
+    internal fun shouldShowBackgroundLivePttBanner(
+        isPttMode: Boolean,
+        threadId: String?,
+        isConnectedOrConnecting: Boolean,
+        isAppInBackground: Boolean,
+        isLockScreenOpen: Boolean,
+        isKeyguardOrScreenLocked: Boolean,
+        canDrawOverlays: Boolean
+    ): Boolean = PttOverlayPolicy.shouldShowBackgroundLivePttBanner(
+        isPttMode = isPttMode,
+        threadId = threadId,
+        isConnectedOrConnecting = isConnectedOrConnecting,
+        isAppInBackground = isAppInBackground,
+        isLockScreenOpen = isLockScreenOpen,
+        isKeyguardOrScreenLocked = isKeyguardOrScreenLocked,
+        canDrawOverlays = canDrawOverlays
+    )
 
     fun setFloatingPttEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
@@ -2413,6 +2500,10 @@ object LivePttSessionManager {
     }
 
     fun ensureActiveAudioOutputRoute() {
+        liveKitManager?.reapplyCurrentAudioOutputRoute()
+    }
+
+    fun reapplyAudioRouteIfConnected() {
         liveKitManager?.reapplyCurrentAudioOutputRoute()
     }
 

@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,7 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +91,7 @@ import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ProfilePost
+import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
@@ -99,6 +105,8 @@ import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.ProfileStaffCommandsPopupDialog
+import com.example.ui.components.ReportContentDialog
+import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
@@ -163,7 +171,10 @@ fun UserProfileScreen(
         onInsufficientPoints: () -> Unit,
         onGifted: () -> Unit
     ) -> Unit = { _, _, _, _, _ -> },
-    directoryEntries: List<DirectoryEntry> = emptyList()
+    directoryEntries: List<DirectoryEntry> = emptyList(),
+    onReplyPostComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onTogglePostCommentReaction: ((String, String, String) -> Unit)? = null,
+    onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null
 ) {
     val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
 
@@ -184,8 +195,10 @@ fun UserProfileScreen(
     val staffQuickController = LocalStaffUserQuickActions.current
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedProfileTab by remember { mutableIntStateOf(0) } // 0 = Posts, 1 = Photos
+    val profileTabHistory = remember(viewModel.targetUserId) { mutableStateListOf<Int>() }
     var showFullAvatar by remember { mutableStateOf(false) }
     var fullScreenPhotoBase64 by remember { mutableStateOf<String?>(null) }
+    var fullScreenPhotoPost by remember { mutableStateOf<ProfilePost?>(null) }
     var showBuyPointsDialog by remember { mutableStateOf(false) }
     var buyPointsNeededCount by remember { mutableIntStateOf(2) }
     var activeCommentsPost by remember { mutableStateOf<ProfilePost?>(null) }
@@ -196,11 +209,24 @@ fun UserProfileScreen(
     var showGiftProDialog by remember { mutableStateOf(false) }
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
     var showStaffCommandsPopup by remember(viewModel.targetUserId) { mutableStateOf(false) }
-    val nowMillis = rememberPresenceClockMillis()
+    var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
+    val nowMillis = rememberPresenceClockMillis(intervalMs = 15_000L)
+
+    fun selectProfileTab(nextTab: Int) {
+        if (nextTab != selectedProfileTab) {
+            profileTabHistory.add(selectedProfileTab)
+            if (profileTabHistory.size > 12) profileTabHistory.removeAt(0)
+            selectedProfileTab = nextTab
+        }
+    }
 
     fun handleProfileBack() {
         when {
-            fullScreenPhotoBase64 != null -> fullScreenPhotoBase64 = null
+            reportTarget != null -> reportTarget = null
+            fullScreenPhotoBase64 != null -> {
+                fullScreenPhotoBase64 = null
+                fullScreenPhotoPost = null
+            }
             showFullAvatar -> showFullAvatar = false
             reactionUsersTarget != null -> reactionUsersTarget = null
             activeCommentsPost != null -> activeCommentsPost = null
@@ -211,6 +237,9 @@ fun UserProfileScreen(
             showBuyPointsDialog -> showBuyPointsDialog = false
             showSendToSupportDialog -> showSendToSupportDialog = false
             showGiftProDialog -> showGiftProDialog = false
+            profileTabHistory.isNotEmpty() -> {
+                selectedProfileTab = profileTabHistory.removeAt(profileTabHistory.lastIndex)
+            }
             else -> onBack()
         }
     }
@@ -441,6 +470,10 @@ fun UserProfileScreen(
                                         )
                                         val isHidingTrueOnline = staffCapabilities.isStaff &&
                                             user.isHidingTrueOnlineStatus(nowMillis)
+                                        val idleLastSeen = user.idleLastSeenText(
+                                            viewerIsStaff = staffCapabilities.isStaff,
+                                            nowMillis = nowMillis
+                                        )
 
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -472,12 +505,38 @@ fun UserProfileScreen(
                                                 border = BorderStroke(1.dp, PresenceOnlineGreen.copy(alpha = 0.45f)),
                                                 modifier = Modifier.testTag("user_profile_staff_true_status_badge")
                                             ) {
+                                                val hiddenSuffix = if (!idleLastSeen.isNullOrBlank()) {
+                                                    " · $idleLastSeen"
+                                                } else {
+                                                    ""
+                                                }
                                                 Text(
-                                                    text = "True Status: Online (Appearing ${user.appearanceStatusEnum().label})",
+                                                    text = "True Status: Online (Appearing ${user.appearanceStatusEnum().label}$hiddenSuffix)",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = PresenceOnlineGreen,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                 )
+                                            }
+                                        } else if (displayedStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = ModAmber.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                                                modifier = Modifier.testTag("user_profile_status_label")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    PresenceStatusDot(status = PresenceStatus.IDLE, size = 8.dp)
+                                                    Text(
+                                                        text = "Idle · $idleLastSeen",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = ModAmber,
+                                                        modifier = Modifier.testTag("user_profile_idle_last_seen_timer")
+                                                    )
+                                                }
                                             }
                                         } else {
                                             Text(
@@ -911,7 +970,7 @@ fun UserProfileScreen(
                     ) {
                         FilterChip(
                             selected = selectedProfileTab == 0,
-                            onClick = { selectedProfileTab = 0 },
+                            onClick = { selectProfileTab(0) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.DynamicFeed,
@@ -935,7 +994,7 @@ fun UserProfileScreen(
                         )
                         FilterChip(
                             selected = selectedProfileTab == 1,
-                            onClick = { selectedProfileTab = 1 },
+                            onClick = { selectProfileTab(1) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoLibrary,
@@ -1031,6 +1090,17 @@ fun UserProfileScreen(
                                                 post = photoPost,
                                                 onClick = {
                                                     fullScreenPhotoBase64 = photoPost.imageBase64
+                                                    fullScreenPhotoPost = photoPost
+                                                },
+                                                onLongClickReport = if (photoPost.authorId != viewModel.currentUserId && onReportContent != null) {
+                                                    {
+                                                        reportTarget = ReportContentTarget(
+                                                            post = photoPost,
+                                                            contentTypeLabel = "Picture"
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
                                                 },
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -1125,7 +1195,27 @@ fun UserProfileScreen(
                                     onToggleLike = { viewModel.toggleLikePost(post) },
                                     canEdit = post.authorId == viewModel.currentUserId,
                                     onEdit = { editingPost = post },
-                                    onDelete = { viewModel.deletePost(post) }
+                                    onDelete = { viewModel.deletePost(post) },
+                                    onReportPost = if (post.authorId != viewModel.currentUserId && onReportContent != null) {
+                                        { reportedPost ->
+                                            reportTarget = ReportContentTarget(
+                                                post = reportedPost,
+                                                contentTypeLabel = "Post"
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onReportPhoto = if (post.authorId != viewModel.currentUserId && onReportContent != null) {
+                                        { reportedPost ->
+                                            reportTarget = ReportContentTarget(
+                                                post = reportedPost,
+                                                contentTypeLabel = "Picture"
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
                                 )
                             }
                         }
@@ -1198,6 +1288,26 @@ fun UserProfileScreen(
             onAddComment = { text, onSent ->
                 onAddPostComment(post, text, onSent)
             },
+            onReplyComment = onReplyPostComment?.let { replyHandler ->
+                { text, targetComment, onSent ->
+                    replyHandler(post, text, targetComment, onSent)
+                }
+            },
+            onToggleCommentReaction = onTogglePostCommentReaction?.let { reactionHandler ->
+                { commentId, emoji ->
+                    reactionHandler(post.id, commentId, emoji)
+                }
+            },
+            onReportComment = onReportContent?.let {
+                { comment ->
+                    activeCommentsPost = null
+                    reportTarget = ReportContentTarget(
+                        post = post,
+                        contentTypeLabel = "Comment",
+                        comment = comment
+                    )
+                }
+            },
             onDeleteComment = { commentId ->
                 onDeletePostComment(post.id, commentId)
             },
@@ -1259,7 +1369,42 @@ fun UserProfileScreen(
         FullScreenPhotoDialog(
             photoBase64 = photo,
             contentDescription = "Photo by ${entry?.displayName ?: "user"}",
-            onDismiss = { fullScreenPhotoBase64 = null }
+            onReportPhoto = fullScreenPhotoPost?.takeIf {
+                it.authorId != viewModel.currentUserId && onReportContent != null
+            }?.let { photoPost ->
+                {
+                    fullScreenPhotoBase64 = null
+                    fullScreenPhotoPost = null
+                    reportTarget = ReportContentTarget(
+                        post = photoPost,
+                        contentTypeLabel = "Picture"
+                    )
+                }
+            },
+            onDismiss = {
+                fullScreenPhotoBase64 = null
+                fullScreenPhotoPost = null
+            }
+        )
+    }
+
+    reportTarget?.let { target ->
+        ReportContentDialog(
+            contentTypeLabel = target.contentTypeLabel,
+            targetAuthorName = target.targetAuthorName,
+            contentPreview = target.contentPreview,
+            onDismiss = { reportTarget = null },
+            onSubmit = { category, details ->
+                onReportContent?.invoke(
+                    target.post,
+                    target.contentTypeLabel,
+                    category,
+                    details,
+                    target.comment
+                ) {
+                    reportTarget = null
+                }
+            }
         )
     }
 
@@ -1533,13 +1678,16 @@ fun UserProfileScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserProfilePhotoGridTile(
     post: ProfilePost,
     onClick: () -> Unit,
+    onLongClickReport: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val sharpBitmap = rememberBase64ImageBitmap(post.imageBase64)
+    val haptic = LocalHapticFeedback.current
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1551,7 +1699,17 @@ private fun UserProfilePhotoGridTile(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = if (onLongClickReport != null) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClickReport()
+                    }
+                } else {
+                    null
+                }
+            )
             .testTag("user_profile_photo_tile_${post.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

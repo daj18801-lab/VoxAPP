@@ -307,6 +307,8 @@
         "age": { "type": "integer" },
         "online": { "type": "boolean" },
         "appearanceStatus": { "type": "string", "enum": ["ONLINE", "IDLE", "OFFLINE"], "description": "User-selected visible status (Admins/Support see true online status)." },
+        "autoIdle": { "type": "boolean", "description": "True when the user automatically entered Idle after 15 minutes with the phone screen off." },
+        "idleSinceMillis": { "type": "integer", "description": "Epoch milliseconds used to display 'last seen x minutes ago' when a user is Idle." },
         "totalTimeSpentSec": { "type": "integer", "description": "Cumulative seconds spent on the app." },
         "acceptedFriendIds": { "type": "array", "description": "Bounded list of accepted friend UIDs (max 200) used to compute Friends-of-Friends suggestions." },
         "customDisplayName": { "type": "string", "description": "Admin-only optional custom display name disguise." },
@@ -473,7 +475,7 @@
     },
     "PostComment": {
       "title": "PostComment",
-      "description": "User comment on a profile post or picture.",
+      "description": "User comment on a profile post, story, or picture.",
       "type": "object",
       "properties": {
         "postId": { "type": "string" },
@@ -484,6 +486,14 @@
         "authorPhotoBase64": { "type": "string" },
         "authorTier": { "type": "string", "enum": ["USER", "SUPPORT", "ADMIN"] },
         "text": { "type": "string" },
+        "reactionsByUserId": {
+          "type": "object",
+          "description": "Map of userId to reaction emoji (❤️, 👍, 😂, 😮, 😢, 🔥)."
+        },
+        "replyToCommentId": { "type": "string" },
+        "replyToAuthorId": { "type": "string" },
+        "replyToAuthorName": { "type": "string" },
+        "replyToText": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [

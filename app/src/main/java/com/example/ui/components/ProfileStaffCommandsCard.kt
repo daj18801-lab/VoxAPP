@@ -408,14 +408,16 @@ fun ProfileStaffCommandsCard(
                                     testTag = "profile_cmd_features_timers",
                                     onClick = { controller.openFeatureRestrictions(snapshot) }
                                 )
-                                StaffCommandActionRow(
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    tint = VoiceCyan,
-                                    title = "Send Warning / Alert",
-                                    subtitle = "Deliver an official pop-up notice to ${snapshot.displayName}",
-                                    testTag = "profile_cmd_send_alert",
-                                    onClick = { controller.openSendAlert(snapshot) }
-                                )
+                                if (isAdmin) {
+                                    StaffCommandActionRow(
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        tint = VoiceCyan,
+                                        title = "Send Warning / Alert",
+                                        subtitle = "Deliver an official pop-up notice to ${snapshot.displayName}",
+                                        testTag = "profile_cmd_send_alert",
+                                        onClick = { controller.openSendAlert(snapshot) }
+                                    )
+                                }
                                 StaffCommandActionRow(
                                     icon = Icons.Rounded.Description,
                                     tint = MaterialTheme.colorScheme.primary,
@@ -888,14 +890,16 @@ fun ProfileStaffCommandsPopupDialog(
                                 testTag = "profile_cmd_features_timers",
                                 onClick = { runCommand { controller.openFeatureRestrictions(snapshot) } }
                             )
-                            StaffCommandActionRow(
-                                icon = Icons.Rounded.NotificationsActive,
-                                tint = VoiceCyan,
-                                title = "Send Warning / Alert",
-                                subtitle = "Deliver an official pop-up notice to ${snapshot.displayName}",
-                                testTag = "profile_cmd_send_alert",
-                                onClick = { runCommand { controller.openSendAlert(snapshot) } }
-                            )
+                            if (isAdmin) {
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    tint = VoiceCyan,
+                                    title = "Send Warning / Alert",
+                                    subtitle = "Deliver an official pop-up notice to ${snapshot.displayName}",
+                                    testTag = "profile_cmd_send_alert",
+                                    onClick = { runCommand { controller.openSendAlert(snapshot) } }
+                                )
+                            }
                             StaffCommandActionRow(
                                 icon = Icons.Rounded.Description,
                                 tint = MaterialTheme.colorScheme.primary,

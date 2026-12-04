@@ -396,6 +396,16 @@ fun formatAppTimeSpent(totalSeconds: Long): String {
     }
 }
 
+fun formatLastSeenMinutesAgo(
+    sinceMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    val diffMs = (nowMillis - sinceMillis).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    val unit = if (minutes == 1L) "minute" else "minutes"
+    return "last seen $minutes $unit ago"
+}
+
 enum class ProTier(
     val label: String,
     val priceCents: Long,
@@ -822,6 +832,14 @@ data class UserProfile(
     ): Boolean {
         val eff = effectiveProTier(tier, nowMs)
         return tier.isStaff() || eff == ProTier.VIP_PRO
+    }
+
+    fun canCustomizeLockScreenLayout(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val eff = effectiveProTier(tier, nowMs)
+        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
     }
 
     fun hasCustomAppThemes(
@@ -1414,6 +1432,8 @@ data class DirectoryEntry(
     val age: Long = 0L,
     val online: Boolean = false,
     val appearanceStatus: String = PresenceStatus.ONLINE.name,
+    val autoIdle: Boolean = false,
+    val idleSinceMillis: Long = 0L,
     val totalTimeSpentSec: Long = 0L,
     val acceptedFriendIds: List<String> = emptyList(),
     val disableMessaging: Boolean = false,
@@ -1512,7 +1532,7 @@ data class DirectoryEntry(
 
     /**
      * Returns true only if the user explicitly has online = true AND their last heartbeat
-     * is within the last 3 minutes (protects against abrupt app kills or lost connectivity).
+     * is within the stale safety window (protects against abrupt device power-loss/kills).
      */
     fun isCurrentlyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!online) return false
@@ -1526,9 +1546,11 @@ data class DirectoryEntry(
 
     /**
      * Status shown to a viewer:
-     * - Admins & Support always see the user's true online/offline status.
-     * - Regular users see the user's selected appearanceStatus (Online / Idle / Offline) when active,
-     *   or Offline when the user is actually offline.
+     * - Offline whenever app is closed or connectivity heartbeat expired.
+     * - If the user manually selected Idle/Offline in Settings, regular users see that choice
+     *   while Admins & Support still see Online.
+     * - If the user is set to Online in Settings and has autoIdle == true (screen off >= 15m),
+     *   viewers see Idle.
      */
     fun displayedStatusFor(
         viewerIsStaff: Boolean,
@@ -1536,16 +1558,48 @@ data class DirectoryEntry(
     ): PresenceStatus {
         val trulyOnline = isCurrentlyOnline(nowMillis)
         if (!trulyOnline) return PresenceStatus.OFFLINE
-        if (viewerIsStaff) return PresenceStatus.ONLINE
-        return appearanceStatusEnum()
+        val manual = appearanceStatusEnum()
+        if (manual != PresenceStatus.ONLINE) {
+            return if (viewerIsStaff) PresenceStatus.ONLINE else manual
+        }
+        if (autoIdle) return PresenceStatus.IDLE
+        return PresenceStatus.ONLINE
     }
 
-    /** True when the user is truly online but hiding their status as Idle or Offline. */
+    /** True when the user is truly online but hiding their status as Idle or Offline in settings. */
     fun isHidingTrueOnlineStatus(nowMillis: Long = System.currentTimeMillis()): Boolean =
         isCurrentlyOnline(nowMillis) && appearanceStatusEnum() != PresenceStatus.ONLINE
 
+    /** Epoch millis representing when this user became Idle (for "last seen x minutes ago"). */
+    fun effectiveIdleSinceMillis(
+        viewerIsStaff: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        val displayed = displayedStatusFor(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)
+        val showForManualStaff = viewerIsStaff &&
+            isCurrentlyOnline(nowMillis) &&
+            appearanceStatusEnum() == PresenceStatus.IDLE
+        if (displayed != PresenceStatus.IDLE && !showForManualStaff) return null
+        val candidate = when {
+            idleSinceMillis > 0L -> idleSinceMillis
+            else -> lastActiveAt?.toDate()?.time ?: 0L
+        }
+        return candidate.takeIf { it > 0L }
+    }
+
+    /** Formatted "last seen x minutes ago" string when Idle, or null otherwise. */
+    fun idleLastSeenText(
+        viewerIsStaff: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String? {
+        val sinceMs = effectiveIdleSinceMillis(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)
+            ?: return null
+        return formatLastSeenMinutesAgo(sinceMs, nowMillis)
+    }
+
     companion object {
-        const val ONLINE_STALE_WINDOW_MS = 3L * 60L * 1000L
+        const val ONLINE_STALE_WINDOW_MS = 20L * 60L * 1000L
+        const val AUTO_IDLE_SCREEN_OFF_MS = 15L * 60L * 1000L
     }
 }
 
@@ -2245,9 +2299,31 @@ data class PostComment(
     val authorPhotoBase64: String = "",
     val authorTier: String = StaffTier.USER.name,
     val text: String = "",
+    val reactionsByUserId: Map<String, String> = emptyMap(),
+    val replyToCommentId: String = "",
+    val replyToAuthorId: String = "",
+    val replyToAuthorName: String = "",
+    val replyToText: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+
+    fun userReaction(uid: String): String? =
+        reactionsByUserId[uid]?.takeIf { it.isNotBlank() }
+
+    fun reactionCounts(): List<Pair<String, Int>> {
+        if (reactionsByUserId.isEmpty()) return emptyList()
+        val counts = linkedMapOf<String, Int>()
+        reactionsByUserId.values.forEach { emoji ->
+            if (emoji.isNotBlank()) {
+                counts[emoji] = (counts[emoji] ?: 0) + 1
+            }
+        }
+        return counts.entries.map { it.key to it.value }
+    }
+
+    fun hasReplyTarget(): Boolean =
+        replyToCommentId.isNotBlank() || replyToAuthorName.isNotBlank()
 }
 
 enum class PointTransactionType(val label: String) {

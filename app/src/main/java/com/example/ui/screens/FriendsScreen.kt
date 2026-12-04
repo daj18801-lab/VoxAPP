@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,7 +96,9 @@ fun FriendsScreen(
     userProfile: UserProfile? = null,
     companyThread: DirectThread? = null,
     onOpenCompanyDm: () -> Unit = {},
-    onStartTeamOneOnOneDm: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit = { _, _, _, _ -> }
+    onStartTeamOneOnOneDm: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit = { _, _, _, _ -> },
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     val nowMillis = rememberPresenceClockMillis()
     val directoryByUid = remember(directoryEntries) {
@@ -103,6 +106,9 @@ fun FriendsScreen(
     }
 
     if (userProfile?.companySubAccount == true) {
+        BackHandler(enabled = canNavigateBackTab) {
+            onNavigateBackTab?.invoke()
+        }
         val teamMemberIds = remember(companyThread?.participantIds) {
             companyThread?.participantIds.orEmpty()
         }
@@ -316,6 +322,20 @@ fun FriendsScreen(
     var showAddByHandleDialog by remember { mutableStateOf(false) }
     var exactHandleInput by remember { mutableStateOf("") }
     var customizingFriendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    BackHandler(
+        enabled = customizingFriendTarget != null ||
+            showAddByHandleDialog ||
+            searchQuery.isNotEmpty() ||
+            canNavigateBackTab
+    ) {
+        when {
+            customizingFriendTarget != null -> customizingFriendTarget = null
+            showAddByHandleDialog -> showAddByHandleDialog = false
+            searchQuery.isNotEmpty() -> searchQuery = ""
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(currentUserId) {
         com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)

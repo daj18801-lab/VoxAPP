@@ -59,8 +59,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.IntOffset
-import com.example.ui.navigation.NavigationBreadcrumbManager
-import com.example.ui.navigation.OriginBreadcrumbBar
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -307,7 +305,10 @@ fun DirectChatScreen(
     onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
     onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    onReportStoryContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onQuickReplyToStoryAuthor: ((
         authorUserId: String,
         authorName: String,
@@ -319,7 +320,6 @@ fun DirectChatScreen(
     ) -> Unit)? = null,
     onBack: () -> Unit
 ) {
-    val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
     var showActiveVideoBackGuardDialog by remember { mutableStateOf(false) }
     var profilePeekUserId by remember { mutableStateOf<String?>(null) }
     var peekStoryGroup by remember { mutableStateOf<UserStoryGroup?>(null) }
@@ -2439,11 +2439,6 @@ fun DirectChatScreen(
                             }
                         }
 
-                        OriginBreadcrumbBar(
-                            origin = currentNavOrigin,
-                            onBackClick = { handleDmBack() }
-                        )
-
                         AnimatedVisibility(
                             visible = isVolumeDownPttEnabled && showQuickVolumeControl,
                             enter = expandVertically() + fadeIn(),
@@ -3902,7 +3897,8 @@ fun DirectChatScreen(
                         }
                         val hasMyPttOrVttEnabled = isMyPttEnabled || isMyPttVttOn
                         if (hasMyPttOrVttEnabled && canMyAccountUsePtt && thread != null) {
-                            val hasActiveFloatingOrDockedPtt = isFloatingPttEnabled &&
+                            val hasActiveFloatingOrDockedPtt = !isVolumeDownPttEnabled &&
+                                isFloatingPttEnabled &&
                                 isMyPttEnabled &&
                                 !isVttOnlyPttMode &&
                                 (isThisThreadLivePttConnected || isThisThreadLivePttConnecting)
@@ -5443,6 +5439,7 @@ fun DirectChatScreen(
                     if (dockedThread != null &&
                         isMyPttEnabled &&
                         canMyAccountUsePtt &&
+                        !isVolumeDownPttEnabled &&
                         isFloatingPttEnabled &&
                         floatingDockedThreadId == dockedThread.id &&
                         !isGroupLockedOut &&
@@ -6093,7 +6090,10 @@ fun DirectChatScreen(
             onLikeStory = onLikeStory,
             onObserveStoryComments = onObserveStoryComments,
             onAddStoryComment = onAddStoryComment,
+            onReplyStoryComment = onReplyStoryComment,
+            onToggleStoryCommentReaction = onToggleStoryCommentReaction,
             onDeleteStoryComment = onDeleteStoryComment,
+            onReportContent = onReportStoryContent,
             sourceScreen = "dm",
             onQuickReplyToStory = onQuickReplyToStoryAuthor
         )

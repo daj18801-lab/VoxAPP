@@ -151,6 +151,7 @@ import com.example.data.RoomParticipant
 import com.example.data.PostComment
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
+import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
@@ -184,8 +185,6 @@ import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.resolveReactionReactors
 import com.example.ui.components.showTopMessage
 import com.example.ui.components.usernameColor
-import com.example.ui.navigation.NavigationBreadcrumbManager
-import com.example.ui.navigation.OriginBreadcrumbBar
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -224,7 +223,10 @@ fun RoomScreen(
     onLoadStoryVideoChunks: suspend (String) -> Result<List<ReelChunk>> = { Result.failure(IllegalStateException("Video unavailable")) },
     onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    onReportStoryContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onQuickReplyToStoryAuthor: ((
         authorUserId: String,
         authorName: String,
@@ -290,7 +292,6 @@ fun RoomScreen(
     var showConfirmLeaveLiveRoomDialog by remember { mutableStateOf(false) }
     var profilePeekUserId by remember { mutableStateOf<String?>(null) }
     var peekStoryGroup by remember { mutableStateOf<UserStoryGroup?>(null) }
-    val currentNavOrigin by NavigationBreadcrumbManager.currentOrigin.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var reactStripMessageId by remember(viewModel.roomId) { mutableStateOf<String?>(null) }
     var longPressMessageTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -837,11 +838,6 @@ fun RoomScreen(
                             onEditRoomName = { showEditRoomDialog = true },
                             onOpenParticipants = { showParticipants = true },
                             onOpenModCenter = { showModCenter = true }
-                        )
-
-                        OriginBreadcrumbBar(
-                            origin = currentNavOrigin,
-                            onBackClick = { handleRoomBack() }
                         )
 
                         // Global "All Rooms" Status Banner (Maintenance, Updates, Events)
@@ -1508,7 +1504,7 @@ fun RoomScreen(
                 room = room,
                 currentUserId = viewModel.currentUserId,
                 staffCapabilities = staffCapabilities,
-                modLogs = modLogs,
+                modLogs = if (canModerateRoomForPurge) modLogs else emptyList(),
                 onUpdateSettings = { autoMod, strict, links, locked, stageLocked, slow, video, words, actionType, reason ->
                     viewModel.updateSafetySettings(
                         actorName = userProfile.displayName,
@@ -1749,7 +1745,7 @@ fun RoomScreen(
                 },
                 onSuspend = { suspendTarget = currentTarget },
                 onRequestSupportSuspension = { supportSuspensionTarget = currentTarget },
-                onSendAlert = { alertTarget = currentTarget },
+                onSendAlert = { if (staffCapabilities.isAdmin) alertTarget = currentTarget },
                 openReportCount = openSafetyReportsByUserId[currentTarget.userId]?.size ?: 0,
                 onViewReport = if (staffCapabilities.isStaff) {
                     { viewReportTarget = currentTarget.userId to currentTarget.displayName }
@@ -1921,7 +1917,10 @@ fun RoomScreen(
             onLikeStory = onLikeStory,
             onObserveStoryComments = onObserveStoryComments,
             onAddStoryComment = onAddStoryComment,
+            onReplyStoryComment = onReplyStoryComment,
+            onToggleStoryCommentReaction = onToggleStoryCommentReaction,
             onDeleteStoryComment = onDeleteStoryComment,
+            onReportContent = onReportStoryContent,
             sourceScreen = "room",
             onQuickReplyToStory = onQuickReplyToStoryAuthor
         )
@@ -2458,22 +2457,24 @@ fun RoomScreen(
         )
     }
 
-    alertTarget?.let { target ->
-        SendOrEditAlertDialog(
-            existingAlert = null,
-            targetName = target.displayName,
-            onSave = { title, message, severity, _ ->
-                viewModel.sendAlertToUser(
-                    targetUserId = target.userId,
-                    targetName = target.displayName,
-                    senderName = userProfile.displayName,
-                    title = title,
-                    message = message,
-                    severity = severity
-                )
-            },
-            onDismiss = { alertTarget = null }
-        )
+    if (staffCapabilities.isAdmin) {
+        alertTarget?.let { target ->
+            SendOrEditAlertDialog(
+                existingAlert = null,
+                targetName = target.displayName,
+                onSave = { title, message, severity, _ ->
+                    viewModel.sendAlertToUser(
+                        targetUserId = target.userId,
+                        targetName = target.displayName,
+                        senderName = userProfile.displayName,
+                        title = title,
+                        message = message,
+                        severity = severity
+                    )
+                },
+                onDismiss = { alertTarget = null }
+            )
+        }
     }
 
     viewReportTarget?.let { (targetUid, targetName) ->

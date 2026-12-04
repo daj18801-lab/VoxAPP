@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -102,6 +103,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -143,6 +145,7 @@ import com.example.data.ProfilePost
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
 import com.example.data.ReferralRecord
+import com.example.data.ReportCategory
 import com.example.data.SpotlightFrameColor
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
@@ -150,6 +153,7 @@ import com.example.data.UiState
 import com.example.data.UserFollow
 import com.example.data.UserProfile
 import com.example.data.UserSex
+import com.example.data.formatLastSeenMinutesAgo
 import com.example.data.UsernamePolicy
 import com.example.data.formatUsdCents
 import com.example.media.LivePttSessionManager
@@ -160,6 +164,7 @@ import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
 import com.example.notifications.LockScreenBackgroundPreset
+import com.example.notifications.LockScreenLayoutOption
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.components.DailyLoginStreakCard
 import com.example.ui.components.DeleteAccountConfirmDialog
@@ -172,6 +177,8 @@ import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.PttCustomizationShopCard
+import com.example.ui.components.ReportContentDialog
+import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.SpotlightFrameShopCard
@@ -301,7 +308,12 @@ fun ProfileScreen(
         onError: (String) -> Unit
     ) -> Unit = { _, _ -> },
     onTogglePostReaction: (ProfilePost, String) -> Unit = { _, _ -> },
-    isRoomsTabHidden: Boolean = true
+    isRoomsTabHidden: Boolean = true,
+    onReplyPostComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onTogglePostCommentReaction: ((String, String, String) -> Unit)? = null,
+    onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -314,7 +326,11 @@ fun ProfileScreen(
     var showFullAvatar by remember { mutableStateOf(false) }
     var showEditBioDialog by remember { mutableStateOf(false) }
     var bioDialogDraft by remember { mutableStateOf("") }
-    val nowPresenceMs = rememberPresenceClockMillis()
+    var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
+    val nowPresenceMs = rememberPresenceClockMillis(intervalMs = 15_000L)
+    val myDirectoryEntry = remember(directoryEntries, currentUserId) {
+        directoryEntries.firstOrNull { it.userId == currentUserId }
+    }
     val effectiveFollowersCount = maxOf(followersCount, myFollowers.size)
     val effectiveFollowingCount = maxOf(followingCount, myFollowing.size)
     val myFriendConnectionItems = remember(
@@ -374,6 +390,7 @@ fun ProfileScreen(
     var vipSectionTab by remember { mutableIntStateOf(0) } // 0=Membership, 1=Wallet & Shop, 2=Rewards
     var walletShopSubTab by remember { mutableIntStateOf(0) } // 0=Buy Points, 1=Shop & Boost, 2=Gift Pro, 3=Activity
     var pttAlertsSectionTab by remember { mutableIntStateOf(0) } // 0=PTT Controls, 1=Alerts, 2=Themes & Sounds
+    var expandLockScreenLayoutSection by remember { mutableStateOf(false) }
     var expandLockScreenBgSection by remember { mutableStateOf(false) }
     var expandKeepAwakeSection by remember { mutableStateOf(false) }
 
@@ -400,6 +417,9 @@ fun ProfileScreen(
     var lockScreenBgPresetId by remember {
         mutableStateOf(DirectMessageNotificationPrefs.getLockScreenBgPresetId(context))
     }
+    var lockScreenLayoutId by remember {
+        mutableStateOf(DirectMessageNotificationPrefs.getLockScreenLayoutId(context))
+    }
     var lockScreenBgPhotoBase64 by remember {
         mutableStateOf(DirectMessageNotificationPrefs.getLockScreenBgPhotoBase64(context))
     }
@@ -419,6 +439,7 @@ fun ProfileScreen(
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                lockScreenLayoutId = DirectMessageNotificationPrefs.getLockScreenLayoutId(context)
                 isBatteryUnrestricted = runCatching {
                     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     pm?.isIgnoringBatteryOptimizations(context.packageName) == true
@@ -594,8 +615,80 @@ fun ProfileScreen(
     val currentAppearanceStatus = optimisticAppearance
         ?: userProfile?.appearanceStatusEnum()
         ?: PresenceStatus.ONLINE
+    val isAutoIdleActive = currentAppearanceStatus == PresenceStatus.ONLINE && myDirectoryEntry?.autoIdle == true
+    val ownEffectiveStatus = if (isAutoIdleActive) PresenceStatus.IDLE else currentAppearanceStatus
+    val ownIdleSinceMillis = remember(myDirectoryEntry?.idleSinceMillis, myDirectoryEntry?.autoIdle, currentUserId, currentAppearanceStatus) {
+        when {
+            currentAppearanceStatus == PresenceStatus.IDLE -> {
+                val fromDir = myDirectoryEntry?.idleSinceMillis ?: 0L
+                val fromPrefs = DirectMessageNotificationPrefs.getManualIdleSinceMillis(context, currentUserId)
+                when {
+                    fromDir > 0L -> fromDir
+                    fromPrefs > 0L -> fromPrefs
+                    else -> 0L
+                }
+            }
+            isAutoIdleActive -> myDirectoryEntry?.idleSinceMillis ?: 0L
+            else -> 0L
+        }
+    }
+    val ownIdleLastSeenText = if (ownEffectiveStatus == PresenceStatus.IDLE && ownIdleSinceMillis > 0L) {
+        formatLastSeenMinutesAgo(ownIdleSinceMillis, nowPresenceMs)
+    } else {
+        null
+    }
     var showQuickStatusMenu by remember { mutableStateOf(false) }
     var showWelcomeGuide by remember { mutableStateOf(false) }
+    val tabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
+
+    fun navigateProfileSubTab(nextTab: Int, nextSubTab: Int = settingsSubTab) {
+        if (nextTab != selectedTab || (nextTab == 1 && nextSubTab != settingsSubTab)) {
+            tabHistory.add(selectedTab to settingsSubTab)
+            if (tabHistory.size > 20) tabHistory.removeAt(0)
+        }
+        selectedTab = nextTab
+        if (nextTab == 1) {
+            settingsSubTab = nextSubTab
+        }
+    }
+
+    val hasAnyOpenOverlay = reportTarget != null ||
+        showFullAvatar ||
+        reactionUsersTarget != null ||
+        activeCommentsPost != null ||
+        editingPost != null ||
+        activeSharePost != null ||
+        activeConnectionsPopup != null ||
+        showEditBioDialog ||
+        showDeleteAccountDialog ||
+        showNeedPointsForBoostDialog ||
+        showJoinCompanyDialog ||
+        showWelcomeGuide ||
+        showQuickStatusMenu
+
+    BackHandler(enabled = hasAnyOpenOverlay || tabHistory.isNotEmpty() || canNavigateBackTab) {
+        when {
+            reportTarget != null -> reportTarget = null
+            showFullAvatar -> showFullAvatar = false
+            reactionUsersTarget != null -> reactionUsersTarget = null
+            activeCommentsPost != null -> activeCommentsPost = null
+            editingPost != null -> editingPost = null
+            activeSharePost != null -> activeSharePost = null
+            activeConnectionsPopup != null -> activeConnectionsPopup = null
+            showEditBioDialog -> showEditBioDialog = false
+            showDeleteAccountDialog -> if (!isDeletingAccount) showDeleteAccountDialog = false
+            showNeedPointsForBoostDialog -> showNeedPointsForBoostDialog = false
+            showJoinCompanyDialog -> showJoinCompanyDialog = false
+            showWelcomeGuide -> showWelcomeGuide = false
+            showQuickStatusMenu -> showQuickStatusMenu = false
+            tabHistory.isNotEmpty() -> {
+                val (prevTab, prevSub) = tabHistory.removeAt(tabHistory.lastIndex)
+                selectedTab = prevTab
+                settingsSubTab = prevSub
+            }
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -653,10 +746,15 @@ fun ProfileScreen(
                                 ) {
                                     PresenceStatusDot(status = currentAppearanceStatus, size = 7.dp)
                                     Text(
-                                        text = currentAppearanceStatus.label,
+                                        text = if (!ownIdleLastSeenText.isNullOrBlank()) {
+                                            "${currentAppearanceStatus.label} · $ownIdleLastSeenText"
+                                        } else {
+                                            currentAppearanceStatus.label
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = statusColor,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -718,8 +816,7 @@ fun ProfileScreen(
                         }
                         Surface(
                             onClick = {
-                                selectedTab = 1
-                                settingsSubTab = 0
+                                navigateProfileSubTab(nextTab = 1, nextSubTab = 0)
                                 scope.launch { profileListState.animateScrollToItem(0) }
                             },
                             shape = CircleShape,
@@ -768,7 +865,7 @@ fun ProfileScreen(
                         icon = Icons.Rounded.DynamicFeed,
                         selected = selectedTab == 0,
                         onClick = {
-                            selectedTab = 0
+                            navigateProfileSubTab(nextTab = 0)
                             scope.launch { profileListState.animateScrollToItem(0) }
                         },
                         modifier = Modifier
@@ -781,7 +878,7 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Groups,
                         selected = selectedTab == 2,
                         onClick = {
-                            selectedTab = 2
+                            navigateProfileSubTab(nextTab = 2)
                             scope.launch { profileListState.animateScrollToItem(0) }
                         },
                         modifier = Modifier
@@ -793,8 +890,7 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Stars,
                         selected = selectedTab == 1 && settingsSubTab == 1,
                         onClick = {
-                            selectedTab = 1
-                            settingsSubTab = 1
+                            navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
                             scope.launch { profileListState.animateScrollToItem(0) }
                         },
                         modifier = Modifier
@@ -806,8 +902,7 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Palette,
                         selected = selectedTab == 1 && settingsSubTab == 2,
                         onClick = {
-                            selectedTab = 1
-                            settingsSubTab = 2
+                            navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
                             scope.launch { profileListState.animateScrollToItem(0) }
                         },
                         modifier = Modifier
@@ -819,8 +914,10 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Settings,
                         selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
                         onClick = {
-                            selectedTab = 1
-                            if (settingsSubTab != 3) settingsSubTab = 0
+                            navigateProfileSubTab(
+                                nextTab = 1,
+                                nextSubTab = if (settingsSubTab != 3) 0 else 3
+                            )
                             scope.launch { profileListState.animateScrollToItem(0) }
                         },
                         modifier = Modifier
@@ -1097,7 +1194,7 @@ fun ProfileScreen(
                             }
                             Surface(
                                 onClick = {
-                                    selectedTab = 0
+                                    navigateProfileSubTab(nextTab = 0)
                                     scope.launch { profileListState.animateScrollToItem(2) }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -1146,7 +1243,7 @@ fun ProfileScreen(
                             }
                             Surface(
                                 onClick = {
-                                    selectedTab = 2
+                                    navigateProfileSubTab(nextTab = 2)
                                     scope.launch { profileListState.animateScrollToItem(0) }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -1265,9 +1362,18 @@ fun ProfileScreen(
                                     ) {
                                         PresenceStatusDot(status = selectedAppearance, size = 9.dp)
                                         Text(
-                                            text = "Appearing ${selectedAppearance.label}",
+                                            text = if (!ownIdleLastSeenText.isNullOrBlank()) {
+                                                "Appearing ${selectedAppearance.label} · $ownIdleLastSeenText"
+                                            } else {
+                                                "Appearing ${selectedAppearance.label}"
+                                            },
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (selectedAppearance == PresenceStatus.IDLE) {
+                                                ModAmber
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.testTag("profile_idle_last_seen_timer")
                                         )
                                     }
                                 }
@@ -1344,8 +1450,7 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable {
-                                        selectedTab = 1
-                                        settingsSubTab = 1
+                                        navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
                                         scope.launch { profileListState.animateScrollToItem(0) }
                                     }
                                     .testTag("profile_points_pill")
@@ -1404,8 +1509,7 @@ fun ProfileScreen(
                         onUnlockProfileViewers { showNeedPointsForBoostDialog = true }
                     },
                     onUpgradeToPro = {
-                        selectedTab = 1
-                        settingsSubTab = 1
+                        navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
                         scope.launch { profileListState.animateScrollToItem(0) }
                     },
                     onOpenUserProfile = onOpenUserProfile
@@ -1514,7 +1618,7 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         TextButton(
-                            onClick = { selectedTab = 0 },
+                            onClick = { navigateProfileSubTab(nextTab = 0) },
                             modifier = Modifier.testTag("profile_friends_back_to_posts")
                         ) {
                             Text("View My Posts")
@@ -1579,7 +1683,7 @@ fun ProfileScreen(
                     ProfileCompactSegmentedBar(
                         tabs = subTabs,
                         selectedIndex = settingsSubTab,
-                        onSelect = { settingsSubTab = it },
+                        onSelect = { navigateProfileSubTab(nextTab = 1, nextSubTab = it) },
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedContentColor = Color.White,
                         containerTestTag = "profile_settings_sub_tabs",
@@ -1817,6 +1921,112 @@ fun ProfileScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        item(key = "settings_appearance_status_card") {
+                            val selectedAppearance = currentAppearanceStatus
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_appearance_status_section")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Presence Status",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            PresenceStatusDot(status = selectedAppearance, size = 9.dp)
+                                            Text(
+                                                text = if (!ownIdleLastSeenText.isNullOrBlank()) {
+                                                    "Appearing ${selectedAppearance.label} · $ownIdleLastSeenText"
+                                                } else {
+                                                    "Appearing ${selectedAppearance.label}"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (selectedAppearance == PresenceStatus.IDLE) {
+                                                    ModAmber
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.testTag("settings_idle_last_seen_timer")
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PresenceStatus.entries.forEach { statusOption ->
+                                            val isSelected = selectedAppearance == statusOption
+                                            val activeAccent = when (statusOption) {
+                                                PresenceStatus.ONLINE -> SafetyEmerald
+                                                PresenceStatus.IDLE -> ModAmber
+                                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                            Surface(
+                                                onClick = {
+                                                    optimisticAppearance = statusOption
+                                                    onChangeAppearanceStatus(statusOption)
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isSelected) {
+                                                    activeAccent.copy(alpha = 0.18f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                                    color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("settings_status_option_${statusOption.name}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(horizontal = 8.dp),
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    PresenceStatusDot(status = statusOption, size = 8.dp)
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = statusOption.label,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                        ),
+                                                        color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "Online enables automatic background & 15m screen-off idle tracking. Choosing Idle or Offline overrides all automatic status changes.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -2786,6 +2996,252 @@ fun ProfileScreen(
                                     }
                                 }
 
+                                // 1b. Collapsible Lock Screen Layout Card (VIP Pro, Admins & Staff)
+                                item(key = "user_ptt_lock_screen_layout_card") {
+                                    val canChooseLockLayouts = userProfile?.canCustomizeLockScreenLayout(staffCapabilities.tier)
+                                        ?: staffCapabilities.isStaff
+                                    val requestedLockLayout = LockScreenLayoutOption.fromId(lockScreenLayoutId)
+                                    val effectiveLockLayout = if (requestedLockLayout.requiresVipProOrStaff && !canChooseLockLayouts) {
+                                        LockScreenLayoutOption.CLASSIC_WALKIE
+                                    } else {
+                                        requestedLockLayout
+                                    }
+                                    val vipColor = Color(0xFF7C3AED)
+
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("user_ptt_lock_screen_layout_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("lock_screen_layout_customization_section")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { expandLockScreenLayoutSection = !expandLockScreenLayoutSection }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                                    .testTag("toggle_expand_lock_screen_layout"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(vipColor.copy(alpha = 0.14f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Tune,
+                                                        contentDescription = "Lock Screen Layout",
+                                                        tint = vipColor,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Lock Screen Layout",
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Style: ${effectiveLockLayout.label}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (canChooseLockLayouts) {
+                                                        vipColor.copy(alpha = 0.14f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (canChooseLockLayouts) {
+                                                            if (staffCapabilities.isStaff) "Staff ✓" else "VIP Pro ✓"
+                                                        } else {
+                                                            "VIP Pro"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (canChooseLockLayouts) {
+                                                            vipColor
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = if (expandLockScreenLayoutSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = if (expandLockScreenLayoutSection) "Collapse layout options" else "Expand layout options",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            AnimatedVisibility(visible = expandLockScreenLayoutSection) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                                    Text(
+                                                        text = if (canChooseLockLayouts) {
+                                                            "Pick a professional lock-screen layout tuned for fast thumb reach and clear message reading."
+                                                        } else {
+                                                            "Upgrade to VIP Pro (or use Admin/Staff access) to unlock Clean Studio Glass and Executive Compact layouts."
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+
+                                                    LockScreenLayoutOption.entries.forEach { option ->
+                                                        val isSelected = effectiveLockLayout == option
+                                                        val isLocked = option.requiresVipProOrStaff && !canChooseLockLayouts
+                                                        Surface(
+                                                            onClick = {
+                                                                if (isLocked) {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "VIP Pro membership or Staff/Admin access is required for ${option.label}.",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                } else {
+                                                                    lockScreenLayoutId = option.id
+                                                                    DirectMessageNotificationPrefs.setLockScreenLayoutId(context, option.id)
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "Lock screen layout set to ${option.label}",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            color = when {
+                                                                isSelected -> vipColor.copy(alpha = 0.12f)
+                                                                isLocked -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
+                                                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                                            },
+                                                            border = BorderStroke(
+                                                                width = if (isSelected) 2.dp else 1.dp,
+                                                                color = if (isSelected) {
+                                                                    vipColor
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.outlineVariant
+                                                                }
+                                                            ),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 76.dp)
+                                                                .testTag("lock_screen_layout_option_${option.id.lowercase()}")
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                            ) {
+                                                                // Miniature visual layout preview thumbnail
+                                                                LockScreenLayoutMiniPreview(option = option)
+
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                                ) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = option.label,
+                                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                            modifier = Modifier.weight(1f, fill = false)
+                                                                        )
+                                                                        Surface(
+                                                                            shape = RoundedCornerShape(999.dp),
+                                                                            color = if (option.requiresVipProOrStaff) {
+                                                                                vipColor.copy(alpha = 0.15f)
+                                                                            } else {
+                                                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                                                            }
+                                                                        ) {
+                                                                            Text(
+                                                                                text = if (option.requiresVipProOrStaff) "VIP Pro" else "Default",
+                                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                                color = if (option.requiresVipProOrStaff) vipColor else MaterialTheme.colorScheme.primary,
+                                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    Text(
+                                                                        text = option.description,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 2,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+
+                                                                when {
+                                                                    isLocked -> Icon(
+                                                                        imageVector = Icons.Rounded.Lock,
+                                                                        contentDescription = "Requires VIP Pro or Staff",
+                                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                    isSelected -> Icon(
+                                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                                        contentDescription = "${option.label} active",
+                                                                        tint = vipColor,
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
+                                                        },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(48.dp)
+                                                            .testTag("profile_preview_lock_screen_layout_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Lock,
+                                                            contentDescription = "Preview selected lock screen layout",
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            text = "Preview ${effectiveLockLayout.label}",
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // 2. Collapsible Lock Screen Background Card
                                 item(key = "user_ptt_lock_screen_card") {
                                     val isProForLockBg = userProfile?.isProActive(staffCapabilities.tier) == true
@@ -3742,6 +4198,26 @@ fun ProfileScreen(
             onAddComment = { text, onSent ->
                 onAddPostComment(post, text, onSent)
             },
+            onReplyComment = onReplyPostComment?.let { replyHandler ->
+                { text, targetComment, onSent ->
+                    replyHandler(post, text, targetComment, onSent)
+                }
+            },
+            onToggleCommentReaction = onTogglePostCommentReaction?.let { reactionHandler ->
+                { commentId, emoji ->
+                    reactionHandler(post.id, commentId, emoji)
+                }
+            },
+            onReportComment = onReportContent?.let {
+                { comment ->
+                    activeCommentsPost = null
+                    reportTarget = ReportContentTarget(
+                        post = post,
+                        contentTypeLabel = "Comment",
+                        comment = comment
+                    )
+                }
+            },
             onDeleteComment = { commentId ->
                 onDeletePostComment(post.id, commentId)
             },
@@ -3884,8 +4360,7 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         showNeedPointsForBoostDialog = false
-                        selectedTab = 1
-                        settingsSubTab = 1
+                        navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
                         vipSectionTab = 1
                     },
                     modifier = Modifier.testTag("profile_boost_go_buy_points")
@@ -3904,6 +4379,26 @@ fun ProfileScreen(
     if (showWelcomeGuide) {
         VoxWelcomeGuideDialog(
             onDismiss = { showWelcomeGuide = false }
+        )
+    }
+
+    reportTarget?.let { target ->
+        ReportContentDialog(
+            contentTypeLabel = target.contentTypeLabel,
+            targetAuthorName = target.targetAuthorName,
+            contentPreview = target.contentPreview,
+            onDismiss = { reportTarget = null },
+            onSubmit = { category, details ->
+                onReportContent?.invoke(
+                    target.post,
+                    target.contentTypeLabel,
+                    category,
+                    details,
+                    target.comment
+                ) {
+                    reportTarget = null
+                }
+            }
         )
     }
 
@@ -4442,7 +4937,7 @@ private fun ProMembershipCard(
                     Text(
                         text = "• Unlimited PTT Live & Phone Voice Calls\n" +
                             "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
-                            "• Exclusive VIP Profile Badge + 12 VIP username colors\n" +
+                            "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + VIP Badge & 12 name colors\n" +
                             "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -5422,3 +5917,156 @@ private fun ProfileCompactSegmentedBar(
         }
     }
 }
+
+@Composable
+private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
+    val bgBrush = when (option) {
+        LockScreenLayoutOption.CLASSIC_WALKIE -> Brush.verticalGradient(
+            listOf(Color(0xFF060B18), Color(0xFF0E1B36))
+        )
+        LockScreenLayoutOption.CLEAN_STUDIO_GLASS -> Brush.verticalGradient(
+            listOf(Color(0xFF082032), Color(0xFF1E3A5F), Color(0xFF0D1B2A))
+        )
+        LockScreenLayoutOption.EXECUTIVE_DECK -> Brush.verticalGradient(
+            listOf(Color(0xFF090D16), Color(0xFF161F30))
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .width(46.dp)
+            .height(68.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgBrush)
+            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+            .padding(4.dp)
+    ) {
+        when (option) {
+            LockScreenLayoutOption.CLASSIC_WALKIE -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF10B981))
+                            .border(1.5.dp, Color(0xFF6EE7B7), CircleShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                }
+            }
+
+            LockScreenLayoutOption.CLEAN_STUDIO_GLASS -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(5.dp))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = 0.15f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(17.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
+                                .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        repeat(4) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.22f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            LockScreenLayoutOption.EXECUTIVE_DECK -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF0EA5E9).copy(alpha = 0.85f))
+                                .border(1.dp, Color(0xFF7DD3FC), RoundedCornerShape(6.dp))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

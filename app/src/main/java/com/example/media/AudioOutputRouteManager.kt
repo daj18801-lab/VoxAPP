@@ -223,7 +223,14 @@ object AudioOutputRouteManager {
         runCatching {
             val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 ?: return@runCatching
-            if (forceInCommunicationMode) {
+            val keepNormalModeForBgVolumePtt =
+                LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt() &&
+                    route != AudioOutputRoute.BLUETOOTH
+            if (keepNormalModeForBgVolumePtt) {
+                if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                    audioManager.mode = AudioManager.MODE_NORMAL
+                }
+            } else if (forceInCommunicationMode) {
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

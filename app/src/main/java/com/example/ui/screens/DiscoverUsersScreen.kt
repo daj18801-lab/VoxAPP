@@ -1,13 +1,16 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,6 +102,7 @@ import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
+import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.SupportTicket
@@ -120,6 +125,8 @@ import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.QuickCreateMode
 import com.example.ui.components.QuickCreatePostSheet
+import com.example.ui.components.ReportContentDialog
+import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
@@ -127,6 +134,7 @@ import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
+import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
@@ -222,14 +230,28 @@ fun DiscoverUsersScreen(
         storyCaptionSnippet: String,
         replyText: String,
         onResult: (Boolean, String?) -> Unit
-    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) }
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) },
+    onReplyPostComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onTogglePostCommentReaction: ((String, String, String) -> Unit)? = null,
+    onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(2) } // 2=Posts (default), 7=Stories, 0=People, 3=Suggested, 4=Friends, 6=Top 10
+    val subTabHistory = remember { mutableStateListOf<Int>() }
+    fun selectDiscoverTab(nextTab: Int) {
+        if (nextTab != selectedTab) {
+            subTabHistory.add(selectedTab)
+            if (subTabHistory.size > 20) subTabHistory.removeAt(0)
+            selectedTab = nextTab
+        }
+    }
     LaunchedEffect(resetToPostsToken) {
         if (resetToPostsToken > 0) {
+            subTabHistory.clear()
             selectedTab = 2
         }
     }
@@ -240,8 +262,9 @@ fun DiscoverUsersScreen(
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
     var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        val resume = com.example.ui.navigation.NavigationBreadcrumbManager.consumeStoryResumeIfMatches("discover")
+    val pendingStoryResume by NavigationBreadcrumbManager.pendingStoryResume.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingStoryResume) {
+        val resume = NavigationBreadcrumbManager.consumeStoryResumeIfMatches("discover")
         if (resume != null) {
             viewingStoryInitialSlideIndex = resume.storyIndex
             viewingStoryGroupIndex = resume.groupIndex
@@ -279,6 +302,65 @@ fun DiscoverUsersScreen(
     var photosSexFilter by remember { mutableStateOf<UserSex?>(null) }
     var photosAgeFilter by remember { mutableStateOf(AgeFilterRange.ALL) }
     var showPhotosFilters by remember { mutableStateOf(false) }
+    var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
+
+    val hasAnyOpenOverlay = reportTarget != null ||
+        viewingStoryGroupIndex != null ||
+        previewPhotoPostId != null ||
+        reactionUsersTarget != null ||
+        activeCommentsPost != null ||
+        editingPost != null ||
+        activeSharePost != null ||
+        showAddStorySheet ||
+        showPostDiscoveryPhotoDialog ||
+        showBuyPointsDialog ||
+        deletingTicket != null ||
+        editingTicket != null ||
+        viewingTicket != null ||
+        longPressedTicket != null ||
+        ticketBeingReplied != null ||
+        showCreateTicketDialog ||
+        showPeopleFilters ||
+        showPhotosFilters ||
+        searchOpen ||
+        searchQuery.isNotEmpty()
+
+    BackHandler(enabled = hasAnyOpenOverlay || subTabHistory.isNotEmpty() || canNavigateBackTab) {
+        when {
+            reportTarget != null -> reportTarget = null
+            viewingStoryGroupIndex != null -> {
+                viewingStoryGroupIndex = null
+                viewingStoryInitialSlideIndex = 0
+            }
+            previewPhotoPostId != null -> previewPhotoPostId = null
+            reactionUsersTarget != null -> reactionUsersTarget = null
+            activeCommentsPost != null -> activeCommentsPost = null
+            editingPost != null -> editingPost = null
+            activeSharePost != null -> activeSharePost = null
+            showAddStorySheet -> showAddStorySheet = false
+            showPostDiscoveryPhotoDialog -> showPostDiscoveryPhotoDialog = false
+            showBuyPointsDialog -> showBuyPointsDialog = false
+            deletingTicket != null -> deletingTicket = null
+            editingTicket != null -> editingTicket = null
+            viewingTicket != null -> viewingTicket = null
+            longPressedTicket != null -> longPressedTicket = null
+            ticketBeingReplied != null -> ticketBeingReplied = null
+            showCreateTicketDialog -> {
+                showCreateTicketDialog = false
+                ticketTargetStaff = null
+            }
+            showPeopleFilters -> showPeopleFilters = false
+            showPhotosFilters -> showPhotosFilters = false
+            searchOpen || searchQuery.isNotEmpty() -> {
+                searchOpen = false
+                searchQuery = ""
+            }
+            subTabHistory.isNotEmpty() -> {
+                selectedTab = subTabHistory.removeAt(subTabHistory.lastIndex)
+            }
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
+        }
+    }
 
     val nowMillis = rememberPresenceClockMillis()
 
@@ -676,7 +758,7 @@ fun DiscoverUsersScreen(
                                 icon = Icons.Rounded.DynamicFeed,
                                 count = allRecentPosts.size,
                                 compact = true,
-                                onClick = { selectedTab = 2 },
+                                onClick = { selectDiscoverTab(2) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_2")
@@ -689,7 +771,7 @@ fun DiscoverUsersScreen(
                                 count = discoveryStoryGroups.size,
                                 accentAlert = unviewedDiscoveryStoriesCount > 0,
                                 compact = true,
-                                onClick = { selectedTab = 7 },
+                                onClick = { selectDiscoverTab(7) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_stories")
@@ -700,7 +782,7 @@ fun DiscoverUsersScreen(
                                 icon = Icons.Rounded.People,
                                 count = browseUsers.size,
                                 compact = true,
-                                onClick = { selectedTab = 0 },
+                                onClick = { selectDiscoverTab(0) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_0")
@@ -716,7 +798,7 @@ fun DiscoverUsersScreen(
                                 icon = Icons.Rounded.PersonSearch,
                                 count = suggestedFriends.size,
                                 compact = true,
-                                onClick = { selectedTab = 3 },
+                                onClick = { selectDiscoverTab(3) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_3")
@@ -732,7 +814,7 @@ fun DiscoverUsersScreen(
                                 } else null,
                                 accentAlert = incomingRequests.isNotEmpty(),
                                 compact = true,
-                                onClick = { selectedTab = 4 },
+                                onClick = { selectDiscoverTab(4) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_4")
@@ -743,7 +825,7 @@ fun DiscoverUsersScreen(
                                 icon = Icons.Rounded.EmojiEvents,
                                 selectedColor = ModAmber,
                                 compact = true,
-                                onClick = { selectedTab = 6 },
+                                onClick = { selectDiscoverTab(6) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("discover_tab_top10")
@@ -878,6 +960,10 @@ fun DiscoverUsersScreen(
                             DiscoverUserCard(
                                 entry = person,
                                 presenceStatus = person.displayedStatusFor(
+                                    viewerIsStaff = staffCapabilities.isStaff,
+                                    nowMillis = nowMillis
+                                ),
+                                idleLastSeenText = person.idleLastSeenText(
                                     viewerIsStaff = staffCapabilities.isStaff,
                                     nowMillis = nowMillis
                                 ),
@@ -1046,7 +1132,15 @@ fun DiscoverUsersScreen(
                                         currentUserId = currentUserId,
                                         subscribedCreatorIds = subscribedCreatorIds,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
-                                        onSelectPost = { selected -> previewPhotoPostId = selected.id }
+                                        onSelectPost = { selected -> previewPhotoPostId = selected.id },
+                                        onReportPhoto = onReportContent?.let {
+                                            { reportedPost ->
+                                                reportTarget = ReportContentTarget(
+                                                    post = reportedPost,
+                                                    contentTypeLabel = "Picture"
+                                                )
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -1240,7 +1334,27 @@ fun DiscoverUsersScreen(
                                         onToggleLike = { onToggleLikePost(post) },
                                         canEdit = post.authorId == currentUserId,
                                         onEdit = { editingPost = post },
-                                        onDelete = { onDeletePost(post) }
+                                        onDelete = { onDeletePost(post) },
+                                        onReportPost = if (post.authorId != currentUserId && onReportContent != null) {
+                                            { reportedPost ->
+                                                reportTarget = ReportContentTarget(
+                                                    post = reportedPost,
+                                                    contentTypeLabel = "Post"
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onReportPhoto = if (post.authorId != currentUserId && onReportContent != null) {
+                                            { reportedPost ->
+                                                reportTarget = ReportContentTarget(
+                                                    post = reportedPost,
+                                                    contentTypeLabel = "Picture"
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        }
                                     )
                                 }
                             }
@@ -2157,6 +2271,16 @@ fun DiscoverUsersScreen(
                                                 group.authorTier
                                             )
                                         },
+                                        onReportStory = if (group.authorId != currentUserId && onReportContent != null) {
+                                            { reportedStory ->
+                                                reportTarget = ReportContentTarget(
+                                                    post = reportedStory,
+                                                    contentTypeLabel = "Story"
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -2217,6 +2341,26 @@ fun DiscoverUsersScreen(
             },
             onAddComment = { text, onSent ->
                 onAddPostComment(post, text, onSent)
+            },
+            onReplyComment = onReplyPostComment?.let { replyHandler ->
+                { text, targetComment, onSent ->
+                    replyHandler(post, text, targetComment, onSent)
+                }
+            },
+            onToggleCommentReaction = onTogglePostCommentReaction?.let { reactionHandler ->
+                { commentId, emoji ->
+                    reactionHandler(post.id, commentId, emoji)
+                }
+            },
+            onReportComment = onReportContent?.let {
+                { comment ->
+                    activeCommentsPost = null
+                    reportTarget = ReportContentTarget(
+                        post = post,
+                        contentTypeLabel = "Comment",
+                        comment = comment
+                    )
+                }
             },
             onDeleteComment = { commentId ->
                 onDeletePostComment(post.id, commentId)
@@ -2440,6 +2584,26 @@ fun DiscoverUsersScreen(
             canEdit = previewPost.authorId == currentUserId,
             onEdit = { editingPost = previewPost },
             onDelete = { onDeletePost(previewPost) },
+            onReportPost = if (previewPost.authorId != currentUserId && onReportContent != null) {
+                { reportedPost ->
+                    reportTarget = ReportContentTarget(
+                        post = reportedPost,
+                        contentTypeLabel = "Post"
+                    )
+                }
+            } else {
+                null
+            },
+            onReportPhoto = if (previewPost.authorId != currentUserId && onReportContent != null) {
+                { reportedPost ->
+                    reportTarget = ReportContentTarget(
+                        post = reportedPost,
+                        contentTypeLabel = "Picture"
+                    )
+                }
+            } else {
+                null
+            },
             onDismiss = { previewPhotoPostId = null }
         )
     }
@@ -2508,13 +2672,36 @@ fun DiscoverUsersScreen(
                 onLikeStory = onToggleLikePost,
                 onObserveStoryComments = onObservePostComments,
                 onAddStoryComment = onAddPostComment,
+                onReplyStoryComment = onReplyPostComment,
+                onToggleStoryCommentReaction = onTogglePostCommentReaction,
                 onDeleteStoryComment = onDeletePostComment,
-                onQuickReplyToStory = onQuickReplyToStoryAuthor
+                onQuickReplyToStory = onQuickReplyToStoryAuthor,
+                onReportContent = onReportContent
             )
         } else {
             viewingStoryGroupIndex = null
             viewingStoryInitialSlideIndex = 0
         }
+    }
+
+    reportTarget?.let { target ->
+        ReportContentDialog(
+            contentTypeLabel = target.contentTypeLabel,
+            targetAuthorName = target.targetAuthorName,
+            contentPreview = target.contentPreview,
+            onDismiss = { reportTarget = null },
+            onSubmit = { category, details ->
+                onReportContent?.invoke(
+                    target.post,
+                    target.contentTypeLabel,
+                    category,
+                    details,
+                    target.comment
+                ) {
+                    reportTarget = null
+                }
+            }
+        )
     }
 }
 
@@ -2522,6 +2709,7 @@ fun DiscoverUsersScreen(
 private fun DiscoverUserCard(
     entry: DirectoryEntry,
     presenceStatus: PresenceStatus,
+    idleLastSeenText: String? = null,
     staffTrueOnlineHiddenLabel: String? = null,
     currentUserId: String,
     friendship: Friendship?,
@@ -2596,6 +2784,12 @@ private fun DiscoverUserCard(
                             text = staffTrueOnlineHiddenLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = PresenceOnlineGreen
+                        )
+                    } else if (presenceStatus == PresenceStatus.IDLE && !idleLastSeenText.isNullOrBlank()) {
+                        Text(
+                            text = "Idle · $idleLastSeenText",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ModAmber
                         )
                     }
                     val demoParts = buildList {

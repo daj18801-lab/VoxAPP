@@ -131,9 +131,12 @@ class KeepAliveNotificationService : Service() {
             return START_NOT_STICKY
         }
 
-        // Ensure real-time notification monitor + WorkManager fallback are active
+        // Ensure real-time notification monitor + WorkManager fallback + background presence are active
         VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
         DirectMessageSyncWorker.schedule(applicationContext)
+        PresenceCoordinator.registerProcessReceiver(applicationContext)
+        PresenceCoordinator.ensureHeartbeatLoop(applicationContext)
+        PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
 
         acquireOrRenewLocks()
         startWakeLockRenewalLoop()
@@ -170,6 +173,7 @@ class KeepAliveNotificationService : Service() {
                 }
                 VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
                 VoxStageApplication.checkMissedNotificationsNow(applicationContext)
+                PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
             }
         }
     }
@@ -188,6 +192,7 @@ class KeepAliveNotificationService : Service() {
                             forceRebind = true
                         )
                         VoxStageApplication.checkMissedNotificationsNow(applicationContext)
+                        PresenceCoordinator.evaluateAndSyncAsync(applicationContext, forceWrite = true)
                     }
                 }
             }
@@ -300,7 +305,7 @@ class KeepAliveNotificationService : Service() {
         private const val NOTIFICATION_ID = 9301
         private const val WAKE_LOCK_TIMEOUT_MS = 25L * 60L * 1000L // 25 min bounded timeout
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 15L * 60L * 1000L // Renew every 15 min
-        private const val HEARTBEAT_INTERVAL_MS = 4L * 60L * 1000L // Check health every 4 min
+        private const val HEARTBEAT_INTERVAL_MS = 90L * 1000L // Check notification & presence health every 90s
 
         const val ACTION_START = "com.example.notifications.ACTION_KEEP_ALIVE_START"
         const val ACTION_STOP = "com.example.notifications.ACTION_KEEP_ALIVE_STOP"

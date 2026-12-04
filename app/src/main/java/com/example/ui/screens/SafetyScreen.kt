@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -91,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -411,7 +413,11 @@ fun SafetyScreen(
     onClearGlobalChatNotice: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {}
 ) {
-    val reports = (reportsState as? UiState.Success)?.data.orEmpty()
+    val rawReports = (reportsState as? UiState.Success)?.data.orEmpty()
+    val reports = remember(rawReports, staffCapabilities.isStaff, currentUserId) {
+        if (staffCapabilities.isStaff) rawReports
+        else rawReports.filter { it.reporterId == currentUserId }
+    }
     val openCount = reports.count { it.statusEnum() == ReportStatus.OPEN }
     val resolvedCount = reports.count { it.statusEnum() != ReportStatus.OPEN }
     val blockedUsers = userProfile?.blockedUserIds.orEmpty()
@@ -504,6 +510,110 @@ fun SafetyScreen(
     var restrictingFlaggedDevice by remember { mutableStateOf<BannedDevice?>(null) }
     var loadedRestrictionProfile by remember { mutableStateOf<UserProfile?>(null) }
     var isLoadingRestrictionProfile by remember { mutableStateOf(false) }
+
+    val adminTabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
+    val supportTabHistory = remember { mutableStateListOf<Int>() }
+    fun navigateAdminTab(nextTab: Int, nextSubTab: Int = adminReportsSubTab) {
+        if (nextTab != adminConsoleTab || nextSubTab != adminReportsSubTab) {
+            adminTabHistory.add(adminConsoleTab to adminReportsSubTab)
+            if (adminTabHistory.size > 20) adminTabHistory.removeAt(0)
+            adminConsoleTab = nextTab
+            adminReportsSubTab = nextSubTab
+        }
+    }
+    fun navigateSupportTab(nextTab: Int) {
+        if (nextTab != supportConsoleTab) {
+            supportTabHistory.add(supportConsoleTab)
+            if (supportTabHistory.size > 20) supportTabHistory.removeAt(0)
+            supportConsoleTab = nextTab
+        }
+    }
+
+    val hasOpenSafetyDialogOrFilter = showGrantUnlimitedPassDialog ||
+        selectedLimitHitForQuickAction != null ||
+        userControlsPopupTarget != null ||
+        userBeingEdited != null ||
+        userBeingSuspended != null ||
+        userReceivingAlert != null ||
+        userBeingTransferred != null ||
+        userBeingSentToSupport != null ||
+        alertBeingEdited != null ||
+        showSendBroadcastDialog ||
+        showMassVoxDmDialog ||
+        editingMassVoxMessage != null ||
+        deletingMassVoxMessage != null ||
+        inspectingModerationFile != null ||
+        resolvingModerationFile != null ||
+        supportRequestTarget != null ||
+        supportBusinessApprovalTarget != null ||
+        adminConfirmRevokeBusinessTarget != null ||
+        reviewingSuspensionRequest != null ||
+        showIssueRefundDialog ||
+        showGrantPerkDialog ||
+        confirmRemoveBizUserReport != null ||
+        confirmBanDeviceReport != null ||
+        featureRestrictionsTarget != null ||
+        restrictingFlaggedDevice != null ||
+        expandedAppSection != null ||
+        blockedUsersExpanded ||
+        userSearch.isNotEmpty() ||
+        businessSearch.isNotEmpty()
+
+    val canStepSafetyTabBack = when {
+        staffCapabilities.isAdmin -> adminTabHistory.isNotEmpty() || adminConsoleTab != 0 || adminReportsSubTab != 0
+        staffCapabilities.isSupport -> supportTabHistory.isNotEmpty() || supportConsoleTab != 0
+        else -> false
+    }
+
+    BackHandler(enabled = hasOpenSafetyDialogOrFilter || canStepSafetyTabBack || onBack != null) {
+        when {
+            restrictingFlaggedDevice != null -> restrictingFlaggedDevice = null
+            featureRestrictionsTarget != null -> featureRestrictionsTarget = null
+            confirmBanDeviceReport != null -> confirmBanDeviceReport = null
+            confirmRemoveBizUserReport != null -> confirmRemoveBizUserReport = null
+            showGrantPerkDialog -> showGrantPerkDialog = false
+            showIssueRefundDialog -> showIssueRefundDialog = false
+            reviewingSuspensionRequest != null -> reviewingSuspensionRequest = null
+            adminConfirmRevokeBusinessTarget != null -> adminConfirmRevokeBusinessTarget = null
+            supportBusinessApprovalTarget != null -> supportBusinessApprovalTarget = null
+            supportRequestTarget != null -> supportRequestTarget = null
+            resolvingModerationFile != null -> resolvingModerationFile = null
+            inspectingModerationFile != null -> inspectingModerationFile = null
+            deletingMassVoxMessage != null -> deletingMassVoxMessage = null
+            editingMassVoxMessage != null -> editingMassVoxMessage = null
+            showMassVoxDmDialog -> showMassVoxDmDialog = false
+            showSendBroadcastDialog -> showSendBroadcastDialog = false
+            alertBeingEdited != null -> alertBeingEdited = null
+            userBeingSentToSupport != null -> userBeingSentToSupport = null
+            userBeingTransferred != null -> userBeingTransferred = null
+            userReceivingAlert != null -> userReceivingAlert = null
+            userBeingSuspended != null -> userBeingSuspended = null
+            userBeingEdited != null -> userBeingEdited = null
+            userControlsPopupTarget != null -> userControlsPopupTarget = null
+            selectedLimitHitForQuickAction != null -> selectedLimitHitForQuickAction = null
+            showGrantUnlimitedPassDialog -> showGrantUnlimitedPassDialog = false
+            expandedAppSection != null -> expandedAppSection = null
+            blockedUsersExpanded -> blockedUsersExpanded = false
+            userSearch.isNotEmpty() -> userSearch = ""
+            businessSearch.isNotEmpty() -> businessSearch = ""
+            staffCapabilities.isAdmin && adminTabHistory.isNotEmpty() -> {
+                val (prevTab, prevSubTab) = adminTabHistory.removeAt(adminTabHistory.lastIndex)
+                adminConsoleTab = prevTab
+                adminReportsSubTab = prevSubTab
+            }
+            staffCapabilities.isAdmin && (adminConsoleTab != 0 || adminReportsSubTab != 0) -> {
+                adminConsoleTab = 0
+                adminReportsSubTab = 0
+            }
+            staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportTabHistory.isNotEmpty() -> {
+                supportConsoleTab = supportTabHistory.removeAt(supportTabHistory.lastIndex)
+            }
+            staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab != 0 -> {
+                supportConsoleTab = 0
+            }
+            else -> onBack?.invoke()
+        }
+    }
 
     val profileByUid = remember(allUsers) { allUsers.associateBy { it.userId } }
 
@@ -750,8 +860,7 @@ fun SafetyScreen(
                                                             label = "$openCount Open ${if (openCount == 1) "Report" else "Reports"}",
                                                             tag = "admin_attention_open_reports"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 0
+                                                            navigateAdminTab(1, 0)
                                                             reportQueueFilter = 0
                                                         }
                                                     )
@@ -762,8 +871,7 @@ fun SafetyScreen(
                                                             label = "$pendingSuspCount Suspension ${if (pendingSuspCount == 1) "Request" else "Requests"}",
                                                             tag = "admin_attention_susp_requests"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 1
+                                                            navigateAdminTab(1, 1)
                                                         }
                                                     )
                                                 }
@@ -773,8 +881,7 @@ fun SafetyScreen(
                                                             label = "$pendingAppealsCount Suspension ${if (pendingAppealsCount == 1) "Appeal" else "Appeals"}",
                                                             tag = "admin_attention_appeals"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 1
+                                                            navigateAdminTab(1, 1)
                                                         }
                                                     )
                                                 }
@@ -784,8 +891,7 @@ fun SafetyScreen(
                                                             label = "$activeInvCount ${if (activeInvCount == 1) "Investigation" else "Investigations"}",
                                                             tag = "admin_attention_investigations"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 2
+                                                            navigateAdminTab(1, 2)
                                                         }
                                                     )
                                                 }
@@ -795,8 +901,7 @@ fun SafetyScreen(
                                                             label = "$pendingDeletedFilesCount Deleted ${if (pendingDeletedFilesCount == 1) "Account File" else "Account Files"}",
                                                             tag = "admin_attention_deleted_files"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 2
+                                                            navigateAdminTab(1, 2)
                                                         }
                                                     )
                                                 }
@@ -806,8 +911,7 @@ fun SafetyScreen(
                                                             label = "$pendingFlaggedDevCount Flagged ${if (pendingFlaggedDevCount == 1) "Device" else "Devices"}",
                                                             tag = "admin_attention_devices"
                                                         ) {
-                                                            adminConsoleTab = 1
-                                                            adminReportsSubTab = 3
+                                                            navigateAdminTab(1, 3)
                                                         }
                                                     )
                                                 }
@@ -817,7 +921,7 @@ fun SafetyScreen(
                                                             label = "$unreadAdminNotifCount Admin ${if (unreadAdminNotifCount == 1) "Alert" else "Alerts"}",
                                                             tag = "admin_attention_admin_alerts"
                                                         ) {
-                                                            adminConsoleTab = 3
+                                                            navigateAdminTab(3)
                                                         }
                                                     )
                                                 }
@@ -827,7 +931,7 @@ fun SafetyScreen(
                                                             label = "${unreadPersonalAlerts.size} Personal ${if (unreadPersonalAlerts.size == 1) "Alert" else "Alerts"}",
                                                             tag = "admin_attention_personal_alerts"
                                                         ) {
-                                                            adminConsoleTab = 3
+                                                            navigateAdminTab(3)
                                                         }
                                                     )
                                                 }
@@ -865,7 +969,7 @@ fun SafetyScreen(
                                             val (icon, badgeCount) = iconAndBadge
                                             val selected = adminConsoleTab == tabIndex
                                             Surface(
-                                                onClick = { adminConsoleTab = tabIndex },
+                                                onClick = { navigateAdminTab(tabIndex) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = when {
                                                     selected -> adminColor
@@ -3145,7 +3249,7 @@ fun SafetyScreen(
                                     accent = if (openCount > 0) ModAmber else SafetyEmerald,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { supportConsoleTab = 0 }
+                                        .clickable { navigateSupportTab(0) }
                                         .testTag("support_metric_reports")
                                 )
                                 SafetyMetricCard(
@@ -3154,7 +3258,7 @@ fun SafetyScreen(
                                     accent = if (adminActiveSuspensionsCount > 0) LiveCoral else SafetyEmerald,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { supportConsoleTab = 1 }
+                                        .clickable { navigateSupportTab(1) }
                                         .testTag("support_metric_suspensions")
                                 )
                                 SafetyMetricCard(
@@ -3163,7 +3267,7 @@ fun SafetyScreen(
                                     accent = VoiceCyan,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { supportConsoleTab = 2 }
+                                        .clickable { navigateSupportTab(2) }
                                         .testTag("support_metric_files")
                                 )
                                 SafetyMetricCard(
@@ -3172,7 +3276,7 @@ fun SafetyScreen(
                                     accent = if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { supportConsoleTab = 3 }
+                                        .clickable { navigateSupportTab(3) }
                                         .testTag("support_metric_devices")
                                 )
                             }
@@ -3189,10 +3293,9 @@ fun SafetyScreen(
                         Triple(3, "Devices", Icons.Rounded.PhonelinkErase) to adminFlaggedDevicesCount,
                         Triple(4, "Perks", Icons.Rounded.CardGiftcard) to 0,
                         Triple(6, "Log", Icons.Rounded.History) to 0,
-                        Triple(7, "Notice", Icons.Rounded.Campaign) to 0,
                         Triple(5, "My Safety", Icons.Rounded.Shield) to 0
                     )
-                    // Balanced 4x2 grid so all 8 Support Staff Console tabs fit with zero horizontal scrolling
+                    // Balanced 2-row grid for the 7 Support Staff Console tabs (Notice Alerts are Admin-only)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3209,7 +3312,7 @@ fun SafetyScreen(
                                     val selected = supportConsoleTab == idx
                                     val hasAlertBadge = badgeCount > 0 && (idx == 0 || idx == 1 || idx == 3)
                                     Surface(
-                                        onClick = { supportConsoleTab = idx },
+                                        onClick = { navigateSupportTab(idx) },
                                         shape = RoundedCornerShape(12.dp),
                                         color = when {
                                             selected -> supportAccent
@@ -3479,17 +3582,6 @@ fun SafetyScreen(
                         )
                     }
                 }
-
-                // Tab 7: Broadcast "All Rooms" / DM Notice Banner
-                if (supportConsoleTab == 7) {
-                    item(key = "support_broadcast_all_rooms_notice") {
-                        BroadcastRoomsNoticeComposerCard(
-                            activeNotice = globalChatNotice,
-                            onPublishNotice = onPublishGlobalChatNotice,
-                            onClearNotice = onClearGlobalChatNotice
-                        )
-                    }
-                }
             }
 
             // Admin Reports tab (tab 1) — Single unified compact 4-column selector (no scrolling, no duplicate rows)
@@ -3516,7 +3608,7 @@ fun SafetyScreen(
                             val (icon, accent) = visual
                             val selected = adminReportsSubTab == idx
                             Surface(
-                                onClick = { adminReportsSubTab = idx },
+                                onClick = { navigateAdminTab(adminConsoleTab, idx) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) {
                                     accent.copy(alpha = 0.16f)
@@ -3986,8 +4078,19 @@ fun SafetyScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Safety Reports Queue",
+                            text = if (staffCapabilities.isStaff) {
+                                "Safety Reports Queue"
+                            } else {
+                                "Your Submitted Reports"
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    if (!staffCapabilities.isStaff) {
+                        Text(
+                            text = "Only reports you submitted appear here. Other users' report logs are private to VOX Staff.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Row(
@@ -4129,7 +4232,7 @@ fun SafetyScreen(
                             val isResolvingThisReport = report.id in resolvingReportIds
                             SafetyReportCard(
                                 report = report,
-                                isHostOrAdmin = report.roomHostId == currentUserId || staffCapabilities.isStaff,
+                                isHostOrAdmin = staffCapabilities.isStaff,
                                 isAdminViewer = staffCapabilities.isAdmin,
                                 isResolving = isResolvingThisReport,
                                 targetIsBusinessAccount = targetIsBusiness,
@@ -4708,15 +4811,17 @@ fun SafetyScreen(
         )
     }
 
-    userReceivingAlert?.let { target ->
-        SendOrEditAlertDialog(
-            existingAlert = null,
-            targetName = target.displayName,
-            onSave = { title, message, severity, _ ->
-                onSendDirectAlert(target.userId, target.displayName, title, message, severity)
-            },
-            onDismiss = { userReceivingAlert = null }
-        )
+    if (staffCapabilities.isAdmin) {
+        userReceivingAlert?.let { target ->
+            SendOrEditAlertDialog(
+                existingAlert = null,
+                targetName = target.displayName,
+                onSave = { title, message, severity, _ ->
+                    onSendDirectAlert(target.userId, target.displayName, title, message, severity)
+                },
+                onDismiss = { userReceivingAlert = null }
+            )
+        }
     }
 
     userBeingTransferred?.let { target ->
@@ -5415,6 +5520,14 @@ private fun AdminUserDirectoryCard(
     }.distinctBy { it.first }
     val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
     val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
+    val displayedStatus = directoryEntry?.displayedStatusFor(
+        viewerIsStaff = true,
+        nowMillis = nowMillis
+    ) ?: if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+    val idleLastSeen = directoryEntry?.idleLastSeenText(
+        viewerIsStaff = true,
+        nowMillis = nowMillis
+    )
     val appearingStatus = profile.appearanceStatusEnum()
 
     Surface(
@@ -5456,7 +5569,7 @@ private fun AdminUserDirectoryCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         PresenceStatusDot(
-                            status = if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+                            status = displayedStatus
                         )
                         Text(
                             text = if (isSelf) "${profile.displayName} (You)" else profile.displayName,
@@ -5477,14 +5590,32 @@ private fun AdminUserDirectoryCard(
                             if (tier != StaffTier.ADMIN) {
                                 append("@${profile.handle} · ")
                             }
-                            append(if (trueOnline) "Online" else "Offline")
-                            if (trueOnline && appearingStatus != PresenceStatus.ONLINE) {
-                                append(" (${appearingStatus.label})")
+                            when {
+                                displayedStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank() -> {
+                                    append("Idle · $idleLastSeen")
+                                }
+                                displayedStatus == PresenceStatus.IDLE -> append("Idle")
+                                trueOnline -> {
+                                    append("Online")
+                                    if (appearingStatus != PresenceStatus.ONLINE) {
+                                        val suffix = if (appearingStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank()) {
+                                            " (${appearingStatus.label} · $idleLastSeen)"
+                                        } else {
+                                            " (${appearingStatus.label})"
+                                        }
+                                        append(suffix)
+                                    }
+                                }
+                                else -> append("Offline")
                             }
                             append(" · ${profile.formattedTimeSpent()}")
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (trueOnline) PresenceOnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when (displayedStatus) {
+                            PresenceStatus.ONLINE -> PresenceOnlineGreen
+                            PresenceStatus.IDLE -> ModAmber
+                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -5569,6 +5700,14 @@ private fun AdminUserStaffControlsDialog(
     onSetStaffTier: (StaffTier) -> Unit
 ) {
     val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
+    val displayedStatus = directoryEntry?.displayedStatusFor(
+        viewerIsStaff = true,
+        nowMillis = nowMillis
+    ) ?: if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+    val idleLastSeen = directoryEntry?.idleLastSeenText(
+        viewerIsStaff = true,
+        nowMillis = nowMillis
+    )
     val staffQuickActions = com.example.ui.components.LocalStaffUserQuickActions.current
     val quickSnapshot = remember(profile, tier, staffQuickActions) {
         staffQuickActions?.resolveSnapshot(
@@ -5735,7 +5874,7 @@ private fun AdminUserStaffControlsDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     PresenceStatusDot(
-                        status = if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
+                        status = displayedStatus
                     )
                     Text(
                         text = profile.displayName,
@@ -5749,11 +5888,21 @@ private fun AdminUserStaffControlsDialog(
                 Text(
                     text = buildString {
                         if (tier != StaffTier.ADMIN) append("@${profile.handle} · ")
-                        append(if (trueOnline) "Online" else "Offline")
+                        when {
+                            displayedStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank() ->
+                                append("Idle · $idleLastSeen")
+                            displayedStatus == PresenceStatus.IDLE -> append("Idle")
+                            trueOnline -> append("Online")
+                            else -> append("Offline")
+                        }
                         append(" · App Time: ${profile.formattedTimeSpent()}")
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when (displayedStatus) {
+                        PresenceStatus.ONLINE -> PresenceOnlineGreen
+                        PresenceStatus.IDLE -> ModAmber
+                        PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         },
@@ -5998,7 +6147,7 @@ private fun BusinessAccountsTabHeaderCard(
                         text = if (isAdmin) {
                             "Business Account holders appear in bold gold for Staff & Admins. Active Group DM help requests: $helpRequestCount."
                         } else {
-                            "Support Staff can view Business Accounts and send alerts, but cannot remove, ban, or edit them without App Admin approval."
+                            "Support Staff can view Business Accounts, but cannot send notice alerts or remove, ban, or edit them without App Admin approval."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
@@ -6177,14 +6326,6 @@ private fun BusinessAccountDirectoryCard(
                         Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Request Admin Approval", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                    }
-                    OutlinedButton(
-                        onClick = onSendAlert,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Alert", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -6472,7 +6613,11 @@ private fun SafetyReportCard(
                 }
             }
             Text(
-                text = "Room: ${report.roomTitle} · By ${report.reporterName}",
+                text = if (isHostOrAdmin) {
+                    "Room: ${report.roomTitle} · By ${report.reporterName}"
+                } else {
+                    "Room: ${report.roomTitle} · Submitted by you"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = VoiceCyan,
                 maxLines = 1,

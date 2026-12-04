@@ -8549,6 +8549,440 @@ test("UserBlocks: mutual block visibility private to participants & strictly val
   await assertSucceeds(aliceDb.collection("userBlocks").doc(blockId).delete());
 });
 
+test("ProfilePosts: 1-tap comment reactions, comment replies, and content safetyReports rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_999").firestore();
+  const ts = pastDate(3000);
 
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID)));
+
+  await assertSucceeds(
+    aliceDb.collection("profilePosts").doc("post_social_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#0088FF",
+      authorTier: "USER",
+      text: "Check out this post",
+      imageBase64: "",
+      likedByUserIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob comments on Alice's post
+  await assertSucceeds(
+    bobDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").set({
+      postId: "post_social_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorHandle: "bob_vox",
+      authorColorHex: "#1877F2",
+      authorTier: "USER",
+      text: "Awesome post!",
+      reactionsByUserId: {},
+      createdAt: pastDate(2500),
+    })
+  );
+
+  // Alice 1-tap reacts to Bob's comment on her post
+  await assertSucceeds(
+    aliceDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "❤️" },
+    })
+  );
+
+  // Charlie CANNOT forge Alice's reaction, use an unallowed emoji, or edit Bob's comment text
+  await assertFails(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "👍", charlie_999: "👍" },
+    })
+  );
+  await assertFails(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "❤️", charlie_999: "💀" },
+    })
+  );
+  await assertFails(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      text: "Tampered text",
+    })
+  );
+
+  // Alice toggles her own reaction off cleanly
+  await assertSucceeds(
+    aliceDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: {},
+    })
+  );
+
+  // Alice replies directly to Bob's comment with replyTo metadata
+  await assertSucceeds(
+    aliceDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_reply_1").set({
+      postId: "post_social_1",
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#0088FF",
+      authorTier: "USER",
+      text: "Thank you Bob!",
+      reactionsByUserId: {},
+      replyToCommentId: "c_1",
+      replyToAuthorId: BOB_UID,
+      replyToAuthorName: "Bob",
+      replyToText: "Awesome post!",
+      createdAt: pastDate(2000),
+    })
+  );
+
+  // Bob CAN report Alice's post via safetyReports + reportRateLimits batch
+  const postRepBatch = bobDb.batch();
+  postRepBatch.set(bobDb.collection("safetyReports").doc("rep_post_1"), {
+    reporterId: BOB_UID,
+    reporterName: "Bob",
+    roomId: "post_social_1",
+    roomTitle: "Post by Alice",
+    roomHostId: BOB_UID,
+    targetUserId: ALICE_UID,
+    targetName: "Alice",
+    category: "HARASSMENT",
+    details: "Reported Post (Harassment): \"Check out this post\"",
+    status: "OPEN",
+    resolutionNote: "",
+    createdAt: pastDate(1500),
+    updatedAt: pastDate(1500),
+  });
+  postRepBatch.set(bobDb.collection("reportRateLimits").doc(BOB_UID), {
+    userId: BOB_UID,
+    recentTargetTimestamps: { [ALICE_UID]: Date.now() },
+    lastTargetUserId: ALICE_UID,
+    lastReportId: "rep_post_1",
+    updatedAt: pastDate(1500),
+  });
+  await assertSucceeds(postRepBatch.commit());
+
+  // Alice CANNOT report her own post via the profilePosts rule
+  const selfRepBatch = aliceDb.batch();
+  selfRepBatch.set(aliceDb.collection("safetyReports").doc("rep_self_1"), {
+    reporterId: ALICE_UID,
+    reporterName: "Alice",
+    roomId: "post_social_1",
+    roomTitle: "Post by Alice",
+    roomHostId: ALICE_UID,
+    targetUserId: ALICE_UID,
+    targetName: "Alice",
+    category: "HARASSMENT",
+    details: "Reported Post (Harassment): self",
+    status: "OPEN",
+    resolutionNote: "",
+    createdAt: pastDate(1000),
+    updatedAt: pastDate(1000),
+  });
+  selfRepBatch.set(aliceDb.collection("reportRateLimits").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    recentTargetTimestamps: { [ALICE_UID]: Date.now() },
+    lastTargetUserId: ALICE_UID,
+    lastReportId: "rep_self_1",
+    updatedAt: pastDate(1000),
+  });
+  await assertFails(selfRepBatch.commit());
+});
+
+test("Admin-only globalChatNotices: Support and regular users cannot create, update, or delete notice alerts", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const supportDb = testEnv
+    .authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL, email_verified: true })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true })
+    .firestore();
+
+  const ts = pastDate(3000);
+  await assertSucceeds(
+    adminDb.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      displayName: "Support",
+      staffTier: "SUPPORT",
+      addedByUid: ADMIN_UID,
+      addedByName: "Admin",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Support cannot publish a global chat notice (neither as SUPPORT nor spoofing ADMIN)
+  await assertFails(
+    supportDb.collection("globalChatNotices").doc("active").set({
+      active: true,
+      category: "NOTICE",
+      targetScope: "ALL",
+      title: "Notice",
+      message: "Support trying to post notice",
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderTier: "SUPPORT",
+      expiresAtMillis: Date.now() + 3600000,
+      publishedAtMillis: Date.now(),
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertFails(
+    supportDb.collection("globalChatNotices").doc("active").set({
+      active: true,
+      category: "NOTICE",
+      targetScope: "ALL",
+      title: "Notice",
+      message: "Support spoofing Admin",
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderTier: "ADMIN",
+      expiresAtMillis: Date.now() + 3600000,
+      publishedAtMillis: Date.now(),
+      updatedAt: pastDate(2400),
+    })
+  );
+
+  // Regular user cannot publish a global chat notice
+  await assertFails(
+    bobDb.collection("globalChatNotices").doc("active").set({
+      active: true,
+      category: "NOTICE",
+      targetScope: "ALL",
+      title: "Notice",
+      message: "Bob trying to post notice",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      senderTier: "ADMIN",
+      expiresAtMillis: Date.now() + 3600000,
+      publishedAtMillis: Date.now(),
+      updatedAt: pastDate(2300),
+    })
+  );
+
+  // Admin CAN create, update, and delete globalChatNotices/active
+  await assertSucceeds(
+    adminDb.collection("globalChatNotices").doc("active").set({
+      active: true,
+      category: "NOTICE",
+      targetScope: "ALL",
+      title: "System Notice",
+      message: "Scheduled maintenance tonight",
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderTier: "ADMIN",
+      expiresAtMillis: Date.now() + 3600000,
+      publishedAtMillis: Date.now(),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Signed-in users CAN read the active notice
+  await assertSucceeds(bobDb.collection("globalChatNotices").doc("active").get());
+
+  // Support and regular users CANNOT update or delete the Admin notice
+  await assertFails(
+    supportDb.collection("globalChatNotices").doc("active").update({
+      active: false,
+      senderId: SUPPORT_UID,
+      senderName: "Support",
+      senderTier: "SUPPORT",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(supportDb.collection("globalChatNotices").doc("active").delete());
+  await assertFails(bobDb.collection("globalChatNotices").doc("active").delete());
+
+  await assertSucceeds(
+    adminDb.collection("globalChatNotices").doc("active").update({
+      message: "Maintenance complete",
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(adminDb.collection("globalChatNotices").doc("active").delete());
+});
+
+test("Report logs and moderation audit logs are hidden from regular users (including non-staff room hosts)", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const supportDb = testEnv
+    .authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true })
+    .firestore();
+  const charlieUid = "charlie_privacy_99";
+  const charlieDb = testEnv
+    .authenticatedContext(charlieUid, { email: "charlie@example.com", email_verified: true })
+    .firestore();
+
+  const ts = pastDate(4000);
+  await assertSucceeds(
+    adminDb.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      displayName: "Support",
+      staffTier: "SUPPORT",
+      addedByUid: ADMIN_UID,
+      addedByName: "Admin",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_privacy_1").set(validRoomPayload(ALICE_UID))
+  );
+
+  // Alice (room host) logs a moderation action; non-mod regular user Bob CANNOT read modLogs
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_privacy_1").collection("modLogs").doc("mod_log_1").set({
+      roomId: "room_privacy_1",
+      actorId: ALICE_UID,
+      actorName: "Alice",
+      targetUserId: charlieUid,
+      targetName: "Charlie",
+      actionType: "MUTE",
+      reason: "Spamming stage mic",
+      createdAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("rooms").doc("room_privacy_1").collection("modLogs").doc("mod_log_1").get()
+  );
+  await assertFails(
+    bobDb.collection("rooms").doc("room_privacy_1").collection("modLogs").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("room_privacy_1").collection("modLogs").doc("mod_log_1").get()
+  );
+  await assertSucceeds(
+    supportDb.collection("rooms").doc("room_privacy_1").collection("modLogs").get()
+  );
+
+  // Bob files a safetyReport in Alice's room against Charlie
+  const repBatch = bobDb.batch();
+  repBatch.set(bobDb.collection("safetyReports").doc("rep_privacy_1"), {
+    reporterId: BOB_UID,
+    reporterName: "Bob",
+    roomId: "room_privacy_1",
+    roomTitle: "Late Night Acoustic Jam",
+    roomHostId: ALICE_UID,
+    targetUserId: charlieUid,
+    targetName: "Charlie",
+    category: "HARASSMENT",
+    details: "Harassing guests in room chat",
+    status: "OPEN",
+    resolutionNote: "",
+    createdAt: pastDate(3000),
+    updatedAt: pastDate(3000),
+  });
+  repBatch.set(bobDb.collection("reportRateLimits").doc(BOB_UID), {
+    userId: BOB_UID,
+    recentTargetTimestamps: { [charlieUid]: Date.now() },
+    lastTargetUserId: charlieUid,
+    lastReportId: "rep_privacy_1",
+    updatedAt: pastDate(3000),
+  });
+  await assertSucceeds(repBatch.commit());
+
+  // Regular user Alice (even as roomHostId) and Charlie CANNOT read, list, or resolve Bob's report
+  await assertFails(aliceDb.collection("safetyReports").doc("rep_privacy_1").get());
+  await assertFails(aliceDb.collection("safetyReports").get());
+  await assertFails(charlieDb.collection("safetyReports").doc("rep_privacy_1").get());
+  await assertFails(charlieDb.collection("safetyReports").get());
+  await assertFails(
+    aliceDb.collection("safetyReports").doc("rep_privacy_1").update({
+      status: "RESOLVED",
+      resolutionNote: "Regular host should not resolve",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Reporter Bob CAN read his own report; Support and Admin CAN read, list, and resolve it
+  await assertSucceeds(bobDb.collection("safetyReports").doc("rep_privacy_1").get());
+  await assertSucceeds(supportDb.collection("safetyReports").doc("rep_privacy_1").get());
+  await assertSucceeds(supportDb.collection("safetyReports").get());
+  await assertSucceeds(adminDb.collection("safetyReports").get());
+  await assertSucceeds(
+    supportDb.collection("safetyReports").doc("rep_privacy_1").update({
+      status: "RESOLVED",
+      resolutionNote: "Reviewed by Support",
+      updatedAt: pastDate(1500),
+    })
+  );
+});
+
+test("Users can update autoIdle and idleSinceMillis on their own userDirectory entry; invalid types or spoofing denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(4000);
+  const idleSince = Date.now() - 15 * 60 * 1000;
+
+  await assertSucceeds(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      bio: "Hello",
+      avatarColorHex: "#1877F2",
+      photoBase64: "",
+      staffTier: "USER",
+      postCount: 0,
+      dmPolicy: "OPEN",
+      online: true,
+      appearanceStatus: "ONLINE",
+      autoIdle: true,
+      idleSinceMillis: idleSince,
+      totalTimeSpentSec: 60,
+      acceptedFriendIds: [],
+      lastActiveAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Back online resets autoIdle & idleSinceMillis
+  await assertSucceeds(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).update({
+      online: true,
+      autoIdle: false,
+      idleSinceMillis: 0,
+      lastActiveAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Invalid negative idleSinceMillis or non-bool autoIdle denied
+  await assertFails(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).update({
+      autoIdle: "yes",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).update({
+      idleSinceMillis: -100,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Another user cannot alter Alice's autoIdle state
+  await assertFails(
+    bobDb.collection("userDirectory").doc(ALICE_UID).update({
+      autoIdle: true,
+      idleSinceMillis: idleSince,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
 
 

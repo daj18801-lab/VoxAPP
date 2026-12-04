@@ -77,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.view.KeyEvent
 import android.view.Window
 import androidx.compose.runtime.DisposableEffect
@@ -235,7 +236,7 @@ fun UserListLongPressMenuDialog(
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
             shadowElevation = 14.dp,
@@ -244,17 +245,18 @@ fun UserListLongPressMenuDialog(
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
             ),
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 400.dp)
-                .padding(vertical = 12.dp)
+                .fillMaxWidth(0.80f)
+                .widthIn(max = 310.dp)
+                .padding(vertical = 8.dp)
                 .testTag("user_list_long_press_popup")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 430.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 // Compact Header: avatar + colored username + badges + close button
                 Row(
@@ -266,19 +268,19 @@ fun UserListLongPressMenuDialog(
                         colorHex = targetColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 34.dp,
+                        size = 28.dp,
                         photoBase64 = targetPhotoBase64,
                         userId = targetUserId
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = targetDisplayName,
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = usernameColor(
                                     targetTier,
@@ -296,28 +298,32 @@ fun UserListLongPressMenuDialog(
                         if (targetRoleSubtitle.isNotBlank()) {
                             Text(
                                 text = targetRoleSubtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    IconButton(
+                    Surface(
                         onClick = onDismiss,
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(28.dp)
                             .testTag("user_list_popup_close_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close user menu",
-                            modifier = Modifier.size(18.dp)
-                        )
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close user menu",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                 // Compact 3-action primary bar: Friend · Message · Profile
                 val friendAccepted = friendship?.isAccepted() == true
@@ -337,7 +343,7 @@ fun UserListLongPressMenuDialog(
                 val friendEnabled = !friendAccepted && !friendOutgoing
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     UserListPopupCompactTile(
                         icon = friendIcon,
@@ -381,15 +387,15 @@ fun UserListLongPressMenuDialog(
                     )
                 }
 
-                // 4. Admin, Staff & Room Admin Controls (2-column grid so all options fit without scrolling)
+                // 4. Admin, Staff & Room Admin Controls (2-column compact grid)
                 if (hasModControls) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Text(
                         text = modSectionTitle,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         fontWeight = FontWeight.Bold,
                         color = ModAmber,
-                        modifier = Modifier.padding(top = 1.dp, start = 2.dp)
+                        modifier = Modifier.padding(start = 2.dp)
                     )
 
                     val modActions = buildList<@Composable (Modifier) -> Unit> {
@@ -491,11 +497,11 @@ fun UserListLongPressMenuDialog(
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         modActions.chunked(2).forEach { rowActions ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 rowActions.forEach { renderAction ->
                                     renderAction(Modifier.weight(1f))
@@ -505,14 +511,14 @@ fun UserListLongPressMenuDialog(
                     }
                 }
 
-                // 4b. Full Admin Console / Support Console User Controls (matches Admin Console -> Users)
+                // 4b. Full Admin Console / Support Console User Controls (compact chips inside popup)
                 if (staffQuickActions != null && staffSnapshot != null) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     StaffUserQuickControlsSection(
                         staffQuickActions = staffQuickActions,
                         staffSnapshot = staffSnapshot,
-                        onDismissParent = onDismiss
+                        onDismissParent = onDismiss,
+                        compact = true
                     )
                 }
 
@@ -542,7 +548,8 @@ fun StaffUserQuickControlsSection(
     staffQuickActions: StaffUserQuickController,
     staffSnapshot: StaffUserQuickSnapshot,
     onDismissParent: () -> Unit,
-    sectionTitle: String? = null
+    sectionTitle: String? = null,
+    compact: Boolean = false
 ) {
     val sectionAccent = if (staffQuickActions.isAdmin) {
         usernameColor(StaffTier.ADMIN)
@@ -555,10 +562,14 @@ fun StaffUserQuickControlsSection(
         } else {
             "Support Staff · User Controls"
         },
-        style = MaterialTheme.typography.labelLarge,
+        style = if (compact) {
+            MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+        } else {
+            MaterialTheme.typography.labelLarge
+        },
         fontWeight = FontWeight.Bold,
         color = sectionAccent,
-        modifier = Modifier.padding(top = 2.dp, start = 2.dp)
+        modifier = Modifier.padding(top = if (compact) 0.dp else 2.dp, start = 2.dp)
     )
 
     // Status badges (matches Admin Console Users card pills)
@@ -570,8 +581,8 @@ fun StaffUserQuickControlsSection(
     if (hasStatusPills) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
         ) {
             if (staffSnapshot.isPrimaryOwner) {
                 StaffStatusPill(label = "APP OWNER", color = usernameColor(StaffTier.ADMIN))
@@ -595,6 +606,174 @@ fun StaffUserQuickControlsSection(
     }
 
     if (staffQuickActions.isAdmin) {
+        val adminChipsContent: @Composable () -> Unit = {
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.Folder,
+                label = if (staffSnapshot.fileReportCount > 0) {
+                    "Notes (${staffSnapshot.fileReportCount})"
+                } else {
+                    "Notes"
+                },
+                tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                testTag = "user_list_popup_notes",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openUserFileNotes(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.VisibilityOff,
+                label = "Activity Peek",
+                tint = VoiceCyan,
+                testTag = "user_list_popup_activity_peek",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openActivityLimitPeek(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.History,
+                label = "History Lookup",
+                tint = usernameColor(StaffTier.ADMIN),
+                testTag = "user_list_popup_admin_history_lookup",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openAdminHistoryLookup(staffSnapshot)
+                }
+            )
+            if (!staffSnapshot.isPrimaryOwner) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Tune,
+                    label = "Features / Timers",
+                    tint = ModAmber,
+                    testTag = "user_list_popup_features_timers",
+                    compact = compact,
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                    }
+                )
+                if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
+                    StaffQuickControlChipButton(
+                        icon = Icons.Rounded.LockOpen,
+                        label = "Unban / Lift",
+                        tint = SafetyEmerald,
+                        testTag = "user_list_popup_lift_suspension",
+                        compact = compact,
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.liftSuspension(staffSnapshot)
+                        }
+                    )
+                }
+            }
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.NotificationsActive,
+                label = "Alert",
+                tint = ModAmber,
+                testTag = "user_list_popup_send_alert",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendAlert(staffSnapshot)
+                }
+            )
+            if (!staffSnapshot.isPrimaryOwner) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    label = "Reset Session",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_force_disconnect",
+                    compact = compact,
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                    }
+                )
+            }
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.Edit,
+                label = "Rename / Edit",
+                tint = MaterialTheme.colorScheme.onSurface,
+                testTag = "user_list_popup_rename_edit",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openEditUser(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SwapHoriz,
+                label = "Send to Room",
+                tint = VoiceCyan,
+                testTag = "user_list_popup_send_to_room",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendToRoom(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SupportAgent,
+                label = "Send to Support",
+                tint = SafetyEmerald,
+                testTag = "user_list_popup_send_to_support",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.openSendToSupport(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.AdminPanelSettings,
+                label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
+                tint = usernameColor(StaffTier.ADMIN),
+                testTag = "user_list_popup_toggle_admin",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.toggleAdminTier(staffSnapshot)
+                }
+            )
+            StaffQuickControlChipButton(
+                icon = Icons.Rounded.SupportAgent,
+                label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
+                tint = usernameColor(StaffTier.SUPPORT),
+                testTag = "user_list_popup_toggle_support",
+                compact = compact,
+                onClick = {
+                    onDismissParent()
+                    staffQuickActions.toggleSupportTier(staffSnapshot)
+                }
+            )
+            if (staffSnapshot.isBusinessAccount) {
+                StaffQuickControlChipButton(
+                    icon = Icons.Rounded.Business,
+                    label = "Remove Business",
+                    tint = LiveCoral,
+                    testTag = "user_list_popup_remove_business",
+                    compact = compact,
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openRevokeBusiness(staffSnapshot)
+                    }
+                )
+            }
+        }
+        if (compact) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("user_list_popup_full_staff_controls"),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                adminChipsContent()
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -755,13 +934,14 @@ fun StaffUserQuickControlsSection(
                 }
             }
         }
+        }
     } else {
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("user_list_popup_full_staff_controls"),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)
         ) {
             // 1. Notes (Support)
             StaffQuickControlChipButton(
@@ -773,6 +953,7 @@ fun StaffUserQuickControlsSection(
                 },
                 tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
                 testTag = "user_list_popup_notes",
+                compact = compact,
                 onClick = {
                     onDismissParent()
                     staffQuickActions.openUserFileNotes(staffSnapshot)
@@ -785,6 +966,7 @@ fun StaffUserQuickControlsSection(
                 label = "Activity Peek",
                 tint = VoiceCyan,
                 testTag = "user_list_popup_activity_peek",
+                compact = compact,
                 onClick = {
                     onDismissParent()
                     staffQuickActions.openActivityLimitPeek(staffSnapshot)
@@ -798,6 +980,7 @@ fun StaffUserQuickControlsSection(
                     label = "Request Admin Approval",
                     tint = ModAmber,
                     testTag = "user_list_popup_request_biz_approval",
+                    compact = compact,
                     onClick = {
                         onDismissParent()
                         staffQuickActions.openSupportBusinessApproval(staffSnapshot)
@@ -809,6 +992,7 @@ fun StaffUserQuickControlsSection(
                     label = "Features / Timers",
                     tint = ModAmber,
                     testTag = "user_list_popup_features_timers",
+                    compact = compact,
                     onClick = {
                         onDismissParent()
                         staffQuickActions.openFeatureRestrictions(staffSnapshot)
@@ -819,6 +1003,7 @@ fun StaffUserQuickControlsSection(
                     label = if (staffSnapshot.isMessagingDisabled) "Enable Msg" else "Disable Msg",
                     tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
                     testTag = "user_list_popup_toggle_msg",
+                    compact = compact,
                     onClick = {
                         onDismissParent()
                         staffQuickActions.toggleMessagingDisabled(staffSnapshot)
@@ -829,6 +1014,7 @@ fun StaffUserQuickControlsSection(
                     label = "Request Suspend",
                     tint = LiveCoral,
                     testTag = "user_list_popup_request_suspend",
+                    compact = compact,
                     onClick = {
                         onDismissParent()
                         staffQuickActions.openSupportRequestSuspension(staffSnapshot)
@@ -842,6 +1028,7 @@ fun StaffUserQuickControlsSection(
                     label = "Reset Session",
                     tint = LiveCoral,
                     testTag = "user_list_popup_force_disconnect",
+                    compact = compact,
                     onClick = {
                         onDismissParent()
                         staffQuickActions.openForceDisconnectSession(staffSnapshot)
@@ -854,19 +1041,10 @@ fun StaffUserQuickControlsSection(
                 label = "Send to Room",
                 tint = VoiceCyan,
                 testTag = "user_list_popup_send_to_room",
+                compact = compact,
                 onClick = {
                     onDismissParent()
                     staffQuickActions.openSendToRoom(staffSnapshot)
-                }
-            )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.NotificationsActive,
-                label = "Alert",
-                tint = ModAmber,
-                testTag = "user_list_popup_send_alert",
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendAlert(staffSnapshot)
                 }
             )
         }
@@ -938,32 +1116,45 @@ private fun StaffQuickControlChipButton(
     label: String,
     tint: Color,
     testTag: String,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
-    OutlinedButton(
+    Surface(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
+        color = tint.copy(alpha = 0.08f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = if (compact) 28.dp else 34.dp)
             .testTag(testTag)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(14.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 4.dp else 6.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(if (compact) 13.dp else 14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+                } else {
+                    MaterialTheme.typography.labelSmall
+                },
+                fontWeight = FontWeight.SemiBold,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1190,31 +1381,33 @@ private fun UserListPopupCompactTile(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(
             alpha = if (enabled) 0.55f else 0.25f
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(14.dp)
             )
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
@@ -1239,33 +1432,33 @@ private fun UserListPopupActionRow(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(9.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(
             alpha = if (enabled) 0.48f else 0.22f
         ),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 7.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(modifier = Modifier.width(7.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface

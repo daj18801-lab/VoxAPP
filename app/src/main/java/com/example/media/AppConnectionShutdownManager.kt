@@ -81,6 +81,7 @@ object AppConnectionShutdownManager {
     fun onAppOpened(context: Context) {
         lastShutdownElapsedMs.set(0L)
         val appContext = context.applicationContext
+        com.example.notifications.PresenceCoordinator.onAppOpenedOrForegrounded(appContext)
         runCatching {
             appContext.startService(Intent(appContext, AppTaskRemovalService::class.java))
         }.onFailure { err ->
@@ -202,6 +203,7 @@ object AppConnectionShutdownManager {
         runCatching { com.example.notifications.KeepAliveNotificationService.stop(appContext) }
         runCatching { LockScreenPttActivity.finishIfRunning() }
         runCatching { UsageQuotaManager.flushNow() }
+        runCatching { com.example.notifications.PresenceCoordinator.onAppClosedOrSignedOut(appContext) }
         resetLoginSessionState()
 
         if (!uid.isNullOrBlank()) {
@@ -257,6 +259,7 @@ object AppConnectionShutdownManager {
         runCatching { com.example.notifications.KeepAliveNotificationService.stop(appContext) }
         runCatching { LockScreenPttActivity.finishIfRunning() }
         runCatching { UsageQuotaManager.flushNow() }
+        runCatching { com.example.notifications.PresenceCoordinator.onAppClosedOrSignedOut(appContext) }
 
         // 3. Cloud Firestore cleanup (PTT flags, active/ringing voice calls, video broadcasters, room leave, offline presence)
         if (waitForCloudCleanup) {
@@ -311,6 +314,8 @@ object AppConnectionShutdownManager {
                     dirRef.update(
                         mapOf(
                             "online" to false,
+                            "autoIdle" to false,
+                            "idleSinceMillis" to 0L,
                             "lastActiveAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )

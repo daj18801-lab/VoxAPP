@@ -118,6 +118,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -203,6 +204,7 @@ import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
 import com.example.notifications.IncomingInvitePopupEvent
+import com.example.notifications.PresenceCoordinator
 import com.example.security.DeviceBanManager
 import com.example.ui.components.SuspendedAccountLoginPopup
 import com.example.security.MessageSpamTracker
@@ -210,10 +212,13 @@ import com.example.ui.components.ActiveSessionPillKind
 import com.example.ui.components.FeatureRestrictedPlaceholder
 import com.example.ui.components.FloatingPttOverlayBubble
 import com.example.ui.components.FloatingResizableCameraWindow
+import com.example.ui.components.FullScreenStoryViewerDialog
+import com.example.ui.components.NotificationPostViewerDialog
 import com.example.ui.components.PersistentActiveSessionPill
 import com.example.ui.components.PersistentSessionPillState
 import com.example.ui.components.PipFullBleedFloatingVideoOverlay
 import com.example.ui.components.RoomVideoStreamEntry
+import com.example.ui.components.UserStoryGroup
 import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
@@ -1154,6 +1159,10 @@ private fun AuthenticatedVoxStageApp(
     var activePendingBizReg by remember(currentUserId) {
         mutableStateOf<SubAccountLoginPrefs.PendingBusinessRegistration?>(null)
     }
+    var notifViewerPost by remember(currentUserId) { mutableStateOf<ProfilePost?>(null) }
+    var notifViewerOpenComments by remember(currentUserId) { mutableStateOf(false) }
+    var notifViewerStory by remember(currentUserId) { mutableStateOf<ProfilePost?>(null) }
+    var notifViewerStoryOpenComments by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(currentUserId, realUserProfile?.userId) {
         SubAccountLoginPrefs.clearAll(context)
@@ -1163,10 +1172,22 @@ private fun AuthenticatedVoxStageApp(
     LaunchedEffect(currentUserId, userProfile, staffCapabilities.tier, isGlobalVipProEventActive) {
         val unlocked = userProfile?.isProActive(staffCapabilities.tier) == true
         DirectMessageNotificationPrefs.setLockScreenCustomBgUnlocked(context, unlocked)
+        val layoutsUnlocked = userProfile?.canCustomizeLockScreenLayout(staffCapabilities.tier)
+            ?: staffCapabilities.isStaff
+        DirectMessageNotificationPrefs.setLockScreenLayoutsUnlocked(context, layoutsUnlocked)
         com.example.media.UsageQuotaManager.syncFromProfile(
             userId = currentUserId,
             profile = userProfile,
             staffTier = staffCapabilities.tier
+        )
+    }
+
+    LaunchedEffect(currentUserId, realUserProfile?.appearanceStatus) {
+        val loadedStatus = realUserProfile?.appearanceStatusEnum() ?: return@LaunchedEffect
+        PresenceCoordinator.syncManualStatusFromLoadedProfile(
+            context = context,
+            uid = currentUserId,
+            status = loadedStatus
         )
     }
 
@@ -1218,6 +1239,8 @@ private fun AuthenticatedVoxStageApp(
     val pttLiveTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
     val pttLastFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val pttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
+    val pttVolumeDownEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
+    val isLockScreenOpen by LivePttSessionManager.isLockScreenOpen.collectAsStateWithLifecycle()
     val activeMinimizedRoom by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
     val activeMinimizedRoomSpeaker by ActiveRoomSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
     val activePrivateCallPeerName by PrivateVoiceCallSessionManager.activePeerName.collectAsStateWithLifecycle()
@@ -1402,6 +1425,8 @@ private fun AuthenticatedVoxStageApp(
         ROUTE_PROFILE
     ) || (isBusinessAccount && currentRoute == ROUTE_COMPANY_TEAM)
 
+    val topTabHistory = remember { mutableStateListOf<String>() }
+
     LaunchedEffect(isSubAccount, currentRoute) {
         if (isSubAccount && currentRoute in listOf(
                 ROUTE_REELS,
@@ -1412,6 +1437,7 @@ private fun AuthenticatedVoxStageApp(
                 ROUTE_USER_PROFILE
             )
         ) {
+            topTabHistory.clear()
             navController.navigate(ROUTE_CHATS) {
                 popUpTo(ROUTE_CHATS) { inclusive = true }
                 launchSingleTop = true
@@ -1427,6 +1453,7 @@ private fun AuthenticatedVoxStageApp(
                 ROUTE_ROOM
             )
         ) {
+            topTabHistory.clear()
             navController.navigate(ROUTE_CHATS) {
                 popUpTo(ROUTE_CHATS) { inclusive = true }
                 launchSingleTop = true
@@ -1798,18 +1825,46 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    fun navigateToTopTab(route: String) {
+    fun navigateToTopTab(route: String, recordHistory: Boolean = true) {
         NavigationBreadcrumbManager.clearAll()
-        if (route == ROUTE_DISCOVER_USERS) {
+        if (route == ROUTE_DISCOVER_USERS && currentRoute == ROUTE_DISCOVER_USERS && recordHistory) {
             discoverPostsResetToken += 1
         }
         if (currentRoute != route) {
+            val prevRoute = currentRoute
+            if (recordHistory && prevRoute != null && prevRoute in setOf(
+                    ROUTE_CHATS,
+                    ROUTE_DISCOVER_USERS,
+                    ROUTE_FRIENDS,
+                    ROUTE_DISCOVER,
+                    ROUTE_PROFILE,
+                    ROUTE_WORK_HUB
+                )
+            ) {
+                if (topTabHistory.lastOrNull() != prevRoute) {
+                    topTabHistory.add(prevRoute)
+                    if (topTabHistory.size > 20) {
+                        topTabHistory.removeAt(0)
+                    }
+                }
+            }
             navController.navigate(route) {
                 popUpTo(ROUTE_CHATS) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
             }
         }
+    }
+
+    fun stepBackTopTab() {
+        val targetRoute = if (topTabHistory.isNotEmpty()) {
+            topTabHistory.removeAt(topTabHistory.lastIndex)
+        } else if (currentRoute != ROUTE_CHATS) {
+            ROUTE_CHATS
+        } else {
+            return
+        }
+        navigateToTopTab(targetRoute, recordHistory = false)
     }
 
     fun openSafetyCenter() {
@@ -1858,7 +1913,7 @@ private fun AuthenticatedVoxStageApp(
             isHomeVoiceCallActive ||
             activeMinimizedRoom != null
     }
-    BackHandler(enabled = currentRoute == ROUTE_CHATS && hasActiveLiveSessionOnHome) {
+    BackHandler(enabled = currentRoute == ROUTE_CHATS && hasActiveLiveSessionOnHome && topTabHistory.isEmpty()) {
         (context as? android.app.Activity)?.moveTaskToBack(true)
     }
 
@@ -1940,22 +1995,24 @@ private fun AuthenticatedVoxStageApp(
 
     DisposableEffect(lifecycleOwner, currentUserId) {
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            mainViewModel.setOnlinePresence(true)
+            PresenceCoordinator.onAppOpenedOrForegrounded(context)
         }
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             foregroundSessionStartMs.compareAndSet(0L, System.currentTimeMillis())
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> mainViewModel.setOnlinePresence(true)
+                Lifecycle.Event.ON_START -> PresenceCoordinator.onAppOpenedOrForegrounded(context)
                 Lifecycle.Event.ON_RESUME -> {
-                    mainViewModel.setOnlinePresence(true)
+                    PresenceCoordinator.onAppOpenedOrForegrounded(context)
                     foregroundSessionStartMs.compareAndSet(0L, System.currentTimeMillis())
                 }
                 Lifecycle.Event.ON_PAUSE -> flushForegroundAppTime(keepRunning = false)
                 Lifecycle.Event.ON_STOP -> {
                     flushForegroundAppTime(keepRunning = false)
-                    mainViewModel.setOnlinePresence(false)
+                    // Keep the user Online while the app is in the background; PresenceCoordinator
+                    // transitions to Idle only after the phone screen stays off for 15 minutes.
+                    PresenceCoordinator.evaluateAndSyncAsync(context)
                 }
                 else -> Unit
             }
@@ -1964,16 +2021,12 @@ private fun AuthenticatedVoxStageApp(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             flushForegroundAppTime(keepRunning = false)
-            mainViewModel.setOnlinePresence(false)
         }
     }
 
     LaunchedEffect(lifecycleOwner, currentUserId) {
         while (true) {
             delay(60_000L)
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                mainViewModel.setOnlinePresence(true)
-            }
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 flushForegroundAppTime(keepRunning = true)
             }
@@ -2322,9 +2375,7 @@ private fun AuthenticatedVoxStageApp(
                 enabled = true,
                 markExplicitVoiceCall = true
             )
-            navController.navigate(dmRoute(targetThread.id)) {
-                launchSingleTop = true
-            }
+            navigateForward(dmRoute(targetThread.id))
             snackbarHostState.showTopMessage("Voice call connected with $peerTitle")
         }
     }
@@ -2466,7 +2517,7 @@ private fun AuthenticatedVoxStageApp(
                             SubAccountLoginPrefs.clearPendingBusinessRegistration(context)
                             activePendingBizReg = null
                         }
-                        navController.navigate(ROUTE_COMPANY_TEAM) { launchSingleTop = true }
+                        navigateForward(ROUTE_COMPANY_TEAM)
                     }
                 }
                 is PlayBillingEvent.Message -> {
@@ -2665,7 +2716,7 @@ private fun AuthenticatedVoxStageApp(
         LocalGlobalChatNotice provides GlobalChatNoticeState(
             notice = globalChatNotice,
             dismissedPublishedAtMillis = dismissedGlobalNoticeAtMillis,
-            viewerCanClear = staffCapabilities.isStaff,
+            viewerCanClear = staffCapabilities.isAdmin,
             onDismissLocally = { dismissedGlobalNoticeAtMillis = it },
             onClearGlobally = { mainViewModel.clearGlobalChatNotice() }
         )
@@ -3056,7 +3107,49 @@ private fun AuthenticatedVoxStageApp(
                                                      }
                                                  }
                                              )
-                                         }
+                                         },
+                                         onReplyStoryComment = { post, text, replyTo, onSent ->
+                                             mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                         },
+                                         onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
+                                         onReportContent = mainViewModel::reportProfileContent,
+                                         onOpenPostActivityNotification = { event ->
+                                             val postId = event.postId.trim()
+                                             if (postId.isBlank()) {
+                                                 if (event.id.startsWith("owner_prot_") || event.id.startsWith("admin_esc_")) {
+                                                     openSafetyCenter()
+                                                 } else {
+                                                     navigateToTopTab(ROUTE_PROFILE)
+                                                 }
+                                             } else {
+                                                 scope.launch {
+                                                     val resolved = mainViewModel.fetchProfilePostById(postId)
+                                                     if (resolved == null) {
+                                                         val targetNoun = when {
+                                                             event.isStory -> "story"
+                                                             event.isPicture -> "picture"
+                                                             else -> "post"
+                                                         }
+                                                         snackbarHostState.showTopMessage("That $targetNoun is no longer available.")
+                                                     } else {
+                                                         val openComments = event.isComment || event.id.startsWith("post_comment_")
+                                                         if (event.isStory || resolved.isStory()) {
+                                                             notifViewerPost = null
+                                                             notifViewerOpenComments = false
+                                                             notifViewerStoryOpenComments = openComments
+                                                             notifViewerStory = resolved
+                                                         } else {
+                                                             notifViewerStory = null
+                                                             notifViewerStoryOpenComments = false
+                                                             notifViewerOpenComments = openComments
+                                                             notifViewerPost = resolved
+                                                         }
+                                                     }
+                                                 }
+                                             }
+                                         },
+                                         canNavigateBackTab = topTabHistory.isNotEmpty(),
+                                         onNavigateBackTab = { stepBackTopTab() }
                                      )
                                  }
 
@@ -3074,7 +3167,7 @@ private fun AuthenticatedVoxStageApp(
                                         onOpenCompanyDm = {
                                             val tid = effectiveProfile.companyThreadId
                                             if (tid.isNotBlank()) {
-                                                navController.navigate("dm/$tid") { launchSingleTop = true }
+                                                navigateForward("dm/$tid")
                                             }
                                         },
                                         onUpdateWorkOrderStatus = mainViewModel::updateWorkOrderStatus,
@@ -3088,7 +3181,9 @@ private fun AuthenticatedVoxStageApp(
                                                 details = details,
                                                 urgent = urgent
                                             )
-                                        }
+                                        },
+                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
+                                        onNavigateBackTab = { stepBackTopTab() }
                                     )
                                 }
 
@@ -3260,7 +3355,14 @@ private fun AuthenticatedVoxStageApp(
                                                 replyText = replyText,
                                                 onResult = cb
                                             )
-                                        }
+                                        },
+                                        onReplyPostComment = { post, text, replyTo, onSent ->
+                                            mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                        },
+                                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                                        onReportContent = mainViewModel::reportProfileContent,
+                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
+                                        onNavigateBackTab = { stepBackTopTab() }
                                     )
                                 }
 
@@ -3284,7 +3386,7 @@ private fun AuthenticatedVoxStageApp(
                                                 otherColorHex = otherColor,
                                                 otherTier = otherTier,
                                                 onThreadReady = { threadId ->
-                                                    navController.navigate("dm/$threadId")
+                                                    navigateForward("dm/$threadId")
                                                 }
                                             )
                                         },
@@ -3294,7 +3396,7 @@ private fun AuthenticatedVoxStageApp(
                                         onOpenCompanyDm = {
                                             val tid = companyThread?.id
                                             if (!tid.isNullOrBlank()) {
-                                                navController.navigate(dmRoute(tid, false)) { launchSingleTop = true }
+                                                navigateForward(dmRoute(tid, false))
                                             }
                                         },
                                         onStartTeamOneOnOneDm = { otherUid, otherName, otherColor, otherTier ->
@@ -3304,10 +3406,12 @@ private fun AuthenticatedVoxStageApp(
                                                 otherColorHex = otherColor,
                                                 otherTier = otherTier,
                                                 onThreadReady = { threadId ->
-                                                    navController.navigate("dm/$threadId")
+                                                    navigateForward("dm/$threadId")
                                                 }
                                             )
-                                        }
+                                        },
+                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
+                                        onNavigateBackTab = { stepBackTopTab() }
                                     )
                                 }
 
@@ -3361,7 +3465,9 @@ private fun AuthenticatedVoxStageApp(
                                             )
                                         },
                                         safetyBadgeCount = safetyBadgeCount,
-                                        onOpenSafety = ::openSafetyCenter
+                                        onOpenSafety = ::openSafetyCenter,
+                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
+                                        onNavigateBackTab = { stepBackTopTab() }
                                     )
                                 }
 
@@ -3464,7 +3570,22 @@ private fun AuthenticatedVoxStageApp(
                                         onSaveProfile = mainViewModel::updateProfile,
                                         onSelectVipProNameColor = mainViewModel::setVipProNameColor,
                                         onSaveBio = mainViewModel::updateBio,
-                                        onChangeAppearanceStatus = mainViewModel::setAppearanceStatus,
+                                        onChangeAppearanceStatus = { status ->
+                                            PresenceCoordinator.onManualAppearanceStatusChanged(
+                                                context = context,
+                                                uid = currentUserId,
+                                                status = status
+                                            )
+                                            val manualIdleSince = if (status == PresenceStatus.IDLE) {
+                                                DirectMessageNotificationPrefs.getManualIdleSinceMillis(context, currentUserId)
+                                            } else {
+                                                0L
+                                            }
+                                            mainViewModel.setAppearanceStatus(
+                                                status = status,
+                                                idleSinceMillis = manualIdleSince
+                                            )
+                                        },
                                         onSignOut = {
                                             signOutFromVoxStage(
                                                 credentialManager = credentialManager,
@@ -3484,7 +3605,7 @@ private fun AuthenticatedVoxStageApp(
                                         canManageCompany = canManageCompany,
                                         isCompanySupervisor = isCompanySupervisor,
                                         onOpenCompanyConsole = {
-                                            navController.navigate(ROUTE_COMPANY_TEAM) { launchSingleTop = true }
+                                            navigateForward(ROUTE_COMPANY_TEAM)
                                         },
                                         onJoinCompanySubAccount = { subName, accessCode ->
                                             mainViewModel.claimCompanySubAccount(
@@ -3521,7 +3642,14 @@ private fun AuthenticatedVoxStageApp(
                                                 onError = onError
                                             )
                                         },
-                                        isRoomsTabHidden = appConfig.isRoomsTabHidden()
+                                        isRoomsTabHidden = appConfig.isRoomsTabHidden(),
+                                        onReplyPostComment = { post, text, replyTo, onSent ->
+                                            mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                        },
+                                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                                        onReportContent = mainViewModel::reportProfileContent,
+                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
+                                        onNavigateBackTab = { stepBackTopTab() }
                                     )
                                 }
 
@@ -3628,14 +3756,10 @@ private fun AuthenticatedVoxStageApp(
                                         onSaveAdminCustomIdentity = mainViewModel::setAdminCustomIdentity,
                                         businessHelpThreads = businessHelpThreads,
                                         onEnterBusinessHelpDm = { thread, invisible ->
-                                            navController.navigate(dmRoute(thread.id, invisible)) {
-                                                launchSingleTop = true
-                                            }
+                                            navigateForward(dmRoute(thread.id, invisible))
                                         },
                                         onEnterReportedGroupDmById = { threadId, invisible ->
-                                            navController.navigate(dmRoute(threadId, invisible)) {
-                                                launchSingleTop = true
-                                            }
+                                            navigateForward(dmRoute(threadId, invisible))
                                         },
                                         onEndBusinessHelp = mainViewModel::endBusinessStaffHelp,
                                         onLoadUserProfileForRestrictions = mainViewModel::fetchUserProfileOnce,
@@ -3665,7 +3789,7 @@ private fun AuthenticatedVoxStageApp(
                                         onUpdateOfficialVoxChat = mainViewModel::updateOfficialVoxChatControls,
                                         onOpenOfficialVoxChat = {
                                             if (resolvedVoxRoom != null) {
-                                                navController.navigate("room/${resolvedVoxRoom.id}")
+                                                navigateForward("room/${resolvedVoxRoom.id}")
                                             }
                                         },
                                         supportTickets = supportTickets,
@@ -3782,7 +3906,12 @@ private fun AuthenticatedVoxStageApp(
                                             onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
                                             onObserveStoryComments = mainViewModel::observePostComments,
                                             onAddStoryComment = mainViewModel::addPostComment,
+                                            onReplyStoryComment = { post, text, replyTo, onSent ->
+                                                mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                            },
+                                            onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
                                             onDeleteStoryComment = mainViewModel::deletePostComment,
+                                            onReportStoryContent = mainViewModel::reportProfileContent,
                                             onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
                                                 mainViewModel.sendQuickStoryReplyToAuthor(
                                                     authorUserId = authorId,
@@ -3850,7 +3979,12 @@ private fun AuthenticatedVoxStageApp(
                                             onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
                                             onObserveStoryComments = mainViewModel::observePostComments,
                                             onAddStoryComment = mainViewModel::addPostComment,
+                                            onReplyStoryComment = { post, text, replyTo, onSent ->
+                                                mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                            },
+                                            onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
                                             onDeleteStoryComment = mainViewModel::deletePostComment,
+                                            onReportStoryContent = mainViewModel::reportProfileContent,
                                             onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
                                                 mainViewModel.sendQuickStoryReplyToAuthor(
                                                     authorUserId = authorId,
@@ -3934,7 +4068,12 @@ private fun AuthenticatedVoxStageApp(
                                                     onInsufficientPoints = onInsufficient,
                                                     onGifted = onGifted
                                                 )
-                                            }
+                                            },
+                                            onReplyPostComment = { post, text, replyTo, onSent ->
+                                                mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                            },
+                                            onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                                            onReportContent = mainViewModel::reportProfileContent
                                         )
                                     }
                                 }
@@ -4154,7 +4293,7 @@ private fun AuthenticatedVoxStageApp(
                                 incomingFriendAlertThread = null
                                 incomingGroupUrgentAlertThread = null
                                 if (tid.isNotBlank()) {
-                                    navController.navigate("dm/$tid")
+                                    navigateForward("dm/$tid")
                                 }
                             },
                             secondaryButtonLabel = "Dismiss",
@@ -4313,6 +4452,7 @@ private fun AuthenticatedVoxStageApp(
                     isSuspendedNow,
                     isReturningDeviceFlagged,
                     incomingVoiceCallThread,
+                    isLockScreenOpen,
                     currentViewedDmThreadId,
                     currentViewedRoomId,
                     activePrivateCallThreadId,
@@ -4333,10 +4473,11 @@ private fun AuthenticatedVoxStageApp(
                     pttRemoteSpeakerName,
                     pttIsListenOnly,
                     pttSilentMode,
+                    pttVolumeDownEnabled,
                     allDirectThreads,
                     currentUserId
                 ) {
-                    if (isSuspendedNow || isReturningDeviceFlagged || incomingVoiceCallThread != null) {
+                    if (isSuspendedNow || isReturningDeviceFlagged || incomingVoiceCallThread != null || isLockScreenOpen) {
                         null
                     } else {
                         val callTid = activePrivateCallThreadId
@@ -4347,8 +4488,7 @@ private fun AuthenticatedVoxStageApp(
                         val hasMinimizedRoom = minRoom != null && currentViewedRoomId != minRoom.roomId
                         val pttTid = pttActiveThreadId
                         val hasLivePtt = !pttTid.isNullOrBlank() &&
-                            (pttIsConnected || pttIsConnecting) &&
-                            currentViewedDmThreadId != pttTid
+                            (pttIsConnected || pttIsConnecting)
 
                         when {
                             hasLiveDmCall && callTid != null -> {
@@ -4419,11 +4559,14 @@ private fun AuthenticatedVoxStageApp(
                                     )
                                 }?.ifBlank { null } ?: pttPeerName.ifBlank { "PTT Live" }
                                 val subtitle = when {
-                                    pttIsTransmitting -> "Transmitting live · Tap to open"
-                                    !pttRemoteSpeakerName.isNullOrBlank() -> "$pttRemoteSpeakerName talking · Tap to open"
-                                    pttSilentMode -> "PTT audio muted · Tap to open"
+                                    pttIsTransmitting -> "LIVE TRANSMITTING · Release to stop"
+                                    !pttRemoteSpeakerName.isNullOrBlank() ->
+                                        "$pttRemoteSpeakerName talking · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
+                                    pttSilentMode ->
+                                        "PTT audio muted · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
                                     pttIsListenOnly -> "Listening live · Tap to open"
-                                    else -> "PTT Live connected · Tap to open"
+                                    !pttVolumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
+                                    else -> "PTT Live · Vol Down · Tap to open"
                                 }
                                 PersistentSessionPillState(
                                     kind = ActiveSessionPillKind.PTT_LIVE,
@@ -4432,6 +4575,7 @@ private fun AuthenticatedVoxStageApp(
                                     isSpeakingOrLive = pttIsTransmitting || !pttRemoteSpeakerName.isNullOrBlank(),
                                     isMuted = pttSilentMode,
                                     isMicControl = false,
+                                    isTransmitting = pttIsTransmitting,
                                     isVideoActive = false,
                                     startedAtMillis = 0L,
                                     targetRoute = dmRoute(pttTid)
@@ -4447,8 +4591,14 @@ private fun AuthenticatedVoxStageApp(
                 PersistentActiveSessionPill(
                     state = persistentPillState,
                     onReturnToSession = {
-                        val targetRoute = persistentPillState?.targetRoute ?: return@PersistentActiveSessionPill
-                        navController.navigate(targetRoute) {
+                        val currentPill = persistentPillState ?: return@PersistentActiveSessionPill
+                        if (currentPill.kind == ActiveSessionPillKind.PTT_LIVE &&
+                            !pttActiveThreadId.isNullOrBlank() &&
+                            currentViewedDmThreadId == pttActiveThreadId
+                        ) {
+                            return@PersistentActiveSessionPill
+                        }
+                        navController.navigate(currentPill.targetRoute) {
                             launchSingleTop = true
                         }
                     },
@@ -4515,11 +4665,30 @@ private fun AuthenticatedVoxStageApp(
                             }
                         }
                     },
-                    modifier = Modifier.align(Alignment.TopCenter)
+                    allowHoldToTransmit = persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE &&
+                        !pttVolumeDownEnabled &&
+                        !pttIsListenOnly,
+                    onHoldToTransmitChanged = { tx ->
+                        val pttTid = pttActiveThreadId
+                        if (!pttTid.isNullOrBlank()) {
+                            LivePttSessionManager.setTransmitting(
+                                context = context,
+                                transmitting = tx,
+                                threadId = pttTid,
+                                peerName = pttPeerName,
+                                keepListeningIfNotReady = !tx
+                            )
+                        }
+                    },
+                    showSpeakerToggle = persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE ||
+                        persistentPillState?.kind == ActiveSessionPillKind.DM_CALL,
+                    modifier = Modifier.fillMaxSize()
                 )
 
                 // In-app floating PTT bubble fallback when system overlay permission isn't granted yet
                 val showInAppFloatingBubble = !canDrawSystemOverlay &&
+                    !pttVolumeDownEnabled &&
+                    !isLockScreenOpen &&
                     pttFloatingEnabled &&
                     !pttIsListenOnly &&
                     !pttActiveThreadId.isNullOrBlank() &&
@@ -4929,6 +5098,163 @@ private fun AuthenticatedVoxStageApp(
                             com.example.media.UsageQuotaManager.dismissLimitPopup()
                             openProfileBuyPoints()
                         }
+                    )
+                }
+
+                notifViewerPost?.let { targetPost ->
+                    val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
+                    val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
+                    val livePost = myPostsList.firstOrNull { it.id == targetPost.id }
+                        ?: recentPostsList.firstOrNull { it.id == targetPost.id }
+                        ?: targetPost
+                    NotificationPostViewerDialog(
+                        post = livePost,
+                        currentUserId = currentUserId,
+                        userProfile = userProfile,
+                        directoryEntries = visibleDirectoryEntries,
+                        staffCapabilities = staffCapabilities,
+                        isProcessingWallet = isWalletBusy,
+                        initialOpenComments = notifViewerOpenComments,
+                        onOpenUserProfile = ::openUserProfile,
+                        onToggleLikePost = { p ->
+                            mainViewModel.toggleLikePost(p)
+                            if (myPostsList.none { it.id == p.id } && recentPostsList.none { it.id == p.id }) {
+                                scope.launch {
+                                    delay(350L)
+                                    mainViewModel.fetchProfilePostById(p.id)?.let { notifViewerPost = it }
+                                }
+                            }
+                        },
+                        onTogglePostReaction = { p, emoji ->
+                            mainViewModel.togglePostReaction(p, emoji)
+                            if (myPostsList.none { it.id == p.id } && recentPostsList.none { it.id == p.id }) {
+                                scope.launch {
+                                    delay(350L)
+                                    mainViewModel.fetchProfilePostById(p.id)?.let { notifViewerPost = it }
+                                }
+                            }
+                        },
+                        onObservePostComments = mainViewModel::observePostComments,
+                        onAddPostComment = mainViewModel::addPostComment,
+                        onReplyPostComment = { p, text, replyTo, onSent ->
+                            mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
+                        },
+                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onDeletePostComment = mainViewModel::deletePostComment,
+                        onEditPost = mainViewModel::updateProfilePost,
+                        onDeletePost = { p ->
+                            mainViewModel.deleteProfilePost(p)
+                            notifViewerPost = null
+                            notifViewerOpenComments = false
+                        },
+                        onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                        onExternalSharePost = mainViewModel::recordExternalPostShare,
+                        onBoostPost = mainViewModel::boostProfilePost,
+                        onOpenBuyPoints = ::openProfileBuyPoints,
+                        onReportContent = mainViewModel::reportProfileContent,
+                        onDismiss = {
+                            notifViewerPost = null
+                            notifViewerOpenComments = false
+                        }
+                    )
+                }
+
+                notifViewerStory?.let { targetStory ->
+                    val liveStory = activeStories.firstOrNull { it.id == targetStory.id } ?: targetStory
+                    val authorEntry = visibleDirectoryEntries.firstOrNull { it.userId == liveStory.authorId }
+                    val isOwnStory = liveStory.authorId == currentUserId
+                    val storyGroup = UserStoryGroup(
+                        authorId = liveStory.authorId,
+                        authorName = when {
+                            isOwnStory && userProfile != null -> userProfile.effectiveDisplayName()
+                            authorEntry != null -> authorEntry.effectiveDisplayName()
+                            else -> liveStory.authorName
+                        }.ifBlank { "VOX User" },
+                        authorHandle = when {
+                            isOwnStory && userProfile != null -> userProfile.handle
+                            authorEntry != null -> authorEntry.handle
+                            else -> liveStory.authorHandle
+                        },
+                        authorColorHex = when {
+                            isOwnStory && userProfile != null -> userProfile.avatarColorHex
+                            authorEntry != null -> authorEntry.avatarColorHex
+                            else -> liveStory.authorColorHex
+                        },
+                        authorPhotoBase64 = when {
+                            isOwnStory && userProfile != null -> userProfile.photoBase64
+                            authorEntry != null -> authorEntry.photoBase64
+                            else -> liveStory.authorPhotoBase64
+                        },
+                        authorTier = when {
+                            isOwnStory -> staffCapabilities.tier
+                            authorEntry != null -> authorEntry.tierEnum()
+                            else -> liveStory.authorTierEnum()
+                        },
+                        stories = listOf(liveStory),
+                        isOnline = true,
+                        hasUnviewed = false,
+                        isFriendsOnly = liveStory.isFriendsOnlyStory()
+                    )
+                    FullScreenStoryViewerDialog(
+                        storyGroups = listOf(storyGroup),
+                        initialGroupIndex = 0,
+                        initialStoryIndex = 0,
+                        initialOpenComments = notifViewerStoryOpenComments,
+                        sourceScreen = "notification",
+                        currentUserId = currentUserId,
+                        isAdmin = staffCapabilities.isAdmin,
+                        onReactToStory = mainViewModel::togglePostReaction,
+                        onDeleteStory = { deleted ->
+                            mainViewModel.deleteProfilePost(deleted)
+                            notifViewerStory = null
+                            notifViewerStoryOpenComments = false
+                        },
+                        onMessageAuthor = { authorId, authorName, authorColor, authorTier ->
+                            notifViewerStory = null
+                            notifViewerStoryOpenComments = false
+                            mainViewModel.startPrivateChat(
+                                otherUserId = authorId,
+                                otherName = authorName,
+                                otherColorHex = authorColor,
+                                otherTier = authorTier,
+                                onThreadReady = { threadId ->
+                                    navigateForward("dm/$threadId")
+                                }
+                            )
+                        },
+                        onOpenAuthorProfile = { uid ->
+                            notifViewerStory = null
+                            notifViewerStoryOpenComments = false
+                            openUserProfile(uid)
+                        },
+                        onDismiss = {
+                            notifViewerStory = null
+                            notifViewerStoryOpenComments = false
+                        },
+                        onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                        onEditStory = { story, encodedText ->
+                            mainViewModel.updateProfilePost(story, encodedText)
+                        },
+                        onLikeStory = mainViewModel::toggleLikePost,
+                        onObserveStoryComments = mainViewModel::observePostComments,
+                        onAddStoryComment = mainViewModel::addPostComment,
+                        onReplyStoryComment = { p, text, replyTo, onSent ->
+                            mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
+                        },
+                        onToggleStoryCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onDeleteStoryComment = mainViewModel::deletePostComment,
+                        onQuickReplyToStory = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                            mainViewModel.sendQuickStoryReplyToAuthor(
+                                authorUserId = authorId,
+                                authorName = authorName,
+                                authorColorHex = authorColor,
+                                authorTier = authorTier,
+                                storyCaptionSnippet = snippet,
+                                replyText = replyText,
+                                onResult = cb
+                            )
+                        },
+                        onReportContent = mainViewModel::reportProfileContent
                     )
                 }
 

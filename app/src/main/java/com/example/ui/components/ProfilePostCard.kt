@@ -71,8 +71,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -277,6 +279,8 @@ fun ProfilePostCard(
     onDelete: () -> Unit,
     canEdit: Boolean = false,
     onEdit: (() -> Unit)? = null,
+    onReportPost: ((ProfilePost) -> Unit)? = null,
+    onReportPhoto: ((ProfilePost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val tier = post.authorTierEnum()
@@ -287,6 +291,8 @@ fun ProfilePostCard(
     var showFullPhoto by remember { mutableStateOf(false) }
     var showReactionPicker by remember(post.id) { mutableStateOf(false) }
     val activeReactions = remember(post.reactionsByEmoji) { post.nonEmptyReactions() }
+    val haptics = LocalHapticFeedback.current
+    val isOwnPost = post.authorId == currentUserId
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -299,6 +305,20 @@ fun ProfilePostCard(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .then(
+                if (!isOwnPost && onReportPost != null) {
+                    Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onReportPost(post)
+                        }
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .testTag("profile_post_card_${post.id}")
     ) {
         Column(
@@ -488,7 +508,17 @@ fun ProfilePostCard(
                         .heightIn(min = 160.dp, max = 340.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { showFullPhoto = true }
+                        .combinedClickable(
+                            onClick = { showFullPhoto = true },
+                            onLongClick = if (!isOwnPost && (onReportPhoto != null || onReportPost != null)) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    (onReportPhoto ?: onReportPost)?.invoke(post)
+                                }
+                            } else {
+                                null
+                            }
+                        )
                         .testTag("post_photo_${post.id}")
                 ) {
                     Image(
@@ -770,10 +800,17 @@ fun ProfilePostCard(
     }
 
     if (showFullPhoto && post.imageBase64.isNotBlank()) {
+        val photoReportHandler = if (!isOwnPost) (onReportPhoto ?: onReportPost) else null
         FullScreenPhotoDialog(
             photoBase64 = post.imageBase64,
             contentDescription = "Full photo by ${post.authorName}",
-            onDismiss = { showFullPhoto = false }
+            onDismiss = { showFullPhoto = false },
+            onReportPhoto = photoReportHandler?.let { handler ->
+                {
+                    showFullPhoto = false
+                    handler(post)
+                }
+            }
         )
     }
 }

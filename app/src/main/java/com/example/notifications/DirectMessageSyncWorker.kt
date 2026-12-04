@@ -28,16 +28,22 @@ class DirectMessageSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        if (!DirectMessageNotificationHelper.hasNotificationPermission(applicationContext)) {
-            return Result.success()
-        }
-        val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(applicationContext)
-
         val currentUid = try {
             Firebase.auth.currentUser?.uid
         } catch (_: Exception) {
             null
         } ?: return Result.success()
+
+        if (!DirectMessageNotificationPrefs.isAppClosedByUser(applicationContext)) {
+            runCatching {
+                PresenceCoordinator.evaluateAndSyncNow(applicationContext, forceWrite = false)
+            }
+        }
+
+        if (!DirectMessageNotificationHelper.hasNotificationPermission(applicationContext)) {
+            return Result.success()
+        }
+        val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(applicationContext)
 
         return try {
             val databaseId = applicationContext.getString(R.string.firestore_database_id)

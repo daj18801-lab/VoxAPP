@@ -187,23 +187,26 @@ fun ModerationCenterSheetContent(
             }
         }
 
-        TabRow(selectedTabIndex = selectedTab) {
+        val effectiveSelectedTab = if (selectedTab == 2 && !isMod) 0 else selectedTab
+        TabRow(selectedTabIndex = effectiveSelectedTab) {
             Tab(
-                selected = selectedTab == 0,
+                selected = effectiveSelectedTab == 0,
                 onClick = { selectedTab = 0 },
                 text = { Text("Controls") }
             )
             Tab(
-                selected = selectedTab == 1,
+                selected = effectiveSelectedTab == 1,
                 onClick = { selectedTab = 1 },
                 text = { Text("Restricted (${room.mutedUserIds.size + activeBounces.size + room.bannedUserIds.size})") },
                 modifier = Modifier.testTag("mod_tab_restricted")
             )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text("Audit (${modLogs.size})") }
-            )
+            if (isMod) {
+                Tab(
+                    selected = effectiveSelectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Audit (${modLogs.size})") }
+                )
+            }
         }
 
         Column(
@@ -213,7 +216,7 @@ fun ModerationCenterSheetContent(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            when (selectedTab) {
+            when (effectiveSelectedTab) {
                 0 -> {
                     if (canEditOrClose) {
                         OutlinedButton(
@@ -649,7 +652,7 @@ fun ModerationCenterSheetContent(
                     }
                 }
 
-                2 -> {
+                2 -> if (isMod) {
                     if (modLogs.isEmpty()) {
                         Text(
                             text = "No moderation events recorded yet in this session.",
@@ -1316,12 +1319,14 @@ fun UserModerationActionSheet(
                 )
             }
 
-            SheetActionRow(
-                icon = Icons.Rounded.NotificationsActive,
-                label = "Send Live Alert to $targetName",
-                tint = VoiceCyan,
-                onClick = { onDismiss(); onSendAlert() }
-            )
+            if (staffCapabilities.isAdmin) {
+                SheetActionRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    label = "Send Live Alert to $targetName",
+                    tint = VoiceCyan,
+                    onClick = { onDismiss(); onSendAlert() }
+                )
+            }
 
             if (targetTier != StaffTier.ADMIN) {
                 if (staffCapabilities.isAdmin) {

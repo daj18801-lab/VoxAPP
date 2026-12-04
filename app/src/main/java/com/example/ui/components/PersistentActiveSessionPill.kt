@@ -14,12 +14,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,8 +33,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -42,26 +47,43 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 enum class ActiveSessionPillKind {
     DM_CALL,
@@ -76,15 +98,17 @@ data class PersistentSessionPillState(
     val isSpeakingOrLive: Boolean,
     val isMuted: Boolean,
     val isMicControl: Boolean,
+    val isTransmitting: Boolean = false,
     val isVideoActive: Boolean = false,
     val startedAtMillis: Long = 0L,
     val targetRoute: String
 )
 
 /**
- * Compact persistent "Now Talking / Active Call" floating top pill shown whenever the user
- * has an active DM Call, minimized Live Room, or Live PTT thread while browsing elsewhere in VOX.
- * Provides 1-tap return to the live session plus 48dp quick Mute/Unmute and End/Leave controls.
+ * Floating draggable "Now Talking / Live PTT / Active Call" banner shown across the app.
+ * - Supports dragging anywhere within screen bounds.
+ * - For Live PTT when Volume Down PTT is NOT selected, pressing and holding the banner body transmits audio.
+ * - Includes Speaker output toggle, Mute/Unmute, and Hang Up buttons.
  */
 @Composable
 fun PersistentActiveSessionPill(
@@ -92,76 +116,135 @@ fun PersistentActiveSessionPill(
     onReturnToSession: () -> Unit,
     onToggleMute: () -> Unit,
     onEndSession: () -> Unit,
+    allowHoldToTransmit: Boolean = false,
+    onHoldToTransmitChanged: ((Boolean) -> Unit)? = null,
+    showSpeakerToggle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = state != null,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(tween(180)),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(tween(150)),
-        modifier = modifier
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(state == null) {
+        if (state == null) {
+            dragOffsetX = 0f
+            dragOffsetY = 0f
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        val current = state ?: return@AnimatedVisibility
-        var nowMs by remember(current.startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(current.startedAtMillis) {
-            if (current.startedAtMillis > 0L) {
-                while (true) {
-                    delay(1000L)
-                    nowMs = System.currentTimeMillis()
+        val density = LocalDensity.current
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val containerHeightPx = with(density) { maxHeight.toPx() }
+        var pillWidthPx by remember { mutableIntStateOf(0) }
+        var pillHeightPx by remember { mutableIntStateOf(0) }
+
+        val clampOffsets: (Float, Float) -> Pair<Float, Float> = { rawX, rawY ->
+            val maxHorizontalOffset = ((containerWidthPx - pillWidthPx.toFloat()) / 2f).coerceAtLeast(0f)
+            val maxDownwardOffset = (containerHeightPx - pillHeightPx.toFloat() - with(density) { 64.dp.toPx() })
+                .coerceAtLeast(0f)
+            rawX.coerceIn(-maxHorizontalOffset, maxHorizontalOffset) to rawY.coerceIn(0f, maxDownwardOffset)
+        }
+
+        AnimatedVisibility(
+            visible = state != null,
+            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .offset {
+                    val (clampedX, clampedY) = clampOffsets(dragOffsetX, dragOffsetY)
+                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+                }
+        ) {
+            val current = state ?: return@AnimatedVisibility
+            var nowMs by remember(current.startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(current.startedAtMillis) {
+                if (current.startedAtMillis > 0L) {
+                    while (true) {
+                        delay(1000L)
+                        nowMs = System.currentTimeMillis()
+                    }
                 }
             }
-        }
-        val elapsedLabel = remember(current.startedAtMillis, nowMs) {
-            if (current.startedAtMillis <= 0L) ""
-            else {
-                val sec = ((nowMs - current.startedAtMillis) / 1000L).coerceAtLeast(0L)
-                val mins = sec / 60L
-                val remSec = sec % 60L
-                "%d:%02d".format(mins, remSec)
+            val elapsedLabel = remember(current.startedAtMillis, nowMs) {
+                if (current.startedAtMillis <= 0L) ""
+                else {
+                    val sec = ((nowMs - current.startedAtMillis) / 1000L).coerceAtLeast(0L)
+                    val mins = sec / 60L
+                    val remSec = sec % 60L
+                    "%d:%02d".format(mins, remSec)
+                }
             }
-        }
 
-        val accentColor = when {
-            current.isSpeakingOrLive && current.kind == ActiveSessionPillKind.PTT_LIVE -> LiveCoral
-            current.kind == ActiveSessionPillKind.DM_CALL -> SafetyEmerald
-            current.kind == ActiveSessionPillKind.LIVE_ROOM -> VoiceCyan
-            else -> SafetyEmerald
-        }
-        val leadIcon: ImageVector = when {
-            current.isVideoActive -> Icons.Rounded.Videocam
-            current.kind == ActiveSessionPillKind.DM_CALL -> Icons.Rounded.Call
-            current.kind == ActiveSessionPillKind.LIVE_ROOM -> Icons.Rounded.GraphicEq
-            else -> Icons.Rounded.RecordVoiceOver
-        }
+            val accentColor = when {
+                current.isTransmitting -> LiveCoral
+                current.isSpeakingOrLive && current.kind == ActiveSessionPillKind.PTT_LIVE -> LiveCoral
+                current.kind == ActiveSessionPillKind.DM_CALL -> SafetyEmerald
+                current.kind == ActiveSessionPillKind.LIVE_ROOM -> VoiceCyan
+                else -> SafetyEmerald
+            }
+            val containerBg = if (current.isTransmitting) {
+                Color(0xFF2B0D16).copy(alpha = 0.96f)
+            } else {
+                Color(0xFF0E1624).copy(alpha = 0.95f)
+            }
+            val leadIcon: ImageVector = when {
+                current.isVideoActive -> Icons.Rounded.Videocam
+                current.kind == ActiveSessionPillKind.DM_CALL -> Icons.Rounded.Call
+                current.kind == ActiveSessionPillKind.LIVE_ROOM -> Icons.Rounded.GraphicEq
+                else -> Icons.Rounded.RecordVoiceOver
+            }
 
-        val pulseTransition = rememberInfiniteTransition(label = "active_session_pill_pulse")
-        val pulseAlpha by pulseTransition.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (current.isSpeakingOrLive) 550 else 1100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "active_session_pill_alpha"
-        )
+            val pulseTransition = rememberInfiniteTransition(label = "active_session_pill_pulse")
+            val pulseAlpha by pulseTransition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = if (current.isSpeakingOrLive || current.isTransmitting) 480 else 1100,
+                        easing = FastOutSlowInEasing
+                    ),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "active_session_pill_alpha"
+            )
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            contentAlignment = Alignment.TopCenter
-        ) {
+            val haptic = LocalHapticFeedback.current
+            val gestureScope = rememberCoroutineScope()
+            val latestAllowHold by rememberUpdatedState(allowHoldToTransmit && onHoldToTransmitChanged != null)
+            val latestOnHoldChanged by rememberUpdatedState(onHoldToTransmitChanged)
+            val latestOnReturn by rememberUpdatedState(onReturnToSession)
+            var isLocallyHoldingToTalk by remember { mutableStateOf(false) }
+
+            DisposableEffect(allowHoldToTransmit, current.kind, current.targetRoute) {
+                onDispose {
+                    if (isLocallyHoldingToTalk) {
+                        isLocallyHoldingToTalk = false
+                        latestOnHoldChanged?.invoke(false)
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = Color(0xFF0E1624).copy(alpha = 0.95f),
-                shadowElevation = 10.dp,
+                color = containerBg,
+                shadowElevation = 12.dp,
                 border = BorderStroke(
-                    width = 1.5.dp,
-                    color = accentColor.copy(alpha = if (current.isSpeakingOrLive) pulseAlpha else 0.72f)
+                    width = if (current.isTransmitting) 2.dp else 1.5.dp,
+                    color = accentColor.copy(alpha = if (current.isSpeakingOrLive || current.isTransmitting) pulseAlpha else 0.72f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
+                    .onSizeChanged { size ->
+                        pillWidthPx = size.width
+                        pillHeightPx = size.height
+                    }
                     .testTag("persistent_active_session_pill")
             ) {
                 Row(
@@ -169,29 +252,97 @@ fun PersistentActiveSessionPill(
                         .fillMaxWidth()
                         .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Tap target: jump straight back to the live Room / DM Call / PTT thread
+                    // Main pill body:
+                    // - Quick tap -> open session / DM
+                    // - Drag -> float anywhere on screen
+                    // - Press & hold (when Volume Down PTT is NOT selected) -> transmit PTT audio
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onReturnToSession)
+                            .pointerInput(current.kind, current.targetRoute) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    var movedPastSlop = false
+                                    var holdActive = false
+                                    var completedNormally = false
+                                    val startPos = down.position
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val holdDelayMs = 170L
+                                    var holdJob: Job? = if (latestAllowHold) {
+                                        gestureScope.launch {
+                                            delay(holdDelayMs)
+                                            if (!movedPastSlop) {
+                                                holdActive = true
+                                                isLocallyHoldingToTalk = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                latestOnHoldChanged?.invoke(true)
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    }
+
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                completedNormally = true
+                                                break
+                                            }
+                                            val delta = change.position - startPos
+                                            if (!movedPastSlop && !holdActive && delta.getDistance() > touchSlop) {
+                                                movedPastSlop = true
+                                                holdJob?.cancel()
+                                                holdJob = null
+                                            }
+                                            if (movedPastSlop) {
+                                                val dragChange = change.positionChange()
+                                                if (dragChange != Offset.Zero) {
+                                                    change.consume()
+                                                    val (nextX, nextY) = clampOffsets(
+                                                        dragOffsetX + dragChange.x,
+                                                        dragOffsetY + dragChange.y
+                                                    )
+                                                    dragOffsetX = nextX
+                                                    dragOffsetY = nextY
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        holdJob?.cancel()
+                                        if (holdActive) {
+                                            holdActive = false
+                                            isLocallyHoldingToTalk = false
+                                            latestOnHoldChanged?.invoke(false)
+                                        } else if (completedNormally && !movedPastSlop) {
+                                            latestOnReturn()
+                                        }
+                                    }
+                                }
+                            }
                             .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag("persistent_pill_return_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.22f))
+                                .background(accentColor.copy(alpha = if (current.isTransmitting) 0.34f else 0.22f))
                         ) {
                             Icon(
-                                imageVector = leadIcon,
-                                contentDescription = null,
+                                imageVector = if (current.isTransmitting) Icons.Rounded.Mic else leadIcon,
+                                contentDescription = if (current.isTransmitting) "Transmitting live PTT audio" else null,
                                 tint = accentColor,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -211,7 +362,7 @@ fun PersistentActiveSessionPill(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = current.title,
@@ -224,7 +375,22 @@ fun PersistentActiveSessionPill(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (elapsedLabel.isNotBlank()) {
+                                if (current.isTransmitting) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = LiveCoral
+                                    ) {
+                                        Text(
+                                            text = "LIVE",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 9.sp
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                } else if (elapsedLabel.isNotBlank()) {
                                     Text(
                                         text = elapsedLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(
@@ -238,18 +404,30 @@ fun PersistentActiveSessionPill(
                             Text(
                                 text = current.subtitle,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                color = Color.White.copy(alpha = 0.78f),
+                                color = if (current.isTransmitting) Color(0xFFFFB3C1) else Color.White.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    // Quick Mute / Unmute button (48dp touch target)
+                    // Speaker / Audio output route toggle (Speaker <-> Earpiece <-> Bluetooth)
+                    if (showSpeakerToggle) {
+                        AudioOutputSwitcherButton(
+                            testTag = "persistent_pill_speaker_button",
+                            isAudioSessionActive = true,
+                            onDarkSurface = true,
+                            circleSize = 32.dp,
+                            touchWidth = 40.dp,
+                            iconSize = 17.dp
+                        )
+                    }
+
+                    // Quick Mute / Unmute button (48dp touch height)
                     val muteIcon = if (current.isMicControl) {
                         if (current.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic
                     } else {
-                        if (current.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp
+                        if (current.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeMute
                     }
                     val muteContentDesc = if (current.isMicControl) {
                         if (current.isMuted) "Unmute microphone" else "Mute microphone"
@@ -259,7 +437,8 @@ fun PersistentActiveSessionPill(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
+                            .width(40.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onToggleMute)
                             .testTag("persistent_pill_mute_button")
@@ -267,7 +446,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (current.isMuted) ModAmber.copy(alpha = 0.28f)
@@ -278,16 +457,17 @@ fun PersistentActiveSessionPill(
                                 imageVector = muteIcon,
                                 contentDescription = muteContentDesc,
                                 tint = if (current.isMuted) ModAmber else Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
 
-                    // Quick End / Leave Session button (48dp touch target)
+                    // Quick End / Leave Session button (48dp touch height)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(44.dp)
+                            .width(40.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onEndSession)
                             .testTag("persistent_pill_end_button")
@@ -295,7 +475,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(LiveCoral)
                         ) {
@@ -303,7 +483,7 @@ fun PersistentActiveSessionPill(
                                 imageVector = Icons.Rounded.CallEnd,
                                 contentDescription = "End active session",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }

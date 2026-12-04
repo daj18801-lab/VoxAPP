@@ -880,6 +880,27 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun fetchProfilePostById(postId: String): Result<ProfilePost?> {
+        if (postId.isBlank()) return Result.success(null)
+        val path = "profilePosts/$postId"
+        return try {
+            val snap = db.collection("profilePosts").document(postId).get().await()
+            val post = if (snap.exists()) {
+                snap.toObject(ProfilePost::class.java)?.let { parsed ->
+                    if (parsed.id.isBlank()) parsed.copy(id = snap.id) else parsed
+                }
+            } else {
+                null
+            }
+            Result.success(post)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun ensureUserProfile(
         displayName: String,
         emailPrefix: String,
@@ -1080,6 +1101,15 @@ class VoxStageRepository(
                 .orEmpty()
             val isSelfSync = auth.currentUser?.uid == userId
             val effectiveOnline = if (isSelfSync) true else (existing.getBoolean("online") == true)
+            val existingAutoIdle = existing.getBoolean("autoIdle") == true
+            val existingIdleSince = (existing.get("idleSinceMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val effectiveAutoIdle = if (effectiveAppearance == PresenceStatus.ONLINE) existingAutoIdle else false
+            val effectiveIdleSince = when {
+                effectiveAppearance == PresenceStatus.OFFLINE -> 0L
+                effectiveAppearance == PresenceStatus.IDLE -> existingIdleSince
+                effectiveAutoIdle -> existingIdleSince
+                else -> 0L
+            }
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
                 "displayName" to safeName,
@@ -1104,6 +1134,8 @@ class VoxStageRepository(
                 "age" to effectiveAge,
                 "online" to effectiveOnline,
                 "appearanceStatus" to effectiveAppearance.name,
+                "autoIdle" to effectiveAutoIdle,
+                "idleSinceMillis" to effectiveIdleSince,
                 "totalTimeSpentSec" to effectiveTimeSpent,
                 "acceptedFriendIds" to existingFriends,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1120,7 +1152,8 @@ class VoxStageRepository(
     suspend fun updateAppearanceStatus(
         status: PresenceStatus,
         currentProfile: UserProfile? = null,
-        currentStaffTier: StaffTier = StaffTier.USER
+        currentStaffTier: StaffTier = StaffTier.USER,
+        idleSinceMillis: Long = if (status == PresenceStatus.IDLE) System.currentTimeMillis() else 0L
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -1134,16 +1167,26 @@ class VoxStageRepository(
                 )
             ).await()
 
+            val effectiveIdleSince = if (status == PresenceStatus.IDLE) {
+                idleSinceMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+            } else {
+                0L
+            }
             val dirRef = db.collection("userDirectory").document(uid)
             val dirUpdateResult = runCatching {
                 val dirSnap = dirRef.get().await()
                 if (dirSnap.exists()) {
-                    dirRef.update(
-                        mapOf(
-                            "appearanceStatus" to status.name,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                    val dirUpdates = mutableMapOf<String, Any>(
+                        "appearanceStatus" to status.name,
+                        "autoIdle" to false,
+                        "idleSinceMillis" to effectiveIdleSince,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (status == PresenceStatus.ONLINE) {
+                        dirUpdates["online"] = true
+                        dirUpdates["lastActiveAt"] = FieldValue.serverTimestamp()
+                    }
+                    dirRef.update(dirUpdates).await()
                 }
             }
             if (dirUpdateResult.isFailure && currentProfile != null) {
@@ -1206,13 +1249,16 @@ class VoxStageRepository(
             val ref = db.collection("userDirectory").document(uid)
             val snap = ref.get().await()
             if (snap.exists()) {
-                ref.update(
-                    mapOf(
-                        "online" to online,
-                        "lastActiveAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "online" to online,
+                    "lastActiveAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!online) {
+                    updates["autoIdle"] = false
+                    updates["idleSinceMillis"] = 0L
+                }
+                ref.update(updates).await()
             }
         }
     }
@@ -5580,26 +5626,9 @@ class VoxStageRepository(
                 throw error
             }
 
-        val hostedFlow = db.collection("safetyReports")
-            .whereEqualTo("roomHostId", userId)
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(
-                    SafetyReport::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-            .catch { error ->
-                val unwrapped = unwrapFirestoreError(error)
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(unwrapped, OperationType.LIST, "safetyReports(roomHostId)")
-                }
-                throw error
-            }
-
         emitAll(
-            combine(filedFlow, hostedFlow) { filed, hosted ->
-                (filed + hosted)
+            filedFlow.map { filed ->
+                filed
                     .distinctBy { it.id }
                     .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             }
@@ -7550,7 +7579,8 @@ class VoxStageRepository(
         post: ProfilePost,
         myProfile: UserProfile,
         myTier: StaffTier,
-        text: String
+        text: String,
+        replyTo: PostComment? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -7568,21 +7598,26 @@ class VoxStageRepository(
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
             val safeAvatarPhoto = if (myProfile.photoBase64.length <= 140_000) myProfile.photoBase64 else ""
 
-            val batch = db.batch()
-            batch.set(
-                commentRef,
-                mapOf(
-                    "postId" to post.id,
-                    "authorId" to uid,
-                    "authorName" to safeName,
-                    "authorHandle" to safeHandle,
-                    "authorColorHex" to safeColor,
-                    "authorPhotoBase64" to safeAvatarPhoto,
-                    "authorTier" to myTier.name,
-                    "text" to cleanText,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
+            val commentPayload = mutableMapOf<String, Any>(
+                "postId" to post.id,
+                "authorId" to uid,
+                "authorName" to safeName,
+                "authorHandle" to safeHandle,
+                "authorColorHex" to safeColor,
+                "authorPhotoBase64" to safeAvatarPhoto,
+                "authorTier" to myTier.name,
+                "text" to cleanText,
+                "createdAt" to FieldValue.serverTimestamp()
             )
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                commentPayload["replyToCommentId"] = replyTo.id.take(128)
+                commentPayload["replyToAuthorId"] = replyTo.authorId.take(128)
+                commentPayload["replyToAuthorName"] = replyTo.authorName.trim().ifBlank { "Member" }.take(40)
+                commentPayload["replyToText"] = replyTo.text.trim().take(200)
+            }
+
+            val batch = db.batch()
+            batch.set(commentRef, commentPayload)
             batch.update(
                 postRef,
                 mapOf(
@@ -7591,6 +7626,142 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePostCommentReaction(
+        postId: String,
+        commentId: String,
+        emoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (postId.isBlank() || commentId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid comment reference"))
+        }
+        if (emoji !in ProfilePost.ALLOWED_REACTIONS) {
+            return Result.failure(IllegalArgumentException("Unsupported reaction"))
+        }
+        val commentRef = db.collection("profilePosts").document(postId)
+            .collection("comments").document(commentId)
+        val path = commentRef.path
+        return try {
+            db.runTransaction { tx ->
+                val snap = tx.get(commentRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("This comment is no longer available.")
+                }
+                @Suppress("UNCHECKED_CAST")
+                val rawMap = (snap.get("reactionsByUserId") as? Map<String, Any?>) ?: emptyMap()
+                val next = mutableMapOf<String, String>()
+                rawMap.forEach { (k, v) ->
+                    val str = v as? String
+                    if (k.isNotBlank() && !str.isNullOrBlank()) {
+                        next[k] = str
+                    }
+                }
+                if (next[uid] == emoji) {
+                    next.remove(uid)
+                } else {
+                    next[uid] = emoji
+                }
+                tx.update(commentRef, "reactionsByUserId", next)
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportProfileContent(
+        post: ProfilePost,
+        contentTypeLabel: String,
+        reporterName: String,
+        category: ReportCategory,
+        extraDetails: String,
+        comment: PostComment? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val ref = db.collection("safetyReports").document()
+        val path = ref.path
+        return try {
+            require(post.id.isNotBlank()) { "Content reference is missing." }
+            val targetUid = (comment?.authorId ?: post.authorId).trim()
+            val safeTargetName = (comment?.authorName ?: post.authorName).trim().ifBlank { "Member" }.take(40)
+            require(targetUid.isNotBlank() && targetUid != uid) { "You cannot report your own content." }
+            val safeReporterName = reporterName.trim().ifBlank { "Member" }.take(40)
+            val safeType = contentTypeLabel.trim().ifBlank {
+                when {
+                    comment != null -> "Comment"
+                    post.isStory() -> "Story"
+                    post.imageBase64.isNotBlank() -> "Picture"
+                    else -> "Post"
+                }
+            }.take(20)
+            val excerpt = when {
+                comment != null -> "\"${comment.text.trim().take(140)}\""
+                post.isStory() -> {
+                    val snippet = post.storyDisplayText().trim().take(120)
+                    when {
+                        snippet.isNotBlank() -> "\"$snippet\""
+                        post.isVideoStory() -> "[Video Story]"
+                        else -> "[Photo Story]"
+                    }
+                }
+                post.text.isNotBlank() -> "\"${post.text.trim().take(140)}\""
+                post.imageBase64.isNotBlank() -> "[Photo post]"
+                else -> "[Post]"
+            }
+            val note = extraDetails.trim()
+            val combinedDetails = buildString {
+                append("Reported ")
+                append(safeType)
+                append(" (")
+                append(category.label)
+                append("): ")
+                append(excerpt)
+                if (note.isNotEmpty()) {
+                    append(" — ")
+                    append(note)
+                }
+            }.take(400)
+            val roomTitle = "$safeType by $safeTargetName".take(60)
+            val payload = mapOf(
+                "reporterId" to uid,
+                "reporterName" to safeReporterName,
+                "roomId" to post.id.take(260),
+                "roomTitle" to roomTitle,
+                "roomHostId" to uid,
+                "targetUserId" to targetUid.take(128),
+                "targetName" to safeTargetName,
+                "category" to category.name,
+                "details" to combinedDetails,
+                "status" to ReportStatus.OPEN.name,
+                "resolutionNote" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            commitReportWithAutomatedStrikes(
+                reportRef = ref,
+                reportPayload = payload,
+                reporterId = uid,
+                reporterName = safeReporterName,
+                targetUserId = targetUid.take(128),
+                targetName = safeTargetName,
+                category = category.name,
+                details = combinedDetails
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -17678,7 +17849,7 @@ class VoxStageRepository(
         val path = "globalChatNotices/active"
         return try {
             val uid = requireUserId()
-            require(senderTier.isStaff()) { "Only Admins and Support Staff can publish status notices." }
+            require(senderTier.isAdmin()) { "Only Admins can publish status notices." }
             val cleanMessage = message.trim().take(220)
             require(cleanMessage.isNotBlank()) { "Enter a notice message to broadcast." }
             val cleanTitle = title.trim().take(50)
@@ -17728,7 +17899,7 @@ class VoxStageRepository(
         val path = "globalChatNotices/active"
         return try {
             val uid = requireUserId()
-            require(actorTier.isStaff()) { "Only Admins and Support Staff can clear status notices." }
+            require(actorTier.isAdmin()) { "Only Admins can clear status notices." }
             val safeSender = actorName.trim().ifBlank { actorTier.label }.take(40)
             db.collection("globalChatNotices").document("active").set(
                 mapOf(

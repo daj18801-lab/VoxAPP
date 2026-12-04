@@ -81,6 +81,8 @@ data class PostActivityNotificationEvent(
     val body: String,
     val badgeEmoji: String,
     val isPicture: Boolean,
+    val isStory: Boolean = false,
+    val isComment: Boolean = false,
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
@@ -194,6 +196,46 @@ enum class LockScreenBackgroundPreset(
 }
 
 /**
+ * Selectable Push-to-Talk lock screen layouts. Classic Radio is available to everyone;
+ * Clean Studio Glass and Executive Compact are unlocked for VIP Pro members, Admins, and Staff.
+ */
+enum class LockScreenLayoutOption(
+    val id: String,
+    val label: String,
+    val tagline: String,
+    val description: String,
+    val requiresVipProOrStaff: Boolean
+) {
+    CLASSIC_WALKIE(
+        id = "CLASSIC_WALKIE",
+        label = "Classic Radio",
+        tagline = "Default VOX deck",
+        description = "Recent DM card at top, centered push-to-talk ring, and collapsible controls drawer.",
+        requiresVipProOrStaff = false
+    ),
+    CLEAN_STUDIO_GLASS(
+        id = "CLEAN_STUDIO_GLASS",
+        label = "Clean Studio Glass",
+        tagline = "VIP Pro · Frosted Glass",
+        description = "Translucent frosted-glass cards, luminous hairline borders, and thumb-ready studio controls.",
+        requiresVipProOrStaff = true
+    ),
+    EXECUTIVE_DECK(
+        id = "EXECUTIVE_DECK",
+        label = "Executive Compact",
+        tagline = "VIP Pro · Split Thumb Deck",
+        description = "Matte telemetry bar paired with a 1-tap quick-control column and wide thumb PTT pad.",
+        requiresVipProOrStaff = true
+    );
+
+    companion object {
+        fun fromId(raw: String?): LockScreenLayoutOption =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+                ?: CLASSIC_WALKIE
+    }
+}
+
+/**
  * Tracks whether the app UI is currently visible and which private chat thread (if any)
  * is open in the foreground so we never buzz the user for the exact chat they are reading.
  */
@@ -254,11 +296,17 @@ object DirectMessageNotificationPrefs {
     private const val KEY_LOCK_SCREEN_BG_PRESET = "lock_screen_bg_preset"
     private const val KEY_LOCK_SCREEN_BG_PHOTO_BASE64 = "lock_screen_bg_photo_base64"
     private const val KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED = "lock_screen_custom_bg_unlocked"
+    private const val KEY_LOCK_SCREEN_LAYOUT_ID = "lock_screen_layout_id"
+    private const val KEY_LOCK_SCREEN_LAYOUTS_UNLOCKED = "lock_screen_layouts_unlocked"
     private const val KEY_KEEP_CPU_AWAKE_ENABLED = "ptt_keep_cpu_awake_enabled"
     private const val KEY_POST_ACTIVITY_NOTIFY_ENABLED = "post_activity_notify_enabled"
     private const val KEY_SMARTWATCH_DM_ENABLED = "dm_smartwatch_bridge_enabled"
     private const val KEY_PTT_SPAM_WARNING_AT_PREFIX = "ptt_spam_warning_at_"
     private const val KEY_PTT_LOCAL_SUSPENDED_UNTIL_PREFIX = "ptt_local_suspended_until_"
+    private const val KEY_PRESENCE_SCREEN_OFF_AT_MS = "presence_screen_off_at_ms"
+    private const val KEY_PRESENCE_MANUAL_STATUS_PREFIX = "presence_manual_status_"
+    private const val KEY_PRESENCE_MANUAL_IDLE_SINCE_PREFIX = "presence_manual_idle_since_"
+    private const val KEY_PRESENCE_APP_CLOSED_BY_USER = "presence_app_closed_by_user"
 
     const val FRIEND_ALERT_COOLDOWN_MS = 5 * 60 * 1000L
     const val FRIEND_ONLINE_COOLDOWN_MS = 5 * 60 * 1000L
@@ -419,6 +467,21 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_LOCK_SCREEN_CUSTOM_BG_UNLOCKED, unlocked).apply()
     }
 
+    fun getLockScreenLayoutId(context: Context): String =
+        prefs(context).getString(KEY_LOCK_SCREEN_LAYOUT_ID, LockScreenLayoutOption.CLASSIC_WALKIE.id)
+            ?: LockScreenLayoutOption.CLASSIC_WALKIE.id
+
+    fun setLockScreenLayoutId(context: Context, layoutId: String) {
+        prefs(context).edit().putString(KEY_LOCK_SCREEN_LAYOUT_ID, layoutId).apply()
+    }
+
+    fun isLockScreenLayoutsUnlocked(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LOCK_SCREEN_LAYOUTS_UNLOCKED, false)
+
+    fun setLockScreenLayoutsUnlocked(context: Context, unlocked: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LOCK_SCREEN_LAYOUTS_UNLOCKED, unlocked).apply()
+    }
+
     fun isKeepCpuAwakeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_KEEP_CPU_AWAKE_ENABLED, true)
 
@@ -439,6 +502,39 @@ object DirectMessageNotificationPrefs {
 
     fun setSmartwatchDmEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SMARTWATCH_DM_ENABLED, enabled).apply()
+    }
+
+    fun getScreenOffAtMillis(context: Context): Long =
+        prefs(context).getLong(KEY_PRESENCE_SCREEN_OFF_AT_MS, 0L)
+
+    fun setScreenOffAtMillis(context: Context, millis: Long) {
+        prefs(context).edit().putLong(KEY_PRESENCE_SCREEN_OFF_AT_MS, millis.coerceAtLeast(0L)).apply()
+    }
+
+    fun getManualAppearanceStatus(context: Context, uid: String): PresenceStatus {
+        if (uid.isBlank()) return PresenceStatus.ONLINE
+        val raw = prefs(context).getString("$KEY_PRESENCE_MANUAL_STATUS_PREFIX$uid", PresenceStatus.ONLINE.name)
+        return PresenceStatus.fromRaw(raw)
+    }
+
+    fun setManualAppearanceStatus(context: Context, uid: String, status: PresenceStatus) {
+        if (uid.isBlank()) return
+        prefs(context).edit().putString("$KEY_PRESENCE_MANUAL_STATUS_PREFIX$uid", status.name).apply()
+    }
+
+    fun getManualIdleSinceMillis(context: Context, uid: String): Long =
+        if (uid.isBlank()) 0L else prefs(context).getLong("$KEY_PRESENCE_MANUAL_IDLE_SINCE_PREFIX$uid", 0L)
+
+    fun setManualIdleSinceMillis(context: Context, uid: String, millis: Long) {
+        if (uid.isBlank()) return
+        prefs(context).edit().putLong("$KEY_PRESENCE_MANUAL_IDLE_SINCE_PREFIX$uid", millis.coerceAtLeast(0L)).apply()
+    }
+
+    fun isAppClosedByUser(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PRESENCE_APP_CLOSED_BY_USER, false)
+
+    fun setAppClosedByUser(context: Context, closed: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PRESENCE_APP_CLOSED_BY_USER, closed).apply()
     }
 
     fun saveLastRecentDm(context: Context, dm: LockScreenRecentDm) {
@@ -2883,6 +2979,8 @@ class DirectMessageNotificationMonitor(
                                     },
                                     badgeEmoji = "❤️",
                                     isPicture = hasPicture,
+                                    isStory = isStoryPost,
+                                    isComment = false,
                                     timestampMillis = nowMs
                                 )
                             )
@@ -2913,6 +3011,8 @@ class DirectMessageNotificationMonitor(
                                         },
                                         badgeEmoji = emoji,
                                         isPicture = hasPicture,
+                                        isStory = isStoryPost,
+                                        isComment = false,
                                         timestampMillis = nowMs
                                     )
                                 )
@@ -2953,6 +3053,8 @@ class DirectMessageNotificationMonitor(
                                             body = if (commentPreview.isNotBlank()) "\"$commentPreview\"" else "Tap to view comment",
                                             badgeEmoji = "💬",
                                             isPicture = hasPicture,
+                                            isStory = isStoryPost,
+                                            isComment = true,
                                             timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
                                         )
                                     )

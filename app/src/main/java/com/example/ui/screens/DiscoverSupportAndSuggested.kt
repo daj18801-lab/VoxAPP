@@ -426,6 +426,11 @@ internal fun SupportStaffMemberCard(
                         )
                         StaffTierBadge(tier = tier)
                     }
+                    val nowPresenceMs = com.example.ui.components.rememberPresenceClockMillis()
+                    val idleLastSeen = entry.idleLastSeenText(
+                        viewerIsStaff = false,
+                        nowMillis = nowPresenceMs
+                    )
                     Text(
                         text = buildString {
                             if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
@@ -434,7 +439,11 @@ internal fun SupportStaffMemberCard(
                             append(
                                 when (presenceStatus) {
                                     PresenceStatus.ONLINE -> "Online now"
-                                    PresenceStatus.IDLE -> "Idle"
+                                    PresenceStatus.IDLE -> if (!idleLastSeen.isNullOrBlank()) {
+                                        "Idle · $idleLastSeen"
+                                    } else {
+                                        "Idle"
+                                    }
                                     PresenceStatus.OFFLINE -> "Offline"
                                 }
                             )

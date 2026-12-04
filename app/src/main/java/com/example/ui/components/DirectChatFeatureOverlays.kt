@@ -712,7 +712,10 @@ fun PriorityChirpPinnedInboxCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                        if (isActiveVoiceOrPtt && !activeVoiceOrPttLabel.isNullOrBlank()) {
+                        if (isActiveVoiceOrPtt &&
+                            !activeVoiceOrPttLabel.isNullOrBlank() &&
+                            !activeVoiceOrPttLabel.equals("PTT", ignoreCase = true)
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = SafetyEmerald

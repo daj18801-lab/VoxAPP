@@ -11,10 +11,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
@@ -86,10 +89,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -110,6 +115,7 @@ import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
+import com.example.data.ReportCategory
 import com.example.data.StaffTier
 import com.example.data.StoryBackgroundStyle
 import com.example.data.UserProfile
@@ -253,6 +259,7 @@ fun rememberStoryRingBrush(): Brush = remember {
     Brush.sweepGradient(listOf(LiveCoral, ModAmber, SnapBlue, LiveCoral))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StoriesTrayRow(
     currentUserId: String,
@@ -260,8 +267,10 @@ fun StoriesTrayRow(
     storyGroups: List<UserStoryGroup>,
     onAddStoryClick: () -> Unit,
     onOpenStoryGroup: (Int) -> Unit,
+    onReportStoryGroup: ((UserStoryGroup) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     val myGroupIndex = remember(storyGroups, currentUserId) {
         storyGroups.indexOfFirst { it.authorId == currentUserId }
     }
@@ -433,7 +442,16 @@ fun StoriesTrayRow(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .width(68.dp)
-                            .clickable { onOpenStoryGroup(index) }
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = { onOpenStoryGroup(index) },
+                                onLongClick = onReportStoryGroup?.let { report ->
+                                    {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        report(group)
+                                    }
+                                }
+                            )
                             .testTag("story_bubble_${group.authorId}")
                     ) {
                         Box(modifier = Modifier.size(62.dp)) {
@@ -523,6 +541,7 @@ fun StoriesTrayRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DiscoveryStoryCard(
     group: UserStoryGroup,
@@ -530,16 +549,17 @@ fun DiscoveryStoryCard(
     onOpenStory: () -> Unit,
     onOpenProfile: () -> Unit,
     onMessageAuthor: () -> Unit,
+    onReportStory: ((ProfilePost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val latest = group.stories.lastOrNull() ?: return
+    val haptics = LocalHapticFeedback.current
     val thumbBitmap = rememberBase64ImageBitmap(latest.imageBase64)
     val bgStyle = remember(latest.text) { latest.storyBackgroundStyle() }
     val snippet = remember(latest.text) { latest.storyDisplayText() }
     val ringBrush = rememberStoryRingBrush()
 
     Surface(
-        onClick = onOpenStory,
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -549,6 +569,18 @@ fun DiscoveryStoryCard(
         modifier = modifier
             .fillMaxWidth()
             .height(236.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(
+                onClick = onOpenStory,
+                onLongClick = if (!isMine && onReportStory != null) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onReportStory(latest)
+                    }
+                } else {
+                    null
+                }
+            )
             .testTag("discover_story_card_${group.authorId}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -859,8 +891,19 @@ fun FullScreenStoryViewerDialog(
     onLikeStory: ((ProfilePost) -> Unit)? = null,
     onObserveStoryComments: ((String) -> Flow<List<PostComment>>)? = null,
     onAddStoryComment: ((ProfilePost, String, () -> Unit) -> Unit)? = null,
+    onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
     onDeleteStoryComment: ((String, String) -> Unit)? = null,
+    onReportContent: ((
+        post: ProfilePost,
+        contentTypeLabel: String,
+        category: ReportCategory,
+        extraDetails: String,
+        comment: PostComment?,
+        onReported: () -> Unit
+    ) -> Unit)? = null,
     initialStoryIndex: Int = 0,
+    initialOpenComments: Boolean = false,
     sourceScreen: String = "",
     onQuickReplyToStory: ((
         authorUserId: String,
@@ -879,6 +922,7 @@ fun FullScreenStoryViewerDialog(
 
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     var groupIndex by remember(initialGroupIndex) {
         mutableIntStateOf(initialGroupIndex.coerceIn(0, storyGroups.lastIndex))
     }
@@ -890,6 +934,7 @@ fun FullScreenStoryViewerDialog(
     var editingStory by remember { mutableStateOf<ProfilePost?>(null) }
     var commentingStory by remember { mutableStateOf<ProfilePost?>(null) }
     var confirmingDeleteStory by remember { mutableStateOf<ProfilePost?>(null) }
+    var reportingTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
     var isInlineReplyOpen by remember { mutableStateOf(false) }
     var inlineReplyText by remember { mutableStateOf("") }
     var isSendingInlineReply by remember { mutableStateOf(false) }
@@ -909,6 +954,17 @@ fun FullScreenStoryViewerDialog(
     }
     val safeStoryIndex = storyIndex.coerceIn(0, activeGroup.stories.lastIndex)
     val currentStory = activeGroup.stories[safeStoryIndex]
+    var autoOpenedInitialComments by remember(initialGroupIndex, initialStoryIndex, initialOpenComments) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(initialOpenComments, currentStory.id, onObserveStoryComments, onAddStoryComment) {
+        if (initialOpenComments && !autoOpenedInitialComments &&
+            onObserveStoryComments != null && onAddStoryComment != null
+        ) {
+            autoOpenedInitialComments = true
+            commentingStory = currentStory
+        }
+    }
     val isVideo = remember(currentStory.text) { currentStory.isVideoStory() }
     val videoDurationSec = remember(currentStory.text) { currentStory.storyVideoDurationSec() }
     val slideDurationMs = remember(isVideo, videoDurationSec) {
@@ -980,6 +1036,7 @@ fun FullScreenStoryViewerDialog(
     val isPausedForOverlay = editingStory != null ||
         commentingStory != null ||
         confirmingDeleteStory != null ||
+        reportingTarget != null ||
         isInlineReplyOpen
     LaunchedEffect(currentStory.id, isLoadingVideo, isPausedForOverlay) {
         if (isLoadingVideo || isPausedForOverlay) {
@@ -1001,9 +1058,11 @@ fun FullScreenStoryViewerDialog(
     }
     val canEdit = currentStory.authorId == currentUserId && onEditStory != null
     val canDelete = currentStory.authorId == currentUserId || isAdmin
+    val canReportStory = currentStory.authorId != currentUserId && onReportContent != null
 
     val handleStoryDismissRequest: () -> Unit = {
         when {
+            reportingTarget != null -> reportingTarget = null
             confirmingDeleteStory != null -> confirmingDeleteStory = null
             editingStory != null -> editingStory = null
             commentingStory != null -> commentingStory = null
@@ -1130,22 +1189,48 @@ fun FullScreenStoryViewerDialog(
                 }
             }
 
-            // Tap left 32% for previous story, right 68% for next story
+            // Tap left 32% for previous story, right 68% for next story; long-press to report
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .weight(0.32f)
                         .fillMaxHeight()
-                        .pointerInput(currentStory.id) {
-                            detectTapGestures(onTap = { goPrev() })
+                        .pointerInput(currentStory.id, canReportStory) {
+                            detectTapGestures(
+                                onTap = { goPrev() },
+                                onLongPress = if (canReportStory) {
+                                    {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        reportingTarget = ReportContentTarget(
+                                            post = currentStory,
+                                            contentTypeLabel = "Story"
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
+                            )
                         }
                 )
                 Box(
                     modifier = Modifier
                         .weight(0.68f)
                         .fillMaxHeight()
-                        .pointerInput(currentStory.id) {
-                            detectTapGestures(onTap = { goNext() })
+                        .pointerInput(currentStory.id, canReportStory) {
+                            detectTapGestures(
+                                onTap = { goNext() },
+                                onLongPress = if (canReportStory) {
+                                    {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        reportingTarget = ReportContentTarget(
+                                            post = currentStory,
+                                            contentTypeLabel = "Story"
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
+                            )
                         }
                 )
             }
@@ -1321,6 +1406,26 @@ fun FullScreenStoryViewerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete story",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    if (canReportStory) {
+                        IconButton(
+                            onClick = {
+                                reportingTarget = ReportContentTarget(
+                                    post = currentStory,
+                                    contentTypeLabel = "Story"
+                                )
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("story_viewer_report_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OutlinedFlag,
+                                contentDescription = "Report story",
                                 tint = Color.White
                             )
                         }
@@ -1850,6 +1955,25 @@ fun FullScreenStoryViewerDialog(
                 onAddComment = { text, onSent ->
                     onAddStoryComment(latestStory, text, onSent)
                 },
+                onReplyComment = onReplyStoryComment?.let { replyFn ->
+                    { text, replyTo, onSent ->
+                        replyFn(latestStory, text, replyTo, onSent)
+                    }
+                },
+                onToggleCommentReaction = onToggleStoryCommentReaction?.let { reactFn ->
+                    { commentId, emoji ->
+                        reactFn(latestStory.id, commentId, emoji)
+                    }
+                },
+                onReportComment = onReportContent?.let {
+                    { comment ->
+                        reportingTarget = ReportContentTarget(
+                            post = latestStory,
+                            contentTypeLabel = "Story Comment",
+                            comment = comment
+                        )
+                    }
+                },
                 onDeleteComment = { commentId ->
                     onDeleteStoryComment?.invoke(latestStory.id, commentId)
                 },
@@ -1858,6 +1982,29 @@ fun FullScreenStoryViewerDialog(
         } else {
             commentingStory = null
         }
+    }
+
+    reportingTarget?.let { target ->
+        onReportContent?.let { submitReport ->
+            ReportContentDialog(
+                contentTypeLabel = target.contentTypeLabel,
+                targetAuthorName = target.targetAuthorName,
+                contentPreview = target.contentPreview,
+                onDismiss = { reportingTarget = null },
+                onSubmit = { category, details ->
+                    submitReport(
+                        target.post,
+                        target.contentTypeLabel,
+                        category,
+                        details,
+                        target.comment
+                    ) {
+                        reportingTarget = null
+                        storyFeedbackBanner = "Report submitted — thank you"
+                    }
+                }
+            )
+        } ?: run { reportingTarget = null }
     }
 
     editingStory?.let { targetStory ->

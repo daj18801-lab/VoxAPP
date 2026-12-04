@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.Image
@@ -153,7 +154,9 @@ fun LobbyScreen(
         roomPinCode: String
     ) -> Unit,
     safetyBadgeCount: Int = 0,
-    onOpenSafety: () -> Unit = {}
+    onOpenSafety: () -> Unit = {},
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     LaunchedEffect(currentUserId) {
@@ -165,6 +168,27 @@ fun LobbyScreen(
     var roomBeingEdited by remember { mutableStateOf<ChatRoom?>(null) }
     var roomPendingClose by remember { mutableStateOf<ChatRoom?>(null) }
     var roomPendingPin by remember { mutableStateOf<ChatRoom?>(null) }
+
+    val hasLobbyOverlayOrFilter = showCreateSheet ||
+        roomBeingEdited != null ||
+        roomPendingClose != null ||
+        roomPendingPin != null ||
+        selectedCategory != null ||
+        showOnlyMyRooms ||
+        searchQuery.isNotEmpty()
+
+    BackHandler(enabled = hasLobbyOverlayOrFilter || canNavigateBackTab) {
+        when {
+            roomPendingClose != null -> roomPendingClose = null
+            roomBeingEdited != null -> roomBeingEdited = null
+            roomPendingPin != null -> roomPendingPin = null
+            showCreateSheet -> if (!isCreatingRoom) showCreateSheet = false
+            selectedCategory != null -> onCategorySelected(null)
+            showOnlyMyRooms -> onToggleMyRooms(false)
+            searchQuery.isNotEmpty() -> onSearchChange("")
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
+        }
+    }
 
     val canCreateRooms = staffCapabilities.isAdmin || (
         userProfile?.globallyBanned != true &&

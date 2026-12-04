@@ -43,6 +43,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -203,13 +207,25 @@ class RoomViewModel(
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val modLogsState: StateFlow<UiState<List<ModerationLog>>> =
-        repository.observeModLogs(roomId)
-            .map<List<ModerationLog>, UiState<List<ModerationLog>>> { UiState.Success(it) }
-            .catch { error ->
-                val root = unwrapFirestoreError(error)
-                Log.w(TAG, "Error observing mod logs", root)
-                emit(UiState.Error(root.message ?: "Failed to load moderation logs"))
+        combine(roomState, _staffCapabilities) { roomUiState, caps ->
+            val activeRoom = (roomUiState as? UiState.Success)?.data
+            activeRoom?.hasModPrivileges(currentUserId, caps.tier) == true
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { canMod ->
+                if (!canMod) {
+                    flowOf(UiState.Success(emptyList()))
+                } else {
+                    repository.observeModLogs(roomId)
+                        .map<List<ModerationLog>, UiState<List<ModerationLog>>> { UiState.Success(it) }
+                        .catch { error ->
+                            val root = unwrapFirestoreError(error)
+                            Log.w(TAG, "Error observing mod logs", root)
+                            emit(UiState.Error(root.message ?: "Failed to load moderation logs"))
+                        }
+                }
             }
             .stateIn(
                 scope = viewModelScope,

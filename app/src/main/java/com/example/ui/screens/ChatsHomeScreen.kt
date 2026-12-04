@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -83,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,7 +92,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +115,7 @@ import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
+import com.example.data.ReportCategory
 import com.example.data.ReportStatus
 import com.example.data.SafetyReport
 import com.example.data.StaffCapabilities
@@ -147,12 +151,15 @@ import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.QuickCreateMode
 import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.RemoveUserFromDirectThreadDialog
+import com.example.ui.components.ReportContentDialog
+import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberStoryRingBrush
 import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.openReportUsernameBorder
@@ -163,7 +170,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsHomeScreen(
     currentUserId: String,
@@ -271,9 +278,16 @@ fun ChatsHomeScreen(
         storyCaptionSnippet: String,
         replyText: String,
         onResult: (Boolean, String?) -> Unit
-    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) }
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false, null) },
+    onReplyStoryComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
+    onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
+    onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
+    onOpenPostActivityNotification: (com.example.notifications.PostActivityNotificationEvent) -> Unit = { onOpenProfileTab() },
+    canNavigateBackTab: Boolean = false,
+    onNavigateBackTab: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     LaunchedEffect(currentUserId) {
         com.example.notifications.UserFavoritesPrefs.ensureLoaded(context, currentUserId)
     }
@@ -291,15 +305,25 @@ fun ChatsHomeScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableIntStateOf(0) }
+    val filterHistory = remember { mutableStateListOf<Int>() }
+    fun selectChatsFilter(nextFilter: Int) {
+        if (nextFilter != selectedFilter) {
+            filterHistory.add(selectedFilter)
+            if (filterHistory.size > 20) filterHistory.removeAt(0)
+            selectedFilter = nextFilter
+        }
+    }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
     var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
     var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
     var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
     var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
+    var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
 
-    LaunchedEffect(Unit) {
-        val resume = com.example.ui.navigation.NavigationBreadcrumbManager.consumeStoryResumeIfMatches("chats")
+    val pendingStoryResume by NavigationBreadcrumbManager.pendingStoryResume.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingStoryResume) {
+        val resume = NavigationBreadcrumbManager.consumeStoryResumeIfMatches("chats")
         if (resume != null) {
             viewingFriendsOnlyStories = resume.friendsOnly
             viewingStoryInitialSlideIndex = resume.storyIndex
@@ -368,6 +392,81 @@ fun ChatsHomeScreen(
             loadingRestrictProfile = true
             loadedRestrictProfile = onLoadUserProfileForRestrictions(target.targetUserId)
             loadingRestrictProfile = false
+        }
+    }
+
+    val hasAnyOpenOverlay = reportTarget != null ||
+        viewingStoryGroupIndex != null ||
+        showQuickCreateSheet ||
+        showNewChatSheet ||
+        showPostActivityNotifSheet ||
+        longPressedThread != null ||
+        addUserTargetThread != null ||
+        removeUserTargetThread != null ||
+        confirmRemoveDmThread != null ||
+        deletingTicket != null ||
+        editingTicket != null ||
+        viewingTicket != null ||
+        longPressedTicket != null ||
+        ticketBeingReplied != null ||
+        showCreateTicketDialog ||
+        longPressedReportUser != null ||
+        viewingReportsTarget != null ||
+        resolvingReportTarget != null ||
+        sendingAlertToReportUser != null ||
+        askingAdminForReportUser != null ||
+        addingNoteToReportUser != null ||
+        mutingReportUser != null ||
+        banningReportUser != null ||
+        suspendingReportUser != null ||
+        restrictingReportUser != null ||
+        showWelcomeGuide ||
+        searchOpen ||
+        searchQuery.isNotEmpty()
+
+    BackHandler(enabled = hasAnyOpenOverlay || filterHistory.isNotEmpty() || canNavigateBackTab) {
+        when {
+            reportTarget != null -> reportTarget = null
+            viewingStoryGroupIndex != null -> {
+                viewingStoryGroupIndex = null
+                viewingStoryInitialSlideIndex = 0
+                viewingFriendsOnlyStories = false
+            }
+            showQuickCreateSheet -> showQuickCreateSheet = false
+            showNewChatSheet -> showNewChatSheet = false
+            showPostActivityNotifSheet -> showPostActivityNotifSheet = false
+            longPressedThread != null -> longPressedThread = null
+            addUserTargetThread != null -> addUserTargetThread = null
+            removeUserTargetThread != null -> removeUserTargetThread = null
+            confirmRemoveDmThread != null -> confirmRemoveDmThread = null
+            deletingTicket != null -> deletingTicket = null
+            editingTicket != null -> editingTicket = null
+            viewingTicket != null -> viewingTicket = null
+            longPressedTicket != null -> longPressedTicket = null
+            ticketBeingReplied != null -> ticketBeingReplied = null
+            showCreateTicketDialog -> {
+                showCreateTicketDialog = false
+                ticketTargetStaff = null
+            }
+            longPressedReportUser != null -> longPressedReportUser = null
+            viewingReportsTarget != null -> viewingReportsTarget = null
+            resolvingReportTarget != null -> resolvingReportTarget = null
+            sendingAlertToReportUser != null -> sendingAlertToReportUser = null
+            askingAdminForReportUser != null -> askingAdminForReportUser = null
+            addingNoteToReportUser != null -> addingNoteToReportUser = null
+            mutingReportUser != null -> mutingReportUser = null
+            banningReportUser != null -> banningReportUser = null
+            suspendingReportUser != null -> suspendingReportUser = null
+            restrictingReportUser != null -> restrictingReportUser = null
+            showWelcomeGuide -> showWelcomeGuide = false
+            searchOpen || searchQuery.isNotEmpty() -> {
+                searchOpen = false
+                searchQuery = ""
+            }
+            filterHistory.isNotEmpty() -> {
+                selectedFilter = filterHistory.removeAt(filterHistory.lastIndex)
+            }
+            canNavigateBackTab -> onNavigateBackTab?.invoke()
         }
     }
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -533,16 +632,21 @@ fun ChatsHomeScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -580,83 +684,128 @@ fun ChatsHomeScreen(
                                 }
                             }
 
-                            if (!isSubAccount) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(38.dp)
+                            if (isSubAccount) {
+                                Text(
+                                    text = userProfile?.companyName?.ifBlank { "Company DM" } ?: "Company DM",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f, fill = false)
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            searchOpen = !searchOpen
-                                            if (!searchOpen) searchQuery = ""
-                                        },
-                                        modifier = Modifier.testTag("chats_search_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                                            contentDescription = "Search chats",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    Text(
+                                        text = "Chats",
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (staffCapabilities.tier.isStaff()) {
+                                        StaffTierBadge(tier = staffCapabilities.tier)
                                     }
                                 }
                             }
                         }
 
                         if (isSubAccount) {
-                            Text(
-                                text = userProfile?.companyName?.ifBlank { "Company DM" } ?: "Company DM",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isDndOn) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onToggleDnd(!isDndOn) }
+                                    .testTag("sub_account_chats_dnd_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDndOn) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                                        contentDescription = if (isDndOn) "Do Not Disturb On" else "Do Not Disturb Off",
+                                        tint = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isDndOn) "DND ON" else "DND",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else {
+                            TopBarSafetyShieldButton(
+                                badgeCount = safetyBadgeCount,
+                                onClick = onOpenSafety
                             )
-                        } else if (staffCapabilities.tier.isStaff()) {
-                            StaffTierBadge(tier = staffCapabilities.tier)
                         }
+                    }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    if (!isSubAccount) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isSubAccount) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isDndOn) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                                    onClick = {
+                                        searchOpen = !searchOpen
+                                        if (!searchOpen) searchQuery = ""
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (searchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { onToggleDnd(!isDndOn) }
-                                        .testTag("sub_account_chats_dnd_toggle")
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chats_search_toggle")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                     ) {
                                         Icon(
-                                            imageVector = if (isDndOn) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
-                                            contentDescription = if (isDndOn) "Do Not Disturb On" else "Do Not Disturb Off",
-                                            tint = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                            contentDescription = "Search chats",
+                                            tint = if (searchOpen) Color.White else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = if (isDndOn) "DND ON" else "DND",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary
+                                            text = if (searchOpen) "Close" else "Search",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (searchOpen) Color.White else MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                            } else {
-                                Box {
+
+                                Box(modifier = Modifier.weight(1f)) {
                                     Surface(
-                                        shape = CircleShape,
+                                        onClick = onOpenFriendsTab,
+                                        shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chats_add_friend_button")
                                     ) {
-                                        IconButton(
-                                            onClick = onOpenFriendsTab,
-                                            modifier = Modifier.testTag("chats_add_friend_button")
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PersonAdd,
@@ -664,41 +813,61 @@ fun ChatsHomeScreen(
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )
+                                            Text(
+                                                text = "Friends",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     if (incomingRequestCount > 0) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(16.dp)
+                                                .size(18.dp)
                                                 .clip(CircleShape)
                                                 .background(LiveCoral),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "$incomingRequestCount",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = androidx.compose.ui.graphics.Color.White
+                                                text = if (incomingRequestCount > 9) "9+" else "$incomingRequestCount",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                color = Color.White
                                             )
                                         }
                                     }
                                 }
-                                Box {
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
                                     Surface(
-                                        shape = CircleShape,
+                                        onClick = {
+                                            com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
+                                            showPostActivityNotifSheet = true
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
                                         color = if (postActivityNotifEnabled) {
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("chats_post_activity_notif_toggle")
                                     ) {
-                                        IconButton(
-                                            onClick = {
-                                                com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
-                                                showPostActivityNotifSheet = true
-                                            },
-                                            modifier = Modifier.testTag("chats_post_activity_notif_toggle")
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                         ) {
                                             Icon(
                                                 imageVector = if (postActivityNotifEnabled) {
@@ -718,49 +887,72 @@ fun ChatsHomeScreen(
                                                 },
                                                 modifier = Modifier.size(18.dp)
                                             )
+                                            Text(
+                                                text = "Alerts",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (postActivityNotifEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     if (unreadPostActivityCount > 0) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(16.dp)
+                                                .size(18.dp)
                                                 .clip(CircleShape)
                                                 .background(LiveCoral),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = if (unreadPostActivityCount > 9) "9+" else "$unreadPostActivityCount",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = androidx.compose.ui.graphics.Color.White
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                color = Color.White
                                             )
                                         }
                                     }
                                 }
+
                                 Surface(
-                                    shape = CircleShape,
+                                    onClick = { showWelcomeGuide = true },
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("chats_open_guide_button")
                                 ) {
-                                    IconButton(
-                                        onClick = { showWelcomeGuide = true },
-                                        modifier = Modifier.testTag("chats_open_guide_button")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.HelpOutline,
                                             contentDescription = "Quick guide and tips",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp)
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Guide",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                TopBarSafetyShieldButton(
-                                    badgeCount = safetyBadgeCount,
-                                    onClick = onOpenSafety
-                                )
                             }
                         }
                     }
+                }
 
                     if (!isSubAccount && searchOpen) {
                         OutlinedTextField(
@@ -1020,306 +1212,90 @@ fun ChatsHomeScreen(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
 
                                 val showReportsPill = staffCapabilities.isStaff && !isSubAccount
-                                val pillLabelFontSize = if (showReportsPill) 10.5.sp else 11.sp
-                                val pillHorizontalPadding = if (showReportsPill) 4.dp else 6.dp
-                                val pillRowSpacing = if (showReportsPill) 4.dp else 5.dp
+                                val isAllSelected = selectedFilter == 0
+                                val isStoriesSelected = selectedFilter == 5
+                                val unviewedStoriesBadgeCount = unviewedFriendStoriesCount
+                                val hasUnviewedFriendStories = unviewedStoriesBadgeCount > 0
+                                val storiesAccent = if (hasUnviewedFriendStories) LiveCoral else MaterialTheme.colorScheme.primary
+                                val isSupportSelected = selectedFilter == 4
+                                val supportAccent = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
+                                val openReportsCount = openSafetyReports.size
+                                val isReportsSelected = selectedFilter == 3
 
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(pillRowSpacing),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // All messages tab
-                                    val isAllSelected = selectedFilter == 0
-                                    Surface(
-                                        onClick = { selectedFilter = 0 },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (isAllSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.surface
-                                        },
-                                        border = if (isAllSelected) null else BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .weight(if (showReportsPill) 0.82f else 1f)
-                                            .heightIn(min = 30.dp)
-                                            .testTag("chats_filter_0")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
+                                        ChatsTopFilterPillButton(
+                                            label = "All",
+                                            selected = isAllSelected,
+                                            badgeCount = allThreads.size,
+                                            accentColor = MaterialTheme.colorScheme.primary,
+                                            highlighted = false,
+                                            icon = null,
+                                            iconContentDescription = null,
+                                            onClick = { selectChatsFilter(0) },
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Text(
-                                                text = "All",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = pillLabelFontSize,
-                                                    fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.SemiBold
-                                                ),
-                                                color = if (isAllSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (allThreads.isNotEmpty()) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isAllSelected) {
-                                                        Color.White.copy(alpha = 0.24f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceVariant
-                                                    }
-                                                ) {
-                                                    Text(
-                                                        text = if (allThreads.size > 99) "99+" else allThreads.size.toString(),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = if (isAllSelected) {
-                                                            Color.White
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
+                                                .weight(1f)
+                                                .testTag("chats_filter_0")
+                                        )
+                                        ChatsTopFilterPillButton(
+                                            label = "Stories",
+                                            selected = isStoriesSelected,
+                                            badgeCount = unviewedStoriesBadgeCount,
+                                            accentColor = storiesAccent,
+                                            highlighted = hasUnviewedFriendStories,
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            iconContentDescription = "Friends' Stories",
+                                            onClick = { selectChatsFilter(5) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("chats_filter_stories")
+                                        )
                                     }
 
-                                    // Stories (with unviewed friend stories notification badge)
-                                    val isStoriesSelected = selectedFilter == 5
-                                    val unviewedStoriesBadgeCount = unviewedFriendStoriesCount
-                                    val hasUnviewedFriendStories = unviewedStoriesBadgeCount > 0
-                                    val storiesAccent = if (hasUnviewedFriendStories) LiveCoral else MaterialTheme.colorScheme.primary
-                                    Surface(
-                                        onClick = { selectedFilter = 5 },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = when {
-                                            isStoriesSelected -> storiesAccent
-                                            hasUnviewedFriendStories -> storiesAccent.copy(alpha = 0.14f)
-                                            else -> MaterialTheme.colorScheme.surface
-                                        },
-                                        border = if (isStoriesSelected) null else BorderStroke(
-                                            1.dp,
-                                            if (hasUnviewedFriendStories) storiesAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 30.dp)
-                                            .testTag("chats_filter_stories")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
+                                        ChatsTopFilterPillButton(
+                                            label = "Support",
+                                            selected = isSupportSelected,
+                                            badgeCount = openTicketCount,
+                                            accentColor = supportAccent,
+                                            highlighted = openTicketCount > 0,
+                                            icon = Icons.Rounded.SupportAgent,
+                                            iconContentDescription = "Support",
+                                            onClick = { selectChatsFilter(4) },
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AutoAwesome,
-                                                contentDescription = "Friends' Stories",
-                                                tint = when {
-                                                    isStoriesSelected -> Color.White
-                                                    hasUnviewedFriendStories -> storiesAccent
-                                                    else -> MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Text(
-                                                text = "Stories",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = pillLabelFontSize,
-                                                    fontWeight = if (isStoriesSelected || hasUnviewedFriendStories) FontWeight.Bold else FontWeight.SemiBold
-                                                ),
-                                                color = when {
-                                                    isStoriesSelected -> Color.White
-                                                    hasUnviewedFriendStories -> storiesAccent
-                                                    else -> MaterialTheme.colorScheme.onSurface
-                                                },
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (unviewedStoriesBadgeCount > 0) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isStoriesSelected) Color.White.copy(alpha = 0.24f) else storiesAccent
-                                                ) {
-                                                    Text(
-                                                        text = if (unviewedStoriesBadgeCount > 99) "99+" else unviewedStoriesBadgeCount.toString(),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Support
-                                    val isSupportSelected = selectedFilter == 4
-                                    val supportAccent = if (openTicketCount > 0) LiveCoral else MaterialTheme.colorScheme.primary
-                                    Surface(
-                                        onClick = { selectedFilter = 4 },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = when {
-                                            isSupportSelected -> supportAccent
-                                            openTicketCount > 0 -> LiveCoral.copy(alpha = 0.14f)
-                                            else -> MaterialTheme.colorScheme.surface
-                                        },
-                                        border = if (isSupportSelected) null else BorderStroke(
-                                            1.dp,
-                                            if (openTicketCount > 0) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1.08f)
-                                            .heightIn(min = 30.dp)
-                                            .testTag("chats_filter_support")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SupportAgent,
-                                                contentDescription = "Support",
-                                                tint = when {
-                                                    isSupportSelected -> Color.White
-                                                    openTicketCount > 0 -> LiveCoral
-                                                    else -> MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Text(
-                                                text = "Support",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = pillLabelFontSize,
-                                                    fontWeight = if (isSupportSelected || openTicketCount > 0) FontWeight.Bold else FontWeight.SemiBold
-                                                ),
-                                                color = when {
-                                                    isSupportSelected -> Color.White
-                                                    openTicketCount > 0 -> LiveCoral
-                                                    else -> MaterialTheme.colorScheme.onSurface
-                                                },
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (openTicketCount > 0) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = if (isSupportSelected) Color.White.copy(alpha = 0.24f) else LiveCoral
-                                                ) {
-                                                    Text(
-                                                        text = if (openTicketCount > 99) "99+" else openTicketCount.toString(),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Staff Reports
-                                    if (showReportsPill) {
-                                        val openReportsCount = openSafetyReports.size
-                                        val isReportsSelected = selectedFilter == 3
-                                        Surface(
-                                            onClick = { selectedFilter = 3 },
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = when {
-                                                isReportsSelected -> LiveCoral
-                                                openReportsCount > 0 -> LiveCoral.copy(alpha = 0.14f)
-                                                else -> MaterialTheme.colorScheme.surface
-                                            },
-                                            border = if (isReportsSelected) null else BorderStroke(
-                                                1.dp,
-                                                if (openReportsCount > 0) LiveCoral.copy(alpha = 0.65f) else LiveCoral.copy(alpha = 0.35f)
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1.08f)
-                                                .heightIn(min = 30.dp)
-                                                .testTag("chats_filter_open_reports")
-                                        ) {
-                                            Row(
+                                                .weight(1f)
+                                                .testTag("chats_filter_support")
+                                        )
+                                        if (showReportsPill) {
+                                            ChatsTopFilterPillButton(
+                                                label = "Reports",
+                                                selected = isReportsSelected,
+                                                badgeCount = openReportsCount,
+                                                accentColor = LiveCoral,
+                                                highlighted = true,
+                                                icon = Icons.Rounded.Flag,
+                                                iconContentDescription = "Open Reports",
+                                                onClick = { selectChatsFilter(3) },
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Flag,
-                                                    contentDescription = "Open Reports",
-                                                    tint = if (isReportsSelected) Color.White else LiveCoral,
-                                                    modifier = Modifier.size(11.dp)
-                                                )
-                                                Text(
-                                                    text = "Reports",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = pillLabelFontSize,
-                                                        fontWeight = if (openReportsCount > 0 || isReportsSelected) FontWeight.Bold else FontWeight.SemiBold
-                                                    ),
-                                                    color = when {
-                                                        isReportsSelected -> Color.White
-                                                        openReportsCount > 0 -> LiveCoral
-                                                        else -> MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (openReportsCount > 0) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (isReportsSelected) {
-                                                            Color.White.copy(alpha = 0.24f)
-                                                        } else {
-                                                            LiveCoral
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            text = if (openReportsCount > 99) "99+" else openReportsCount.toString(),
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 9.sp,
-                                                                fontWeight = FontWeight.Bold
-                                                            ),
-                                                            color = Color.White,
-                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                                    .weight(1f)
+                                                    .testTag("chats_filter_open_reports")
+                                            )
                                         }
                                     }
                                 }
@@ -1454,10 +1430,6 @@ fun ChatsHomeScreen(
                             val viewedRingColor = MaterialTheme.colorScheme.outlineVariant
 
                             Surface(
-                                onClick = {
-                                    viewingFriendsOnlyStories = true
-                                    viewingStoryGroupIndex = idx
-                                },
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
@@ -1467,6 +1439,24 @@ fun ChatsHomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 5.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            viewingFriendsOnlyStories = true
+                                            viewingStoryGroupIndex = idx
+                                        },
+                                        onLongClick = if (group.authorId != currentUserId && onReportContent != null) {
+                                            {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                reportTarget = ReportContentTarget(
+                                                    post = latestStory,
+                                                    contentTypeLabel = "Story"
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                    )
                                     .testTag("chat_friend_story_card_${group.authorId}")
                             ) {
                                 Row(
@@ -1662,83 +1652,90 @@ fun ChatsHomeScreen(
                     }
 
                     item(key = "chats_support_subfilters") {
-                        Row(
+                        val subTabs = listOf(
+                            Triple("All", filteredSupportTickets.size, 0),
+                            Triple("Open", openOnlyTickets.size, 1),
+                            Triple("Resolved", resolvedOnlyTickets.size, 2),
+                            Triple("Staff", staffMembers.size, 3)
+                        )
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp)
                                 .padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val subTabs = listOf(
-                                Triple("All", filteredSupportTickets.size, 0),
-                                Triple("Open", openOnlyTickets.size, 1),
-                                Triple("Resolved", resolvedOnlyTickets.size, 2),
-                                Triple("Staff", staffMembers.size, 3)
-                            )
-                            subTabs.forEach { (label, count, idx) ->
-                                val isSel = supportSubFilter == idx
-                                val isOpenAlert = idx == 1 && count > 0
-                                val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
-                                Surface(
-                                    onClick = { supportSubFilter = idx },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = when {
-                                        isSel -> activeColor
-                                        isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
-                                        else -> MaterialTheme.colorScheme.surface
-                                    },
-                                    border = if (isSel) null else BorderStroke(
-                                        1.dp,
-                                        if (isOpenAlert) LiveCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 34.dp)
-                                        .testTag("chats_support_filter_$idx")
+                            subTabs.chunked(2).forEach { rowTabs ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp,
-                                                fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.Medium
-                                            ),
+                                    rowTabs.forEach { (label, count, idx) ->
+                                        val isSel = supportSubFilter == idx
+                                        val isOpenAlert = idx == 1 && count > 0
+                                        val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
+                                        Surface(
+                                            onClick = { supportSubFilter = idx },
+                                            shape = RoundedCornerShape(999.dp),
                                             color = when {
-                                                isSel -> Color.White
-                                                isOpenAlert -> LiveCoral
-                                                else -> MaterialTheme.colorScheme.onSurface
+                                                isSel -> activeColor
+                                                isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
+                                                else -> MaterialTheme.colorScheme.surface
                                             },
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (count > 0) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = when {
-                                                    isSel -> Color.White.copy(alpha = 0.24f)
-                                                    isOpenAlert -> LiveCoral
-                                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                                }
+                                            border = if (isSel) null else BorderStroke(
+                                                1.dp,
+                                                if (isOpenAlert) LiveCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 40.dp)
+                                                .testTag("chats_support_filter_$idx")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                                             ) {
                                                 Text(
-                                                    text = count.toString(),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 9.5.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.SemiBold
                                                     ),
-                                                    color = if (isSel || isOpenAlert) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                    color = when {
+                                                        isSel -> Color.White
+                                                        isOpenAlert -> LiveCoral
+                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                    },
                                                     maxLines = 1,
-                                                    softWrap = false
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
+                                                if (count > 0) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = when {
+                                                            isSel -> Color.White.copy(alpha = 0.24f)
+                                                            isOpenAlert -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.surfaceVariant
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = count.toString(),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            color = if (isSel || isOpenAlert) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2031,7 +2028,6 @@ fun ChatsHomeScreen(
                                         )
                                     val activeStatusLabel = when {
                                         isVoiceCallHere -> "IN CALL"
-                                        isPttHere -> "PTT"
                                         thread.videoBroadcasterIds.isNotEmpty() -> "VIDEO"
                                         else -> null
                                     }
@@ -2440,8 +2436,11 @@ fun ChatsHomeScreen(
                 onLikeStory = onLikeStory,
                 onObserveStoryComments = onObserveStoryComments,
                 onAddStoryComment = onAddStoryComment,
+                onReplyStoryComment = onReplyStoryComment,
+                onToggleStoryCommentReaction = onToggleStoryCommentReaction,
                 onDeleteStoryComment = onDeleteStoryComment,
-                onQuickReplyToStory = onQuickReplyToStoryAuthor
+                onQuickReplyToStory = onQuickReplyToStoryAuthor,
+                onReportContent = onReportContent
             )
         } else {
             viewingStoryGroupIndex = null
@@ -2618,16 +2617,18 @@ fun ChatsHomeScreen(
         )
     }
 
-    sendingAlertToReportUser?.let { item ->
-        SendOrEditAlertDialog(
-            existingAlert = null,
-            targetName = item.displayName,
-            onSave = { title, message, severity, _ ->
-                onSendDirectAlert(item.targetUserId, item.displayName, title, message, severity)
-                sendingAlertToReportUser = null
-            },
-            onDismiss = { sendingAlertToReportUser = null }
-        )
+    if (staffCapabilities.isAdmin) {
+        sendingAlertToReportUser?.let { item ->
+            SendOrEditAlertDialog(
+                existingAlert = null,
+                targetName = item.displayName,
+                onSave = { title, message, severity, _ ->
+                    onSendDirectAlert(item.targetUserId, item.displayName, title, message, severity)
+                    sendingAlertToReportUser = null
+                },
+                onDismiss = { sendingAlertToReportUser = null }
+            )
+        }
     }
 
     askingAdminForReportUser?.let { item ->
@@ -2862,7 +2863,7 @@ fun ChatsHomeScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         showPostActivityNotifSheet = false
-                                        onOpenProfileTab()
+                                        onOpenPostActivityNotification(item)
                                     }
                             ) {
                                 Row(
@@ -3023,6 +3024,26 @@ fun ChatsHomeScreen(
                 }
             },
             onDismiss = { deletingTicket = null }
+        )
+    }
+
+    reportTarget?.let { target ->
+        ReportContentDialog(
+            contentTypeLabel = target.contentTypeLabel,
+            targetAuthorName = target.targetAuthorName,
+            contentPreview = target.contentPreview,
+            onDismiss = { reportTarget = null },
+            onSubmit = { category, details ->
+                onReportContent?.invoke(
+                    target.post,
+                    target.contentTypeLabel,
+                    category,
+                    details,
+                    target.comment
+                ) {
+                    reportTarget = null
+                }
+            }
         )
     }
 }
@@ -3393,20 +3414,18 @@ private fun SnapChatFeedRow(
                             )
                         }
                     }
-                    if (isActiveVoiceOrPtt) {
+                    if (isActiveVoiceCall || isActiveVideo) {
                         val badgeColor = when {
-                            isActiveVideo && !isActiveVoiceCall && !isActivePtt -> LiveCoral
+                            isActiveVideo && !isActiveVoiceCall -> LiveCoral
                             else -> SafetyEmerald
                         }
                         val badgeIcon = when {
                             isActiveVoiceCall -> Icons.Rounded.Call
-                            isActiveVideo -> Icons.Rounded.Videocam
-                            else -> Icons.Rounded.RecordVoiceOver
+                            else -> Icons.Rounded.Videocam
                         }
                         val badgeLabel = when {
                             isActiveVoiceCall -> "IN CALL"
-                            isActiveVideo -> "VIDEO"
-                            else -> "PTT"
+                            else -> "VIDEO"
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -3595,7 +3614,7 @@ private fun SnapChatFeedRow(
                         imageVector = if (isUnread) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubble,
                         contentDescription = "Open chat with $title",
                         tint = when {
-                            isActiveVoiceOrPtt -> SafetyEmerald
+                            isActiveVoiceCall || isActiveVideo -> SafetyEmerald
                             isUnread -> SnapBlue
                             else -> MaterialTheme.colorScheme.outline
                         },
@@ -3965,3 +3984,90 @@ private fun NewChatPickerRow(
         }
     }
 }
+
+@Composable
+private fun ChatsTopFilterPillButton(
+    label: String,
+    selected: Boolean,
+    badgeCount: Int,
+    accentColor: Color,
+    highlighted: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    iconContentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = when {
+            selected -> accentColor
+            highlighted -> accentColor.copy(alpha = 0.14f)
+            else -> MaterialTheme.colorScheme.surface
+        },
+        border = if (selected) null else BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier.heightIn(min = 42.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = iconContentDescription,
+                    tint = when {
+                        selected -> Color.White
+                        highlighted -> accentColor
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (selected || highlighted) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = when {
+                    selected -> Color.White
+                    highlighted -> accentColor
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (badgeCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        selected -> Color.White.copy(alpha = 0.24f)
+                        highlighted -> accentColor
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (selected || highlighted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+

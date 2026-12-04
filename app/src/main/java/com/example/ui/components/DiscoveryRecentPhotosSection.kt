@@ -4,9 +4,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,8 +60,10 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -197,7 +201,8 @@ fun DiscoveryPhotoGridRow(
     currentUserId: String,
     subscribedCreatorIds: Set<String>,
     viewerIsAdultVerified: Boolean,
-    onSelectPost: (ProfilePost) -> Unit
+    onSelectPost: (ProfilePost) -> Unit,
+    onReportPhoto: ((ProfilePost) -> Unit)? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -216,6 +221,11 @@ fun DiscoveryPhotoGridRow(
                 currentUserId = currentUserId,
                 isUnlocked = unlocked,
                 onClick = { onSelectPost(post) },
+                onLongClickReport = if (post.authorId != currentUserId && onReportPhoto != null) {
+                    { onReportPhoto(post) }
+                } else {
+                    null
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -225,6 +235,7 @@ fun DiscoveryPhotoGridRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiscoveryPhotoTileCard(
     post: ProfilePost,
@@ -232,8 +243,10 @@ private fun DiscoveryPhotoTileCard(
     currentUserId: String,
     isUnlocked: Boolean,
     onClick: () -> Unit,
+    onLongClickReport: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     val bitmap = rememberBase64ImageBitmap(post.imageBase64)
     val tier = post.authorTierEnum()
     val age = authorEntry?.effectiveAge() ?: 0
@@ -252,7 +265,15 @@ private fun DiscoveryPhotoTileCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClickReport?.let { reportAction ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        reportAction()
+                    }
+                }
+            )
             .testTag("discover_recent_photo_${post.id}")
     ) {
         Column {
@@ -570,6 +591,8 @@ fun DiscoveryPhotoPreviewDialog(
     onDelete: () -> Unit,
     canEdit: Boolean = false,
     onEdit: (() -> Unit)? = null,
+    onReportPost: ((ProfilePost) -> Unit)? = null,
+    onReportPhoto: ((ProfilePost) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     Dialog(
@@ -649,6 +672,18 @@ fun DiscoveryPhotoPreviewDialog(
                     onDelete = {
                         onDelete()
                         onDismiss()
+                    },
+                    onReportPost = onReportPost?.let { report ->
+                        { reportedPost ->
+                            onDismiss()
+                            report(reportedPost)
+                        }
+                    },
+                    onReportPhoto = onReportPhoto?.let { report ->
+                        { reportedPost ->
+                            onDismiss()
+                            report(reportedPost)
+                        }
                     }
                 )
             }
