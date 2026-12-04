@@ -1,0 +1,3417 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128;
+    }
+
+    function isOkPath(id) {
+      return id.size() <= 128;
+    }
+
+    function isStr(v, minL, maxL) {
+      return v is string && v.size() >= minL && v.size() <= maxL;
+    }
+
+    function isStr0(v, maxL) {
+      return v is string && v.size() <= maxL;
+    }
+
+    function isNonNeg(v) {
+      return v is int && v >= 0;
+    }
+
+    function hasKeysN(d, k, n) {
+      return d.keys().hasOnly(k) && d.size() == n;
+    }
+
+    function isTs(v) {
+      return v is timestamp && v <= request.time;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function changedOnly(k) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(k);
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isOptList(d, k, m) {
+      let v = d.get(k, []);
+      return v is list && v.size() <= m;
+    }
+
+    function isOptMap(d, k, m) {
+      let v = d.get(k, {});
+      return v is map && v.size() <= m;
+    }
+
+    function isOptBool(d, k) {
+      return d.get(k, false) is bool;
+    }
+
+    function isOptStr0(d, k, hi) {
+      return isStr0(d.get(k, ''), hi);
+    }
+
+    function isOptNonNeg(d, k) {
+      return isNonNeg(d.get(k, 0));
+    }
+
+    function isOptInt(d, k, hi) {
+      let v = d.get(k, 0);
+      return v is int && v >= 0 && v <= hi;
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isAllowedVipProNameColor(c) {
+      return c is string && c.matches('^$|^#(00D4FF|38BDF8|2563EB|7DD3FC|14B8A6|F59E0B|F97316|EAB308|D97706|EC4899|F472B6|E2E8F0)$');
+    }
+
+    function isValidDayKey(s) {
+      return s is string && (s == '' || s.matches('^20[2-9][0-9]-[0-1][0-9]-[0-3][0-9]$'));
+    }
+
+    function isValidReferralCode(s) {
+      return s is string && (s == '' || s.matches('^[A-Z0-9\\-]{4,24}$'));
+    }
+
+    // Bootstrapped primary administrator (strictly requires verified email)
+    function isBootstrappedEmail() {
+      return request.auth.token.get('email', '') == 'daj18801@gmail.com' &&
+             request.auth.token.get('email_verified', false);
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() && request.auth.token.get('email_verified', false);
+    }
+
+    function hasStaffRoleDoc(uid) {
+      return exists(/databases/$(database)/documents/staffRoles/$(uid));
+    }
+
+    function staffRoleData(uid) {
+      return get(/databases/$(database)/documents/staffRoles/$(uid)).data;
+    }
+
+    function staffTierOf(uid) {
+      let p = /databases/$(database)/documents/staffRoles/$(uid);
+      return exists(p) ? get(p).data.staffTier : '';
+    }
+
+    function isAdm() {
+      return isBootstrappedEmail() || staffTierOf(request.auth.uid) == 'ADMIN';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (isBootstrappedEmail() || staffTierOf(request.auth.uid) == 'ADMIN');
+    }
+
+    function isSup() {
+      return staffTierOf(request.auth.uid) == 'SUPPORT';
+    }
+
+    function isStaff() {
+      return isBootstrappedEmail() || staffTierOf(request.auth.uid) in ['ADMIN', 'SUPPORT'];
+    }
+
+    function isAdminOrSupport() {
+      return isSignedIn() && (isBootstrappedEmail() || staffTierOf(request.auth.uid) in ['ADMIN', 'SUPPORT']);
+    }
+
+    function isTargetAdmin(uid) {
+      return staffTierOf(uid) == 'ADMIN';
+    }
+
+    function isTargetStaff(uid) {
+      return staffTierOf(uid) in ['ADMIN', 'SUPPORT'];
+    }
+
+    function isTargetAppOwner(uid) {
+      let p = /databases/$(database)/documents/staffRoles/$(uid);
+      return exists(p) && get(p).data.email == 'daj18801@gmail.com';
+    }
+
+    function canAdmMod(uid) {
+      return isBootstrappedEmail() || (isTargetAdmin(request.auth.uid) && !isTargetAppOwner(uid));
+    }
+
+    function canAdminModify(uid) {
+      return isSignedIn() && (isBootstrappedEmail() || (isTargetAdmin(request.auth.uid) && !isTargetAppOwner(uid)));
+    }
+
+    // Admin always allowed invisible mode; Support allowed ONLY if Admin granted canEnterInvisible == true
+    function canInvMode() {
+      return isBootstrappedEmail() ||
+             (hasStaffRoleDoc(request.auth.uid) && isRoleInvisibleAllowed(staffRoleData(request.auth.uid)));
+    }
+
+    function isRoleInvisibleAllowed(sr) {
+      return sr.staffTier == 'ADMIN' ||
+             (sr.staffTier == 'SUPPORT' && sr.get('canEnterInvisible', false) == true);
+    }
+
+    function isAllowedStaffTierClaim(tier) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return tier == 'USER' ||
+             (tier == 'ADMIN' && st == 'ADMIN') ||
+             (tier == 'SUPPORT' && st in ['ADMIN', 'SUPPORT']);
+    }
+
+    // --- CALLER PROFILE RESTRICTION & SUSPENSION ENFORCEMENT ---
+    function callerProfileExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function callerProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSubAccountProfile(p) {
+      return ('companySubAccount' in p) && p.companySubAccount == true;
+    }
+
+    function isCallerSubAccount() {
+      return callerProfileExists() && isSubAccountProfile(callerProfile());
+    }
+
+    function isProfileAllowed(p, checkCreate, checkEnter, checkMic, checkVideo) {
+      return !p.get('globallyBanned', false) &&
+             p.get('suspendedUntilMillis', 0) <= request.time.toMillis() &&
+             (!checkCreate || (!p.get('disableCreateRoom', false) && !p.get('companySubAccount', false))) &&
+             (!checkEnter || (!p.get('disableEnterRoom', false) && !p.get('companySubAccount', false))) &&
+             (!checkMic || !p.get('disableMic', false)) &&
+             (!checkVideo || !p.get('disableVideo', false));
+    }
+
+    function isModDataSuspended(m) {
+      return m.get('suspendedUntilInvestigationResolved', false) == true ||
+             m.get('suspendedUntilMillis', 0) > request.time.toMillis();
+    }
+
+    function isModFileSuspended(uid) {
+      let path = /databases/$(database)/documents/userModerationFiles/$(uid);
+      return exists(path) && isModDataSuspended(get(path).data);
+    }
+
+    function callerPassesProfileChecks(checkCreate, checkEnter, checkMic, checkVideo) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isAdm() || (
+        (!exists(up) ||
+         isProfileAllowed(get(up).data, checkCreate, checkEnter, checkMic, checkVideo)) &&
+        !isModFileSuspended(request.auth.uid)
+      );
+    }
+
+    function callerMsgProfileOk() {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return (!exists(up) ||
+              (isProfileAllowed(get(up).data, false, false, false, false) &&
+               !get(up).data.get('disableMessaging', false))) &&
+             !isModFileSuspended(request.auth.uid);
+    }
+
+
+
+    function isCallerGloballyBanned() {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(up) && get(up).data.get('globallyBanned', false) == true;
+    }
+
+    function isAdultVerifiedProfile(p) {
+      return p.get('companySubAccount', false) == true ||
+             (('adultVerified' in p) &&
+              p.adultVerified == true &&
+              ('birthYear' in p) &&
+              p.birthYear is int &&
+              p.birthYear >= 1900 &&
+              p.birthYear <= request.time.year() - 18);
+    }
+
+    function isAge13VerifiedProfile(p) {
+      let by = p.get('birthYear', 0);
+      let ag = p.get('age', 0);
+      return p.get('companySubAccount', false) == true ||
+             (p.get('age13Verified', false) == true && (by == 0 || (by >= 1900 && by <= request.time.year() - 13))) ||
+             (by >= 1900 && by <= request.time.year() - 13) ||
+             (ag >= 13 && ag <= 120);
+    }
+
+    function isAdultVerifiedCaller() {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      let p = exists(up) ? get(up).data : {};
+      return isAdultVerifiedProfile(p);
+    }
+
+    function roomDoc(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId));
+    }
+
+    function roomExists(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId));
+    }
+
+    function isRoomHostOrModOnly(roomId) {
+      let room = roomDoc(roomId).data;
+      return room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds;
+    }
+
+    function isRoomHostOrMod(roomId) {
+      return isRoomHostOrModOnly(roomId) || isStaff();
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function existingInt(doc, field) {
+      let v = doc.get(field, 0);
+      return v is int ? v : 0;
+    }
+
+    function isBouncedFromRoom(roomData, uid) {
+      return ('bouncedUntilByUserId' in roomData) &&
+             (roomData.bouncedUntilByUserId is map) &&
+             (uid in roomData.bouncedUntilByUserId) &&
+             (roomData.bouncedUntilByUserId[uid] is int) &&
+             (roomData.bouncedUntilByUserId[uid] > request.time.toMillis());
+    }
+
+    function canUpdatePictureUploadTimestamps(newData, oldData) {
+      let arr = newData.pictureUploadTimestamps;
+      return arr is list &&
+             arr.size() <= 10 &&
+             (arr.size() == 0 || (arr[0] is int && arr[0] > 0 && arr[0] <= request.time.toMillis() + 60000)) &&
+             (!('pictureUploadTimestamps' in oldData) ||
+              oldData.pictureUploadTimestamps.size() == 0 ||
+              oldData.pictureUploadTimestamps[0] <= request.time.toMillis() - 600000 ||
+              (arr.size() >= oldData.pictureUploadTimestamps.size() &&
+               arr[0] == oldData.pictureUploadTimestamps[0]));
+    }
+
+    function isUnderPicLimit(p) {
+      return !('pictureUploadTimestamps' in p) ||
+             p.pictureUploadTimestamps.size() < 10 ||
+             p.pictureUploadTimestamps[0] <= request.time.toMillis() - 600000;
+    }
+
+    function canUpdateDiscoveryPhotoTimestamps(newData, oldData) {
+      let arr = newData.discoveryPhotoTimestamps;
+      return arr is list &&
+             arr.size() <= 3 &&
+             (arr.size() == 0 || (arr[0] is int && arr[0] > 0 && arr[0] <= request.time.toMillis() + 60000)) &&
+             (!('discoveryPhotoTimestamps' in oldData) ||
+              oldData.discoveryPhotoTimestamps.size() == 0 ||
+              oldData.discoveryPhotoTimestamps[0] <= request.time.toMillis() - 604800000 ||
+              (arr.size() >= oldData.discoveryPhotoTimestamps.size() &&
+               arr[0] == oldData.discoveryPhotoTimestamps[0]));
+    }
+
+    function isProProfileData(p) {
+      return !p.get('companySubAccount', false) && (
+        p.get('proLifetime', false) == true ||
+        (p.get('proMember', false) == true &&
+         p.get('proExpiresAtMillis', 0) > request.time.toMillis())
+      );
+    }
+
+    function isBusinessProfile(d) {
+      return d.get('proTier', '') == 'BUSINESS';
+    }
+
+    function isTargetBusiness(uid) {
+      let up = /databases/$(database)/documents/users/$(uid);
+      return exists(up) && isBusinessProfile(get(up).data);
+    }
+
+    function isGlobalVipProEventActive() {
+      let p = /databases/$(database)/documents/appConfig/global;
+      return exists(p) && get(p).data.get('globalVipProUntilMillis', 0) > request.time.toMillis();
+    }
+
+    function isVipProOrAdminCaller() {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isStaff() || (exists(up) && ownProTier(get(up).data) in ['VIP_PRO', 'BUSINESS']);
+    }
+
+    function ownProTier(p) {
+      let t = p.get('proTier', 'PRO');
+      return !isProProfileData(p) ? 'FREE'
+        : (t in ['PRO', 'VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'] ? t : 'PRO');
+    }
+
+    function effectiveProTier(p) {
+      let base = ownProTier(p);
+      return (!p.get('companySubAccount', false) && base in ['FREE', 'PRO'] && isGlobalVipProEventActive())
+        ? 'VIP_PRO'
+        : base;
+    }
+
+    function tierMaxMembers(t) {
+      return t == 'BUSINESS' ? 51 : (t in ['ELITE_PRO', 'ELITE'] ? 50 : (t == 'VIP_PRO' ? 20 : (t == 'PRO' ? 10 : 5)));
+    }
+
+    function profilePrivateRoomMax(p) {
+      let t = p.get('proTier', 'PRO');
+      return !isProProfileData(p)
+        ? (isGlobalVipProEventActive() && !p.get('companySubAccount', false) ? 75 : 25)
+        : (t in ['ELITE_PRO', 'ELITE', 'BUSINESS'] ? 100
+          : (t == 'VIP_PRO' || isGlobalVipProEventActive() ? 75 : 50));
+    }
+
+    function groupMaxMembersForUid(uid) {
+      let up = /databases/$(database)/documents/users/$(uid);
+      return isTargetStaff(uid) ? 51
+        : (exists(up) ? tierMaxMembers(effectiveProTier(get(up).data)) : 5);
+    }
+
+    function hostPrivateRoomMax(hostId) {
+      let up = /databases/$(database)/documents/users/$(hostId);
+      return isTargetStaff(hostId) ? 100
+        : (exists(up) ? profilePrivateRoomMax(get(up).data) : 25);
+    }
+
+    function roomUnderPrivateCap(room) {
+      return room.get('officialVoxChat', false) == true ||
+             room.hostId == request.auth.uid ||
+             room.participantCount < 25 ||
+             room.participantCount < hostPrivateRoomMax(room.hostId);
+    }
+
+    function isAllowedDirectoryClaims(data, staff) {
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let cur = exists(uPath) ? get(uPath).data : {};
+      let aft = existsAfter(uPath) ? getAfter(uPath).data : {};
+      let curPro = isProProfileData(cur);
+      let aftPro = isProProfileData(aft);
+      let pt = data.get('proTier', 'FREE');
+      let pb = data.get('profileBoostedUntilMillis', 0);
+      let sf = data.get('spotlightFrameUntilMillis', 0);
+      return staff || (
+             (!data.get('proMember', false) || curPro || aftPro) &&
+             (!data.get('proLifetime', false) || cur.get('proLifetime', false)) &&
+             (pt == 'FREE' ||
+              (curPro && cur.get('proTier', 'PRO') == pt) ||
+              (aftPro && aft.get('proTier', 'PRO') == pt)) &&
+             (pb == 0 || existingInt(cur, 'profileBoostedUntilMillis') >= pb || existingInt(aft, 'profileBoostedUntilMillis') >= pb) &&
+             (sf == 0 || existingInt(cur, 'spotlightFrameUntilMillis') >= sf || existingInt(aft, 'spotlightFrameUntilMillis') >= sf));
+    }
+
+    function isPaidProfileData(p) {
+      return existingInt(p, 'totalSpentCents') > 0 ||
+             existingInt(p, 'pointsBalance') > 0 ||
+             isProProfileData(p);
+    }
+
+    function isUnderWeeklyDiscoveryPhotoLimit(p) {
+      return !('discoveryPhotoTimestamps' in p) ||
+             p.discoveryPhotoTimestamps.size() < 3 ||
+             p.discoveryPhotoTimestamps[0] <= request.time.toMillis() - 604800000;
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasOnly([
+               'userId', 'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
+               'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled', 'invisibleModePreferred',
+               'globallyBanned', 'disableCreateRoom', 'disableEnterRoom',
+               'disableMic', 'disableVideo', 'disableMessaging', 'lastDeviceId',
+               'addPeopleTimestamps', 'spamViolationTimestamps',
+               'suspendedUntilMillis', 'suspensionReason',
+               'pointsBalance', 'creatorEarningsCents', 'totalSpentCents',
+               'proMember', 'proExpiresAtMillis', 'proTier',
+               'doNotDisturb', 'priorityChirpOptIn', 'spotlightFrameColorHex',
+               'referralCode', 'selectedPttTheme', 'selectedPttChirp',
+               'dmPolicy', 'storyFriendsOnly', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
+               'totalTimeSpentSec', 'appearanceStatus', 'usageQuota',
+               'blockedUserIds', 'createdAt', 'updatedAt'
+             ]) &&
+             isStr(d.displayName, 1, 40) &&
+             isStr(d.handle, 2, 30) && isStr0(d.bio, 200) &&
+             isValidHexColor(d.avatarColorHex) &&
+             isOptStr0(d, 'photoBase64', 140000) &&
+             d.pushToTalkPreferred is bool && d.darkThemePreferred is bool &&
+             isOptBool(d, 'nightModeEnabled') &&
+             isOptBool(d, 'invisibleModePreferred') &&
+             isOptStr0(d, 'lastDeviceId', 128) &&
+             isOptList(d, 'addPeopleTimestamps', 30) &&
+             isOptList(d, 'spamViolationTimestamps', 20) &&
+             isOptBool(d, 'priorityChirpOptIn') &&
+             (!('spotlightFrameColorHex' in d) || isValidHexColor(d.spotlightFrameColorHex)) &&
+             (!('referralCode' in d) || isValidReferralCode(d.referralCode)) &&
+             (!('dmPolicy' in d) || d.dmPolicy in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED']) &&
+             (d.get('age13Verified', false) == false || (d.get('age13Verified', false) == true && isAge13VerifiedProfile(d))) &&
+             (d.get('adultVerified', false) == false || (d.get('adultVerified', false) == true && isAdultVerifiedProfile(d))) &&
+             (!('birthYear' in d) || (d.birthYear is int && (d.birthYear == 0 || (d.birthYear >= 1900 && d.birthYear <= request.time.year())))) &&
+             (!('sex' in d) || d.sex in ['UNSPECIFIED', 'MALE', 'FEMALE']) &&
+             (!('age' in d) || (d.age is int && (d.age == 0 || (d.age >= 13 && d.age <= 120)))) &&
+             (!('appearanceStatus' in d) || d.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']) &&
+             isOptBool(d, 'doNotDisturb') &&
+             isOptBool(d, 'storyFriendsOnly') &&
+             isBoundedStringList(d.blockedUserIds, 100) &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    function hasNoSelfRestrictionOverrides(d) {
+      return !d.get('globallyBanned', false) &&
+             !d.get('disableCreateRoom', false) &&
+             !d.get('disableEnterRoom', false) &&
+             !d.get('disableMic', false) &&
+             !d.get('disableVideo', false) &&
+             !d.get('disableMessaging', false) &&
+             d.get('suspendedUntilMillis', 0) == 0 &&
+             d.get('suspensionReason', '') == '' &&
+             d.get('pointsBalance', 0) == 0 &&
+             d.get('creatorEarningsCents', 0) == 0 &&
+             d.get('totalSpentCents', 0) == 0 &&
+             !d.get('proMember', false) &&
+             d.get('proExpiresAtMillis', 0) == 0 &&
+             d.get('proTier', 'FREE') == 'FREE' &&
+             d.get('selectedPttTheme', 'CLASSIC') == 'CLASSIC' &&
+             d.get('selectedPttChirp', 'STANDARD') == 'STANDARD' &&
+             d.get('totalTimeSpentSec', 0) == 0;
+    }
+
+    function isValidStaffRole(data) {
+      return data.keys().hasOnly([
+               'userId', 'email', 'displayName', 'staffTier', 'addedByUid', 'addedByName',
+               'createdAt', 'updatedAt', 'canEnterInvisible', 'inviteId'
+             ]) &&
+             isStr(data.userId, 1, 128) && isStr0(data.email, 120) && isStr(data.displayName, 1, 40) &&
+             data.staffTier in ['ADMIN', 'SUPPORT'] &&
+             isOptBool(data, 'canEnterInvisible') &&
+             isStr(data.addedByUid, 1, 128) && isStr(data.addedByName, 1, 40) &&
+             isOptStr0(data, 'inviteId', 128) &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasOnly([
+               'email', 'displayName', 'staffTier', 'addedByUid', 'addedByName',
+               'createdAt', 'canEnterInvisible'
+             ]) &&
+             isStr(data.email, 3, 120) && isStr(data.displayName, 1, 40) &&
+             data.staffTier in ['ADMIN', 'SUPPORT'] &&
+             isOptBool(data, 'canEnterInvisible') &&
+             isStr(data.addedByUid, 1, 128) && isStr(data.addedByName, 1, 40) &&
+             isTs(data.createdAt);
+    }
+
+    function isValidUserAlert(data) {
+      return hasKeysN(data, [
+               'targetUserId', 'targetName', 'senderId', 'senderName', 'senderTier',
+               'roomId', 'title', 'message', 'severity', 'acknowledged',
+               'createdAt', 'updatedAt'
+             ], 12) &&
+             isStr(data.targetUserId, 1, 128) && isStr(data.targetName, 1, 40) &&
+             isStr(data.senderId, 1, 128) && isStr(data.senderName, 1, 40) &&
+             data.senderTier in ['ADMIN', 'SUPPORT'] &&
+             isStr0(data.roomId, 128) && isStr(data.title, 1, 60) && isStr(data.message, 1, 300) &&
+             data.severity in ['INFO', 'WARNING', 'URGENT'] &&
+             data.acknowledged is bool &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidRoom(d) {
+      return d.keys().hasOnly([
+               'hostId', 'hostName', 'title', 'topic', 'category', 'coverKey',
+               'visibility', 'status', 'videoEnabled', 'autoModEnabled',
+               'autoModBlockMode', 'linksBlocked', 'roomLocked', 'stageMicLocked',
+               'slowModeSeconds', 'maxSpeakers', 'participantCount',
+               'moderatorIds', 'bannedUserIds', 'mutedUserIds', 'blockedWords',
+               'createdAt', 'updatedAt',
+               'hostTier', 'adminMicPriorityActive', 'bannedNamesByUserId',
+               'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
+               'pinLocked', 'roomPinCode', 'officialVoxChat', 'hiddenFromLobby', 'maxPrivateUsers',
+               'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+               'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis'
+             ]) &&
+             isStr(d.hostId, 1, 128) && isStr(d.hostName, 1, 40) &&
+             d.get('hostTier', 'USER') in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr0(d.title, 60) && isStr0(d.topic, 160) &&
+             d.category in ['VOICE_VIDEO', 'MUSIC', 'TECH', 'LOUNGE', 'GAMING', 'LANGUAGE', 'SAFE_SPACE'] &&
+             d.coverKey in ['HERO', 'MUSIC', 'TECH', 'DEBATE'] &&
+             d.visibility in ['PUBLIC', 'PRIVATE'] &&
+             d.status in ['LIVE', 'CLOSED'] &&
+             d.videoEnabled is bool &&
+             d.autoModEnabled is bool &&
+             d.autoModBlockMode is bool &&
+             d.linksBlocked is bool &&
+             d.roomLocked is bool &&
+             d.stageMicLocked is bool &&
+             isOptBool(d, 'adminMicPriorityActive') &&
+             isOptBool(d, 'officialVoxChat') &&
+             isOptBool(d, 'hiddenFromLobby') &&
+             (d.get('pinLocked', false) is bool) &&
+             isOptInt(d, 'maxPrivateUsers', 100) &&
+             d.slowModeSeconds in [0, 3, 10, 30] &&
+             d.maxSpeakers is int && d.maxSpeakers >= 2 && d.maxSpeakers <= 12 &&
+             isNonNeg(d.participantCount) && d.participantCount <= 1000 &&
+             isBoundedStringList(d.moderatorIds, 20) &&
+             d.hostId in d.moderatorIds &&
+             isBoundedStringList(d.bannedUserIds, 100) &&
+             isOptMap(d, 'bannedNamesByUserId', 100) &&
+             isOptMap(d, 'bouncedUntilByUserId', 100) &&
+             isOptMap(d, 'bouncedNamesByUserId', 100) &&
+             isOptMap(d, 'bouncedDevicesByHash', 100) &&
+             (d.get('roomPinCode', '') == '' || d.roomPinCode.matches('^[0-9]{4}$')) &&
+             (!d.get('pinLocked', false) || d.get('roomPinCode', '').size() == 4) &&
+             isBoundedStringList(d.mutedUserIds, 100) &&
+             isBoundedStringList(d.blockedWords, 50) &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    function isValidParticipant(d) {
+      return d.keys().hasOnly([
+               'userId', 'roomId', 'displayName', 'avatarColorHex', 'role',
+               'micActive', 'camActive', 'handRaised', 'mutedByMod',
+               'speakingLevel', 'joinedAt', 'updatedAt',
+               'staffTier', 'invisible', 'enteredPin', 'deviceHash'
+             ]) &&
+             isStr(d.displayName, 1, 40) &&
+             isValidHexColor(d.avatarColorHex) &&
+             d.role in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER'] &&
+             d.get('staffTier', 'USER') in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isOptBool(d, 'invisible') &&
+             isOptStr0(d, 'deviceHash', 128) &&
+             (d.get('enteredPin', '') == '' || d.enteredPin.matches('^[0-9]{4}$')) &&
+             d.micActive is bool &&
+             d.camActive is bool &&
+             d.handRaised is bool &&
+             d.mutedByMod is bool &&
+             (d.speakingLevel is number) && d.speakingLevel >= 0.0 && d.speakingLevel <= 1.0 &&
+             isTs(d.joinedAt) &&
+             isTs(d.updatedAt);
+    }
+
+    function isValidMessage(d) {
+      let rm = d.get('reactionsByEmoji', {});
+      return d.keys().hasOnly([
+               'roomId', 'senderId', 'senderName', 'senderRole', 'text',
+               'messageType', 'flaggedByAutoMod', 'deletedByMod',
+               'createdAt', 'updatedAt',
+               'senderTier', 'reactionsByEmoji', 'audioBase64', 'audioDurationSec'
+             ]) &&
+             isStr(d.roomId, 1, 128) && isStr(d.senderId, 1, 128) && isStr(d.senderName, 1, 40) &&
+             d.senderRole in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER', 'SYSTEM'] &&
+             d.get('senderTier', 'USER') in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr(d.text, 1, 500) &&
+             d.messageType in ['TEXT', 'REACTION', 'MOD_NOTICE', 'JOIN_LEAVE'] &&
+             d.flaggedByAutoMod is bool &&
+             d.deletedByMod is bool &&
+             rm is map && rm.size() <= 8 &&
+             rm.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
+             isOptStr0(d, 'audioBase64', 360000) &&
+             isOptNonNeg(d, 'audioDurationSec') &&
+             d.get('audioDurationSec', 0) <= 60 &&
+             isTs(d.createdAt) &&
+             isTs(d.updatedAt);
+    }
+
+    function isValidModLog(d) {
+      return hasKeysN(d, ['roomId', 'actorId', 'actorName', 'targetUserId', 'targetName', 'actionType', 'reason', 'createdAt'], 8) &&
+             isStr(d.roomId, 1, 128) && isStr(d.actorId, 1, 128) && isStr(d.actorName, 1, 40) &&
+             isStr0(d.targetUserId, 128) && isStr0(d.targetName, 40) &&
+             d.actionType in [
+               'MUTE', 'UNMUTE', 'BOUNCE', 'UNBOUNCE', 'KICK', 'SUSPEND', 'BAN', 'UNBAN',
+               'DELETE_MSG', 'AUTO_MOD', 'LOCK_ROOM', 'PIN_LOCK', 'STAGE_MUTE',
+               'PROMOTE_MOD', 'DEMOTE_MOD', 'SEND_ALERT', 'STAFF_ROLE',
+               'EDIT_USER', 'EDIT_ROOM', 'CLOSE_ROOM', 'SETTINGS'
+             ] &&
+             isStr0(d.reason, 200) &&
+             isTs(d.createdAt);
+    }
+
+    function isValidSafetyReport(d) {
+      return hasKeysN(d, [
+               'reporterId', 'reporterName', 'roomId', 'roomTitle', 'roomHostId',
+               'targetUserId', 'targetName', 'category', 'details', 'status',
+               'resolutionNote', 'createdAt', 'updatedAt'
+             ], 13) &&
+             isStr(d.reporterId, 1, 128) && isStr(d.reporterName, 1, 40) &&
+             isStr(d.roomId, 1, 260) && isStr(d.roomTitle, 1, 60) && isStr(d.roomHostId, 1, 128) &&
+             isStr(d.targetUserId, 1, 128) && isStr(d.targetName, 1, 40) &&
+             d.category in ['HARASSMENT', 'HATE_SPEECH', 'SPAM_SCAM', 'INAPPROPRIATE_MEDIA', 'IMPERSONATION', 'OTHER'] &&
+             isStr(d.details, 1, 400) &&
+             d.status in ['OPEN', 'RESOLVED', 'DISMISSED'] &&
+             isStr0(d.resolutionNote, 200) &&
+             isTs(d.createdAt) &&
+             isTs(d.updatedAt);
+    }
+
+    function isValidDirectoryEntry(d, adm) {
+      let cHex = d.get('customNameColorHex', '');
+      let sfHex = d.get('spotlightFrameColorHex', '');
+      let ageV = d.get('age', 0);
+      let pt = d.get('proTier', 'FREE');
+      let cdn = d.get('customDisplayName', '');
+      let cmt = d.get('customMembershipTier', '');
+      let isSub = d.get('companySubAccount', false);
+      return d.keys().hasOnly([
+               'userId', 'displayName', 'handle', 'avatarColorHex', 'staffTier', 'updatedAt',
+               'bio', 'photoBase64', 'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+               'customDisplayName', 'customNameColorHex', 'customMembershipTier',
+               'companySubAccount', 'parentCompanyOwnerId', 'doNotDisturb',
+               'priorityChirpOptIn', 'profileBoostedUntilMillis',
+               'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'referralCode',
+               'postCount', 'dmPolicy', 'storyFriendsOnly', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
+               'autoIdle', 'idleSinceMillis',
+               'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds'
+             ]) &&
+             isStr(d.displayName, 1, 40) && isStr(d.handle, 2, 30) &&
+             isOptStr0(d, 'bio', 200) &&
+             isValidHexColor(d.avatarColorHex) &&
+             isOptStr0(d, 'photoBase64', 140000) &&
+             d.staffTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             d.get('online', false) is bool &&
+             d.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
+             d.get('autoIdle', false) is bool &&
+             isOptNonNeg(d, 'idleSinceMillis') &&
+             isOptBool(d, 'disableMessaging') &&
+             isOptBool(d, 'proMember') &&
+             isOptNonNeg(d, 'proExpiresAtMillis') &&
+             isOptBool(d, 'proLifetime') &&
+             pt in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS'] &&
+             isStr0(cdn, 40) &&
+             cmt in ['', 'FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS', 'SUPPORT', 'ADMIN'] &&
+             ((adm && (cHex == '' || isValidHexColor(cHex))) ||
+              (cdn == '' &&
+               cmt == '' &&
+               isAllowedVipProNameColor(cHex) &&
+               (cHex == '' ||
+                d.staffTier in ['ADMIN', 'SUPPORT'] ||
+                pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
+                (!isSub && isGlobalVipProEventActive())))) &&
+             isSub is bool &&
+             isOptStr0(d, 'parentCompanyOwnerId', 128) &&
+             isOptBool(d, 'doNotDisturb') &&
+             isOptBool(d, 'priorityChirpOptIn') &&
+             isOptNonNeg(d, 'profileBoostedUntilMillis') &&
+             isOptNonNeg(d, 'spotlightFrameUntilMillis') &&
+             (sfHex == '' || isValidHexColor(sfHex)) &&
+             isValidReferralCode(d.get('referralCode', '')) &&
+             isOptInt(d, 'postCount', 100000) &&
+             isOptList(d, 'acceptedFriendIds', 200) &&
+             d.get('dmPolicy', 'OPEN') in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED'] &&
+             d.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
+             ageV is int && (ageV == 0 || (ageV >= 13 && ageV <= 120)) &&
+             d.get('storyFriendsOnly', false) is bool &&
+             isOptInt(d, 'totalTimeSpentSec', 100000000) &&
+             (!('lastActiveAt' in d) || isTs(d.lastActiveAt)) &&
+             isTs(d.updatedAt);
+    }
+
+    function isValidProfilePost(d) {
+      return d.keys().hasOnly([
+               'authorId', 'authorName', 'authorHandle', 'authorColorHex', 'authorTier',
+               'text', 'imageBase64', 'likedByUserIds', 'createdAt', 'updatedAt',
+               'authorPhotoBase64', 'locked', 'unlockPricePoints', 'unlockedByUserIds',
+               'boostedAtMillis', 'boostedUntilMillis', 'commentCount', 'shareCount', 'reactionsByEmoji',
+               'sharedFromPostId', 'sharedFromAuthorId', 'sharedFromAuthorName', 'sharedFromAuthorHandle'
+             ]) &&
+             isStr(d.authorId, 1, 128) && isStr(d.authorName, 1, 40) && isStr(d.authorHandle, 2, 30) &&
+             isValidHexColor(d.authorColorHex) &&
+             isOptStr0(d, 'authorPhotoBase64', 140000) &&
+             d.authorTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr0(d.text, 1000) && isStr0(d.imageBase64, 460000) &&
+             (d.text.size() >= 1 || d.imageBase64.size() >= 1) &&
+             isOptBool(d, 'locked') && (!d.get('locked', false) || d.imageBase64.size() >= 1) &&
+             d.get('unlockPricePoints', 2) == 2 &&
+             isOptList(d, 'unlockedByUserIds', 500) &&
+             isOptNonNeg(d, 'boostedAtMillis') &&
+             isOptNonNeg(d, 'boostedUntilMillis') &&
+             isOptInt(d, 'commentCount', 100000) &&
+             isOptInt(d, 'shareCount', 100000) &&
+             isOptMap(d, 'reactionsByEmoji', 8) &&
+             isOptStr0(d, 'sharedFromPostId', 128) &&
+             isOptStr0(d, 'sharedFromAuthorId', 128) &&
+             isOptStr0(d, 'sharedFromAuthorName', 40) &&
+             isOptStr0(d, 'sharedFromAuthorHandle', 30) &&
+             isBoundedStringList(d.likedByUserIds, 500) &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    function isValidPostComment(data) {
+      return data.keys().hasOnly([
+               'postId', 'authorId', 'authorName', 'authorHandle', 'authorColorHex',
+               'authorTier', 'text', 'createdAt',
+               'authorPhotoBase64', 'reactionsByUserId',
+               'replyToCommentId', 'replyToAuthorId', 'replyToAuthorName', 'replyToText'
+             ]) &&
+             isStr(data.postId, 1, 128) && isStr(data.authorId, 1, 128) &&
+             isStr(data.authorName, 1, 40) && isStr(data.authorHandle, 2, 30) &&
+             isValidHexColor(data.authorColorHex) &&
+             isOptStr0(data, 'authorPhotoBase64', 140000) &&
+             data.authorTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr(data.text, 1, 500) &&
+             isOptMap(data, 'reactionsByUserId', 500) &&
+             isOptStr0(data, 'replyToCommentId', 128) &&
+             isOptStr0(data, 'replyToAuthorId', 128) &&
+             isOptStr0(data, 'replyToAuthorName', 40) &&
+             isOptStr0(data, 'replyToText', 200) &&
+             isTs(data.createdAt);
+    }
+
+    function canTogglePostCommentReaction(newData, oldData) {
+      let newMap = newData.reactionsByUserId;
+      return newMap is map &&
+             newMap.size() <= 500 &&
+             newMap.diff(oldData.get('reactionsByUserId', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+             (!(request.auth.uid in newMap) ||
+              (newMap[request.auth.uid] is string &&
+               newMap[request.auth.uid] in ['❤️', '👍', '😂', '😮', '😢', '🔥']));
+    }
+
+    function isOriginalPostShareable(origPostId) {
+      let p = /databases/$(database)/documents/profilePosts/$(origPostId);
+      return exists(p) && get(p).data.get('locked', false) != true;
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().hasOnly([
+               'userIds', 'requesterId', 'requesterName', 'requesterHandle', 'requesterColorHex', 'requesterTier',
+               'recipientId', 'recipientName', 'recipientHandle', 'recipientColorHex', 'recipientTier',
+               'status', 'createdAt', 'updatedAt',
+               'familyFriendRequest', 'familyFriendConfirmed'
+             ]) &&
+             data.userIds is list && data.userIds.size() == 2 &&
+             isStr(data.requesterId, 1, 128) && isStr(data.recipientId, 1, 128) &&
+             data.requesterId != data.recipientId &&
+             data.requesterId in data.userIds && data.recipientId in data.userIds &&
+             isStr(data.requesterName, 1, 40) && isStr(data.requesterHandle, 2, 30) &&
+             isValidHexColor(data.requesterColorHex) && data.requesterTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr(data.recipientName, 1, 40) && isStr(data.recipientHandle, 2, 30) &&
+             isValidHexColor(data.recipientColorHex) && data.recipientTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             data.status in ['PENDING', 'ACCEPTED'] &&
+             isOptBool(data, 'familyFriendRequest') &&
+             isOptBool(data, 'familyFriendConfirmed') &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidDirectThread(d) {
+      return d.keys().hasOnly([
+               'participantIds', 'userAId', 'userAName', 'userAColorHex', 'userATier',
+               'userBId', 'userBName', 'userBColorHex', 'userBTier',
+               'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds',
+               'createdAt', 'updatedAt',
+               'isGroup', 'groupName', 'groupAdminId', 'groupAdminTalking',
+               'groupSupportIds', 'companyOwnerId', 'groupSupervisorIds', 'pttAllowedUserIds', 'participantNamesById',
+               'staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds',
+               'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary',
+               'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
+               'kickedUserIds', 'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
+               'bannedUserIds', 'bannedNamesByUserId',
+               'blockedByUserIds', 'pttEnabledUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'disappearingDurationSec',
+               'readReceiptsDisabledByUserIds', 'readTimestampsByUserId',
+               'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId',
+               'voxOfficial', 'lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'typingByUserId',
+               'voiceCallState', 'voiceCallId', 'voiceCallCallerId', 'voiceCallCallerName',
+               'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
+               'pttMicOverrideAtMillis', 'pttMicOverrideByName'
+             ]) &&
+             d.participantIds is list &&
+             d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
+             isOptBool(d, 'voxOfficial') && isOptBool(d, 'isGroup') &&
+             isOptStr0(d, 'groupName', 60) && isOptStr0(d, 'groupAdminId', 128) &&
+             isOptList(d, 'groupSupportIds', 50) && isOptStr0(d, 'companyOwnerId', 128) &&
+             isOptList(d, 'groupSupervisorIds', 50) && isOptBool(d, 'groupAdminTalking') &&
+             isOptList(d, 'pttAllowedUserIds', 51) && isOptMap(d, 'participantNamesById', 51) &&
+             isOptList(d, 'blockedByUserIds', 50) && isOptList(d, 'pttEnabledUserIds', 51) &&
+             isOptList(d, 'videoBroadcasterIds', 51) &&
+             d.get('voiceCallState', '') == '' &&
+             d.get('disappearingDurationSec', 0) in [0, 30, 300, 3600, 43200, 86400] &&
+             isStr(d.userAId, 1, 128) && isStr(d.userBId, 1, 128) &&
+             d.userAId in d.participantIds && d.userBId in d.participantIds &&
+             isStr(d.userAName, 1, 40) && isValidHexColor(d.userAColorHex) && d.userATier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr(d.userBName, 1, 40) && isValidHexColor(d.userBColorHex) && d.userBTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr0(d.lastMessageText, 300) && isStr0(d.lastMessageSenderId, 128) &&
+             d.unreadByUserIds is list && d.unreadByUserIds.size() <= 51 &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    function isProfileNotSuspended(p) {
+      return !p.get('globallyBanned', false) &&
+             p.get('suspendedUntilMillis', 0) <= request.time.toMillis();
+    }
+
+    function profileCompanyGroupMax(p) {
+      let t = p.get('proTier', 'PRO');
+      return !isProProfileData(p) ? 0
+        : (t == 'BUSINESS' ? 51
+          : (t in ['ELITE_PRO', 'ELITE'] ? 50
+            : ((t == 'VIP_PRO' || (t == 'PRO' && isGlobalVipProEventActive())) ? 20 : 0)));
+    }
+
+    function canCallerCreateCompanyGroupSize(size, adm) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return adm ? size <= 51 : (exists(up) && size <= profileCompanyGroupMax(get(up).data));
+    }
+
+    function canCreateCompanyGroupThread(d, adm) {
+      return d.companyOwnerId == request.auth.uid &&
+             effectiveGroupAdminId(d) == request.auth.uid &&
+             request.auth.uid in d.participantIds &&
+             canCallerCreateCompanyGroupSize(d.participantIds.size(), adm);
+    }
+
+    function canCreateCompanySubOneOnOne(d) {
+      let gp = /databases/$(database)/documents/directThreads/$('company_' + d.companyOwnerId);
+      let pids = get(gp).data.participantIds;
+      return d.participantIds.size() == 2 &&
+             request.auth.uid in d.participantIds &&
+             d.userAId != d.userBId &&
+             exists(gp) &&
+             d.userAId in pids &&
+             d.userBId in pids;
+    }
+
+    function callerNotSuspendedForThread(allowSubAccount) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return (!exists(up) ||
+              (isProfileNotSuspended(get(up).data) && (allowSubAccount || !get(up).data.get('companySubAccount', false)))) &&
+             !isModFileSuspended(request.auth.uid);
+    }
+
+    function canOneOnOneWithTarget(targetUid) {
+      let selfUp = /databases/$(database)/documents/users/$(request.auth.uid);
+      let tgtUp = /databases/$(database)/documents/users/$(targetUid);
+      let tgtDp = /databases/$(database)/documents/userDirectory/$(targetUid);
+      return (!exists(selfUp) || !hasBlockedUid(get(selfUp).data, targetUid)) &&
+             !(exists(tgtUp) && hasBlockedUid(get(tgtUp).data, request.auth.uid)) &&
+             (targetUid == request.auth.uid || !exists(tgtDp) || canMessageWithDirectory(get(tgtDp).data, targetUid));
+    }
+
+    function canCreateCompanyDirectThread(d, adm) {
+      return isThreadGroup(d) ? canCreateCompanyGroupThread(d, adm) : canCreateCompanySubOneOnOne(d);
+    }
+
+    function canCreateStandardDirectThread(d, adm) {
+      let targetUid = d.userAId == request.auth.uid ? d.userBId : d.userAId;
+      return d.participantIds.size() >= 2 &&
+             d.participantIds.size() <= 50 &&
+             d.userAId != d.userBId && (
+               isThreadGroup(d)
+                 ? (request.auth.uid in d.participantIds &&
+                    (d.participantIds.size() <= 5 ||
+                     d.participantIds.size() <= groupMaxMembersForUid(effectiveGroupAdminId(d))))
+                 : (adm || (request.auth.uid in d.participantIds && canOneOnOneWithTarget(targetUid)))
+             );
+    }
+
+    function canCreateDirectThread(d) {
+      let adm = isAdm();
+      let hasCo = d.get('companyOwnerId', '') != '';
+      return (d.get('voxOfficial', false) != true || adm) &&
+             (adm || callerNotSuspendedForThread(hasCo)) &&
+             isValidDirectThread(d) && (
+               hasCo
+                 ? canCreateCompanyDirectThread(d, adm)
+                 : canCreateStandardDirectThread(d, adm)
+             );
+    }
+
+    function isValidDirectMessage(d, staff) {
+      return d.keys().hasOnly([
+               'threadId', 'participantIds', 'senderId', 'senderName', 'senderTier', 'text', 'createdAt',
+               'companyOwnerId', 'imageBase64', 'audioBase64', 'audioDurationSec', 'expiresAtMillis',
+               'messageType', 'reactionsByUserId', 'hideSenderName', 'hiddenByUserIds'
+             ]) &&
+             isStr(d.threadId, 1, 260) &&
+             d.participantIds is list && d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
+             isOptStr0(d, 'companyOwnerId', 128) &&
+             isStr(d.senderId, 1, 128) &&
+             (d.senderId in d.participantIds ||
+              d.get('companyOwnerId', '') == request.auth.uid ||
+              staff) &&
+             isStr(d.senderName, 1, 40) &&
+             d.senderTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isStr0(d.text, staff ? 500 : 300) &&
+             isOptStr0(d, 'imageBase64', 460000) &&
+             isOptStr0(d, 'audioBase64', 360000) &&
+             isOptNonNeg(d, 'audioDurationSec') && d.get('audioDurationSec', 0) <= 60 &&
+             isOptNonNeg(d, 'expiresAtMillis') &&
+             d.get('messageType', 'TEXT') in ['TEXT', 'SCREENSHOT', 'SUPPORT_HANDOFF', 'PRIORITY_CHIRP', 'GROUP_URGENT_ALERT'] &&
+             isOptMap(d, 'reactionsByUserId', 51) &&
+             isOptBool(d, 'hideSenderName') &&
+             isOptList(d, 'hiddenByUserIds', 51) &&
+             (d.text.size() >= 1 ||
+              d.get('imageBase64', '').size() >= 1 ||
+              d.get('audioBase64', '').size() >= 1) &&
+             isTs(d.createdAt);
+    }
+
+    function canToggleDirectMessageReaction(newData, oldData) {
+      let newMap = newData.reactionsByUserId;
+      return newMap.diff(oldData.get('reactionsByUserId', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+             (!(request.auth.uid in newMap) ||
+              newMap[request.auth.uid] is string);
+    }
+
+    function canHideDirectMessageForSelf(newData, oldData) {
+      let oldList = oldData.get('hiddenByUserIds', []);
+      let newList = newData.get('hiddenByUserIds', []);
+      return newList is list &&
+             newList.size() <= 51 &&
+             request.auth.uid in newList &&
+             newList.hasAll(oldList) &&
+             (request.auth.uid in oldList
+               ? newList.size() == oldList.size()
+               : newList.size() == oldList.size() + 1);
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasOnly([
+               'requesterId', 'requesterName', 'requesterTier', 'category', 'subject', 'message',
+               'status', 'staffResponse', 'createdAt', 'updatedAt', 'assignedStaffId', 'assignedStaffName'
+             ]) &&
+             isStr(data.requesterId, 1, 128) && isStr(data.requesterName, 1, 40) &&
+             data.requesterTier in ['USER', 'SUPPORT', 'ADMIN'] &&
+             isOptStr0(data, 'assignedStaffId', 128) &&
+             isOptStr0(data, 'assignedStaffName', 40) &&
+             data.category in ['ACCOUNT', 'BILLING', 'SAFETY', 'BUG', 'OTHER'] &&
+             isStr(data.subject, 2, 100) && isStr(data.message, 4, 600) &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
+             isStr0(data.staffResponse, 600) &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidUserFollow(data) {
+      return hasKeysN(data, ['followerId', 'followingId', 'createdAt'], 3) &&
+             isValidId(data.followerId) && isValidId(data.followingId) &&
+             data.followerId != data.followingId &&
+             isTs(data.createdAt);
+    }
+
+    function isValidDmAccessPass(data) {
+      return hasKeysN(data, ['senderId', 'senderName', 'recipientId', 'recipientName', 'priceCents', 'creatorShareCents', 'platformShareCents', 'active', 'kicked', 'createdAt', 'updatedAt'], 11) &&
+             isStr(data.senderId, 1, 128) && isStr(data.senderName, 1, 40) &&
+             isStr(data.recipientId, 1, 128) && isStr(data.recipientName, 1, 40) &&
+             data.senderId != data.recipientId &&
+             data.priceCents == 500 && data.creatorShareCents == 0 && data.platformShareCents == 500 &&
+             data.active is bool && data.kicked is bool &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function hasActiveDmPass(targetUid) {
+      let p = /databases/$(database)/documents/dmAccessPasses/$(request.auth.uid + '_' + targetUid);
+      return exists(p) && get(p).data.active == true && get(p).data.kicked == false;
+    }
+
+    function canMessageWithDirectory(dirData, targetUid) {
+      let policy = dirData.get('dmPolicy', 'OPEN');
+      return policy == 'OPEN' ||
+             (policy == 'FRIENDS_ONLY' && (request.auth.uid in dirData.get('acceptedFriendIds', []))) ||
+             (policy == 'PAID' && hasActiveDmPass(targetUid));
+    }
+
+    function hasBlockedUid(profileData, otherUid) {
+      return ('blockedUserIds' in profileData) && (otherUid in profileData.blockedUserIds);
+    }
+
+    function canMessageUser(targetUid, adm) {
+      return adm ||
+             targetUid == request.auth.uid ||
+             !exists(/databases/$(database)/documents/userDirectory/$(targetUid)) ||
+             canMessageWithDirectory(get(/databases/$(database)/documents/userDirectory/$(targetUid)).data, targetUid);
+    }
+
+    function otherOneOnOneUid(threadData) {
+      return threadData.userAId == request.auth.uid ? threadData.userBId : threadData.userAId;
+    }
+
+    function isThreadGroup(threadData) {
+      return ('isGroup' in threadData) && threadData.isGroup == true;
+    }
+
+    function isKickedFromThread(threadData, uid) {
+      return uid in threadData.get('kickedUserIds', []);
+    }
+
+    function hasAnyThreadBlock(threadData) {
+      return threadData.get('blockedByUserIds', []).size() > 0;
+    }
+
+    function effectiveGroupAdminId(threadData) {
+      let g = threadData.get('groupAdminId', '');
+      return (g is string && g.size() > 0) ? g : threadData.userAId;
+    }
+
+    function isGroupDmAdmin(threadData) {
+      return isThreadGroup(threadData) && effectiveGroupAdminId(threadData) == request.auth.uid;
+    }
+
+    function isGroupDmSupport(threadData) {
+      return isThreadGroup(threadData) && (
+        (('groupSupportIds' in threadData) && (request.auth.uid in threadData.groupSupportIds)) ||
+        (('groupSupervisorIds' in threadData) && (request.auth.uid in threadData.groupSupervisorIds))
+      );
+    }
+
+    function canSubAccountJoinCompanyThread(threadId, oldData) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isThreadGroup(oldData) &&
+             ('companyOwnerId' in oldData) && oldData.companyOwnerId.size() >= 1 &&
+             !isBannedFromGroupDm(oldData, request.auth.uid) &&
+             exists(up) &&
+             isSubAccountProfile(get(up).data) &&
+             get(up).data.get('companyThreadId', '') == threadId;
+    }
+
+    function canUseGroupPtt(threadData, uid) {
+      return !isThreadGroup(threadData) ||
+             threadData.participantIds.size() <= 15 ||
+             effectiveGroupAdminId(threadData) == uid ||
+             isTargetAdmin(uid) ||
+             (('pttAllowedUserIds' in threadData) && (uid in threadData.pttAllowedUserIds));
+    }
+
+    function isMutedInGroupDm(threadData, uid) {
+      return isThreadGroup(threadData) && ('mutedUserIds' in threadData) && (uid in threadData.mutedUserIds);
+    }
+
+    function isBannedFromGroupDm(threadData, uid) {
+      return isThreadGroup(threadData) && ('bannedUserIds' in threadData) && (uid in threadData.bannedUserIds);
+    }
+
+    function isBouncedInGroupDm(threadData, uid) {
+      return isThreadGroup(threadData) &&
+             ('bouncedUntilByUserId' in threadData) &&
+             (uid in threadData.bouncedUntilByUserId) &&
+             threadData.bouncedUntilByUserId[uid] > request.time.toMillis();
+    }
+
+    function isSelfListToggle(newData, oldData, field) {
+      let uid = request.auth.uid;
+      let n = newData[field];
+      let o = oldData.get(field, []);
+      return (uid in n && !(uid in o) && n.size() == o.size() + 1 && n.hasAll(o)) ||
+             (!(uid in n) && (uid in o) && n.size() == o.size() - 1 && o.hasAll(n));
+    }
+
+    function isValidCreatorSubscription(data) {
+      return data.keys().hasOnly([
+               'subscriberId', 'creatorId', 'creatorName', 'priceCents', 'creatorShareCents',
+               'platformShareCents', 'active', 'expiresAtMillis', 'createdAt', 'updatedAt', 'refunded'
+             ]) &&
+             isStr(data.subscriberId, 1, 128) && isStr(data.creatorId, 1, 128) &&
+             data.subscriberId != data.creatorId && isStr(data.creatorName, 1, 40) &&
+             data.priceCents == 1500 && data.creatorShareCents == 0 && data.platformShareCents == 1500 &&
+             data.active is bool && isOptBool(data, 'refunded') &&
+             data.expiresAtMillis is int &&
+             ((data.active == true && data.expiresAtMillis > request.time.toMillis()) || (data.active == false && data.expiresAtMillis >= 0)) &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidPointTransaction(d) {
+      let noCreator = d.creatorId == '' && d.creatorName == '';
+      let otherCreator = d.creatorId.size() >= 1 && d.creatorId != d.buyerId;
+      let noPost = d.postId == '';
+      let hasPost = d.postId.size() >= 1;
+      let platAll = d.platformShareCents == d.grossCents;
+      return d.keys().hasOnly([
+               'type', 'buyerId', 'buyerName', 'creatorId', 'creatorName', 'postId',
+               'pointsDelta', 'grossCents', 'creatorShareCents', 'platformShareCents', 'createdAt',
+               'playOrderId', 'playProductId',
+               'refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason'
+             ]) &&
+             isStr(d.buyerId, 1, 128) && isStr(d.buyerName, 1, 40) &&
+             isStr0(d.creatorId, 128) && isStr0(d.creatorName, 40) &&
+             isStr0(d.postId, 128) &&
+             d.pointsDelta is int && d.grossCents is int &&
+             d.creatorShareCents == 0 && d.platformShareCents is int &&
+             isOptStr0(d, 'playOrderId', 128) &&
+             isOptStr0(d, 'playProductId', 64) &&
+             isOptBool(d, 'refunded') &&
+             isOptNonNeg(d, 'refundedAtMillis') &&
+             isOptStr0(d, 'refundedById', 128) &&
+             isOptStr0(d, 'refundedByName', 40) &&
+             isOptStr0(d, 'refundReason', 300) &&
+             isTs(d.createdAt) && (
+               (d.type == 'BUY_POINTS' && d.pointsDelta >= 2 && d.pointsDelta <= 500 && d.grossCents == d.pointsDelta * 100 && d.platformShareCents == 0 && d.creatorId == '' && noPost) ||
+               (platAll && noCreator && noPost && (
+                 (d.type in ['BOOST_PROFILE', 'BUY_SPOTLIGHT_FRAME'] && d.pointsDelta == -5 && d.grossCents == 500) ||
+                 (d.type == 'DAILY_STREAK_BONUS' && d.pointsDelta in [0, 1] && d.grossCents == 0) ||
+                 (d.type == 'PRO_MEMBERSHIP' && d.pointsDelta in [0, -10] && d.grossCents == 799) ||
+                 (d.type == 'VIP_PRO_MEMBERSHIP' && d.pointsDelta == 0 && d.grossCents == 1599) ||
+                 (d.type == 'BUSINESS_MEMBERSHIP' && d.pointsDelta == 0 && d.grossCents == 9999) ||
+                 (d.type == 'UNLOCK_PROFILE_VIEWERS' && d.pointsDelta == -2 && d.grossCents == 200)
+               )) ||
+               (platAll && noCreator && hasPost && (
+                 (d.type in ['BOOST_POST', 'BOOST_REEL'] && d.pointsDelta == -5 && d.grossCents == 500) ||
+                 (d.type == 'BUY_PTT_ITEM' && d.pointsDelta in [-2, -3, -4] && d.grossCents == (-d.pointsDelta) * 100) ||
+                 (d.type == 'DM_SCROLLING_BANNER' && d.pointsDelta == -1 && d.grossCents == 100)
+               )) ||
+               (platAll && otherCreator && (
+                 (d.type == 'UNLOCK_PHOTO' && d.pointsDelta == -2 && d.grossCents == 200 && hasPost) ||
+                 (d.type == 'PRIORITY_CHIRP' && d.pointsDelta in [-1, -2] && d.grossCents == (-d.pointsDelta) * 100 && hasPost) ||
+                 (d.type == 'SUBSCRIBE_CREATOR' && d.pointsDelta == 0 && d.grossCents == 1500 && noPost) ||
+                 (d.type == 'REFERRAL_BONUS' && d.pointsDelta == 2 && d.grossCents == 0 && noPost) ||
+                 (d.type == 'UNLOCK_DM' && d.pointsDelta == 0 && d.grossCents == 500 && noPost) ||
+                 (d.type == 'GIFT_PRO_PASS' && d.pointsDelta == -15 && d.grossCents == 1500)
+               ))
+             );
+    }
+
+    function isValidAppConfig(d) {
+      return d.keys().hasOnly([
+               'bannerTitle', 'bannerMessage', 'bannerEnabled', 'trialLoginsEnabled', 'hiddenTabs',
+               'globalVipProUntilMillis', 'globalVipProGrantedHours', 'globalVipProGrantedByName', 'globalVipProNote',
+               'updatedByName', 'updatedAt'
+             ]) &&
+             isStr0(d.bannerTitle, 80) && isStr0(d.bannerMessage, 400) &&
+             d.bannerEnabled is bool && d.trialLoginsEnabled is bool &&
+             isOptList(d, 'hiddenTabs', 6) &&
+             isOptNonNeg(d, 'globalVipProUntilMillis') &&
+             isOptInt(d, 'globalVipProGrantedHours', 8760) &&
+             isOptStr0(d, 'globalVipProGrantedByName', 40) &&
+             isOptStr0(d, 'globalVipProNote', 160) &&
+             isStr0(d.updatedByName, 40) &&
+             isTs(d.updatedAt);
+    }
+
+    function isValidRoomTransfer(d, targetUid) {
+      return d.keys().hasOnly([
+               'userId', 'targetRoomId', 'targetRoomTitle', 'fromRoomId', 'movedByAdminId', 'movedByAdminName',
+               'reason', 'consumed', 'createdAt', 'transferType', 'targetThreadId', 'targetSupportUserId', 'targetSupportName'
+             ]) &&
+             d.userId == targetUid && isStr(d.targetRoomId, 1, 260) && isStr(d.targetRoomTitle, 1, 60) &&
+             isStr0(d.fromRoomId, 128) && isStr(d.movedByAdminId, 1, 128) && isStr(d.movedByAdminName, 1, 40) &&
+             isStr0(d.reason, 200) &&
+             d.get('transferType', 'ROOM') in ['ROOM', 'SUPPORT_DM'] &&
+             isOptStr0(d, 'targetThreadId', 260) &&
+             isOptStr0(d, 'targetSupportUserId', 128) &&
+             isOptStr0(d, 'targetSupportName', 40) &&
+             d.consumed is bool && isTs(d.createdAt);
+    }
+
+    function isValidAppBroadcast(data) {
+      return hasKeysN(data, ['title', 'message', 'severity', 'senderId', 'senderName', 'createdAt'], 6) &&
+             isStr(data.title, 1, 80) && isStr(data.message, 1, 500) &&
+             data.severity in ['INFO', 'WARNING', 'URGENT'] &&
+             isStr(data.senderId, 1, 128) && isStr(data.senderName, 1, 40) &&
+             isTs(data.createdAt);
+    }
+
+    function isValidPttShopPurchase(newData, oldData, diffKeys) {
+      let oldThemes = ('ownedPttThemes' in oldData) ? oldData.ownedPttThemes : [];
+      let newThemes = ('ownedPttThemes' in newData) ? newData.ownedPttThemes : [];
+      let oldChirps = ('ownedPttChirps' in oldData) ? oldData.ownedPttChirps : [];
+      let newChirps = ('ownedPttChirps' in newData) ? newData.ownedPttChirps : [];
+      return (newThemes.size() == oldThemes.size() + 1 &&
+              newThemes.hasAll(oldThemes) &&
+              newChirps == oldChirps &&
+              (!('selectedPttTheme' in diffKeys) || newData.selectedPttTheme in newThemes)) ||
+             (newChirps.size() == oldChirps.size() + 1 &&
+              newChirps.hasAll(oldChirps) &&
+              newThemes == oldThemes &&
+              (!('selectedPttChirp' in diffKeys) || newData.selectedPttChirp in newChirps));
+    }
+
+    function isValidOwnerWalletUpdate(newData, oldData, diffKeys, staff, adm) {
+      let newPts = existingInt(newData, 'pointsBalance');
+      let ptsDelta = newPts - existingInt(oldData, 'pointsBalance');
+      let oldSpent = existingInt(oldData, 'totalSpentCents');
+      let newSpent = existingInt(newData, 'totalSpentCents');
+      let touchingPro = ('proMember' in diffKeys) || ('proExpiresAtMillis' in diffKeys) || ('proTier' in diffKeys);
+      let touchingPttShop = ('ownedPttThemes' in diffKeys) || ('ownedPttChirps' in diffKeys) ||
+                            ('selectedPttTheme' in diffKeys) || ('selectedPttChirp' in diffKeys);
+      let boost = 'profileBoostedUntilMillis' in diffKeys;
+      let pt = newData.get('proTier', 'PRO');
+      let nowMs = request.time.toMillis();
+      return diffKeys.hasOnly([
+               'pointsBalance', 'totalSpentCents', 'proMember', 'proExpiresAtMillis', 'proTier',
+               'profileBoostedUntilMillis', 'ownedPttThemes', 'selectedPttTheme',
+               'ownedPttChirps', 'selectedPttChirp',
+               'pictureUploadTimestamps', 'discoveryPhotoTimestamps', 'updatedAt'
+             ]) &&
+             newPts >= 0 &&
+             (!('pictureUploadTimestamps' in diffKeys) || canUpdatePictureUploadTimestamps(newData, oldData)) &&
+             (!('discoveryPhotoTimestamps' in diffKeys) || canUpdateDiscoveryPhotoTimestamps(newData, oldData)) && (
+        (!touchingPro && !boost && !touchingPttShop && (
+          (ptsDelta in [-2, -5, -15] && newSpent == oldSpent) ||
+          (ptsDelta == 0 && (newSpent == oldSpent + 1500 || newSpent == oldSpent + 500))
+        )) ||
+        (!boost && !touchingPttShop &&
+         (adm || isAge13VerifiedProfile(oldData)) && (
+          (!touchingPro && ptsDelta >= 2 && ptsDelta <= 500 && newSpent == oldSpent + (ptsDelta * 100)) ||
+          (touchingPro &&
+           newData.proMember == true &&
+           newData.proExpiresAtMillis > nowMs &&
+           newData.proExpiresAtMillis <= nowMs + 2764800000 && (
+             (pt == 'PRO' && ((ptsDelta == 0 && newSpent == oldSpent + 799) || (ptsDelta == -10 && newSpent == oldSpent))) ||
+             (ptsDelta == 0 && ((pt == 'VIP_PRO' && newSpent == oldSpent + 1599) ||
+                                (pt == 'ELITE_PRO' && newSpent == oldSpent + 5999) ||
+                                (pt == 'BUSINESS' && newSpent == oldSpent + 9999)))
+           ))
+        )) ||
+        (boost && !touchingPro && !touchingPttShop &&
+         (ptsDelta == -5 || (ptsDelta == 0 && staff)) && newSpent == oldSpent &&
+         newData.profileBoostedUntilMillis > nowMs &&
+         newData.profileBoostedUntilMillis <= nowMs + 86700000) ||
+        (touchingPttShop && !touchingPro && !boost &&
+         (ptsDelta in [-2, -3, -4] || (ptsDelta == 0 && staff)) && newSpent == oldSpent &&
+         isValidPttShopPurchase(newData, oldData, diffKeys))
+      );
+    }
+
+    function callerPaidPointsWithStaff(cost, staff) {
+      let u = /databases/$(database)/documents/users/$(request.auth.uid);
+      let aft = getAfter(u).data.get('pointsBalance', 0);
+      let cur = get(u).data.get('pointsBalance', 0);
+      return staff || (aft is int && cur is int && aft >= 0 && aft == cur - cost);
+    }
+
+    function callerPaidPointsInBatch(cost) {
+      return callerPaidPointsWithStaff(cost, isStaff());
+    }
+
+    function isValidOwnerSmallPerksUpdate(n, o, dk, staff) {
+      let newPts = existingInt(n, 'pointsBalance');
+      let ptsDelta = newPts - existingInt(o, 'pointsBalance');
+      let nowMs = request.time.toMillis();
+      return newPts >= 0 && (
+        (dk.hasOnly(['pointsBalance', 'updatedAt']) && ptsDelta in [-1, -2]) ||
+        (dk.hasOnly(['pointsBalance', 'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'updatedAt']) &&
+         (ptsDelta == -5 || (ptsDelta == 0 && staff)) &&
+         n.spotlightFrameUntilMillis > nowMs && n.spotlightFrameUntilMillis <= nowMs + 86700000) ||
+        (dk.hasOnly(['pointsBalance', 'profileViewersUnlockedUntilMillis', 'updatedAt']) &&
+         (ptsDelta == -2 || (ptsDelta == 0 && staff)) &&
+         n.profileViewersUnlockedUntilMillis > nowMs && n.profileViewersUnlockedUntilMillis <= nowMs + 86700000)
+      );
+    }
+
+    function isValidProfileView(data, viewId) {
+      return data.keys().hasOnly([
+               'targetUserId', 'viewerId', 'viewerName', 'viewerHandle', 'viewerColorHex',
+               'viewerTier', 'viewedAtMillis', 'viewedDayKey', 'updatedAt',
+               'viewerPhotoBase64', 'viewerProMember'
+             ]) &&
+             isValidId(data.targetUserId) &&
+             viewId == data.targetUserId + '_' + data.viewerId &&
+             isStr(data.viewerName, 1, 40) && isStr(data.viewerHandle, 2, 30) &&
+             isValidHexColor(data.viewerColorHex) &&
+             isOptStr0(data, 'viewerPhotoBase64', 140000) &&
+             isOptBool(data, 'viewerProMember') &&
+             data.viewedAtMillis is int && data.viewedAtMillis > 0 &&
+             isValidDayKey(data.viewedDayKey) && data.viewedDayKey.size() == 10 &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidBoostWindow(data) {
+      return ('boostedAtMillis' in data) && ('boostedUntilMillis' in data) &&
+             data.boostedAtMillis is int && data.boostedAtMillis > 0 &&
+             data.boostedUntilMillis is int &&
+             data.boostedUntilMillis > request.time.toMillis() &&
+             data.boostedUntilMillis <= request.time.toMillis() + 86700000;
+    }
+
+    function isValidCreatorEarningsCredit(newData, oldData, diffKeys) {
+      let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+      return diffKeys.hasOnly(['pointsBalance', 'creatorEarnedPoints', 'updatedAt']) &&
+             ptsDelta == (existingInt(newData, 'creatorEarnedPoints') - existingInt(oldData, 'creatorEarnedPoints')) &&
+             ptsDelta in [1, 8];
+    }
+
+    function isValidOwnerDailyLoginStreakUpdate(n, o, dk) {
+      let newStreak = existingInt(n, 'loginStreakDays');
+      let oldHalf = existingInt(o, 'halfPointsBalance');
+      let newHalf = existingInt(n, 'halfPointsBalance');
+      let ptsDelta = existingInt(n, 'pointsBalance') - existingInt(o, 'pointsBalance');
+      return dk.hasOnly(['loginStreakDays', 'lastLoginDayKey', 'lastStreakRewardDayKey', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
+             ('lastLoginDayKey' in dk) &&
+             n.lastLoginDayKey != '' &&
+             n.lastLoginDayKey != o.get('lastLoginDayKey', '') &&
+             (newStreak == 1 || newStreak == existingInt(o, 'loginStreakDays') + 1) && (
+               !(('halfPointsBalance' in dk) || ('pointsBalance' in dk) || ('lastStreakRewardDayKey' in dk)) ||
+               (!isProProfileData(o) && newStreak >= 7 && (newStreak % 7) == 0 &&
+                n.lastStreakRewardDayKey == n.lastLoginDayKey &&
+                n.lastStreakRewardDayKey != o.get('lastStreakRewardDayKey', '') &&
+                ((oldHalf == 0 && newHalf == 1 && ptsDelta == 0) || (oldHalf == 1 && newHalf == 0 && ptsDelta == 1)))
+             );
+    }
+
+    function isValidOwnerReferralUpdate(userId, newData, oldData, diffKeys) {
+      let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+      return (diffKeys.hasOnly(['referralCode', 'referredByUserId', 'updatedAt']) &&
+              (!('referralCode' in diffKeys) || !('referralCode' in oldData) || oldData.referralCode == '') &&
+              (!('referredByUserId' in diffKeys) ||
+               ((!('referredByUserId' in oldData) || oldData.referredByUserId == '') &&
+                newData.referredByUserId != userId))) ||
+             (diffKeys.hasOnly(['pointsBalance', 'referralBonusClaimed', 'referredByUserId', 'updatedAt']) &&
+              hasVerifiedEmail() &&
+              !(('referralBonusClaimed' in oldData) && oldData.referralBonusClaimed == true) &&
+              newData.referralBonusClaimed == true &&
+              ptsDelta == 2 &&
+              exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == false &&
+              getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == true);
+    }
+
+    function isValidInviterReferralCredit(inviterUid, newData, oldData, diffKeys) {
+      let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+      return diffKeys.hasOnly(['pointsBalance', 'referralEarnedPoints', 'updatedAt']) &&
+             hasVerifiedEmail() &&
+             ptsDelta == 2 &&
+             (existingInt(newData, 'referralEarnedPoints') - existingInt(oldData, 'referralEarnedPoints')) == 2 &&
+             exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.inviterId == inviterUid &&
+             get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == false &&
+             getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == true;
+    }
+
+    function isValidReferralRecord(data, inviteeId) {
+      return hasKeysN(data, ['inviteeId', 'inviteeName', 'inviterId', 'inviterName', 'referralCode', 'accountVerified', 'firstPttSent', 'bonusClaimed', 'bonusPointsEach', 'createdAt', 'updatedAt'], 11) &&
+             data.inviteeId == inviteeId && isStr(data.inviteeName, 1, 40) &&
+             isStr(data.inviterId, 1, 128) && data.inviterId != data.inviteeId &&
+             isStr(data.inviterName, 1, 40) && isValidReferralCode(data.referralCode) && data.referralCode.size() >= 4 &&
+             data.accountVerified is bool && data.firstPttSent is bool && data.bonusClaimed is bool &&
+             data.bonusPointsEach == 2 &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    // Reels feature has been removed; write validators omitted to keep ruleset compact.
+
+    function canUpdateProfilePost(newData, oldData) {
+      let diffKeys = newData.diff(oldData).affectedKeys();
+      let isAuthor = oldData.authorId == request.auth.uid;
+      return (isAuthor &&
+              (!('locked' in newData) || !newData.locked || isAdultVerifiedCaller()) &&
+              diffKeys.hasOnly([
+                'text', 'imageBase64', 'locked', 'authorName', 'authorHandle',
+                'authorColorHex', 'authorPhotoBase64', 'updatedAt'
+              ])) ||
+             (diffKeys.hasOnly(['likedByUserIds', 'updatedAt']) &&
+              isSelfListToggle(newData, oldData, 'likedByUserIds')) ||
+             (oldData.get('locked', false) && isAdultVerifiedCaller() &&
+              diffKeys.hasOnly(['unlockedByUserIds', 'updatedAt']) &&
+              isSelfListToggle(newData, oldData, 'unlockedByUserIds') &&
+              request.auth.uid in newData.unlockedByUserIds) ||
+             (isAdm() && diffKeys.hasOnly(['authorName', 'authorHandle', 'updatedAt'])) ||
+             (isAuthor && diffKeys.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']) &&
+              isValidBoostWindow(newData) && callerPaidPointsInBatch(5)) ||
+             (diffKeys.hasOnly(['commentCount', 'updatedAt']) &&
+              (newData.commentCount == existingInt(oldData, 'commentCount') + 1 ||
+               (existingInt(oldData, 'commentCount') > 0 &&
+                newData.commentCount == existingInt(oldData, 'commentCount') - 1))) ||
+             (!oldData.get('locked', false) && diffKeys.hasOnly(['shareCount', 'updatedAt']) &&
+              newData.shareCount == existingInt(oldData, 'shareCount') + 1) ||
+             (diffKeys.hasOnly(['reactionsByEmoji', 'updatedAt']) &&
+              newData.reactionsByEmoji is map &&
+              newData.reactionsByEmoji.size() <= 8);
+    }
+
+    function canToggleMessageReactionWithRoom(room, newData, oldData) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return oldData.deletedByMod == false &&
+             room.status == 'LIVE' &&
+             newData.reactionsByEmoji is map &&
+             newData.reactionsByEmoji.size() <= 8 &&
+             newData.reactionsByEmoji.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
+             newData.diff(oldData).affectedKeys().hasOnly(['reactionsByEmoji', 'updatedAt']) && (
+               isAdm() || (
+                 (!exists(up) || isProfileAllowed(get(up).data, false, false, false, false)) &&
+                 !isModFileSuspended(request.auth.uid) &&
+                 !(request.auth.uid in room.bannedUserIds) &&
+                 !isBouncedFromRoom(room, request.auth.uid)
+               )
+             );
+    }
+
+    function isValidDirectThreadDiff(data) {
+      return isTs(data.updatedAt) &&
+             data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 51 &&
+             isStr0(data.lastMessageText, 300) &&
+             isStr0(data.lastMessageSenderId, 128) &&
+             data.unreadByUserIds is list && data.unreadByUserIds.size() <= 51;
+    }
+
+    function isDirectThreadUpdateBase(newData, oldData) {
+      return newData.userAId == oldData.userAId &&
+             newData.userBId == oldData.userBId &&
+             newData.createdAt == oldData.createdAt &&
+             isThreadGroup(oldData) == isThreadGroup(newData) &&
+             isValidDirectThreadDiff(newData);
+    }
+
+    function canUpdateDirectThreadGroupMod(n, o, dk, st, isGrp, inPart) {
+      let adm = st == 'ADMIN';
+      let openStaff = (st in ['ADMIN', 'SUPPORT']) && isGroupStaffAccessOpen(o);
+      return isGrp && (inPart || openStaff) &&
+             (n.participantIds == o.participantIds ||
+              (openStaff && n.participantIds is list && n.participantIds.size() >= 1 && o.participantIds.hasAll(n.participantIds))) && (
+               ((isGroupDmAdmin(o) || adm || openStaff) &&
+                dk.hasOnly([
+                  'groupName', 'groupAdminTalking', 'anonymousModeDisabled',
+                  'lastGroupAlertTitle', 'lastGroupAlertMessage', 'lastGroupAlertSenderId',
+                  'lastGroupAlertSenderName', 'lastGroupAlertAtMillis', 'unreadByUserIds',
+                  'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'pttEnabledUserIds',
+                  'participantIds', 'participantNamesById',
+                  'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
+                  'bannedUserIds', 'bannedNamesByUserId',
+                  'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
+                  'lastMessageText', 'lastMessageSenderId', 'updatedAt'
+                ]) &&
+                (!('mutedUserIds' in dk) || (n.mutedUserIds is list && n.mutedUserIds.size() <= 50)) &&
+                (!('bouncedUntilByUserId' in dk) || (n.bouncedUntilByUserId is map && n.bouncedUntilByUserId.size() <= 50)) &&
+                (!('bouncedNamesByUserId' in dk) || (n.bouncedNamesByUserId is map && n.bouncedNamesByUserId.size() <= 50)) &&
+                (!('groupName' in dk) || isStr0(n.groupName, 60)) &&
+                (!('groupAdminTalking' in dk) || n.groupAdminTalking is bool) &&
+                (!('anonymousModeDisabled' in dk) || n.anonymousModeDisabled is bool) &&
+                (!('lastGroupAlertAtMillis' in dk) || (
+                  n.lastGroupAlertAtMillis is int && n.lastGroupAlertAtMillis > 0 &&
+                  n.lastGroupAlertSenderId == request.auth.uid &&
+                  isStr0(n.lastGroupAlertTitle, 80) && isStr(n.lastGroupAlertMessage, 1, 300) && isStr0(n.lastGroupAlertSenderName, 40)
+                )) &&
+                (!('groupSupportIds' in dk) || (n.groupSupportIds is list && n.groupSupportIds.size() <= 50)) &&
+                (!('groupSupervisorIds' in dk) || (n.groupSupervisorIds is list && n.groupSupervisorIds.size() <= 50)) &&
+                (!('pttAllowedUserIds' in dk) || (n.pttAllowedUserIds is list && n.pttAllowedUserIds.size() <= 50)) &&
+                (!('pttEnabledUserIds' in dk) || (n.pttEnabledUserIds is list && n.pttEnabledUserIds.size() <= 50)) &&
+                (!('bannedUserIds' in dk) || (n.bannedUserIds is list && n.bannedUserIds.size() <= 50)) &&
+                (!('bannedNamesByUserId' in dk) || (n.bannedNamesByUserId is map && n.bannedNamesByUserId.size() <= 50)) &&
+                (!('groupDisabled' in dk) || ((adm || openStaff) && n.groupDisabled is bool)) &&
+                (!('groupDisabledReason' in dk) || isStr0(n.groupDisabledReason, 240)) &&
+                (!('groupDisabledByName' in dk) || isStr0(n.groupDisabledByName, 40))) ||
+               (isGroupDmSupport(o) &&
+                dk.hasOnly(['mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'lastMessageText', 'lastMessageSenderId', 'updatedAt']) &&
+                (!('mutedUserIds' in dk) || (n.mutedUserIds is list && n.mutedUserIds.size() <= 50 && !(effectiveGroupAdminId(o) in n.mutedUserIds))) &&
+                (!('bouncedUntilByUserId' in dk) || (n.bouncedUntilByUserId is map && n.bouncedUntilByUserId.size() <= 50 && !(effectiveGroupAdminId(o) in n.bouncedUntilByUserId))) &&
+                (!('bouncedNamesByUserId' in dk) || (n.bouncedNamesByUserId is map && n.bouncedNamesByUserId.size() <= 50)))
+             );
+    }
+
+    function canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor) {
+      let nowMs = request.time.toMillis();
+      return featActor && !hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid) && n.participantIds == o.participantIds && (
+        (dk.hasAny(['bannerText', 'bannerColorHex']) &&
+         dk.hasOnly(['bannerText', 'bannerAuthorId', 'bannerAuthorName', 'bannerColorHex', 'bannerExpiresAtMillis', 'updatedAt']) &&
+         ((isStr(n.bannerText, 1, 140) && n.bannerAuthorId == request.auth.uid && isValidHexColor(n.bannerColorHex) &&
+           n.bannerExpiresAtMillis > nowMs && n.bannerExpiresAtMillis <= nowMs + 86700000 &&
+           callerPaidPointsWithStaff(1, staff)) ||
+          (o.get('bannerAuthorId', '') == request.auth.uid &&
+           ((o.get('bannerExpiresAtMillis', 0) > nowMs && dk.hasOnly(['bannerText', 'bannerColorHex', 'updatedAt']) && isStr(n.bannerText, 1, 140) && isValidHexColor(n.bannerColorHex)) ||
+            (n.bannerText == '' && n.bannerAuthorId == '' && n.bannerAuthorName == '' && n.bannerColorHex == '' && n.bannerExpiresAtMillis == 0))))) ||
+        (('lastPriorityChirpAtMillis' in dk) && !isGrp &&
+         dk.hasOnly(['lastPriorityChirpAtMillis', 'lastPriorityChirpSenderId', 'lastPriorityChirpSenderName', 'lastPriorityChirpMessage', 'lastPriorityChirpPoints', 'lastPriorityChirpAcknowledgedBy', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+         n.lastPriorityChirpSenderId == request.auth.uid && n.lastPriorityChirpAtMillis > 0 &&
+         n.lastPriorityChirpPoints in [1, 2] && callerPaidPointsWithStaff(n.lastPriorityChirpPoints, staff)) ||
+        (('pinnedMessageId' in dk) &&
+         dk.hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName', 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt']) &&
+         ((n.pinnedMessageId == '' && n.pinnedMessageText == '' && n.pinnedMessageSenderName == '' && n.pinnedByUserId == '' && n.pinnedByName == '' && n.pinnedAtMillis == 0) ||
+          (n.pinnedMessageId.size() >= 1 && n.pinnedByUserId == request.auth.uid && n.pinnedAtMillis > 0)))
+      );
+    }
+
+    function canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) {
+      let okActor = !hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid);
+      return (n.participantIds == o.participantIds && featActor && (
+        (okActor && (
+          (('pttEnabledUserIds' in dk) &&
+           dk.hasOnly(['pttEnabledUserIds', 'updatedAt']) &&
+           ((isSelfListToggle(n, o, 'pttEnabledUserIds') && (!(request.auth.uid in n.pttEnabledUserIds) || canUseGroupPtt(o, request.auth.uid))) ||
+            (st == 'ADMIN' && ((n.pttEnabledUserIds.size() == o.participantIds.size() && n.pttEnabledUserIds.hasAll(o.participantIds)) || n.pttEnabledUserIds.size() == 0)))) ||
+          (('lastAlertAtMillis' in dk) && !isGrp &&
+           dk.hasOnly(['lastAlertSenderId', 'lastAlertSenderName', 'lastAlertAtMillis', 'updatedAt']) &&
+           n.lastAlertSenderId == request.auth.uid && n.lastAlertAtMillis > 0 && n.lastAlertAtMillis <= request.time.toMillis() + 60000 &&
+           exists(/databases/$(database)/documents/friendships/$(threadId)) &&
+           get(/databases/$(database)/documents/friendships/$(threadId)).data.status == 'ACCEPTED' &&
+           (o.get('lastAlertAtMillis', 0) == 0 || o.lastAlertSenderId != request.auth.uid || (request.time.toMillis() - o.lastAlertAtMillis) >= 300000))
+        )) ||
+        (('blockedByUserIds' in dk) && !isGrp && dk.hasOnly(['blockedByUserIds', 'unreadByUserIds', 'updatedAt']) && isSelfListToggle(n, o, 'blockedByUserIds')) ||
+        (('kickedUserIds' in dk) && !isGrp && dk.hasOnly(['kickedUserIds', 'lastMessageText', 'lastMessageSenderId', 'updatedAt']) && !isKickedFromThread(n, request.auth.uid))
+      )) ||
+      (isGrp && dk.hasAny(['participantIds', 'groupName', 'participantNamesById']) &&
+       dk.hasOnly(['participantIds', 'participantNamesById', 'groupName', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+       ((request.auth.uid in o.participantIds) || canSubAccountJoinCompanyThread(threadId, o)) &&
+       !isKickedFromThread(o, request.auth.uid) &&
+       ((n.participantIds.hasAll(o.participantIds) &&
+         (!('participantIds' in dk) || (n.participantIds.size() <= 51 && (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(effectiveGroupAdminId(o)))))) ||
+        ((isGroupDmAdmin(o) || st == 'ADMIN') && o.participantIds.hasAll(n.participantIds) && n.participantIds.size() >= 1 && (o.get('companyOwnerId', '') == '' || o.companyOwnerId in n.participantIds)) ||
+        (o.participantIds.hasAll(n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && n.participantIds.size() >= 1 && !(request.auth.uid in n.participantIds) && o.get('companyOwnerId', '') != request.auth.uid)));
+    }
+
+    function canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) {
+      let vcs = n.get('voiceCallState', '');
+      let vcTs = n.get('voiceCallStartedAtMillis', 0);
+      return featActor && n.participantIds == o.participantIds && (
+        (('pttMicOverrideAtMillis' in dk) && o.get('voxOfficial', false) != true &&
+         (staff || (isGrp && isGroupDmAdmin(o))) &&
+         dk.hasOnly(['pttMicOverrideAtMillis', 'pttMicOverrideByName', 'groupAdminTalking', 'updatedAt']) &&
+         isNonNeg(n.get('pttMicOverrideAtMillis', 0)) && isStr0(n.get('pttMicOverrideByName', ''), 40) &&
+         (!('groupAdminTalking' in dk) || n.groupAdminTalking == false)) ||
+        (!hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid) && (
+          (dk.hasAny(['voiceCallState', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds']) &&
+           inPart && o.get('voxOfficial', false) != true &&
+           dk.hasOnly(['voiceCallState', 'voiceCallId', 'voiceCallCallerId', 'voiceCallCallerName', 'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds', 'updatedAt']) &&
+           vcs in ['', 'RINGING', 'ACTIVE', 'REJECTED', 'ENDED'] &&
+           isStr0(n.get('voiceCallId', ''), 80) && isStr0(n.get('voiceCallCallerId', ''), 128) && isStr0(n.get('voiceCallCallerName', ''), 40) &&
+           isNonNeg(vcTs) &&
+           n.get('voiceCallAcceptedByIds', []).size() <= 51 && n.get('voiceCallDeclinedByIds', []).size() <= 51 &&
+           (vcs != 'RINGING' || (
+             n.get('voiceCallCallerId', '') == request.auth.uid && n.get('voiceCallId', '').size() >= 1 &&
+             vcTs > 0 && vcTs <= request.time.toMillis() + 60000
+           ))) ||
+          (('disappearingDurationSec' in dk) && dk.hasOnly(['disappearingDurationSec', 'updatedAt']) && n.disappearingDurationSec in [0, 30, 300, 3600, 43200]) ||
+          (('lastBeepAtMillis' in dk) && o.get('voxOfficial', false) != true &&
+           dk.hasOnly(['lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'updatedAt']) &&
+           n.lastBeepSenderId == request.auth.uid && isStr0(n.lastBeepSenderName, 40) &&
+           n.lastBeepAtMillis > 0 && n.lastBeepAtMillis <= request.time.toMillis() + 60000) ||
+          canToggleDirectThreadSelfList(n, o, dk, isGrp)
+        ))
+      );
+    }
+
+    function canToggleDirectThreadSelfList(n, o, dk, wasGroup) {
+      let f = 'readReceiptsDisabledByUserIds' in dk ? 'readReceiptsDisabledByUserIds'
+        : ('pttVoiceToTextUserIds' in dk ? 'pttVoiceToTextUserIds'
+        : ('pttDndUserIds' in dk ? 'pttDndUserIds'
+        : ('pttListenOnlyUserIds' in dk ? 'pttListenOnlyUserIds'
+        : ('videoBroadcasterIds' in dk ? 'videoBroadcasterIds'
+        : (!wasGroup && 'priorityChirpOptInUserIds' in dk ? 'priorityChirpOptInUserIds' : '')))));
+      return f != '' && dk.hasOnly([f, 'updatedAt']) && isSelfListToggle(n, o, f);
+    }
+
+    function canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) {
+      return n.participantIds == o.participantIds && (
+               (inPart && !isKickedFromThread(o, request.auth.uid) && (
+                 (!hasAnyThreadBlock(o) && o.get('voxOfficial', false) != true &&
+                  dk.hasOnly(['userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId', 'typingByUserId', 'updatedAt']) &&
+                  (!('typingByUserId' in dk) || (n.typingByUserId is map && n.typingByUserId.size() <= 51 && n.typingByUserId.diff(o.get('typingByUserId', {})).affectedKeys().hasOnly([request.auth.uid])))) ||
+                 ((hasAnyThreadBlock(o) || o.get('voxOfficial', false) == true) &&
+                  dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
+               )) ||
+               (!isGrp &&
+                dk.hasOnly(['lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+                (o.get('companyOwnerId', '') == request.auth.uid || st == 'ADMIN' || (o.get('voxOfficial', false) == true && staff))) ||
+               (dk.hasOnly(['staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds', 'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+                (inPart || (staff && isGroupStaffAccessOpen(o))) &&
+                n.get('staffHelpRequested', false) is bool &&
+                isNonNeg(n.get('staffHelpRequestedAtMillis', 0)) &&
+                isStr0(n.get('staffHelpReason', ''), 240) &&
+                n.get('staffHelpJoinedIds', []).size() <= 20 &&
+                n.get('reportStaffAccessOpen', false) is bool &&
+                (!('reportStaffAccessOpen' in dk) || n.reportStaffAccessOpen == true || staff) &&
+                isNonNeg(n.get('lastReportedAtMillis', 0)) &&
+                isStr0(n.get('lastReportSummary', ''), 240))
+             );
+    }
+
+    function canUpdateDmMsgBody(n, o, dk) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return isDirectThreadUpdateBase(n, o) &&
+             canUpdateDirectThreadMessaging(
+               n, o, dk, st, st in ['ADMIN', 'SUPPORT'],
+               isThreadGroup(o), request.auth.uid in o.participantIds
+             );
+    }
+
+    function canUpdateDmMsgRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return dk.hasOnly([
+               'userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier',
+               'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'readTimestampsByUserId',
+               'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay',
+               'lastMessageDayByUserId', 'typingByUserId',
+               'staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds',
+               'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary',
+               'updatedAt'
+             ]) &&
+             canUpdateDmMsgBody(n, o, dk);
+    }
+
+    function canUpdateDmPinOrCallBody(n, o, dk) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      let staff = st in ['ADMIN', 'SUPPORT'];
+      let isGrp = isThreadGroup(o);
+      let inPart = request.auth.uid in o.participantIds;
+      let featActor = inPart || st == 'ADMIN' || (isGrp && st == 'SUPPORT' && isGroupStaffAccessOpen(o));
+      return isDirectThreadUpdateBase(n, o) && (
+        (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId']) &&
+         canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
+        canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor)
+      );
+    }
+
+    function canUpdateDmPinOrCallRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return dk.hasAny([
+               'bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId',
+               'pttMicOverrideAtMillis', 'voiceCallState', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
+               'disappearingDurationSec', 'lastBeepAtMillis',
+               'readReceiptsDisabledByUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
+               'pttListenOnlyUserIds', 'videoBroadcasterIds', 'priorityChirpOptInUserIds'
+             ]) &&
+             canUpdateDmPinOrCallBody(n, o, dk);
+    }
+
+    function canUpdateDmCtrlBody(threadId, n, o, dk) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      let isGrp = isThreadGroup(o);
+      let featActor = (request.auth.uid in o.participantIds) || st == 'ADMIN' || (isGrp && st == 'SUPPORT' && isGroupStaffAccessOpen(o));
+      return isDirectThreadUpdateBase(n, o) &&
+             canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor);
+    }
+
+    function canUpdateDmCtrlRule(threadId, n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return dk.hasAny([
+               'pttEnabledUserIds', 'lastAlertAtMillis', 'blockedByUserIds', 'kickedUserIds',
+               'participantIds', 'groupName', 'participantNamesById'
+             ]) &&
+             canUpdateDmCtrlBody(threadId, n, o, dk);
+    }
+
+    function canUpdateDmGrpModBody(n, o, dk) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return isDirectThreadUpdateBase(n, o) &&
+             canUpdateDirectThreadGroupMod(n, o, dk, st, true, request.auth.uid in o.participantIds);
+    }
+
+    function canUpdateDmGrpModRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return isThreadGroup(o) &&
+             dk.hasAny([
+               'groupName', 'groupAdminTalking', 'anonymousModeDisabled', 'lastGroupAlertAtMillis',
+               'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'pttEnabledUserIds',
+               'participantIds', 'participantNamesById', 'mutedUserIds', 'bouncedUntilByUserId',
+               'bouncedNamesByUserId', 'bannedUserIds', 'bannedNamesByUserId', 'groupDisabled'
+             ]) &&
+             canUpdateDmGrpModBody(n, o, dk);
+    }
+
+
+
+    function canSendMessageInThread(threadData, msgData, adm) {
+      let isGroup = isThreadGroup(threadData);
+      return threadData.get('voxOfficial', false) != true &&
+             request.auth.uid in threadData.participantIds &&
+             !isKickedFromThread(threadData, request.auth.uid) &&
+             (!('hideSenderName' in msgData) || msgData.hideSenderName == false || (isGroup && threadData.get('anonymousModeDisabled', false) != true)) &&
+             (!('messageType' in msgData) || msgData.messageType != 'GROUP_URGENT_ALERT' || (isGroup && isGroupDmAdmin(threadData))) &&
+             (isGroup
+               ? (threadData.get('groupDisabled', false) != true &&
+                  !isMutedInGroupDm(threadData, request.auth.uid) &&
+                  !isBannedFromGroupDm(threadData, request.auth.uid) &&
+                  !isBouncedInGroupDm(threadData, request.auth.uid) &&
+                  (!('audioBase64' in msgData) || msgData.audioBase64.size() == 0 || canUseGroupPtt(threadData, request.auth.uid)))
+               : (!hasAnyThreadBlock(threadData) && canMessageUser(otherOneOnOneUid(threadData), adm)));
+    }
+
+    function isValidUserIdentityDiff(data, diffKeys) {
+      return (!('displayName' in diffKeys) || isStr(data.displayName, 1, 40)) &&
+             (!('age13Verified' in diffKeys) || !data.get('age13Verified', false) || isAge13VerifiedProfile(data)) &&
+             (!('adultVerified' in diffKeys) || !data.get('adultVerified', false) || isAdultVerifiedProfile(data)) &&
+             (!('doNotDisturb' in diffKeys) || data.doNotDisturb is bool);
+    }
+
+    function isValidUserBasicExtraDiff(data, diffKeys) {
+      return (!('handle' in diffKeys) || isStr(data.handle, 2, 30)) &&
+             (!('bio' in diffKeys) || isStr0(data.bio, 200)) &&
+             (!('avatarColorHex' in diffKeys) || isValidHexColor(data.avatarColorHex)) &&
+             (!('sex' in diffKeys) || data.sex in ['UNSPECIFIED', 'MALE', 'FEMALE']) &&
+             (!('appearanceStatus' in diffKeys) || data.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']) &&
+             (!('age' in diffKeys) || (data.age is int && (data.age == 0 || (data.age >= 13 && data.age <= 120)))) &&
+             (!('storyFriendsOnly' in diffKeys) || data.storyFriendsOnly is bool);
+    }
+
+    function isValidUserEconomyFieldDiff(data, diffKeys) {
+      return (!('pointsBalance' in diffKeys) || (isNonNeg(data.pointsBalance) && data.pointsBalance <= 1000000)) &&
+             (!('proTier' in diffKeys) || data.proTier in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS']);
+    }
+
+    function isValidUserRestrictionDiff(d, dk) {
+      return (!('disableMessaging' in dk) || d.disableMessaging is bool) &&
+             (!('disabledFeatures' in dk) || (d.disabledFeatures is list && d.disabledFeatures.size() <= 12)) &&
+             (!('featureSuspensions' in dk) || (d.featureSuspensions is map && d.featureSuspensions.size() <= 12)) &&
+             (!('unlimitedMediaPasses' in dk) || (d.unlimitedMediaPasses is map && d.unlimitedMediaPasses.size() <= 6)) &&
+             (!('forceSessionResetAtMillis' in dk) || isNonNeg(d.forceSessionResetAtMillis)) &&
+             (!('forceSessionResetByName' in dk) || isStr0(d.forceSessionResetByName, 40)) &&
+             (!('forceSessionResetReason' in dk) || isStr0(d.forceSessionResetReason, 200));
+    }
+
+    function isValidSubAccountUserClaim(d) {
+      let p = /databases/$(database)/documents/companySubAccounts/$(d.subAccountId);
+      return d.companySubAccount == true &&
+             isValidId(d.subAccountId) &&
+             exists(p) &&
+             get(p).data.claimedUserId == request.auth.uid &&
+             get(p).data.ownerId == d.parentCompanyOwnerId &&
+             get(p).data.companyThreadId == d.companyThreadId;
+    }
+
+    function canUpdateSelfBasicUserDoc(n, o, dk, staff, adm) {
+      return dk.hasOnly([
+               'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
+               'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled',
+               'invisibleModePreferred', 'dmPolicy', 'storyFriendsOnly', 'age13Verified', 'adultVerified', 'birthYear',
+               'sex', 'age', 'totalTimeSpentSec', 'appearanceStatus', 'priorityChirpOptIn',
+               'doNotDisturb', 'customNameColorHex',
+               'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId', 'addPeopleTimestamps',
+               'blockedUserIds', 'pictureUploadTimestamps',
+               'discoveryPhotoTimestamps', 'usageQuota', 'updatedAt'
+             ]) &&
+             isValidUserBasicExtraDiff(n, dk) &&
+             (!('usageQuota' in dk) || (n.usageQuota is map && n.usageQuota.size() <= 12)) &&
+             (!('customNameColorHex' in dk) || ((staff || effectiveProTier(o) in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS']) && isAllowedVipProNameColor(n.get('customNameColorHex', '')))) &&
+             (!('invisibleModePreferred' in dk) || !n.invisibleModePreferred || adm || (staff && hasStaffRoleDoc(request.auth.uid) && isRoleInvisibleAllowed(staffRoleData(request.auth.uid)))) &&
+             (!('selectedPttTheme' in dk) || n.selectedPttTheme == 'CLASSIC' || staff || (n.selectedPttTheme in o.get('ownedPttThemes', []))) &&
+             (!('selectedPttChirp' in dk) || n.selectedPttChirp == 'STANDARD' || staff || (n.selectedPttChirp in o.get('ownedPttChirps', []))) &&
+             (!('pictureUploadTimestamps' in dk) || canUpdatePictureUploadTimestamps(n, o)) &&
+             (!('discoveryPhotoTimestamps' in dk) || canUpdateDiscoveryPhotoTimestamps(n, o)) &&
+             (!('photoBase64' in dk) || n.photoBase64.size() == 0 || isUnderPicLimit(o)) &&
+             (!('totalTimeSpentSec' in dk) ||
+              (n.totalTimeSpentSec >= existingInt(o, 'totalTimeSpentSec') &&
+               n.totalTimeSpentSec <= existingInt(o, 'totalTimeSpentSec') + 86400));
+    }
+
+    function canAdminUpdateUserDoc(userId, n, dk) {
+      return dk.hasOnly([
+               'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
+               'invisibleModePreferred', 'globallyBanned',
+               'disableCreateRoom', 'disableEnterRoom',
+               'disableMic', 'disableVideo', 'disableMessaging', 'disabledFeatures', 'featureSuspensions', 'lastDeviceId',
+               'addPeopleTimestamps', 'spamViolationTimestamps', 'pointsBalance',
+               'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+               'customDisplayName', 'customNameColorHex', 'customMembershipTier',
+               'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId', 'subAccountId', 'doNotDisturb',
+               'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
+               'ownedPttThemes', 'selectedPttTheme',
+               'ownedPttChirps', 'selectedPttChirp',
+               'profileViewersUnlockedUntilMillis', 'profileBoostedUntilMillis',
+               'unlimitedMediaPasses', 'appearanceStatus',
+               'suspendedUntilMillis', 'suspensionReason',
+               'forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason',
+               'updatedAt'
+             ]) &&
+             (isBootstrappedEmail() || !isTargetAppOwner(userId)) &&
+             (!('displayName' in dk) || isStr(n.displayName, 1, 40)) &&
+             (!('doNotDisturb' in dk) || n.doNotDisturb is bool) &&
+             (!('handle' in dk) || isStr(n.handle, 2, 30)) &&
+             (!('bio' in dk) || isStr0(n.bio, 200)) &&
+             (!('avatarColorHex' in dk) || isValidHexColor(n.avatarColorHex)) &&
+             (!('appearanceStatus' in dk) || n.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']);
+    }
+
+    function canUpdateUserBase(newData, oldData) {
+      return newData.userId == oldData.userId &&
+             newData.createdAt == oldData.createdAt &&
+             isTs(newData.updatedAt);
+    }
+
+    function canSupportUpdateOtherUser(userId, oldData, dk) {
+      let notAdm = !isTargetAdmin(userId);
+      return !isTargetAppOwner(userId) && (
+        (notAdm && dk.hasOnly(['forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason', 'updatedAt'])) ||
+        (!isBusinessProfile(oldData) && (
+          (notAdm && dk.hasOnly(['suspendedUntilMillis', 'suspensionReason', 'featureSuspensions', 'disableMessaging', 'disabledFeatures', 'updatedAt'])) ||
+          dk.hasOnly([
+            'pointsBalance', 'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+            'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
+            'ownedPttThemes', 'selectedPttTheme',
+            'ownedPttChirps', 'selectedPttChirp',
+            'profileViewersUnlockedUntilMillis', 'profileBoostedUntilMillis',
+            'unlimitedMediaPasses', 'updatedAt'
+          ])))
+      );
+    }
+
+    function canSelfPttSpam(newData, oldData, diffKeys) {
+      let os = oldData.get('featureSuspensions', {});
+      let p = newData.featureSuspensions.get('PTT', 0);
+      return diffKeys.hasOnly(['featureSuspensions', 'suspensionReason', 'updatedAt']) &&
+             newData.featureSuspensions is map && newData.featureSuspensions.size() <= 12 &&
+             newData.featureSuspensions.diff(os).affectedKeys().hasOnly(['PTT']) &&
+             p is int && p > request.time.toMillis() && p > os.get('PTT', 0) && p <= request.time.toMillis() + 90000000;
+    }
+
+    function canSelfUpdateUserGrowth(userId, newData, oldData, diffKeys) {
+      return (('lastLoginDayKey' in diffKeys) && isValidOwnerDailyLoginStreakUpdate(newData, oldData, diffKeys)) ||
+             (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
+              isValidOwnerReferralUpdate(userId, newData, oldData, diffKeys));
+    }
+
+    function canSelfUpdateUserSafetyOrSub(newData, oldData, diffKeys) {
+      return (('spamViolationTimestamps' in diffKeys) &&
+              diffKeys.hasOnly(['spamViolationTimestamps', 'suspendedUntilMillis', 'suspensionReason', 'updatedAt']) &&
+              newData.spamViolationTimestamps.size() >= 1 &&
+              (!('suspendedUntilMillis' in diffKeys) || newData.suspendedUntilMillis > existingInt(oldData, 'suspendedUntilMillis'))) ||
+             (('featureSuspensions' in diffKeys) && canSelfPttSpam(newData, oldData, diffKeys)) ||
+             (('companySubAccount' in diffKeys) &&
+              diffKeys.hasOnly([
+                'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId',
+                'subAccountId', 'displayName', 'doNotDisturb',
+                'age13Verified', 'adultVerified', 'birthYear', 'updatedAt'
+              ]) &&
+              isValidSubAccountUserClaim(newData));
+    }
+
+    function canOtherUserCreditOrGift(userId, n, o, dk, staff) {
+      return ('creatorEarnedPoints' in dk && isValidCreatorEarningsCredit(n, o, dk)) ||
+             ('referralEarnedPoints' in dk && isValidInviterReferralCredit(userId, n, o, dk)) ||
+             isValidProPassGiftUpdate(n, o, dk, staff);
+    }
+
+    function isValidProPassGiftUpdate(newData, oldData, diffKeys, staff) {
+      let oldExp = existingInt(oldData, 'proExpiresAtMillis');
+      let nowMs = request.time.toMillis();
+      return diffKeys.hasOnly(['proMember', 'proTier', 'proExpiresAtMillis', 'updatedAt']) &&
+             newData.proMember == true && newData.proTier == 'PRO' &&
+             (!isProProfileData(oldData) || oldData.get('proTier', 'PRO') in ['FREE', 'PRO']) &&
+             !oldData.get('proLifetime', false) &&
+             newData.proExpiresAtMillis > nowMs &&
+             newData.proExpiresAtMillis >= oldExp &&
+             newData.proExpiresAtMillis <= (oldExp > nowMs ? oldExp : nowMs) + 2678400000 &&
+             callerPaidPointsWithStaff(15, staff);
+    }
+
+    function canSelfBasicUserUpdateRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return canUpdateUserBase(n, o) &&
+             isValidUserIdentityDiff(n, dk) &&
+             canUpdateSelfBasicUserDoc(n, o, dk, st in ['ADMIN', 'SUPPORT'], st == 'ADMIN');
+    }
+
+    function canSelfGrowthOrSafetyUpdateRule(userId, n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return canUpdateUserBase(n, o) && (
+               (dk.hasAny(['spamViolationTimestamps', 'featureSuspensions', 'companySubAccount']) &&
+                isValidUserIdentityDiff(n, dk) &&
+                canSelfUpdateUserSafetyOrSub(n, o, dk)) ||
+               (dk.hasAny(['lastLoginDayKey', 'referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
+                isValidUserEconomyFieldDiff(n, dk) &&
+                canSelfUpdateUserGrowth(userId, n, o, dk))
+             );
+    }
+
+    function canSelfWalletOrPerksUpdate(n, o, dk) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      let staff = st in ['ADMIN', 'SUPPORT'];
+      return isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
+             isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN');
+    }
+
+    function canSelfExtraUserUpdateRule(n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return canUpdateUserBase(n, o) &&
+             isValidUserEconomyFieldDiff(n, dk) &&
+             dk.hasAny([
+               'pointsBalance', 'totalSpentCents', 'proMember', 'proTier',
+               'profileBoostedUntilMillis', 'ownedPttThemes', 'ownedPttChirps',
+               'spotlightFrameUntilMillis', 'profileViewersUnlockedUntilMillis'
+             ]) &&
+             canSelfWalletOrPerksUpdate(n, o, dk);
+    }
+
+    function canOtherCreditUserUpdateRule(userId, n, o) {
+      let dk = n.diff(o).affectedKeys();
+      return canUpdateUserBase(n, o) &&
+             isValidUserEconomyFieldDiff(n, dk) &&
+             dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'proMember']) &&
+             canOtherUserCreditOrGift(userId, n, o, dk, isStaff());
+    }
+
+    function canStaffUserUpdateRule(userId, n, o) {
+      let dk = n.diff(o).affectedKeys();
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return st in ['ADMIN', 'SUPPORT'] &&
+             canUpdateUserBase(n, o) &&
+             isValidUserEconomyFieldDiff(n, dk) &&
+             isValidUserRestrictionDiff(n, dk) && (
+               st == 'ADMIN'
+                 ? canAdminUpdateUserDoc(userId, n, dk)
+                 : (request.auth.uid != userId && canSupportUpdateOtherUser(userId, o, dk))
+             );
+    }
+
+    // --- 1. USERS COLLECTION ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isStaff());
+
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       hasNoSelfRestrictionOverrides(incoming()) &&
+                       (!('invisibleModePreferred' in incoming()) || !incoming().invisibleModePreferred || canInvMode()) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       canSelfBasicUserUpdateRule(incoming(), existing());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       canSelfGrowthOrSafetyUpdateRule(userId, incoming(), existing());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       canSelfExtraUserUpdateRule(incoming(), existing());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid != userId &&
+                       canOtherCreditUserUpdateRule(userId, incoming(), existing());
+
+      allow update: if isSignedIn() &&
+                       canStaffUserUpdateRule(userId, incoming(), existing());
+
+      allow delete: if isSignedIn() && (request.auth.uid == userId || canAdmMod(userId));
+    }
+
+    function isValidInviteRoleClaim(d) {
+      let p = /databases/$(database)/documents/staffInvites/$(d.inviteId);
+      return 'inviteId' in d && isValidId(d.inviteId) && hasVerifiedEmail() && exists(p) &&
+             get(p).data.email == request.auth.token.email &&
+             d.staffTier == get(p).data.staffTier &&
+             (d.staffTier == 'ADMIN' || !d.get('canEnterInvisible', false) || get(p).data.get('canEnterInvisible', false) == true);
+    }
+
+    // --- 1b. STAFF ROLES (Admin & Support Registry) ---
+    match /staffRoles/{userId} {
+      allow get: if isSignedIn() && (userId == request.auth.uid || isStaff());
+
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       incoming().userId == userId &&
+                       (incoming().email != 'daj18801@gmail.com' || isBootstrappedEmail()) &&
+                       isValidStaffRole(incoming()) && (
+                         isAdm() ||
+                         (request.auth.uid == userId && isValidInviteRoleClaim(incoming()))
+                       );
+
+      allow update: if isAdmin() &&
+                       (existing().email != 'daj18801@gmail.com' || isBootstrappedEmail()) &&
+                       incoming().staffTier in ['ADMIN', 'SUPPORT'] &&
+                       isStr(incoming().displayName, 1, 40) &&
+                       (!('canEnterInvisible' in incoming()) || incoming().canEnterInvisible is bool) &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly([
+                         'email', 'displayName', 'staffTier', 'canEnterInvisible', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() &&
+                       (existing().email != 'daj18801@gmail.com' || isBootstrappedEmail());
+    }
+
+    // --- 1c. STAFF INVITES (Email-based Admin & Support Staff Invitations) ---
+    match /staffInvites/{inviteId} {
+      allow read: if isSignedIn() && (
+                     isAdm() ||
+                     (resource != null && request.auth.token.get('email_verified', false) && resource.data.email == request.auth.token.get('email', ''))
+                   );
+
+      allow create: if isOkPath(inviteId) &&
+                       isAdmin() &&
+                       incoming().addedByUid == request.auth.uid &&
+                       isValidStaffInvite(incoming());
+
+      allow update: if isAdmin() &&
+                       isStr(incoming().displayName, 1, 40) &&
+                       (!('canEnterInvisible' in incoming()) || incoming().canEnterInvisible is bool) &&
+                       changedOnly([
+                         'displayName', 'canEnterInvisible'
+                       ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // --- 1d. USER ALERTS (Admin & Support Alerts; Editable & Deletable by Admin) ---
+    match /userAlerts/{alertId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.targetUserId == request.auth.uid ||
+                     resource.data.senderId == request.auth.uid ||
+                     isAdmin()
+                   );
+
+      allow create: if isSignedIn() &&
+                       isOkPath(alertId) &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().acknowledged == false &&
+                       ((incoming().senderTier == 'ADMIN' && isAdm()) ||
+                        (incoming().senderTier == 'SUPPORT' && isStaff())) &&
+                       isValidUserAlert(incoming());
+
+      allow update: if isSignedIn() &&
+                       isTs(incoming().updatedAt) && (
+                         // Recipient acknowledges unread alert
+                         (existing().acknowledged == false &&
+                          incoming().acknowledged == true &&
+                          existing().targetUserId == request.auth.uid &&
+                          changedOnly(['acknowledged', 'updatedAt'])) ||
+                         // Admin edits alert title, message, severity, or re-opens acknowledged state
+                         (canAdmMod(existing().targetUserId) &&
+                          isStr(incoming().title, 1, 80) &&
+                          isStr(incoming().message, 1, 500) &&
+                          incoming().severity in ['INFO', 'WARNING', 'URGENT'] &&
+                          incoming().acknowledged is bool &&
+                          changedOnly([
+                            'title', 'message', 'severity', 'acknowledged', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if canAdminModify(existing().targetUserId);
+    }
+
+    // --- 2. ROOMS COLLECTION ---
+    match /rooms/{roomId} {
+      allow get: if (resource != null && existing().visibility == 'PUBLIC') ||
+                    (isSignedIn() &&
+                     (resource == null ||
+                      existing().hostId == request.auth.uid ||
+                      request.auth.uid in existing().moderatorIds ||
+                      isStaff()));
+
+      allow list: if resource.data.visibility == 'PUBLIC' ||
+                     (isSignedIn() &&
+                      (resource.data.hostId == request.auth.uid ||
+                       isAdm()));
+
+      function canCreateRoom(rId, d) {
+        return isValidRoom(d) &&
+               d.status == 'LIVE' &&
+               d.get('hiddenFromLobby', false) == false &&
+               d.get('adminMicPriorityActive', false) == false && (
+                 (rId == 'vox_chat_official' &&
+                  d.get('officialVoxChat', false) == true &&
+                  d.title == 'VOX CHAT' &&
+                  d.hostId == 'vox_app_official' &&
+                  d.hostName == 'VOX' &&
+                  d.hostTier == 'ADMIN' &&
+                  d.visibility == 'PUBLIC' &&
+                  d.participantCount == 0 &&
+                  d.get('pinLocked', false) == false &&
+                  d.get('roomPinCode', '') == '') ||
+                 (rId != 'vox_chat_official' &&
+                  d.get('officialVoxChat', false) == false &&
+                  d.hostId == request.auth.uid &&
+                  d.title.size() >= 3 &&
+                  callerPassesProfileChecks(true, false, false, false) &&
+                  (!('hostTier' in d) || isAllowedStaffTierClaim(d.hostTier)))
+               );
+      }
+
+      allow create: if isSignedIn() && isOkPath(roomId) && canCreateRoom(roomId, incoming());
+
+      function isValidRoomUpdateFields(n, o, dk, adm) {
+        return !('officialVoxChat' in dk) &&
+               !('maxPrivateUsers' in dk) &&
+               (!('hiddenFromLobby' in dk) || (n.hiddenFromLobby is bool && o.get('officialVoxChat', false) == true && adm)) &&
+               (!('title' in dk) || isStr0(n.title, 60)) &&
+               (!('topic' in dk) || isStr0(n.topic, 160)) &&
+               (!('visibility' in dk) || n.visibility in ['PUBLIC', 'PRIVATE']) &&
+               (!('status' in dk) || n.status in ['LIVE', 'CLOSED']) &&
+               (!('slowModeSeconds' in dk) || n.slowModeSeconds in [0, 3, 10, 30]) &&
+               (!('maxSpeakers' in dk) || (n.maxSpeakers is int && n.maxSpeakers >= 2 && n.maxSpeakers <= 12)) &&
+               (!('participantCount' in dk) || (isNonNeg(n.participantCount) && n.participantCount <= 1000)) &&
+               (!('pinLocked' in dk) || !n.pinLocked || n.get('roomPinCode', '').size() == 4) &&
+               (!('roomPinCode' in dk) || n.roomPinCode == '' || (n.roomPinCode is string && n.roomPinCode.matches('^[0-9]{4}$'))) &&
+               (!('moderatorIds' in dk) || (isBoundedStringList(n.moderatorIds, 20) && o.hostId in n.moderatorIds)) &&
+               (!('micOverrideAtMillis' in dk) || isOptNonNeg(n, 'micOverrideAtMillis')) &&
+               (!('micOverrideByName' in dk) || isOptStr0(n, 'micOverrideByName', 40));
+      }
+
+      function isValidRoomPinFields(newData, diffKeys) {
+        return (!('pinnedMessageId' in diffKeys) || isOptStr0(newData, 'pinnedMessageId', 128)) &&
+               (!('pinnedMessageText' in diffKeys) || isOptStr0(newData, 'pinnedMessageText', 300)) &&
+               (!('pinnedMessageSenderName' in diffKeys) || isOptStr0(newData, 'pinnedMessageSenderName', 40)) &&
+               (!('pinnedByUserId' in diffKeys) || isOptStr0(newData, 'pinnedByUserId', 128)) &&
+               (!('pinnedByName' in diffKeys) || isOptStr0(newData, 'pinnedByName', 40)) &&
+               (!('pinnedAtMillis' in diffKeys) || isOptNonNeg(newData, 'pinnedAtMillis'));
+      }
+
+      function canStaffOrHostUpdateRoom(n, o, dk) {
+        let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+        let adm = st == 'ADMIN';
+        let sup = st == 'SUPPORT';
+        return isValidRoomUpdateFields(n, o, dk, adm) && (
+                 canHostOrAdminUpdateRoom(n, o, dk, adm, sup) ||
+                 canModOrSupportUpdateRoom(n, o, dk, sup)
+               );
+      }
+
+      function canHostOrAdminUpdateRoom(newData, oldData, dk, adm, sup) {
+        return dk.hasOnly([
+                 'status', 'hiddenFromLobby', 'title', 'topic', 'category', 'coverKey', 'visibility',
+                 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
+                 'linksBlocked', 'roomLocked', 'pinLocked', 'roomPinCode', 'stageMicLocked',
+                 'adminMicPriorityActive', 'micOverrideAtMillis', 'micOverrideByName',
+                 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
+                 'slowModeSeconds', 'maxSpeakers',
+                 'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
+                 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
+                 'mutedUserIds', 'blockedWords', 'updatedAt'
+               ]) &&
+               (oldData.hostId == request.auth.uid || adm || (oldData.get('officialVoxChat', false) == true && sup)) &&
+               (oldData.status == 'LIVE' || (oldData.get('officialVoxChat', false) == true && adm)) &&
+               (newData.status == 'LIVE' || oldData.hostId == request.auth.uid || adm) &&
+               (!('adminMicPriorityActive' in dk) || adm);
+      }
+
+      function canModOrSupportUpdateRoom(newData, oldData, dk, sup) {
+        return oldData.status == 'LIVE' &&
+               dk.hasOnly([
+                 'topic', 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
+                 'linksBlocked', 'roomLocked', 'stageMicLocked',
+                 'micOverrideAtMillis', 'micOverrideByName',
+                 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
+                 'slowModeSeconds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
+                 'mutedUserIds', 'blockedWords', 'updatedAt'
+               ]) &&
+               (request.auth.uid in oldData.moderatorIds || sup) &&
+               newData.status == 'LIVE';
+      }
+
+      function canParticipantUpdateRoomState(newData, oldData, dk) {
+        return oldData.status == 'LIVE' && (
+          (dk.hasOnly([
+             'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+             'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt'
+           ]) &&
+           !(request.auth.uid in oldData.bannedUserIds) && !isBouncedFromRoom(oldData, request.auth.uid) &&
+           ((newData.get('pinnedMessageId', '') == '' &&
+             newData.get('pinnedMessageText', '') == '' &&
+             newData.get('pinnedMessageSenderName', '') == '' &&
+             newData.get('pinnedByUserId', '') == '' &&
+             newData.get('pinnedByName', '') == '' &&
+             newData.get('pinnedAtMillis', 0) == 0) ||
+            (newData.get('pinnedMessageId', '').size() >= 1 &&
+             newData.get('pinnedByUserId', '') == request.auth.uid &&
+             newData.get('pinnedAtMillis', 0) > 0 &&
+             isOptStr0(newData, 'pinnedMessageId', 128) &&
+             isOptStr0(newData, 'pinnedMessageText', 300) &&
+             isOptStr0(newData, 'pinnedMessageSenderName', 40) &&
+             isOptStr0(newData, 'pinnedByName', 40)))) ||
+          (oldData.get('officialVoxChat', false) != true &&
+           'participantCount' in dk &&
+           dk.hasOnly(['status', 'participantCount', 'updatedAt']) &&
+           oldData.participantCount <= 1 &&
+           newData.status == 'CLOSED' &&
+           newData.participantCount == 0) ||
+          (dk.hasOnly(['participantCount', 'updatedAt']) &&
+           (newData.participantCount == oldData.participantCount + 1 ||
+            newData.participantCount == oldData.participantCount - 1) &&
+           (!(request.auth.uid in oldData.bannedUserIds) || isStaff())) ||
+          (dk.hasOnly(['bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash', 'updatedAt']) &&
+           isOptMap(newData, 'bouncedDevicesByHash', 100) &&
+           newData.bouncedUntilByUserId.diff(oldData.get('bouncedUntilByUserId', {})).affectedKeys().hasOnly([request.auth.uid]) &&
+           newData.bouncedUntilByUserId[request.auth.uid] > request.time.toMillis())
+        );
+      }
+
+      function canStaffOrHostUpdateRoomRule(n, o) {
+        let dk = n.diff(o).affectedKeys();
+        return isTs(n.updatedAt) &&
+               isValidRoomPinFields(n, dk) &&
+               canStaffOrHostUpdateRoom(n, o, dk);
+      }
+
+      function canParticipantUpdateRoomRule(n, o) {
+        let dk = n.diff(o).affectedKeys();
+        return isTs(n.updatedAt) &&
+               canParticipantUpdateRoomState(n, o, dk);
+      }
+
+      allow update: if isSignedIn() && canStaffOrHostUpdateRoomRule(incoming(), existing());
+
+      allow update: if isSignedIn() && canParticipantUpdateRoomRule(incoming(), existing());
+
+      allow delete: if isSignedIn() &&
+                       !existing().get('officialVoxChat', false) &&
+                       (existing().hostId == request.auth.uid ||
+                        isAdm() ||
+                        existing().participantCount <= 1);
+
+      // --- 2a. ROOM PARTICIPANTS SUBCOLLECTION ---
+      match /participants/{participantId} {
+        allow get: if isSignedIn() &&
+                      (resource == null
+                        ? (participantId == request.auth.uid || isRoomHostOrMod(roomId))
+                        : existing().roomId == roomId);
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+
+        function canCreateParticipant(rId, pId, data) {
+          let room = roomDoc(rId).data;
+          let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+          let up = /databases/$(database)/documents/users/$(request.auth.uid);
+          return pId == request.auth.uid &&
+                 data.userId == request.auth.uid &&
+                 data.roomId == rId &&
+                 isValidParticipant(data) &&
+                 room.status == 'LIVE' &&
+                 (!('staffTier' in data) || data.staffTier == 'USER' ||
+                  (data.staffTier == 'ADMIN' && st == 'ADMIN') ||
+                  (data.staffTier == 'SUPPORT' && (st in ['ADMIN', 'SUPPORT']))) &&
+                 (data.mutedByMod == (request.auth.uid in room.mutedUserIds)) &&
+                 (st == 'ADMIN' || (
+                   (!data.get('invisible', false) || canInvMode() || room.hostId == request.auth.uid) &&
+                   (!data.get('invisible', false) || !data.micActive) &&
+                   (!exists(up) || isProfileAllowed(get(up).data, false, true, data.micActive, data.camActive)) &&
+                   !(request.auth.uid in room.bannedUserIds) &&
+                   !isBouncedFromRoom(room, request.auth.uid) &&
+                   (data.get('invisible', false) || roomUnderPrivateCap(room)) &&
+                   (!data.mutedByMod || !data.micActive) &&
+                   (!data.micActive || !room.get('adminMicPriorityActive', false)) &&
+                   (
+                     (data.role == 'HOST' && room.hostId == request.auth.uid) ||
+                     ((room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds || st == 'SUPPORT') &&
+                      data.role in ['MODERATOR', 'SPEAKER', 'LISTENER']) ||
+                     (data.role in ['SPEAKER', 'LISTENER'] &&
+                      !room.roomLocked &&
+                      (!room.get('pinLocked', false) || data.get('enteredPin', '') == room.roomPinCode))
+                   )
+                 ));
+        }
+
+        function canUpdateParticipant(rId, pId, data, oldData) {
+          let room = roomDoc(rId).data;
+          let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+          let dk = data.diff(oldData).affectedKeys();
+          let up = /databases/$(database)/documents/users/$(request.auth.uid);
+          return isTs(data.updatedAt) &&
+                 isStr(data.displayName, 1, 40) &&
+                 data.role in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER'] &&
+                 data.micActive is bool && data.camActive is bool &&
+                 data.handRaised is bool && data.mutedByMod is bool &&
+                 data.speakingLevel is number && data.speakingLevel >= 0.0 && data.speakingLevel <= 1.0 && (
+                   (st == 'ADMIN' &&
+                    dk.hasOnly([
+                      'displayName', 'avatarColorHex', 'role', 'staffTier', 'invisible',
+                      'micActive', 'camActive', 'handRaised', 'mutedByMod', 'speakingLevel', 'updatedAt'
+                    ])) ||
+                   ((!data.get('invisible', false) || canInvMode() || room.hostId == request.auth.uid) &&
+                    (!data.get('invisible', false) || !data.micActive) && (
+                      (request.auth.uid == pId &&
+                       (!oldData.mutedByMod || !data.micActive) &&
+                       (!data.micActive || !room.get('adminMicPriorityActive', false)) &&
+                       (!exists(up) || isProfileAllowed(get(up).data, false, false, data.micActive, data.camActive)) &&
+                       (!('staffTier' in data) || data.staffTier == 'USER' ||
+                        (data.staffTier == 'SUPPORT' && (st in ['ADMIN', 'SUPPORT']))) &&
+                       dk.hasOnly([
+                         'displayName', 'avatarColorHex', 'staffTier', 'invisible',
+                         'micActive', 'camActive', 'handRaised', 'speakingLevel', 'updatedAt'
+                       ])) ||
+                      (request.auth.uid != pId &&
+                       (room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds || st == 'SUPPORT') &&
+                       !isTargetAdmin(pId) &&
+                       (!data.micActive || oldData.micActive == data.micActive) &&
+                       dk.hasOnly([
+                         'role', 'staffTier', 'micActive', 'camActive', 'handRaised',
+                         'mutedByMod', 'speakingLevel', 'updatedAt'
+                       ]))
+                    ))
+                 );
+        }
+
+        allow create: if isSignedIn() &&
+                         isOkPath(participantId) &&
+                         roomExists(roomId) &&
+                         canCreateParticipant(roomId, participantId, incoming());
+
+        allow update: if isSignedIn() &&
+                         roomExists(roomId) &&
+                         canUpdateParticipant(roomId, participantId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         (request.auth.uid == participantId ||
+                          (isRoomHostOrMod(roomId) && (!isTargetAdmin(participantId) || isAdm())));
+      }
+
+      // --- 2b. ROOM MESSAGES SUBCOLLECTION ---
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && (resource == null || resource.data.roomId == roomId);
+
+        function canCreateRoomMessage(rId, d) {
+          let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+          let room = roomDoc(rId).data;
+          let sTier = d.get('senderTier', 'USER');
+          return d.roomId == rId &&
+                 d.senderId == request.auth.uid &&
+                 d.deletedByMod == false &&
+                 room.status == 'LIVE' &&
+                 (st in ['ADMIN', 'SUPPORT'] || d.text.size() <= 300) &&
+                 (sTier == 'USER' ||
+                  (sTier == 'SUPPORT' && (st in ['ADMIN', 'SUPPORT'])) ||
+                  (sTier == 'ADMIN' && st == 'ADMIN')) &&
+                 (st == 'ADMIN' || (
+                   callerMsgProfileOk() &&
+                   !(request.auth.uid in room.bannedUserIds) &&
+                   !isBouncedFromRoom(room, request.auth.uid) &&
+                   !(request.auth.uid in room.mutedUserIds)
+                 ));
+        }
+
+        function canUpdateRoomMessage(rId, inc, old) {
+          let room = roomDoc(rId).data;
+          return ((room.hostId == request.auth.uid || request.auth.uid in room.moderatorIds || isStaff()) &&
+                  inc.deletedByMod == true &&
+                  isStr0(inc.text, 500) &&
+                  changedOnly(['text', 'deletedByMod', 'updatedAt'])) ||
+                 canToggleMessageReactionWithRoom(room, inc, old);
+        }
+
+        allow create: if isSignedIn() &&
+                         isOkPath(messageId) &&
+                         isValidMessage(incoming()) &&
+                         roomExists(roomId) &&
+                         canCreateRoomMessage(roomId, incoming());
+
+        allow update: if isSignedIn() &&
+                         isTs(incoming().updatedAt) &&
+                         roomExists(roomId) &&
+                         canUpdateRoomMessage(roomId, incoming(), existing());
+
+        allow delete: if isSignedIn() &&
+                         (existing().senderId == request.auth.uid ||
+                          isRoomHostOrMod(roomId) ||
+                          (existing().createdAt is timestamp &&
+                           request.time.toMillis() - existing().createdAt.toMillis() >= 14400000));
+      }
+
+      // --- 2c. ROOM MODERATION AUDIT LOGS SUBCOLLECTION ---
+      match /modLogs/{logId} {
+        allow read: if isSignedIn() && (isStaff() || (roomExists(roomId) && isRoomHostOrModOnly(roomId)));
+
+        allow create: if isSignedIn() &&
+                         isOkPath(logId) &&
+                         incoming().roomId == roomId &&
+                         incoming().actorId == request.auth.uid &&
+                         isValidModLog(incoming()) &&
+                         roomExists(roomId) &&
+                         (incoming().actionType == 'AUTO_MOD' || isRoomHostOrMod(roomId));
+
+      }
+    }
+
+    function canCreateSafetyReport(reportId, d) {
+      let rrl = /databases/$(database)/documents/reportRateLimits/$(request.auth.uid);
+      let dt = /databases/$(database)/documents/directThreads/$(d.roomId);
+      let pp = /databases/$(database)/documents/profilePosts/$(d.roomId);
+      return isValidSafetyReport(d) && (
+               (d.targetUserId == request.auth.uid &&
+                d.roomHostId == 'SYSTEM_AUTOMOD' &&
+                d.category in ['SPAM_SCAM', 'IMPERSONATION']) ||
+               (existsAfter(rrl) &&
+                getAfter(rrl).data.lastReportId == reportId &&
+                getAfter(rrl).data.lastTargetUserId == d.targetUserId && (
+                  (roomExists(d.roomId) && roomDoc(d.roomId).data.hostId == d.roomHostId) ||
+                  (exists(dt) && request.auth.uid in get(dt).data.participantIds && d.roomHostId == request.auth.uid) ||
+                  (exists(pp) && d.roomHostId == request.auth.uid && d.targetUserId != request.auth.uid)
+                ))
+             );
+    }
+
+    // --- 3. SAFETY REPORTS COLLECTION ---
+    match /safetyReports/{reportId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.reporterId == request.auth.uid ||
+                     isStaff()
+                   );
+
+      allow create: if isSignedIn() &&
+                       isOkPath(reportId) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().resolutionNote == '' &&
+                       canCreateSafetyReport(reportId, incoming());
+
+      allow update: if isSignedIn() &&
+                       incoming().status in ['RESOLVED', 'DISMISSED'] &&
+                       isStr0(incoming().resolutionNote, 300) &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly(['status', 'resolutionNote', 'updatedAt']) &&
+                       (isStaff() ||
+                        (existing().get('status', 'OPEN') == 'OPEN' &&
+                         existing().get('reporterId', '') == request.auth.uid));
+
+      allow delete: if isAdmin();
+    }
+
+    function canSelfOrAdminWriteDirectory(userId, newData) {
+      let boot = isBootstrappedEmail();
+      let st = boot ? 'ADMIN' : staffTierOf(request.auth.uid);
+      let adm = st == 'ADMIN';
+      let staff = st in ['ADMIN', 'SUPPORT'];
+      return (request.auth.uid == userId || adm) &&
+             isValidDirectoryEntry(newData, adm) && (
+               (request.auth.uid == userId &&
+                (newData.staffTier == 'USER' || (newData.staffTier == 'SUPPORT' && staff) || (newData.staffTier == 'ADMIN' && adm)) &&
+                isAllowedDirectoryClaims(newData, staff)) ||
+               (adm && (boot || !isTargetAppOwner(userId)))
+             );
+    }
+
+    function canSupportOrGiftUpdateDirectory(userId, newData, oldData) {
+      let dk = newData.diff(oldData).affectedKeys();
+      return dk.hasAny([
+               'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+               'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
+               'profileBoostedUntilMillis', 'disableMessaging'
+             ]) &&
+             isTs(newData.updatedAt) &&
+             isOptBool(newData, 'proMember') &&
+             isOptNonNeg(newData, 'proExpiresAtMillis') &&
+             isOptBool(newData, 'proLifetime') &&
+             newData.get('proTier', 'FREE') in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS'] &&
+             isOptNonNeg(newData, 'spotlightFrameUntilMillis') &&
+             isOptNonNeg(newData, 'profileBoostedUntilMillis') &&
+             isOptBool(newData, 'disableMessaging') && (
+               (isSup() && !isTargetAppOwner(userId) && !isBusinessProfile(oldData) &&
+                dk.hasOnly([
+                  'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+                  'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
+                  'profileBoostedUntilMillis', 'disableMessaging', 'updatedAt'
+                ])) ||
+               (request.auth.uid != userId &&
+                newData.proMember == true && newData.proTier == 'PRO' &&
+                dk.hasOnly(['proMember', 'proTier', 'proExpiresAtMillis', 'updatedAt']) &&
+                callerPaidPointsInBatch(15))
+             );
+    }
+
+    // --- 4. PUBLIC USER DIRECTORY (Non-sensitive friend discovery & 1-day trial preview) ---
+    match /userDirectory/{userId} {
+      allow read: if true;
+
+      allow create, update: if isSignedIn() &&
+                               isOkPath(userId) &&
+                               incoming().userId == userId &&
+                               canSelfOrAdminWriteDirectory(userId, incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid != userId &&
+                       incoming().userId == existing().userId &&
+                       canSupportOrGiftUpdateDirectory(userId, incoming(), existing());
+
+      allow delete: if isSignedIn() && (request.auth.uid == userId || canAdmMod(userId));
+    }
+
+    // --- 5. FRIENDSHIPS & FRIEND REQUESTS ---
+    match /friendships/{friendshipId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     request.auth.uid in resource.data.userIds ||
+                     isAdm()
+                   );
+
+      allow create: if isSignedIn() &&
+                       !isCallerSubAccount() &&
+                       incoming().requesterId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       isAllowedStaffTierClaim(incoming().requesterTier) &&
+                       isValidFriendship(incoming());
+
+      allow update: if isSignedIn() &&
+                       existing().status == 'PENDING' &&
+                       incoming().status == 'ACCEPTED' &&
+                       existing().recipientId == request.auth.uid &&
+                       isStr(incoming().recipientName, 1, 40) &&
+                       (!('familyFriendConfirmed' in incoming()) || incoming().familyFriendConfirmed is bool) &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly([
+                         'status', 'recipientName', 'recipientHandle',
+                         'recipientColorHex', 'recipientTier', 'familyFriendConfirmed', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       (request.auth.uid in existing().userIds || isAdm());
+    }
+
+    function canStaffGetDirectThread(d) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return (st == 'ADMIN' && !isPrivateBizThread(d)) ||
+             (st in ['ADMIN', 'SUPPORT'] && isGroupStaffAccessOpen(d));
+    }
+
+    function canStaffReadDmMsg(threadId, coId) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return (st == 'ADMIN' && coId == '') ||
+             (st in ['ADMIN', 'SUPPORT'] && isGroupStaffAccessOpen(get(/databases/$(database)/documents/directThreads/$(threadId)).data));
+    }
+
+    // --- 6. DIRECT PRIVATE MESSAGE & GROUP CHAT THREADS ---
+    match /directThreads/{threadId} {
+      allow get: if isSignedIn() &&
+                    (resource == null ||
+                     request.auth.uid in existing().participantIds ||
+                     existing().get('companyOwnerId', '') == request.auth.uid ||
+                     canSubAccountJoinCompanyThread(threadId, existing()) ||
+                     canStaffGetDirectThread(existing()));
+
+      allow list: if isSignedIn() && (
+                     request.auth.uid in resource.data.participantIds ||
+                     resource.data.companyOwnerId == request.auth.uid ||
+                     (isStaff() && (resource.data.staffHelpRequested == true || resource.data.reportStaffAccessOpen == true || resource.data.voxOfficial == true))
+                   );
+
+      allow create: if isSignedIn() && canCreateDirectThread(incoming());
+
+      allow update: if isSignedIn() && canUpdateDmMsgRule(incoming(), existing());
+
+      allow update: if isSignedIn() && canUpdateDmPinOrCallRule(incoming(), existing());
+
+      allow update: if isSignedIn() && canUpdateDmCtrlRule(threadId, incoming(), existing());
+
+      allow update: if isSignedIn() && canUpdateDmGrpModRule(incoming(), existing());
+
+      allow delete: if isSignedIn() &&
+                       (request.auth.uid in existing().participantIds ||
+                        existing().get('companyOwnerId', '') == request.auth.uid ||
+                        isAdm());
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && (
+                       request.auth.uid in resource.data.participantIds ||
+                       resource.data.companyOwnerId == request.auth.uid ||
+                       canStaffReadDmMsg(threadId, resource.data.get('companyOwnerId', ''))
+                     );
+
+        allow create: if isSignedIn() &&
+                         isOkPath(messageId) &&
+                         incoming().threadId == threadId &&
+                         incoming().senderId == request.auth.uid &&
+                         canCreateDmMessage(threadId, incoming());
+
+        allow update: if isSignedIn() && (
+                         (request.auth.uid in existing().participantIds && (
+                           (changedOnly(['reactionsByUserId']) &&
+                            incoming().reactionsByUserId is map && incoming().reactionsByUserId.size() <= 20 &&
+                            canToggleDirectMessageReaction(incoming(), existing())) ||
+                           (changedOnly(['hiddenByUserIds']) &&
+                            canHideDirectMessageForSelf(incoming(), existing()))
+                         )) ||
+                         (get(/databases/$(database)/documents/directThreads/$(threadId)).data.get('voxOfficial', false) == true &&
+                          isStr(incoming().text, 1, 500) &&
+                          ((isAdm() && changedOnly(['text', 'senderName']) && isStr(incoming().senderName, 1, 40)) ||
+                           (isSup() && existing().senderId == request.auth.uid && existing().senderTier != 'ADMIN' && changedOnly(['text']))))
+                       );
+
+        allow delete: if isSignedIn() &&
+                         isOkPath(messageId) &&
+                         ((existing().senderId == request.auth.uid && existing().senderTier != 'ADMIN') ||
+                          (request.auth.uid in existing().participantIds &&
+                           get(/databases/$(database)/documents/directThreads/$(threadId)).data.get('voxOfficial', false) != true &&
+                           existing().createdAt is timestamp &&
+                           (request.time.toMillis() - existing().createdAt.toMillis() >= 43200000 ||
+                            (existing().get('expiresAtMillis', 0) > 0 && existing().get('expiresAtMillis', 0) <= request.time.toMillis()))) ||
+                          existing().get('companyOwnerId', '') == request.auth.uid ||
+                          isAdm());
+      }
+    }
+
+    // --- 6b. PAID PRIVATE MESSAGE ACCESS PASSES ($5 to app owner; recipient earns +1 usable point; kickable by recipient) ---
+    match /dmAccessPasses/{passId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.senderId == request.auth.uid ||
+                     resource.data.recipientId == request.auth.uid ||
+                     isStaff()
+                   );
+
+      allow create: if isSignedIn() &&
+                       incoming().senderId == request.auth.uid &&
+                       incoming().senderId != incoming().recipientId &&
+                       passId == incoming().senderId + '_' + incoming().recipientId &&
+                       incoming().active == true &&
+                       incoming().kicked == false &&
+                       isValidDmAccessPass(incoming());
+
+      allow update: if isSignedIn() &&
+                       isTs(incoming().updatedAt) && (
+                         ((existing().recipientId == request.auth.uid || isAdm()) &&
+                          incoming().active == false &&
+                          incoming().kicked == true &&
+                          changedOnly(['active', 'kicked', 'updatedAt'])) ||
+                         (isStaff() &&
+                          incoming().active == false &&
+                          changedOnly(['active', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       (existing().recipientId == request.auth.uid || isAdm());
+    }
+
+    // --- 7. PROFILE POSTS (Public Updates, Pictures, Comments, Shares & Discovery Boosts) ---
+    match /profilePosts/{postId} {
+      allow read: if isSignedIn() || (resource != null && resource.data.locked == false);
+
+      function canCreateProfilePost(d) {
+        let up = /databases/$(database)/documents/users/$(request.auth.uid);
+        let hasU = exists(up);
+        let u = hasU ? get(up).data : {};
+        let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+        let adm = st == 'ADMIN';
+        let staff = st in ['ADMIN', 'SUPPORT'];
+        return d.authorId == request.auth.uid &&
+               d.likedByUserIds.size() == 0 &&
+               d.get('unlockedByUserIds', []).size() == 0 &&
+               d.get('commentCount', 0) == 0 &&
+               d.get('shareCount', 0) == 0 &&
+               (!('sharedFromPostId' in d) || d.sharedFromPostId == '' ||
+                (!d.get('locked', false) && isOriginalPostShareable(d.sharedFromPostId))) &&
+               ((d.get('boostedAtMillis', 0) == 0 && d.get('boostedUntilMillis', 0) == 0) ||
+                (isValidBoostWindow(d) && callerPaidPointsWithStaff(5, staff))) &&
+               (!('locked' in d) || !d.locked || (hasU && isAdultVerifiedProfile(u))) &&
+               (d.imageBase64.size() == 0 || !hasU || (isUnderPicLimit(u) && (isPaidProfileData(u) || isUnderWeeklyDiscoveryPhotoLimit(u) || staff))) &&
+               (d.authorTier == 'USER' || (d.authorTier == 'ADMIN' && adm) || (d.authorTier == 'SUPPORT' && staff)) &&
+               (adm || ((!hasU || isProfileAllowed(u, false, false, false, false)) && !isModFileSuspended(request.auth.uid))) &&
+               isValidProfilePost(d);
+      }
+
+      allow create: if isSignedIn() &&
+                       isOkPath(postId) &&
+                       canCreateProfilePost(incoming());
+
+      allow update: if isSignedIn() &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isTs(incoming().updatedAt) &&
+                       canUpdateProfilePost(incoming(), existing());
+
+      allow delete: if isSignedIn() &&
+                       (existing().authorId == request.auth.uid || isStaff());
+
+      // --- 7a. POST COMMENTS SUBCOLLECTION ---
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+
+        allow create: if isSignedIn() &&
+                         isOkPath(commentId) &&
+                         incoming().postId == postId &&
+                         incoming().authorId == request.auth.uid &&
+                         (!('reactionsByUserId' in incoming()) || incoming().reactionsByUserId.size() == 0) &&
+                         isAllowedStaffTierClaim(incoming().authorTier) &&
+                         callerPassesProfileChecks(false, false, false, false) &&
+                         isValidPostComment(incoming()) &&
+                         exists(/databases/$(database)/documents/profilePosts/$(postId));
+
+        allow update: if isSignedIn() &&
+                         changedOnly(['reactionsByUserId']) &&
+                         canTogglePostCommentReaction(incoming(), existing()) &&
+                         exists(/databases/$(database)/documents/profilePosts/$(postId));
+
+        allow delete: if isSignedIn() &&
+                         (existing().authorId == request.auth.uid ||
+                          (exists(/databases/$(database)/documents/profilePosts/$(postId)) &&
+                           get(/databases/$(database)/documents/profilePosts/$(postId)).data.authorId == request.auth.uid) ||
+                          isStaff());
+      }
+
+      // --- 7b. STORY VIDEO CLIPS CHUNKS SUBCOLLECTION ---
+      match /storyChunks/{chunkId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().chunkIndex is int &&
+                         incoming().chunkIndex >= 0 &&
+                         incoming().chunkIndex < 16 &&
+                         incoming().dataBase64 is string &&
+                         incoming().dataBase64.size() <= 680000;
+        allow delete: if isSignedIn() &&
+                         (existing().authorId == request.auth.uid || isStaff());
+      }
+    }
+
+    // --- 8. CREATOR SUBSCRIPTIONS ($15/month unlocks all locked photos by creator) ---
+    match /creatorSubscriptions/{subId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.subscriberId == request.auth.uid ||
+                     resource.data.creatorId == request.auth.uid ||
+                     isStaff()
+                   );
+
+      allow create: if isSignedIn() &&
+                       incoming().subscriberId == request.auth.uid &&
+                       incoming().subscriberId != incoming().creatorId &&
+                       subId == incoming().subscriberId + '_' + incoming().creatorId &&
+                       incoming().active == true &&
+                       isAdultVerifiedCaller() &&
+                       isValidCreatorSubscription(incoming());
+
+      allow update: if isSignedIn() &&
+                       isTs(incoming().updatedAt) && (
+                         (existing().subscriberId == request.auth.uid &&
+                          incoming().active is bool &&
+                          isStr(incoming().creatorName, 1, 40) &&
+                          incoming().expiresAtMillis is int && incoming().expiresAtMillis > request.time.toMillis() &&
+                          changedOnly([
+                            'creatorName', 'active', 'expiresAtMillis', 'updatedAt'
+                          ])) ||
+                         (isStaff() &&
+                          incoming().active == false &&
+                          incoming().expiresAtMillis == 0 &&
+                          incoming().refunded == true &&
+                          changedOnly([
+                            'active', 'expiresAtMillis', 'refunded', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       (existing().subscriberId == request.auth.uid || isAdm());
+    }
+
+    function isTxAgeOk(d) {
+      let up = /databases/$(database)/documents/users/$(request.auth.uid);
+      return !(d.type in ['BUY_POINTS', 'PRO_MEMBERSHIP']) ||
+             !exists(up) ||
+             isAge13VerifiedProfile(get(up).data) ||
+             isAdm();
+    }
+
+    // --- 9. POINT TRANSACTIONS & REVENUE SPLIT LEDGER (Append-Only; Staff Refund Marking Only) ---
+    match /pointTransactions/{txId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.buyerId == request.auth.uid ||
+                     resource.data.creatorId == request.auth.uid ||
+                     isStaff()
+                   );
+
+      allow create: if isSignedIn() &&
+                       isOkPath(txId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       isValidPointTransaction(incoming()) &&
+                       isTxAgeOk(incoming());
+
+      allow update: if isSignedIn() && isStaff() &&
+                       !existing().get('refunded', false) &&
+                       incoming().refunded == true &&
+                       incoming().refundedById == request.auth.uid &&
+                       incoming().refundedAtMillis is int && incoming().refundedAtMillis > 0 &&
+                       isStr(incoming().refundedByName, 1, 40) &&
+                       isStr(incoming().refundReason, 1, 300) &&
+                       changedOnly(['refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason']);
+
+    }
+
+    // --- 10. GLOBAL APP CONFIG (Login Screen News Banner & Trial Login Toggle) ---
+    match /appConfig/{configId} {
+      allow get: if configId == 'global';
+
+      allow create, update: if isAdmin() &&
+                               configId == 'global' &&
+                               isValidAppConfig(incoming());
+    }
+
+    // --- 11. ADMIN & STAFF ROOM TRANSFERS (Send User to a Different Room) ---
+    match /roomTransfers/{userId} {
+      allow read: if isSignedIn() && (isStaff() || request.auth.uid == userId);
+
+      allow create: if isSignedIn() &&
+                       isOkPath(userId) &&
+                       isStaff() &&
+                       incoming().movedByAdminId == request.auth.uid &&
+                       incoming().consumed == false &&
+                       isValidRoomTransfer(incoming(), userId);
+
+      allow update: if isSignedIn() && (
+                         (isStaff() &&
+                          incoming().movedByAdminId == request.auth.uid &&
+                          isValidRoomTransfer(incoming(), userId)) ||
+                         (request.auth.uid == userId &&
+                          existing().consumed == false &&
+                          incoming().consumed == true &&
+                          changedOnly(['consumed']))
+                       );
+
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isStaff());
+    }
+
+    function canUpdateSupportTicket(inc, old) {
+      let dk = inc.diff(old).affectedKeys();
+      let validEdit = inc.category in ['ACCOUNT', 'BILLING', 'SAFETY', 'BUG', 'OTHER'] &&
+                      isStr(inc.subject, 2, 100) && isStr(inc.message, 4, 600);
+      return inc.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] && isTs(inc.updatedAt) && (
+        (isStaff() && isStr0(inc.staffResponse, 500) &&
+         isOptStr0(inc, 'assignedStaffId', 128) && isOptStr0(inc, 'assignedStaffName', 40) &&
+         validEdit &&
+         dk.hasOnly(['status', 'staffResponse', 'assignedStaffId', 'assignedStaffName', 'category', 'subject', 'message', 'updatedAt'])) ||
+        (old.requesterId == request.auth.uid && (
+          (inc.status == 'RESOLVED' && dk.hasOnly(['status', 'updatedAt'])) ||
+          (validEdit && dk.hasOnly(['category', 'subject', 'message', 'updatedAt']))
+        ))
+      );
+    }
+
+    // --- 12. SUPPORT TICKETS (Created from Discovery Support Tab, managed by Admin/Support) ---
+    match /supportTickets/{ticketId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.requesterId == request.auth.uid ||
+                     isStaff()
+                   );
+
+      allow create: if isSignedIn() &&
+                       isOkPath(ticketId) &&
+                       incoming().requesterId == request.auth.uid &&
+                       isAllowedStaffTierClaim(incoming().requesterTier) &&
+                       incoming().status == 'OPEN' &&
+                       incoming().staffResponse == '' &&
+                       isValidSupportTicket(incoming());
+
+      allow update: if isSignedIn() && canUpdateSupportTicket(incoming(), existing());
+
+      allow delete: if isSignedIn() &&
+                       (isStaff() || existing().requesterId == request.auth.uid);
+    }
+
+    // --- 13. USER FOLLOWS (Followers & Following Relationships) ---
+    match /userFollows/{followId} {
+      allow read: if true;
+
+      allow create: if isSignedIn() &&
+                       followId.size() >= 4 && followId.size() <= 260 &&
+                       followId == request.auth.uid + '__' + incoming().followingId &&
+                       incoming().followerId == request.auth.uid &&
+                       isValidUserFollow(incoming());
+
+      allow delete: if isSignedIn() &&
+                       (existing().followerId == request.auth.uid || isAdm());
+    }
+
+    // --- 14. APP-WIDE ADMIN BROADCASTS (Admin Messages to All Users) ---
+    match /appBroadcasts/{broadcastId} {
+      allow read: if isSignedIn();
+
+      allow create: if isOkPath(broadcastId) &&
+                       isAdmin() &&
+                       incoming().senderId == request.auth.uid &&
+                       isValidAppBroadcast(incoming());
+
+      allow delete: if isAdmin();
+    }
+
+    // --- 15. REELS (Deprecated/Removed — legacy read-only compatibility) ---
+    match /reels/{path=**} {
+      allow read: if isSignedIn();
+    }
+
+    // --- 16. INVITE-A-FRIEND REFERRALS (+2 Points Each Upon Verified Account + First PTT Clip) ---
+    match /referrals/{inviteeId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.inviteeId == request.auth.uid ||
+                     resource.data.inviterId == request.auth.uid ||
+                     isAdm()
+                   );
+
+      allow create: if isSignedIn() &&
+                       inviteeId == request.auth.uid &&
+                       incoming().inviteeId == request.auth.uid &&
+                       incoming().inviterId != request.auth.uid &&
+                       incoming().bonusClaimed == false &&
+                       exists(/databases/$(database)/documents/userDirectory/$(incoming().inviterId)) &&
+                       isValidReferralRecord(incoming(), inviteeId);
+
+      allow update: if isSignedIn() &&
+                       inviteeId == request.auth.uid &&
+                       existing().bonusClaimed == false &&
+                       incoming().accountVerified is bool &&
+                       incoming().firstPttSent is bool &&
+                       incoming().bonusClaimed is bool &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly([
+                         'accountVerified', 'firstPttSent', 'bonusClaimed', 'updatedAt'
+                       ]) &&
+                       (!incoming().bonusClaimed ||
+                        (hasVerifiedEmail() &&
+                         incoming().accountVerified == true &&
+                         incoming().firstPttSent == true));
+
+      allow delete: if isAdmin();
+    }
+
+    // --- 17. WHO VIEWED MY PROFILE (/profileViews/{targetUserId}_{viewerId}) ---
+    match /profileViews/{viewId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.targetUserId == request.auth.uid ||
+                     resource.data.viewerId == request.auth.uid ||
+                     isAdm()
+                   );
+
+      allow create, update: if isSignedIn() &&
+                               incoming().viewerId == request.auth.uid &&
+                               incoming().targetUserId != request.auth.uid &&
+                               isAllowedStaffTierClaim(incoming().viewerTier) &&
+                               isValidProfileView(incoming(), viewId);
+
+      allow delete: if isSignedIn() &&
+                       (existing().targetUserId == request.auth.uid ||
+                        existing().viewerId == request.auth.uid ||
+                        isAdm());
+    }
+
+    // --- 18. AUTOMATED 5-STRIKE USER MODERATION FILES & PRIVATE FILE NOTES ---
+    function isValidUserModerationFile(data, userId) {
+      return data.keys().hasOnly([
+               'userId', 'targetName', 'reportCount', 'warningCount',
+               'investigationActive', 'investigationStatus',
+               'suspendedUntilMillis', 'suspendedUntilInvestigationResolved',
+               'suspensionReason', 'lastWarningMessage',
+               'lastWarningAtMillis', 'lastWarningAcknowledgedAtMillis',
+               'lastReportId', 'updatedAt',
+               'pendingAdminReview', 'pendingSuspensionRequestId',
+               'lastResolvedById', 'lastResolvedByName', 'lastResolutionNote',
+               'deletedAccount', 'deletedAtMillis', 'deletedDeviceHash',
+               'deletedHandle', 'deletedFileDecision'
+             ]) &&
+             data.userId == userId && isStr(data.targetName, 1, 40) &&
+             isNonNeg(data.reportCount) && data.reportCount <= 10000 &&
+             isNonNeg(data.warningCount) && data.warningCount <= 10000 &&
+             data.investigationActive is bool &&
+             data.investigationStatus in ['NONE', 'INVESTIGATING', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'SUSPENDED_PENDING_ADMIN_REVIEW', 'RESOLVED'] &&
+             isNonNeg(data.suspendedUntilMillis) && data.suspendedUntilInvestigationResolved is bool &&
+             isOptBool(data, 'pendingAdminReview') &&
+             isOptStr0(data, 'pendingSuspensionRequestId', 128) &&
+             isStr0(data.suspensionReason, 240) && isStr0(data.lastWarningMessage, 300) &&
+             isNonNeg(data.lastWarningAtMillis) && isNonNeg(data.lastWarningAcknowledgedAtMillis) &&
+             isStr0(data.lastReportId, 128) &&
+             isOptStr0(data, 'lastResolvedById', 128) &&
+             isOptStr0(data, 'lastResolvedByName', 40) &&
+             isOptStr0(data, 'lastResolutionNote', 300) &&
+             isOptBool(data, 'deletedAccount') &&
+             isOptNonNeg(data, 'deletedAtMillis') &&
+             isOptStr0(data, 'deletedDeviceHash', 128) &&
+             isOptStr0(data, 'deletedHandle', 40) &&
+             isOptStr0(data, 'deletedFileDecision', 32) &&
+             isTs(data.updatedAt);
+    }
+
+    function isValidUserFileNote(data, userId) {
+      return hasKeysN(data, ['targetUserId', 'reportId', 'strikeNumber', 'actionTaken', 'category', 'reason', 'reporterId', 'reporterName', 'actorRole', 'createdAt'], 10) &&
+             data.targetUserId == userId && isStr0(data.reportId, 128) &&
+             isNonNeg(data.strikeNumber) && data.strikeNumber <= 10000 &&
+             data.actionTaken in ['INVESTIGATION_STARTED', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'INVESTIGATION_RESOLVED', 'SUPPORT_SUSPENSION_REQUESTED', 'ADMIN_REVIEW_COMPLETED', 'STAFF_NOTE'] &&
+             isStr(data.category, 1, 40) && isStr(data.reason, 1, 450) &&
+             isStr(data.reporterId, 1, 128) && isStr(data.reporterName, 1, 40) &&
+             data.actorRole in ['REPORTER', 'SUPPORT', 'ADMIN'] &&
+             isTs(data.createdAt);
+    }
+
+    function isValidReporterStrikeEscalation(newData, oldData, userId) {
+      let newCount = newData.reportCount;
+      let reportPath = /databases/$(database)/documents/safetyReports/$(newData.lastReportId);
+      let now = request.time.toMillis();
+      let sameSusp = newData.suspendedUntilMillis == oldData.suspendedUntilMillis &&
+                     newData.suspendedUntilInvestigationResolved == oldData.suspendedUntilInvestigationResolved;
+      let rp = getAfter(reportPath).data;
+      return request.auth.uid != userId &&
+             !isTargetAdmin(userId) &&
+             newCount == oldData.reportCount + 1 &&
+             newData.get('pendingAdminReview', false) == oldData.get('pendingAdminReview', false) &&
+             newData.lastReportId.size() >= 1 &&
+             newData.lastReportId != oldData.lastReportId &&
+             !exists(reportPath) &&
+             existsAfter(reportPath) &&
+             rp.reporterId == request.auth.uid &&
+             rp.targetUserId == userId &&
+             newData.lastWarningAcknowledgedAtMillis == oldData.lastWarningAcknowledgedAtMillis &&
+             newData.investigationActive == true && (
+               (newCount == 1 && newData.investigationStatus == 'INVESTIGATING' && sameSusp) ||
+               (newCount == 2 && newData.warningCount == oldData.warningCount + 1 &&
+                newData.investigationStatus == 'WARNING_ISSUED' &&
+                newData.lastWarningAtMillis > 0 && newData.lastWarningMessage.size() >= 1 && sameSusp) ||
+               (newCount == 3 && newData.investigationStatus == 'SUSPENDED_1H' &&
+                newData.suspendedUntilMillis >= now + 3480000 && newData.suspendedUntilMillis <= now + 3720000 &&
+                newData.suspendedUntilInvestigationResolved == oldData.suspendedUntilInvestigationResolved) ||
+               (newCount == 4 && newData.investigationStatus == 'SUSPENDED_2H' &&
+                newData.suspendedUntilMillis >= now + 7080000 && newData.suspendedUntilMillis <= now + 7320000 &&
+                newData.suspendedUntilInvestigationResolved == oldData.suspendedUntilInvestigationResolved) ||
+               (newCount >= 5 && newData.investigationStatus == 'SUSPENDED_PENDING_REVIEW' &&
+                newData.suspendedUntilInvestigationResolved == true)
+             );
+    }
+
+    function isBackedBySafetyReportData(d, userId, autoModOnly) {
+      return d.reporterId == request.auth.uid &&
+             d.targetUserId == userId &&
+             (autoModOnly ? d.roomHostId == 'SYSTEM_AUTOMOD' : (request.auth.uid != userId || d.roomHostId == 'SYSTEM_AUTOMOD'));
+    }
+
+    function isBackedBySafetyReport(reportId, userId, autoModOnly) {
+      return reportId.size() >= 1 &&
+             existsAfter(/databases/$(database)/documents/safetyReports/$(reportId)) &&
+             isBackedBySafetyReportData(getAfter(/databases/$(database)/documents/safetyReports/$(reportId)).data, userId, autoModOnly);
+    }
+
+    function canCreateModFile(userId, inc) {
+      let boot = isBootstrappedEmail();
+      let st = boot ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return isValidUserModerationFile(inc, userId) && (
+        (boot || (st == 'ADMIN' && !isTargetAppOwner(userId))) ||
+        (!isTargetAdmin(userId) && (
+          (st == 'SUPPORT' && (!isTargetBusiness(userId) || (!inc.suspendedUntilInvestigationResolved && inc.suspendedUntilMillis == 0))) ||
+          (inc.reportCount == 1 && inc.warningCount == 0 && inc.investigationActive == true &&
+           inc.investigationStatus == 'INVESTIGATING' && inc.suspendedUntilMillis == 0 &&
+           !inc.suspendedUntilInvestigationResolved && !inc.get('pendingAdminReview', false) &&
+           isBackedBySafetyReport(inc.lastReportId, userId, false))
+        ))
+      );
+    }
+
+    function canStaffUpdateModFile(userId, inc, old) {
+      let boot = isBootstrappedEmail();
+      let st = boot ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return (boot ||
+              (st == 'ADMIN' && !isTargetAppOwner(userId)) ||
+              (st == 'SUPPORT' && !isTargetAdmin(userId) &&
+               (!isTargetBusiness(userId) || (!inc.suspendedUntilInvestigationResolved && inc.suspendedUntilMillis == 0)) &&
+               !old.get('pendingAdminReview', false))) &&
+             isStr(inc.targetName, 1, 40) &&
+             isNonNeg(inc.reportCount) && isNonNeg(inc.warningCount) &&
+             inc.investigationActive is bool &&
+             inc.investigationStatus in ['NONE', 'INVESTIGATING', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'SUSPENDED_PENDING_ADMIN_REVIEW', 'RESOLVED'] &&
+             isNonNeg(inc.suspendedUntilMillis) &&
+             inc.suspendedUntilInvestigationResolved is bool;
+    }
+
+    function canNonStaffUpdateModFile(userId, inc, old) {
+      let dk = inc.diff(old).affectedKeys();
+      return (
+        (request.auth.uid == userId && (
+          (isNonNeg(inc.lastWarningAcknowledgedAtMillis) &&
+           dk.hasOnly(['lastWarningAcknowledgedAtMillis', 'updatedAt'])) ||
+          (dk.hasOnly(['targetName', 'reportCount', 'investigationActive', 'investigationStatus', 'suspendedUntilMillis', 'suspensionReason', 'lastReportId', 'updatedAt']) &&
+           inc.reportCount == old.reportCount + 1 &&
+           inc.lastReportId != old.lastReportId &&
+           isBackedBySafetyReport(inc.lastReportId, userId, true)) ||
+          (old.reportCount > 0 && inc.deletedAccount == true &&
+           isNonNeg(inc.deletedAtMillis) && isStr(inc.deletedDeviceHash, 8, 128) &&
+           isOptStr0(inc, 'deletedHandle', 40) && inc.deletedFileDecision == 'PENDING' &&
+           isStr(inc.targetName, 1, 40) &&
+           dk.hasOnly(['targetName', 'deletedAccount', 'deletedAtMillis', 'deletedDeviceHash', 'deletedHandle', 'deletedFileDecision', 'updatedAt']))
+        )) ||
+        (isValidReporterStrikeEscalation(inc, old, userId) &&
+         isStr(inc.targetName, 1, 40) && isNonNeg(inc.suspendedUntilMillis) &&
+         isStr0(inc.suspensionReason, 240) && isStr0(inc.lastWarningMessage, 300) &&
+         isNonNeg(inc.lastWarningAtMillis) &&
+         dk.hasOnly([
+           'targetName', 'reportCount', 'warningCount', 'investigationActive',
+           'investigationStatus', 'suspendedUntilMillis', 'suspendedUntilInvestigationResolved',
+           'suspensionReason', 'lastWarningMessage', 'lastWarningAtMillis',
+           'lastReportId', 'updatedAt'
+         ]))
+      );
+    }
+
+    match /userModerationFiles/{userId} {
+      allow get: if isSignedIn();
+
+      allow list: if isAdminOrSupport();
+
+      allow create: if isSignedIn() && isOkPath(userId) && canCreateModFile(userId, incoming());
+
+      allow update: if isSignedIn() &&
+                       incoming().userId == existing().userId &&
+                       isTs(incoming().updatedAt) &&
+                       (canStaffUpdateModFile(userId, incoming(), existing()) ||
+                        canNonStaffUpdateModFile(userId, incoming(), existing()));
+
+      allow delete: if canAdminModify(userId);
+
+      match /notes/{noteId} {
+        allow read: if isAdminOrSupport();
+
+        allow create: if isSignedIn() &&
+                         isOkPath(noteId) &&
+                         isValidUserFileNote(incoming(), userId) && (
+                           (isStaff() &&
+                            incoming().actorRole in ['ADMIN', 'SUPPORT'] &&
+                            incoming().reporterId == request.auth.uid) ||
+                           (!isTargetAdmin(userId) &&
+                            incoming().actorRole == 'REPORTER' &&
+                            incoming().reporterId == request.auth.uid &&
+                            incoming().reportId == noteId &&
+                            isBackedBySafetyReport(noteId, userId, false))
+                         );
+
+        allow update: if isAdminOrSupport() && changedOnly(['reason']) && isStr(incoming().reason, 1, 450);
+
+        allow delete: if canAdminModify(userId);
+      }
+    }
+
+    // --- 19. ROLLING 1-HOUR REPORT RATE LIMITER (MAX 3 DIFFERENT TARGETS, 1 REPORT EACH PER HOUR) ---
+    function isValidReportRateLimit(data, userId) {
+      return hasKeysN(data, ['userId', 'recentTargetTimestamps', 'lastTargetUserId', 'lastReportId', 'updatedAt'], 5) &&
+             data.userId == userId &&
+             data.recentTargetTimestamps is map &&
+             data.recentTargetTimestamps.size() >= 1 && data.recentTargetTimestamps.size() <= 3 &&
+             isStr(data.lastTargetUserId, 1, 128) && isStr(data.lastReportId, 1, 128) &&
+             (data.lastTargetUserId in data.recentTargetTimestamps) &&
+             data.recentTargetTimestamps[data.lastTargetUserId] is int &&
+             data.recentTargetTimestamps[data.lastTargetUserId] >= request.time.toMillis() - 120000 &&
+             data.recentTargetTimestamps[data.lastTargetUserId] <= request.time.toMillis() + 120000 &&
+             isTs(data.updatedAt);
+    }
+
+    function isOldRateKeyOk(oldMap, newMap, k, cutoff) {
+      let v = oldMap[k];
+      return !(v is int) || v <= cutoff || (newMap.get(k, -1) == v);
+    }
+
+    function areOldRateLimitEntriesPreserved(oldMap, newMap, cutoff) {
+      let keys = oldMap.keys();
+      return (keys.size() <= 0 || isOldRateKeyOk(oldMap, newMap, keys[0], cutoff)) &&
+             (keys.size() <= 1 || isOldRateKeyOk(oldMap, newMap, keys[1], cutoff)) &&
+             (keys.size() <= 2 || isOldRateKeyOk(oldMap, newMap, keys[2], cutoff));
+    }
+
+    match /reportRateLimits/{userId} {
+      allow read: if isSignedIn() && (isStaff() || request.auth.uid == userId);
+
+      allow create: if isSignedIn() &&
+                       isOkPath(userId) &&
+                       request.auth.uid == userId &&
+                       isValidReportRateLimit(incoming(), userId) &&
+                       incoming().recentTargetTimestamps.size() == 1 &&
+                       isBackedBySafetyReport(incoming().lastReportId, incoming().lastTargetUserId, false);
+
+      allow update: if isSignedIn() &&
+                       isOkPath(userId) &&
+                       request.auth.uid == userId &&
+                       isValidReportRateLimit(incoming(), userId) &&
+                       incoming().lastReportId != existing().lastReportId &&
+                       isBackedBySafetyReport(incoming().lastReportId, incoming().lastTargetUserId, false) &&
+                       (!(incoming().lastTargetUserId in existing().recentTargetTimestamps) ||
+                        existing().recentTargetTimestamps[incoming().lastTargetUserId] <= request.time.toMillis() - 3600000) &&
+                       areOldRateLimitEntriesPreserved(existing().recentTargetTimestamps, incoming().recentTargetTimestamps, request.time.toMillis() - 3600000);
+    }
+
+    // --- 20. SUPPORT SUSPENSION & BUSINESS ACTION REQUESTS PENDING ADMIN REVIEW ---
+    function isValidSuspensionRequest(d) {
+      return d.requestedById == request.auth.uid &&
+             d.status == 'PENDING' &&
+             d.reviewedByAdminId == '' && d.reviewedByAdminName == '' && d.adminDecisionNote == '' &&
+             d.keys().hasOnly([
+               'targetUserId', 'targetName', 'requestedById', 'requestedByName', 'reason', 'roomId',
+               'status', 'reviewedByAdminId', 'reviewedByAdminName', 'adminDecisionNote',
+               'createdAt', 'updatedAt', 'requestType', 'isBusinessAccount'
+             ]) &&
+             isStr(d.targetUserId, 1, 128) && !isTargetAdmin(d.targetUserId) &&
+             isStr(d.targetName, 1, 40) && isStr(d.requestedByName, 1, 40) &&
+             isStr(d.reason, 1, 400) && isStr0(d.roomId, 260) &&
+             (!('requestType' in d) || d.requestType in ['SUSPENSION', 'BAN_REQUEST', 'BUSINESS_EDIT', 'BUSINESS_REMOVE', 'BUSINESS_SUSPEND', 'BUSINESS_BAN']) &&
+             isOptBool(d, 'isBusinessAccount') &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    match /suspensionRequests/{requestId} {
+      allow read: if isAdminOrSupport();
+      allow create: if isOkPath(requestId) && isAdminOrSupport() && isValidSuspensionRequest(incoming());
+      allow update: if isAdmin() &&
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['APPROVED_BAN', 'APPROVED_TIMED', 'APPROVED_ACTION', 'DISMISSED_LIFTED'] &&
+                       incoming().reviewedByAdminId == request.auth.uid &&
+                       isStr0(incoming().reviewedByAdminName, 40) &&
+                       isStr0(incoming().adminDecisionNote, 300) &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly([
+                         'status', 'reviewedByAdminId', 'reviewedByAdminName', 'adminDecisionNote', 'updatedAt'
+                       ]);
+    }
+
+    // --- 22. REFUND REPORTS (Admins & Support Refunds; Support Refunds Reported to App Admins) ---
+    function isValidRefundReport(d) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return d.issuedById == request.auth.uid &&
+             ((d.issuedByTier == 'ADMIN' && st == 'ADMIN') || (d.issuedByTier == 'SUPPORT' && st == 'SUPPORT')) &&
+             hasKeysN(d, [
+               'targetUserId', 'targetName', 'refundType', 'itemLabel', 'amountCents',
+               'transactionId', 'subscriptionId', 'membershipRevoked', 'reason',
+               'issuedById', 'issuedByName', 'issuedByTier', 'reportedToAdmins',
+               'acknowledgedByAdmin', 'acknowledgedByAdminName', 'createdAt', 'updatedAt'
+             ], 17) &&
+             isStr(d.targetUserId, 1, 128) && isStr(d.targetName, 1, 40) &&
+             d.refundType in ['VOX_PRO', 'CREATOR_SUBSCRIPTION', 'PAID_DM', 'POINTS_TRANSACTION'] &&
+             isStr(d.itemLabel, 1, 100) &&
+             isNonNeg(d.amountCents) && d.amountCents <= 100000000 &&
+             isStr0(d.transactionId, 128) && isStr0(d.subscriptionId, 260) &&
+             d.membershipRevoked is bool && isStr(d.reason, 1, 300) &&
+             isStr(d.issuedByName, 1, 40) &&
+             d.reportedToAdmins is bool && d.acknowledgedByAdmin is bool &&
+             isStr0(d.acknowledgedByAdminName, 40) &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    match /refundReports/{reportId} {
+      allow read: if isAdminOrSupport();
+      allow create: if isSignedIn() && isOkPath(reportId) && isValidRefundReport(incoming());
+      allow update: if isAdmin() &&
+                       incoming().acknowledgedByAdmin == true &&
+                       isStr(incoming().acknowledgedByAdminName, 1, 40) &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly([
+                         'acknowledgedByAdmin', 'acknowledgedByAdminName', 'updatedAt'
+                       ]);
+    }
+
+    // --- 23. APP PERK GRANTS (Admin & Support Perk Grants, Self-Usage Log & 5-Day Threshold Tracking) ---
+    function isValidPerkGrant(d) {
+      let st = isBootstrappedEmail() ? 'ADMIN' : staffTierOf(request.auth.uid);
+      return d.grantedById == request.auth.uid &&
+             ((d.grantedByTier == 'ADMIN' && st == 'ADMIN') || (d.grantedByTier == 'SUPPORT' && st == 'SUPPORT')) &&
+             d.keys().hasOnly([
+               'targetUserId', 'targetName', 'perkType', 'perkLabel', 'perkDetail',
+               'reason', 'grantedById', 'grantedByName', 'grantedByTier', 'createdAtMillis', 'createdAt',
+               'pointsAmount', 'selfUsage'
+             ]) &&
+             isStr(d.targetUserId, 1, 128) && isStr(d.targetName, 1, 40) &&
+             d.perkType in [
+               'VOX_PRO_30D', 'VOX_PRO_LIFETIME', 'VIP_PRO_30D', 'VOX_PRO_TRIAL', 'UNLIMITED_MEDIA_PASS',
+               'SPOTLIGHT_FRAME_24H', 'PTT_THEME', 'PTT_CHIRP', 'BONUS_POINTS', 'PROFILE_VIEWERS_24H',
+               'PROFILE_BOOST_24H', 'POST_BOOST_24H', 'REEL_BOOST_24H', 'DM_BANNER_24H', 'PRIORITY_CHIRP'
+             ] &&
+             isStr(d.perkLabel, 1, 80) && isStr0(d.perkDetail, 120) && isStr0(d.reason, 300) &&
+             isStr(d.grantedByName, 1, 40) &&
+             isOptNonNeg(d, 'pointsAmount') &&
+             isOptBool(d, 'selfUsage') &&
+             d.createdAtMillis is int && d.createdAtMillis > 0 &&
+             isTs(d.createdAt);
+    }
+
+    match /perkGrants/{grantId} {
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     isStaff() ||
+                     resource.data.targetUserId == request.auth.uid
+                   );
+      allow create: if isSignedIn() && isOkPath(grantId) && isValidPerkGrant(incoming());
+    }
+
+    // --- 24. ADMIN NOTIFICATIONS (Support Refund Record-Keeping & 5-Day Pro/Points/Perks Alerts) ---
+    function isValidAdminNotification(d) {
+      return d.createdById == request.auth.uid && d.read == false &&
+             (isStaff() ||
+              d.type == 'ADULT_TO_MINOR_DM' ||
+              (d.type in ['AUTOMOD_ROOM_FLOOD_SUSPENSION', 'DELETED_ACCOUNT_WITH_REPORTS', 'RETURNING_REPORTED_DEVICE', 'BOUNCE_EVASION_DEVICE_SUSPENSION'] &&
+               d.targetUserId == request.auth.uid)) &&
+             hasKeysN(d, [
+               'type', 'title', 'message', 'createdById', 'createdByName',
+               'targetUserId', 'targetName', 'referenceId', 'countValue',
+               'read', 'createdAt', 'updatedAt'
+             ], 12) &&
+             d.type in [
+               'SUPPORT_REFUND_REPORT', 'SUPPORT_PERK_THRESHOLD_30_IN_5D',
+               'SUPPORT_PRO_PACKAGES_5_IN_5D', 'SUPPORT_POINTS_50_IN_5D',
+               'AUTOMOD_ROOM_FLOOD_SUSPENSION',
+               'DELETED_ACCOUNT_WITH_REPORTS', 'RETURNING_REPORTED_DEVICE',
+               'ADULT_TO_MINOR_DM', 'BOUNCE_EVASION_DEVICE_SUSPENSION',
+               'OWNER_PROTECTION_ALERT', 'STAFF_ADMIN_ESCALATION', 'STAFF_BAN_REQUEST',
+               'STAFF_DELETED_SUPPORT_TICKET'
+             ] &&
+             isStr(d.title, 1, 120) && isStr(d.message, 1, 500) &&
+             isStr(d.createdByName, 1, 40) &&
+             isStr0(d.targetUserId, 128) && isStr0(d.targetName, 40) &&
+             isStr0(d.referenceId, 260) &&
+             isNonNeg(d.countValue) && d.countValue <= 100000 &&
+             isTs(d.createdAt) && isTs(d.updatedAt);
+    }
+
+    match /adminNotifications/{notifId} {
+      allow read: if isAdmin();
+      allow delete: if isAdmin() && (existing().type != 'OWNER_PROTECTION_ALERT' || isBootstrappedEmail());
+      allow create: if isSignedIn() && isOkPath(notifId) && isValidAdminNotification(incoming());
+      allow update: if isAdmin() &&
+                       (existing().type != 'OWNER_PROTECTION_ALERT' || isBootstrappedEmail()) &&
+                       incoming().read is bool &&
+                       isTs(incoming().updatedAt) &&
+                       changedOnly(['read', 'updatedAt']);
+    }
+
+    // --- 25. BANNED & FLAGGED DEVICES REGISTRY (Device Bans + Deleted-Report / Returning-User / Bounce-Evasion Flags) ---
+    function hasBannedDeviceKeys(data) {
+      return data.keys().hasOnly([
+               'deviceHash', 'bannedUserId', 'bannedUserName', 'reason',
+               'bannedByUid', 'bannedByName', 'active', 'createdAt', 'updatedAt',
+               'reportedDeviceFlag', 'deletedAccountFlagged', 'priorReportCount',
+               'returningUserId', 'returningUserName', 'returningFlagActive',
+               'suspendedUntilMillis', 'bounceEvasionFlag',
+               'staffReviewStatus', 'reviewedByUid', 'reviewedByName', 'reviewNote'
+             ]);
+    }
+
+    function isValidBannedDevice(data, deviceHash) {
+      return hasBannedDeviceKeys(data) &&
+             data.deviceHash == deviceHash &&
+             isStr(data.deviceHash, 16, 128) &&
+             isStr(data.bannedUserId, 1, 128) &&
+             isStr(data.bannedUserName, 1, 40) &&
+             isStr0(data.reason, 240) &&
+             isStr(data.bannedByUid, 1, 128) &&
+             isStr(data.bannedByName, 1, 40) &&
+             data.active is bool &&
+             isOptBool(data, 'reportedDeviceFlag') &&
+             isOptBool(data, 'deletedAccountFlagged') &&
+             isOptNonNeg(data, 'priorReportCount') &&
+             isOptStr0(data, 'returningUserId', 128) &&
+             isOptStr0(data, 'returningUserName', 40) &&
+             isOptBool(data, 'returningFlagActive') &&
+             isOptNonNeg(data, 'suspendedUntilMillis') &&
+             isOptBool(data, 'bounceEvasionFlag') &&
+             isOptStr0(data, 'staffReviewStatus', 32) &&
+             isOptStr0(data, 'reviewedByUid', 128) &&
+             isOptStr0(data, 'reviewedByName', 40) &&
+             isOptStr0(data, 'reviewNote', 240) &&
+             isTs(data.createdAt) &&
+             isTs(data.updatedAt);
+    }
+
+    function callerHasModerationReports() {
+      let mp = /databases/$(database)/documents/userModerationFiles/$(request.auth.uid);
+      return exists(mp) && get(mp).data.reportCount > 0;
+    }
+
+    function canSelfCreateDeviceRecord(inc) {
+      return (inc.bannedUserId == request.auth.uid && inc.bannedByUid == request.auth.uid && (
+                (inc.active && isCallerGloballyBanned()) ||
+                (!inc.active && inc.get('reportedDeviceFlag', false) && callerHasModerationReports())
+              )) ||
+             (!inc.active && inc.get('returningFlagActive', false) && inc.get('returningUserId', '') == request.auth.uid &&
+              inc.get('bounceEvasionFlag', false) &&
+              inc.get('staffReviewStatus', '') == 'BOUNCE_EVASION_SUSPENDED' &&
+              inc.get('suspendedUntilMillis', 0) > request.time.toMillis());
+    }
+
+    function canSelfUpdateDeviceRecord(inc, old) {
+      let incFlag = inc.get('reportedDeviceFlag', false);
+      return (inc.bannedUserId == request.auth.uid && (
+                (inc.active && isCallerGloballyBanned()) ||
+                (inc.active == old.active && incFlag && callerHasModerationReports())
+              )) ||
+             (inc.active == old.active && inc.get('returningFlagActive', false) && inc.get('returningUserId', '') == request.auth.uid && (
+               ((!old.get('reportedDeviceFlag', false) || incFlag) &&
+                inc.get('bounceEvasionFlag', false) &&
+                inc.get('staffReviewStatus', '') == 'BOUNCE_
