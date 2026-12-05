@@ -4,8 +4,6 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.ui.components.StaffUserQuickController
-import com.example.ui.components.UndoBannerTone
-import com.example.ui.components.UndoableAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
@@ -15,31 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UndoAndStaffBlockTest {
-
-    @Test
-    fun undoableAction_tracksRemainingWindowAndExecutesUndo() {
-        var undone = false
-        val startMs = 1_000_000L
-        val action = UndoableAction(
-            title = "Muted Alex",
-            subtitle = "Staff Mistake Undo",
-            actionLabel = "Undo",
-            tone = UndoBannerTone.STAFF_MODERATION,
-            durationMs = 10_000L,
-            createdAtMs = startMs,
-            onUndo = { undone = true }
-        )
-
-        assertFalse(action.isExpired(startMs + 2_500L))
-        assertEquals(7_500L, action.remainingMs(startMs + 2_500L))
-        assertEquals(0.75f, action.remainingFraction(startMs + 2_500L), 0.001f)
-
-        assertTrue(action.isExpired(startMs + 10_000L))
-        assertEquals(0f, action.remainingFraction(startMs + 12_000L), 0.001f)
-
-        action.onUndo()
-        assertTrue(undone)
-    }
 
     @Test
     fun staffQuickController_resolvesBlockedStateAndTogglesBlockUnblock() {
@@ -93,23 +66,18 @@ class UndoAndStaffBlockTest {
             }
         )
 
-        // Initially not blocked
         val initialSnap = controller.resolveSnapshot("user_42", "Jordan", StaffTier.USER)
         assertFalse(initialSnap.isBlockedByViewer)
 
-        // 1-tap block dispatches onBlockUser
         controller.toggleBlockUser(initialSnap)
         assertEquals(listOf("user_42" to "Jordan"), blockCalls)
 
-        // Snapshot now reports blocked
         val blockedSnap = controller.resolveSnapshot("user_42", "Jordan", StaffTier.USER)
         assertTrue(blockedSnap.isBlockedByViewer)
 
-        // 1-tap again dispatches onUnblockUser
         controller.toggleBlockUser(blockedSnap)
         assertEquals(listOf("user_42" to "Jordan"), unblockCalls)
 
-        // Self-blocking is safely ignored
         val selfSnap = controller.resolveSnapshot("admin_1", "Admin", StaffTier.ADMIN)
         controller.toggleBlockUser(selfSnap)
         assertEquals(1, blockCalls.size)

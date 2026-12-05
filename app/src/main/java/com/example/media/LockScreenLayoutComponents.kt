@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.StaffTier
+import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.StaffTierBadge
@@ -96,6 +97,11 @@ import com.example.ui.components.usernameColor
 
 internal data class LockScreenStageUiState(
     val effectiveLayout: LockScreenLayoutOption,
+    val selectedLayoutOption: LockScreenLayoutOption = effectiveLayout,
+    val matchedAppLayoutLabel: String = "Floating Capsule",
+    val selectedBgPreset: LockScreenBackgroundPreset = LockScreenBackgroundPreset.MATCH_APP_THEME,
+    val matchedAppThemeLabel: String = "Classic Blue",
+    val isCustomBgUnlocked: Boolean = false,
     val isLayoutsUnlocked: Boolean,
     val showRecentDm: Boolean,
     val voiceReplyModeActive: Boolean,
@@ -146,6 +152,7 @@ internal data class LockScreenStageUiState(
 
 internal data class LockScreenStageActions(
     val onSelectLayout: (LockScreenLayoutOption) -> Unit,
+    val onSelectBgPreset: (LockScreenBackgroundPreset) -> Unit = {},
     val onToggleShowRecentDm: () -> Unit,
     val onClose: () -> Unit,
     val onConnectPttLive: (String, String) -> Unit,
@@ -1715,21 +1722,36 @@ internal fun LockScreenControlsDrawer(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // VIP Pro & Staff quick layout switcher inside the expanded drawer
-                if (state.isLayoutsUnlocked) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                // Quick Layout & Theme switcher inside the expanded drawer (Same as App available to everyone)
+                val availableLayouts = remember(state.isLayoutsUnlocked) {
+                    LockScreenLayoutOption.entries.filter {
+                        !it.requiresVipProOrStaff || state.isLayoutsUnlocked
+                    }
+                }
+                val availableThemes = remember(state.isCustomBgUnlocked) {
+                    LockScreenBackgroundPreset.entries.filter {
+                        it != LockScreenBackgroundPreset.CUSTOM_PHOTO &&
+                            (!it.requiresPro || state.isCustomBgUnlocked)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lock_screen_layout_switcher_bar")
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("lock_screen_layout_switcher_bar")
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1740,8 +1762,13 @@ internal fun LockScreenControlsDrawer(
                                 color = Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.padding(start = 4.dp, end = 2.dp)
                             )
-                            LockScreenLayoutOption.entries.forEach { option ->
-                                val selected = state.effectiveLayout == option
+                            availableLayouts.forEach { option ->
+                                val selected = state.selectedLayoutOption == option
+                                val chipLabel = if (option == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
+                                    "Same as App (${state.matchedAppLayoutLabel})"
+                                } else {
+                                    option.label
+                                }
                                 Surface(
                                     onClick = { actions.onSelectLayout(option) },
                                     shape = RoundedCornerShape(999.dp),
@@ -1763,7 +1790,60 @@ internal fun LockScreenControlsDrawer(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
                                         Text(
-                                            text = option.label,
+                                            text = chipLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("lock_screen_theme_switcher_bar"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Theme:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(start = 4.dp, end = 2.dp)
+                            )
+                            availableThemes.forEach { preset ->
+                                val selected = state.selectedBgPreset == preset
+                                val chipLabel = if (preset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
+                                    "Same as App (${state.matchedAppThemeLabel})"
+                                } else {
+                                    preset.label
+                                }
+                                Surface(
+                                    onClick = { actions.onSelectBgPreset(preset) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        Color(0xFF10B981).copy(alpha = 0.32f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.10f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) Color(0xFF34D399) else Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .testTag("lock_screen_theme_switcher_chip_${preset.id.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = chipLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                             color = Color.White

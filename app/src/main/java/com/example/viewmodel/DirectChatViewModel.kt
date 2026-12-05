@@ -19,8 +19,6 @@ import com.example.media.CallRingtoneEngine
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateCallForegroundService
 import com.example.media.PrivateVoiceCallSessionManager
-import com.example.ui.components.UndoBannerTone
-import com.example.ui.components.UndoableAction
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.RemoteVideoTrack
@@ -124,35 +122,6 @@ class DirectChatViewModel(
         started = SharingStarted.Eagerly,
         initialValue = false
     )
-
-    private val _pendingUndoAction = MutableStateFlow<UndoableAction?>(null)
-    val pendingUndoAction: StateFlow<UndoableAction?> = _pendingUndoAction.asStateFlow()
-
-    private val _restoredDraftEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val restoredDraftEvents: SharedFlow<String> = _restoredDraftEvents.asSharedFlow()
-
-    private val _quickEditMessageIdEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val quickEditMessageIdEvents: SharedFlow<String> = _quickEditMessageIdEvents.asSharedFlow()
-
-    fun dismissUndoAction() {
-        _pendingUndoAction.value = null
-    }
-
-    fun triggerUndoAction() {
-        val current = _pendingUndoAction.value ?: return
-        _pendingUndoAction.value = null
-        current.onUndo()
-    }
-
-    fun triggerUndoSecondaryAction() {
-        val current = _pendingUndoAction.value ?: return
-        _pendingUndoAction.value = null
-        current.onSecondary?.invoke()
-    }
-
-    private fun showUndoWindow(action: UndoableAction) {
-        _pendingUndoAction.value = action
-    }
 
     val isMicActive: StateFlow<Boolean> = combine(
         PrivateVoiceCallSessionManager.activeThreadId,
@@ -842,7 +811,6 @@ class DirectChatViewModel(
         }
         viewModelScope.launch {
             _isSending.value = true
-            var createdMessageId = ""
             repository.sendDirectMessage(
                 thread = thread,
                 senderName = senderName,
@@ -852,54 +820,8 @@ class DirectChatViewModel(
                 audioBase64 = cleanAudio,
                 audioDurationSec = audioDurationSec,
                 hideSenderName = hideSenderName,
-                displayedSenderTier = displayedSenderTier,
-                onMessageIdCreated = { createdMessageId = it }
+                displayedSenderTier = displayedSenderTier
             ).onSuccess {
-                if (createdMessageId.isNotBlank()) {
-                    val sentMsgId = createdMessageId
-                    val isVoice = cleanAudio.isNotEmpty()
-                    val isPhoto = cleanImage.isNotEmpty()
-                    val title = when {
-                        isVoice -> "Voice note sent (${audioDurationSec.coerceAtLeast(1L)}s)"
-                        isPhoto -> "Photo sent"
-                        else -> "Message sent"
-                    }
-                    val subtitle = when {
-                        isVoice -> "Accidental voice note?"
-                        isPhoto -> "Wrong chat?"
-                        else -> "Wrong chat or typo?"
-                    }
-                    showUndoWindow(
-                        UndoableAction(
-                            title = title,
-                            subtitle = subtitle,
-                            actionLabel = "Unsend",
-                            secondaryLabel = if (!isVoice && !isPhoto && clean.isNotBlank()) "Edit" else null,
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = {
-                                viewModelScope.launch {
-                                    repository.deleteDirectMessage(threadId = threadId, messageId = sentMsgId)
-                                        .onSuccess {
-                                            _snackbarEvents.tryEmit(
-                                                if (isVoice) "Voice note unsent."
-                                                else if (isPhoto) "Photo unsent."
-                                                else "Message unsent."
-                                            )
-                                            if (!isVoice && !isPhoto && clean.isNotBlank()) {
-                                                _restoredDraftEvents.tryEmit(clean)
-                                            }
-                                        }
-                                        .onFailure {
-                                            repository.hideDirectMessageForSelf(threadId = threadId, messageId = sentMsgId)
-                                        }
-                                }
-                            },
-                            onSecondary = if (!isVoice && !isPhoto && clean.isNotBlank()) {
-                                { _quickEditMessageIdEvents.tryEmit(sentMsgId) }
-                            } else null
-                        )
-                    )
-                }
                 if (cleanAudio.isNotEmpty()) {
                     repository.completeReferralBonusOnFirstPttClip(senderName)
                         .onSuccess { award ->
@@ -980,12 +902,10 @@ class DirectChatViewModel(
         message: DirectMessage,
         newText: String,
         actorTier: StaffTier,
-        recordUndo: Boolean = true,
         onSaved: () -> Unit = {}
     ) {
         if (message.id.isBlank()) return
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        val previousText = message.text
         viewModelScope.launch {
             repository.editDirectMessage(
                 thread = thread,
@@ -995,24 +915,6 @@ class DirectChatViewModel(
             ).onSuccess {
                 _snackbarEvents.tryEmit("Message updated")
                 onSaved()
-                if (recordUndo && previousText.isNotBlank() && previousText != newText.trim()) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Message edited",
-                            subtitle = "Restore previous text?",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = {
-                                editOwnMessage(
-                                    message = message.copy(text = newText.trim()),
-                                    newText = previousText,
-                                    actorTier = actorTier,
-                                    recordUndo = false
-                                )
-                            }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not edit message")
             }
@@ -2331,12 +2233,7 @@ class DirectChatViewModel(
         }
     }
 
-    fun setGroupMemberMuted(
-        targetUserId: String,
-        targetName: String,
-        mute: Boolean,
-        recordUndo: Boolean = true
-    ) {
+    fun setGroupMemberMuted(targetUserId: String, targetName: String, mute: Boolean) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repository.setGroupDmUserMuted(thread, targetUserId, targetName, mute)
@@ -2345,19 +2242,6 @@ class DirectChatViewModel(
                         if (mute) "$targetName has been muted in this group DM."
                         else "$targetName has been unmuted."
                     )
-                    if (recordUndo) {
-                        showUndoWindow(
-                            UndoableAction(
-                                title = if (mute) "Muted $targetName" else "Unmuted $targetName",
-                                subtitle = "Staff Mistake Undo",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.STAFF_MODERATION,
-                                onUndo = {
-                                    setGroupMemberMuted(targetUserId, targetName, !mute, recordUndo = false)
-                                }
-                            )
-                        )
-                    }
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update mute state")
@@ -2365,23 +2249,12 @@ class DirectChatViewModel(
         }
     }
 
-    fun bounceGroupMember(targetUserId: String, targetName: String, recordUndo: Boolean = true) {
+    fun bounceGroupMember(targetUserId: String, targetName: String) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repository.bounceGroupDmUser(thread, targetUserId, targetName)
                 .onSuccess {
                     _snackbarEvents.tryEmit("$targetName bounced from this group DM for 24 hours.")
-                    if (recordUndo) {
-                        showUndoWindow(
-                            UndoableAction(
-                                title = "Bounced $targetName (24h)",
-                                subtitle = "Staff Mistake Undo",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.STAFF_MODERATION,
-                                onUndo = { removeGroupBounce(targetUserId, targetName) }
-                            )
-                        )
-                    }
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not bounce member")
@@ -2405,25 +2278,13 @@ class DirectChatViewModel(
     fun banGroupMember(
         targetUserId: String,
         targetName: String,
-        alsoRemoveFromParticipants: Boolean = false,
-        recordUndo: Boolean = true
+        alsoRemoveFromParticipants: Boolean = false
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repository.banGroupDmUser(thread, targetUserId, targetName, alsoRemoveFromParticipants)
                 .onSuccess {
                     _snackbarEvents.tryEmit("$targetName banned from this group DM.")
-                    if (recordUndo) {
-                        showUndoWindow(
-                            UndoableAction(
-                                title = "Banned $targetName",
-                                subtitle = "Staff Mistake Undo",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.STAFF_MODERATION,
-                                onUndo = { unbanGroupMember(targetUserId, targetName) }
-                            )
-                        )
-                    }
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not ban member")
@@ -2457,12 +2318,7 @@ class DirectChatViewModel(
         }
     }
 
-    fun staffSetGroupDisabled(
-        disabled: Boolean,
-        reason: String,
-        actorName: String,
-        recordUndo: Boolean = true
-    ) {
+    fun staffSetGroupDisabled(disabled: Boolean, reason: String, actorName: String) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             repository.staffSetGroupDmDisabled(thread, disabled, reason, actorName)
@@ -2471,19 +2327,6 @@ class DirectChatViewModel(
                         if (disabled) "Group DM disabled due to violations."
                         else "Group DM re-enabled."
                     )
-                    if (recordUndo) {
-                        showUndoWindow(
-                            UndoableAction(
-                                title = if (disabled) "Group DM disabled" else "Group DM re-enabled",
-                                subtitle = "Staff Mistake Undo",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.STAFF_MODERATION,
-                                onUndo = {
-                                    staffSetGroupDisabled(!disabled, "Reversed by $actorName", actorName, recordUndo = false)
-                                }
-                            )
-                        )
-                    }
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update group status")
@@ -2492,19 +2335,31 @@ class DirectChatViewModel(
     }
 
     private var recordedVisibleStaffJoinThreadId: String? = null
+    private var activeVisibleStaffSession: Triple<String, String, StaffTier>? = null
 
     fun recordVisibleStaffJoinIfNeeded(
         thread: DirectThread?,
         staffName: String,
+        staffTier: StaffTier,
         isStaff: Boolean
     ) {
         if (!isStaff || thread == null || _isInvisibleOwnerMode.value) return
         if (!thread.hasStaffAccessOpen() || thread.participantIds.contains(currentUserId)) return
-        if (thread.staffHelpJoinedIds.contains(currentUserId)) return
+        val resolvedTier = if (staffTier == StaffTier.ADMIN) StaffTier.ADMIN else StaffTier.SUPPORT
+        activeVisibleStaffSession = Triple(thread.id, staffName, resolvedTier)
+        if (thread.staffHelpJoinedIds.contains(currentUserId)) {
+            recordedVisibleStaffJoinThreadId = thread.id
+            return
+        }
         if (recordedVisibleStaffJoinThreadId == thread.id) return
         recordedVisibleStaffJoinThreadId = thread.id
         viewModelScope.launch {
-            repository.joinBusinessStaffHelp(thread, staffName, invisible = false)
+            repository.joinBusinessStaffHelp(
+                thread = thread,
+                staffName = staffName,
+                staffTier = resolvedTier,
+                invisible = false
+            )
                 .onFailure { err ->
                     Log.w(TAG, "Could not record visible staff join for thread ${thread.id}", err)
                     if (recordedVisibleStaffJoinThreadId == thread.id) {
@@ -2514,7 +2369,8 @@ class DirectChatViewModel(
         }
     }
 
-    fun switchStaffVisibility(invisible: Boolean, staffName: String) {
+    fun switchStaffVisibility(invisible: Boolean, staffName: String, staffTier: StaffTier = StaffTier.SUPPORT) {
+        val resolvedTier = if (staffTier == StaffTier.ADMIN) StaffTier.ADMIN else StaffTier.SUPPORT
         _isInvisibleOwnerMode.value = invisible
         if (invisible) {
             clearTypingNow()
@@ -2524,10 +2380,57 @@ class DirectChatViewModel(
             else "Switched to Visible Staff Mode — you can now send messages in this DM."
         )
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (!invisible && thread.hasStaffAccessOpen() && !thread.staffHelpJoinedIds.contains(currentUserId)) {
-            recordedVisibleStaffJoinThreadId = thread.id
-            viewModelScope.launch {
-                repository.joinBusinessStaffHelp(thread, staffName, invisible = false)
+        if (!thread.hasStaffAccessOpen() || thread.participantIds.contains(currentUserId)) return
+        if (!invisible) {
+            activeVisibleStaffSession = Triple(thread.id, staffName, resolvedTier)
+            if (!thread.staffHelpJoinedIds.contains(currentUserId)) {
+                recordedVisibleStaffJoinThreadId = thread.id
+                viewModelScope.launch {
+                    repository.joinBusinessStaffHelp(
+                        thread = thread,
+                        staffName = staffName,
+                        staffTier = resolvedTier,
+                        invisible = false
+                    )
+                }
+            }
+        } else {
+            val wasVisiblyJoined = activeVisibleStaffSession?.first == thread.id ||
+                thread.staffHelpJoinedIds.contains(currentUserId)
+            activeVisibleStaffSession = null
+            if (recordedVisibleStaffJoinThreadId == thread.id) {
+                recordedVisibleStaffJoinThreadId = null
+            }
+            if (wasVisiblyJoined) {
+                viewModelScope.launch {
+                    repository.leaveBusinessStaffHelp(
+                        threadId = thread.id,
+                        staffName = staffName,
+                        staffTier = resolvedTier
+                    )
+                }
+            }
+        }
+    }
+
+    fun leaveVisibleStaffSessionIfNeeded(useExternalScope: Boolean = false) {
+        val session = activeVisibleStaffSession ?: return
+        activeVisibleStaffSession = null
+        if (recordedVisibleStaffJoinThreadId == session.first) {
+            recordedVisibleStaffJoinThreadId = null
+        }
+        val targetScope = if (useExternalScope) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        } else {
+            viewModelScope
+        }
+        targetScope.launch {
+            runCatching {
+                repository.leaveBusinessStaffHelp(
+                    threadId = session.first,
+                    staffName = session.second,
+                    staffTier = session.third
+                )
             }
         }
     }
@@ -2752,9 +2655,19 @@ class DirectChatViewModel(
         }
     }
 
-    fun endBusinessStaffHelp(actorName: String, onEnded: () -> Unit = {}) {
+    fun endBusinessStaffHelp(
+        actorName: String,
+        staffTier: StaffTier = StaffTier.USER,
+        onEnded: () -> Unit = {}
+    ) {
+        activeVisibleStaffSession = null
+        recordedVisibleStaffJoinThreadId = null
         viewModelScope.launch {
-            repository.endBusinessStaffHelp(threadId, actorName)
+            repository.endBusinessStaffHelp(
+                threadId = threadId,
+                actorName = actorName,
+                staffTier = staffTier
+            )
                 .onSuccess {
                     _snackbarEvents.tryEmit("Marked Resolved — Admin DM access is now closed.")
                     onEnded()
@@ -2805,6 +2718,7 @@ class DirectChatViewModel(
             }
         }
         clearTypingNow(useExternalScope = true)
+        leaveVisibleStaffSessionIfNeeded(useExternalScope = true)
         if (!com.example.media.GlobalFloatingVideoManager.isFloatingForDm(threadId)) {
             clearVideoBroadcastingNow(useExternalScope = true)
         }

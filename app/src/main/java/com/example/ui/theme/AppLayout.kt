@@ -79,6 +79,7 @@ enum class AppLayoutOption(
 object AppLayoutPreferences {
     private const val PREFS_NAME = "vox_app_layout_prefs"
     private const val KEY_LAYOUT_ID = "selected_app_layout_id"
+    private const val KEY_LAST_RESOLVED_LAYOUT_ID = "last_resolved_app_layout_id"
 
     private val _selectedLayout = MutableStateFlow(AppLayoutOption.FLOATING_PILL)
     val selectedLayout: StateFlow<AppLayoutOption> = _selectedLayout.asStateFlow()
@@ -105,8 +106,30 @@ object AppLayoutPreferences {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_LAYOUT_ID, option.id)
+                .putString(KEY_LAST_RESOLVED_LAYOUT_ID, option.id)
                 .apply()
         }
+    }
+
+    fun setResolvedLayoutCache(context: Context, option: AppLayoutOption) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_RESOLVED_LAYOUT_ID, option.id)
+                .apply()
+        }
+    }
+
+    fun getLastResolvedLayout(context: Context): AppLayoutOption {
+        ensureLoaded(context)
+        val cachedId = runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_RESOLVED_LAYOUT_ID, null)
+        }.getOrNull()
+        return AppLayoutOption.fromId(cachedId)
+            ?: _selectedLayout.value
     }
 
     fun resolveLayout(

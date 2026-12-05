@@ -25,8 +25,6 @@ import com.example.media.LiveKitRoomManager
 import com.example.media.VoiceMeterEngine
 import com.example.media.VoiceNoteRecorder
 import com.example.media.formatVoiceDuration
-import com.example.ui.components.UndoBannerTone
-import com.example.ui.components.UndoableAction
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.Track
@@ -98,32 +96,6 @@ class RoomViewModel(
 
     private val _slowModeCountdown = MutableStateFlow(0)
     val slowModeCountdown: StateFlow<Int> = _slowModeCountdown.asStateFlow()
-
-    private val _pendingUndoAction = MutableStateFlow<UndoableAction?>(null)
-    val pendingUndoAction: StateFlow<UndoableAction?> = _pendingUndoAction.asStateFlow()
-
-    private val _restoredDraftEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val restoredDraftEvents: SharedFlow<String> = _restoredDraftEvents.asSharedFlow()
-
-    fun dismissUndoAction() {
-        _pendingUndoAction.value = null
-    }
-
-    fun triggerUndoAction() {
-        val current = _pendingUndoAction.value ?: return
-        _pendingUndoAction.value = null
-        current.onUndo()
-    }
-
-    fun triggerUndoSecondaryAction() {
-        val current = _pendingUndoAction.value ?: return
-        _pendingUndoAction.value = null
-        current.onSecondary?.invoke()
-    }
-
-    private fun showUndoWindow(action: UndoableAction) {
-        _pendingUndoAction.value = action
-    }
 
     /** True when the user entered this chat room while keeping Live PTT active (room audio muted). */
     private val _isRoomAudioMutedForPtt = MutableStateFlow(resumedMinimizedSession?.isRoomAudioMuted ?: false)
@@ -675,7 +647,6 @@ class RoomViewModel(
                         val senderName = activeProfile?.effectiveDisplayName()?.ifBlank { "Member" } ?: "Member"
                         val displayedTier = activeProfile?.displayedStaffTier(activeCaps.tier) ?: activeCaps.tier
                         val clipText = "🎙️ PTT clip (${formatVoiceDuration(recorded.durationSec)})"
-                        var createdClip: ChatMessage? = null
                         repository.sendMessage(
                             roomId = roomId,
                             senderName = senderName,
@@ -686,21 +657,8 @@ class RoomViewModel(
                             flaggedByAutoMod = false,
                             displayedSenderTier = displayedTier,
                             audioBase64 = recorded.audioBase64,
-                            audioDurationSec = recorded.durationSec,
-                            onMessageCreated = { createdClip = it }
-                        ).onSuccess {
-                            createdClip?.let { clipMsg ->
-                                showUndoWindow(
-                                    UndoableAction(
-                                        title = "PTT clip sent (${formatVoiceDuration(recorded.durationSec)})",
-                                        subtitle = "Accidental clip?",
-                                        actionLabel = "Unsend",
-                                        tone = UndoBannerTone.FAST_RECOVERY,
-                                        onUndo = { deleteOwnMessage(clipMsg) }
-                                    )
-                                )
-                            }
-                        }
+                            audioDurationSec = recorded.durationSec
+                        )
                     }
                 } else {
                     roomPttClipRecorder.cancel()
@@ -902,7 +860,6 @@ class RoomViewModel(
                     startSlowModeCountdown(room.slowModeSeconds.toInt())
                 }
                 viewModelScope.launch {
-                    var createdMsg: ChatMessage? = null
                     repository.sendMessage(
                         roomId = roomId,
                         senderName = effectiveSenderName,
@@ -911,24 +868,8 @@ class RoomViewModel(
                         text = eval.text,
                         messageType = MessageType.TEXT,
                         flaggedByAutoMod = false,
-                        displayedSenderTier = displayedTier,
-                        onMessageCreated = { createdMsg = it }
-                    ).onSuccess {
-                        createdMsg?.let { sentMsg ->
-                            showUndoWindow(
-                                UndoableAction(
-                                    title = "Message sent",
-                                    subtitle = "Wrong room or typo?",
-                                    actionLabel = "Unsend",
-                                    tone = UndoBannerTone.FAST_RECOVERY,
-                                    onUndo = {
-                                        deleteOwnMessage(sentMsg)
-                                        _restoredDraftEvents.tryEmit(sentMsg.text)
-                                    }
-                                )
-                            )
-                        }
-                    }.onFailure { err ->
+                        displayedSenderTier = displayedTier
+                    ).onFailure { err ->
                         _events.tryEmit(err.message ?: "Could not send message")
                     }
                 }
@@ -1020,8 +961,7 @@ class RoomViewModel(
         targetUserId: String,
         targetName: String,
         actorName: String,
-        mute: Boolean,
-        recordUndo: Boolean = true
+        mute: Boolean
     ) {
         val room = (roomState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
@@ -1035,25 +975,6 @@ class RoomViewModel(
                 reason = if (mute) "Muted by $actorName" else "Unmuted by $actorName"
             ).onSuccess {
                 _events.tryEmit(if (mute) "Muted $targetName" else "Unmuted $targetName")
-                if (recordUndo) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = if (mute) "Muted $targetName" else "Unmuted $targetName",
-                            subtitle = "Staff Mistake Undo",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.STAFF_MODERATION,
-                            onUndo = {
-                                toggleMuteParticipant(
-                                    targetUserId = targetUserId,
-                                    targetName = targetName,
-                                    actorName = actorName,
-                                    mute = !mute,
-                                    recordUndo = false
-                                )
-                            }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Action failed")
             }
@@ -1064,8 +985,7 @@ class RoomViewModel(
         targetUserId: String,
         targetName: String,
         actorName: String,
-        reason: String,
-        recordUndo: Boolean = true
+        reason: String
     ) {
         val room = (roomState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
@@ -1078,23 +998,6 @@ class RoomViewModel(
                 reason = reason
             ).onSuccess {
                 _events.tryEmit("Bounced $targetName from the room (locked out for 24 hours)")
-                if (recordUndo) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Bounced $targetName (24h)",
-                            subtitle = "Staff Mistake Undo",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.STAFF_MODERATION,
-                            onUndo = {
-                                removeBounce(
-                                    targetUserId = targetUserId,
-                                    targetName = targetName,
-                                    actorName = actorName
-                                )
-                            }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Could not bounce user")
             }
@@ -1322,13 +1225,9 @@ class RoomViewModel(
         targetUserId: String,
         targetName: String,
         actorName: String,
-        newRole: ParticipantRole,
-        recordUndo: Boolean = true
+        newRole: ParticipantRole
     ) {
         val room = (roomState.value as? UiState.Success)?.data ?: return
-        val previousRole = (participantsState.value as? UiState.Success)?.data
-            ?.firstOrNull { it.userId == targetUserId }
-            ?.roleEnum()
         viewModelScope.launch {
             repository.setParticipantRole(
                 room = room,
@@ -1339,25 +1238,6 @@ class RoomViewModel(
                 newRole = newRole
             ).onSuccess {
                 _events.tryEmit("$targetName is now ${newRole.label}")
-                if (recordUndo && previousRole != null && previousRole != newRole) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "$targetName → ${newRole.label}",
-                            subtitle = "Restore ${previousRole.label}",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.STAFF_MODERATION,
-                            onUndo = {
-                                changeParticipantRole(
-                                    targetUserId = targetUserId,
-                                    targetName = targetName,
-                                    actorName = actorName,
-                                    newRole = previousRole,
-                                    recordUndo = false
-                                )
-                            }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Could not update role")
             }
@@ -1383,34 +1263,6 @@ class RoomViewModel(
                 reason = reason
             ).onSuccess {
                 _events.tryEmit(if (ban) "Banned $targetName" else "Kicked $targetName from room")
-                showUndoWindow(
-                    UndoableAction(
-                        title = if (ban) "Banned $targetName" else "Kicked $targetName",
-                        subtitle = if (ban) "Staff Mistake Undo" else "Tap Undo to bring back",
-                        actionLabel = "Undo",
-                        tone = UndoBannerTone.STAFF_MODERATION,
-                        onUndo = {
-                            if (ban) {
-                                unbanUser(targetUserId, actorName)
-                            } else {
-                                viewModelScope.launch {
-                                    repository.sendUserToRoom(
-                                        targetUserId = targetUserId,
-                                        targetRoomId = room.id,
-                                        targetRoomTitle = room.displayTitle(),
-                                        fromRoomId = "",
-                                        adminName = actorName,
-                                        reason = "Accidental kick reversed by $actorName — welcome back!"
-                                    ).onSuccess {
-                                        _events.tryEmit("Kick reversed — invited $targetName back to room")
-                                    }.onFailure {
-                                        _events.tryEmit("Kick cleared — $targetName can rejoin immediately")
-                                    }
-                                }
-                            }
-                        }
-                    )
-                )
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Could not remove user")
             }
@@ -1439,18 +1291,7 @@ class RoomViewModel(
         if (message.id.isBlank() || message.deletedByMod) return
         viewModelScope.launch {
             repository.pinRoomMessage(roomId, message, pinnedByName)
-                .onSuccess {
-                    _events.tryEmit("Message pinned in room")
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Message pinned",
-                            subtitle = "Staff Mistake Undo",
-                            actionLabel = "Unpin",
-                            tone = UndoBannerTone.STAFF_MODERATION,
-                            onUndo = { unpinMessage() }
-                        )
-                    )
-                }
+                .onSuccess { _events.tryEmit("Message pinned in room") }
                 .onFailure { err -> _events.tryEmit(err.message ?: "Could not pin message") }
         }
     }
@@ -1472,14 +1313,8 @@ class RoomViewModel(
         }
     }
 
-    fun editOwnMessage(
-        message: ChatMessage,
-        newText: String,
-        recordUndo: Boolean = true,
-        onSaved: () -> Unit = {}
-    ) {
+    fun editOwnMessage(message: ChatMessage, newText: String, onSaved: () -> Unit = {}) {
         if (message.id.isBlank()) return
-        val previousText = message.text
         viewModelScope.launch {
             repository.editRoomMessage(
                 roomId = roomId,
@@ -1489,23 +1324,6 @@ class RoomViewModel(
             ).onSuccess {
                 _events.tryEmit("Message updated")
                 onSaved()
-                if (recordUndo && previousText.isNotBlank() && previousText != newText.trim()) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Message edited",
-                            subtitle = "Restore previous wording?",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = {
-                                editOwnMessage(
-                                    message = message.copy(text = newText.trim()),
-                                    newText = previousText,
-                                    recordUndo = false
-                                )
-                            }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _events.tryEmit(err.message ?: "Could not edit message")
             }
@@ -1536,60 +1354,18 @@ class RoomViewModel(
         }
     }
 
-    fun blockUser(
-        targetUserId: String,
-        targetName: String,
-        currentBlocked: List<String>,
-        recordUndo: Boolean = true
-    ) {
+    fun blockUser(targetUserId: String, targetName: String, currentBlocked: List<String>) {
         viewModelScope.launch {
             repository.setUserBlocked(targetUserId, block = true, currentBlocked = currentBlocked)
-                .onSuccess {
-                    _events.tryEmit("Blocked $targetName. Their messages are now hidden.")
-                    if (recordUndo) {
-                        val updatedBlocked = (currentBlocked + targetUserId).distinct()
-                        showUndoWindow(
-                            UndoableAction(
-                                title = "Blocked $targetName",
-                                subtitle = "Wrong target?",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.BLOCK_ACTION,
-                                onUndo = {
-                                    unblockUser(targetUserId, targetName, updatedBlocked, recordUndo = false)
-                                }
-                            )
-                        )
-                    }
-                }
+                .onSuccess { _events.tryEmit("Blocked $targetName. Their messages are now hidden.") }
                 .onFailure { err -> _events.tryEmit(err.message ?: "Could not block user") }
         }
     }
 
-    fun unblockUser(
-        targetUserId: String,
-        targetName: String,
-        currentBlocked: List<String>,
-        recordUndo: Boolean = true
-    ) {
+    fun unblockUser(targetUserId: String, targetName: String, currentBlocked: List<String>) {
         viewModelScope.launch {
             repository.setUserBlocked(targetUserId, block = false, currentBlocked = currentBlocked)
-                .onSuccess {
-                    _events.tryEmit("Unblocked $targetName.")
-                    if (recordUndo) {
-                        val updatedBlocked = currentBlocked.filterNot { it == targetUserId }
-                        showUndoWindow(
-                            UndoableAction(
-                                title = "Unblocked $targetName",
-                                subtitle = "Tap Undo to block again",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.BLOCK_ACTION,
-                                onUndo = {
-                                    blockUser(targetUserId, targetName, updatedBlocked, recordUndo = false)
-                                }
-                            )
-                        )
-                    }
-                }
+                .onSuccess { _events.tryEmit("Unblocked $targetName.") }
                 .onFailure { err -> _events.tryEmit(err.message ?: "Could not unblock user") }
         }
     }

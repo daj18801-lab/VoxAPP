@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1835,44 +1836,125 @@ fun DiscoverUsersScreen(
                         }
                     }
 
-                    // Chat-tab-style Support sub-navigation pills
+                    // Compact Support sub-navigation pills (All, Open, Resolved, Staff)
                     item(key = "discover_support_subfilters") {
-                        FlowRow(
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            DiscoverChatStylePill(
-                                label = "All Tickets",
-                                selected = supportSubFilter == 0,
-                                count = filteredSupportTickets.size,
-                                onClick = { supportSubFilter = 0 },
-                                modifier = Modifier.testTag("discover_support_filter_all")
+                            data class SupportFilterSpec(
+                                val index: Int,
+                                val label: String,
+                                val count: Int,
+                                val tag: String,
+                                val selectedColor: Color,
+                                val accentAlert: Boolean = false
                             )
-                            DiscoverChatStylePill(
-                                label = "Open",
-                                selected = supportSubFilter == 1,
-                                count = openOnlyTickets.size,
-                                selectedColor = LiveCoral,
-                                accentAlert = openOnlyTickets.isNotEmpty(),
-                                onClick = { supportSubFilter = 1 },
-                                modifier = Modifier.testTag("discover_support_filter_open")
+                            val filterSpecs = listOf(
+                                SupportFilterSpec(
+                                    index = 0,
+                                    label = "All",
+                                    count = filteredSupportTickets.size,
+                                    tag = "discover_support_filter_all",
+                                    selectedColor = MaterialTheme.colorScheme.primary
+                                ),
+                                SupportFilterSpec(
+                                    index = 1,
+                                    label = "Open",
+                                    count = openOnlyTickets.size,
+                                    tag = "discover_support_filter_open",
+                                    selectedColor = LiveCoral,
+                                    accentAlert = openOnlyTickets.isNotEmpty()
+                                ),
+                                SupportFilterSpec(
+                                    index = 2,
+                                    label = "Resolved",
+                                    count = resolvedOnlyTickets.size,
+                                    tag = "discover_support_filter_resolved",
+                                    selectedColor = MaterialTheme.colorScheme.primary
+                                ),
+                                SupportFilterSpec(
+                                    index = 3,
+                                    label = "Staff",
+                                    count = staffMembers.size,
+                                    tag = "discover_support_filter_staff",
+                                    selectedColor = MaterialTheme.colorScheme.primary
+                                )
                             )
-                            DiscoverChatStylePill(
-                                label = "Resolved",
-                                selected = supportSubFilter == 2,
-                                count = resolvedOnlyTickets.size,
-                                onClick = { supportSubFilter = 2 },
-                                modifier = Modifier.testTag("discover_support_filter_resolved")
-                            )
-                            DiscoverChatStylePill(
-                                label = "Staff Team",
-                                selected = supportSubFilter == 3,
-                                icon = Icons.Rounded.SupportAgent,
-                                count = staffMembers.size,
-                                onClick = { supportSubFilter = 3 },
-                                modifier = Modifier.testTag("discover_support_filter_staff")
-                            )
+                            filterSpecs.forEach { spec ->
+                                val isSelected = supportSubFilter == spec.index
+                                val onSelectedColor = spec.selectedColor.contrastingForeground()
+                                val bgColor = when {
+                                    isSelected -> spec.selectedColor
+                                    spec.accentAlert -> spec.selectedColor.copy(alpha = 0.14f)
+                                    else -> MaterialTheme.colorScheme.surface
+                                }
+                                val fgColor = when {
+                                    isSelected -> onSelectedColor
+                                    spec.accentAlert -> spec.selectedColor
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                                val borderColor = when {
+                                    isSelected -> spec.selectedColor
+                                    spec.accentAlert -> spec.selectedColor.copy(alpha = 0.55f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(bgColor)
+                                        .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+                                        .clickable { supportSubFilter = spec.index }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag(spec.tag)
+                                ) {
+                                    Text(
+                                        text = spec.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected || spec.accentAlert) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = fgColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (spec.count > 0) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    when {
+                                                        isSelected -> onSelectedColor.copy(alpha = 0.22f)
+                                                        spec.accentAlert -> spec.selectedColor
+                                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                                    }
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                        ) {
+                                            Text(
+                                                text = spec.count.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = when {
+                                                    isSelected || spec.accentAlert -> onSelectedColor
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

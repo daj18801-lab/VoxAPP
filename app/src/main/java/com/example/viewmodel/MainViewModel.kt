@@ -99,8 +99,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import com.example.ui.components.UndoBannerTone
-import com.example.ui.components.UndoableAction
 
 data class PaidDmPromptTarget(
     val userId: String,
@@ -145,23 +143,6 @@ class MainViewModel(
 
     private val _pendingPaidDmTarget = MutableStateFlow<PaidDmPromptTarget?>(null)
     val pendingPaidDmTarget: StateFlow<PaidDmPromptTarget?> = _pendingPaidDmTarget.asStateFlow()
-
-    private val _pendingUndoAction = MutableStateFlow<UndoableAction?>(null)
-    val pendingUndoAction: StateFlow<UndoableAction?> = _pendingUndoAction.asStateFlow()
-
-    fun dismissUndoAction() {
-        _pendingUndoAction.value = null
-    }
-
-    fun triggerUndoAction() {
-        val current = _pendingUndoAction.value ?: return
-        _pendingUndoAction.value = null
-        current.onUndo()
-    }
-
-    private fun showUndoWindow(action: UndoableAction) {
-        _pendingUndoAction.value = action
-    }
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -1801,15 +1782,13 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isPublishingPost.value = true
-            var createdPost: ProfilePost? = null
             repository.createProfilePost(
                 myProfile = effectiveMyProfile(),
                 myTier = caps.tier,
                 text = text,
                 imageBase64 = imageBase64,
                 locked = false,
-                boostToTop = boostToTop,
-                onPostCreated = { createdPost = it }
+                boostToTop = boostToTop
             ).onSuccess {
                 _isPublishingPost.value = false
                 _snackbarEvents.tryEmit(
@@ -1819,17 +1798,6 @@ class MainViewModel(
                         else -> "Post shared to your profile!"
                     }
                 )
-                createdPost?.let { post ->
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Post shared",
-                            subtitle = "Posted by mistake?",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = { deleteProfilePost(post) }
-                        )
-                    )
-                }
                 onPosted()
             }.onFailure { err ->
                 _isPublishingPost.value = false
@@ -1878,7 +1846,6 @@ class MainViewModel(
             _isPublishingPost.value = true
             val myEffective = effectiveMyProfile()
             val friendsOnly = currentProfile?.storyFriendsOnly ?: myEffective.storyFriendsOnly
-            var createdStory: ProfilePost? = null
             repository.createStory(
                 myProfile = myEffective,
                 myTier = caps.tier,
@@ -1886,25 +1853,13 @@ class MainViewModel(
                 imageBase64 = imageBase64,
                 backgroundStyleId = backgroundStyleId,
                 friendsOnly = friendsOnly,
-                preparedVideo = preparedVideo,
-                onStoryCreated = { createdStory = it }
+                preparedVideo = preparedVideo
             ).onSuccess {
                 _isPublishingPost.value = false
                 _snackbarEvents.tryEmit(
                     if (friendsOnly) "Friends-only Story shared! Auto-deletes after 24 hours."
                     else "Story shared! Visible in Discovery & Chats for 24 hours."
                 )
-                createdStory?.let { story ->
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Story posted",
-                            subtitle = "Posted by mistake?",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = { deleteProfilePost(story) }
-                        )
-                    )
-                }
                 onPosted()
             }.onFailure { err ->
                 _isPublishingPost.value = false
@@ -2655,15 +2610,6 @@ class MainViewModel(
                 reason = reason
             ).onSuccess {
                 _snackbarEvents.tryEmit("Suspended $targetName from PTT Live for 24 hours.")
-                showUndoWindow(
-                    UndoableAction(
-                        title = "PTT suspended: $targetName",
-                        subtitle = "Staff Mistake Undo",
-                        actionLabel = "Undo",
-                        tone = UndoBannerTone.STAFF_MODERATION,
-                        onUndo = { liftPttSuspension(targetUserId, targetName) }
-                    )
-                )
                 onCompleted()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not suspend PTT Live.")
@@ -2671,12 +2617,7 @@ class MainViewModel(
         }
     }
 
-    fun setUserMessagingDisabled(
-        targetUserId: String,
-        targetName: String,
-        disabled: Boolean,
-        recordUndo: Boolean = true
-    ) {
+    fun setUserMessagingDisabled(targetUserId: String, targetName: String, disabled: Boolean) {
         val caps = staffCapabilities.value
         if (!caps.isStaff) {
             _snackbarEvents.tryEmit("Only Support Staff or App Admins can disable or enable messaging.")
@@ -2693,19 +2634,6 @@ class MainViewModel(
                         if (disabled) "Messaging disabled for $targetName"
                         else "Messaging re-enabled for $targetName"
                     )
-                    if (recordUndo) {
-                        showUndoWindow(
-                            UndoableAction(
-                                title = if (disabled) "Messaging off: $targetName" else "Messaging on: $targetName",
-                                subtitle = "Staff Mistake Undo",
-                                actionLabel = "Undo",
-                                tone = UndoBannerTone.STAFF_MODERATION,
-                                onUndo = {
-                                    setUserMessagingDisabled(targetUserId, targetName, !disabled, recordUndo = false)
-                                }
-                            )
-                        )
-                    }
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update messaging setting")
@@ -2766,15 +2694,6 @@ class MainViewModel(
                 room = null
             ).onSuccess {
                 _snackbarEvents.tryEmit("Suspended $targetName for ${durationMinutes}m")
-                showUndoWindow(
-                    UndoableAction(
-                        title = "Suspended $targetName (${durationMinutes}m)",
-                        subtitle = "Staff Mistake Undo",
-                        actionLabel = "Undo",
-                        tone = UndoBannerTone.STAFF_MODERATION,
-                        onUndo = { adminRemoveUserSuspension(targetUserId, targetName) }
-                    )
-                )
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not suspend user")
             }
@@ -2846,8 +2765,7 @@ class MainViewModel(
     fun blockContact(
         targetUserId: String,
         targetName: String,
-        onBlocked: () -> Unit = {},
-        recordUndo: Boolean = true
+        onBlocked: () -> Unit = {}
     ) {
         val currentBlocked = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
         viewModelScope.launch {
@@ -2857,17 +2775,6 @@ class MainViewModel(
                 currentBlocked = currentBlocked
             ).onSuccess {
                 _snackbarEvents.tryEmit("Blocked $targetName — removed from friends & stopped incoming messages")
-                if (recordUndo) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Blocked $targetName",
-                            subtitle = "Wrong user?",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.BLOCK_ACTION,
-                            onUndo = { unblockUser(targetUserId, targetName, recordUndo = false) }
-                        )
-                    )
-                }
                 onBlocked()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not block user")
@@ -2885,33 +2792,14 @@ class MainViewModel(
         val me = effectiveMyProfile()
         val realTier = staffCapabilities.value.tier
         viewModelScope.launch {
-            var createdMsgId = ""
             repository.sendDirectMessage(
                 thread = thread,
                 senderName = me.effectiveDisplayName(),
                 senderTier = realTier,
                 text = clean,
-                displayedSenderTier = me.displayedStaffTier(realTier),
-                onMessageIdCreated = { createdMsgId = it }
+                displayedSenderTier = me.displayedStaffTier(realTier)
             ).onSuccess {
                 _snackbarEvents.tryEmit("Quick reply sent to ${thread.displayTitle(currentUserId)}")
-                if (createdMsgId.isNotBlank()) {
-                    val sentId = createdMsgId
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Quick reply sent",
-                            subtitle = "Sent to ${thread.displayTitle(currentUserId)}",
-                            actionLabel = "Unsend",
-                            tone = UndoBannerTone.FAST_RECOVERY,
-                            onUndo = {
-                                viewModelScope.launch {
-                                    repository.deleteDirectMessage(thread.id, sentId)
-                                        .onSuccess { _snackbarEvents.tryEmit("Quick reply unsent.") }
-                                }
-                            }
-                        )
-                    )
-                }
                 onSent()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not send quick reply")
@@ -3143,8 +3031,7 @@ class MainViewModel(
 
     fun unblockUser(
         targetUserId: String,
-        targetName: String = "User",
-        recordUndo: Boolean = true
+        targetName: String = "User"
     ) {
         val currentBlocked = (userProfileState.value as? UiState.Success)?.data?.blockedUserIds.orEmpty()
         viewModelScope.launch {
@@ -3154,17 +3041,6 @@ class MainViewModel(
                 currentBlocked = currentBlocked
             ).onSuccess {
                 _snackbarEvents.tryEmit("Unblocked $targetName — messaging enabled again")
-                if (recordUndo) {
-                    showUndoWindow(
-                        UndoableAction(
-                            title = "Unblocked $targetName",
-                            subtitle = "Tap Undo to block again",
-                            actionLabel = "Undo",
-                            tone = UndoBannerTone.BLOCK_ACTION,
-                            onUndo = { blockContact(targetUserId, targetName, recordUndo = false) }
-                        )
-                    )
-                }
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not unblock user")
             }
@@ -4856,8 +4732,14 @@ class MainViewModel(
             return
         }
         val me = effectiveMyProfile()
+        val myTier = staffCapabilities.value.tier
         viewModelScope.launch {
-            repository.joinBusinessStaffHelp(thread, me.effectiveDisplayName(), invisible = invisible)
+            repository.joinBusinessStaffHelp(
+                thread = thread,
+                staffName = me.effectiveDisplayName(),
+                staffTier = myTier,
+                invisible = invisible
+            )
                 .onSuccess {
                     val label = thread.groupName.ifBlank { "Group DM" }
                     _snackbarEvents.tryEmit(
@@ -4874,8 +4756,13 @@ class MainViewModel(
 
     fun endBusinessStaffHelp(threadId: String) {
         val me = effectiveMyProfile()
+        val myTier = staffCapabilities.value.tier
         viewModelScope.launch {
-            repository.endBusinessStaffHelp(threadId, me.effectiveDisplayName())
+            repository.endBusinessStaffHelp(
+                threadId = threadId,
+                actorName = me.effectiveDisplayName(),
+                staffTier = myTier
+            )
                 .onSuccess {
                     _snackbarEvents.tryEmit("Marked Resolved — Admin DM access is now closed.")
                 }

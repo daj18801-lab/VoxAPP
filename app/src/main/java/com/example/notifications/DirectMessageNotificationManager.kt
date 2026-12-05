@@ -34,6 +34,7 @@ import com.example.data.Reel
 import com.example.data.ReelComment
 import com.example.data.RoomTransfer
 import com.example.data.StaffTier
+import com.example.ui.theme.AppLayoutOption
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -238,6 +239,13 @@ enum class LockScreenLayoutOption(
     val description: String,
     val requiresVipProOrStaff: Boolean
 ) {
+    MATCH_APP_LAYOUT(
+        id = "MATCH_APP_LAYOUT",
+        label = "Same as App Layout",
+        tagline = "Auto-syncs with App",
+        description = "Automatically matches the layout style you chose for the app.",
+        requiresVipProOrStaff = false
+    ),
     CLASSIC_WALKIE(
         id = "CLASSIC_WALKIE",
         label = "Classic Radio",
@@ -284,7 +292,28 @@ enum class LockScreenLayoutOption(
     companion object {
         fun fromId(raw: String?): LockScreenLayoutOption =
             entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
-                ?: CLASSIC_WALKIE
+                ?: MATCH_APP_LAYOUT
+
+        fun fromAppLayout(appLayout: AppLayoutOption): LockScreenLayoutOption = when (appLayout) {
+            AppLayoutOption.FLOATING_PILL -> CLASSIC_WALKIE
+            AppLayoutOption.CLASSIC_DOCK -> CLASSIC_WALKIE
+            AppLayoutOption.GLASS_CAPSULE -> CLEAN_STUDIO_GLASS
+            AppLayoutOption.EXECUTIVE_BAR -> EXECUTIVE_DECK
+            AppLayoutOption.TOP_SWITCHER -> COMMAND_CONSOLE
+            AppLayoutOption.COMPACT_ZEN -> MINIMAL_DRIVE
+            AppLayoutOption.SIDE_RAIL -> TACTICAL_SPLIT
+            AppLayoutOption.RIGHT_RAIL -> TACTICAL_SPLIT
+        }
+
+        fun resolve(
+            requested: LockScreenLayoutOption,
+            matchedAppLayout: AppLayoutOption,
+            isLayoutsUnlocked: Boolean
+        ): LockScreenLayoutOption = when {
+            requested == MATCH_APP_LAYOUT -> fromAppLayout(matchedAppLayout)
+            requested.requiresVipProOrStaff && !isLayoutsUnlocked -> CLASSIC_WALKIE
+            else -> requested
+        }
     }
 }
 
@@ -500,8 +529,8 @@ object DirectMessageNotificationPrefs {
     }
 
     fun getLockScreenBgPresetId(context: Context): String =
-        prefs(context).getString(KEY_LOCK_SCREEN_BG_PRESET, LockScreenBackgroundPreset.MIDNIGHT_NAVY.id)
-            ?: LockScreenBackgroundPreset.MIDNIGHT_NAVY.id
+        prefs(context).getString(KEY_LOCK_SCREEN_BG_PRESET, LockScreenBackgroundPreset.MATCH_APP_THEME.id)
+            ?: LockScreenBackgroundPreset.MATCH_APP_THEME.id
 
     fun setLockScreenBgPresetId(context: Context, presetId: String) {
         prefs(context).edit().putString(KEY_LOCK_SCREEN_BG_PRESET, presetId).apply()
@@ -522,8 +551,8 @@ object DirectMessageNotificationPrefs {
     }
 
     fun getLockScreenLayoutId(context: Context): String =
-        prefs(context).getString(KEY_LOCK_SCREEN_LAYOUT_ID, LockScreenLayoutOption.CLASSIC_WALKIE.id)
-            ?: LockScreenLayoutOption.CLASSIC_WALKIE.id
+        prefs(context).getString(KEY_LOCK_SCREEN_LAYOUT_ID, LockScreenLayoutOption.MATCH_APP_LAYOUT.id)
+            ?: LockScreenLayoutOption.MATCH_APP_LAYOUT.id
 
     fun setLockScreenLayoutId(context: Context, layoutId: String) {
         prefs(context).edit().putString(KEY_LOCK_SCREEN_LAYOUT_ID, layoutId).apply()

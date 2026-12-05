@@ -88,8 +88,29 @@ data class DmUserListMember(
     val isOnMic: Boolean,
     val isPttEnabled: Boolean,
     val isBroadcastingVideo: Boolean = false,
-    val isVideoViewing: Boolean = false
+    val isVideoViewing: Boolean = false,
+    val isVisibleHelpStaff: Boolean = false
 )
+
+internal fun computeDmUserListMemberIds(
+    thread: DirectThread,
+    directoryKeys: Set<String>,
+    currentUserId: String,
+    isMassVoxStaffList: Boolean
+): List<String> = if (isMassVoxStaffList) {
+    (directoryKeys + thread.participantIds + currentUserId)
+        .filter { it.isNotBlank() && it != DirectThread.VOX_OFFICIAL_SENDER_ID }
+        .distinct()
+} else {
+    val visibleStaffIds = if (thread.hasStaffAccessOpen()) {
+        thread.staffHelpJoinedIds.filter { it.isNotBlank() }
+    } else {
+        emptyList()
+    }
+    (thread.participantIds + visibleStaffIds)
+        .filter { it.isNotBlank() }
+        .distinct()
+}
 
 /**
  * Right-side slide-over User List drawer for Private & Group DMs,
@@ -136,16 +157,21 @@ fun DmUserListDrawerContent(
         nowMillis,
         isMassVoxStaffList
     ) {
-        val ids = if (isMassVoxStaffList) {
-            (directoryByUid.keys + thread.participantIds + currentUserId)
-                .filter { it.isNotBlank() && it != DirectThread.VOX_OFFICIAL_SENDER_ID }
-                .distinct()
+        val ids = computeDmUserListMemberIds(
+            thread = thread,
+            directoryKeys = directoryByUid.keys,
+            currentUserId = currentUserId,
+            isMassVoxStaffList = isMassVoxStaffList
+        )
+        val visibleHelpStaffSet = if (thread.hasStaffAccessOpen()) {
+            thread.staffHelpJoinedIds.filter { it.isNotBlank() }.toSet()
         } else {
-            thread.participantIds.filter { it.isNotBlank() }.distinct()
+            emptySet()
         }
         val remoteSpeakerLower = remoteSpeakingName?.trim()?.lowercase().orEmpty()
         ids.map { uid ->
             val isSelf = uid == currentUserId
+            val isVisibleHelpStaff = uid in visibleHelpStaffSet && !thread.participantIds.contains(uid)
             val dir = directoryByUid[uid]
             val name = when {
                 isSelf -> myDisplayName.ifBlank { thread.participantNamesById[uid].orEmpty().ifBlank { "You" } }
@@ -153,6 +179,7 @@ fun DmUserListDrawerContent(
                 !thread.participantNamesById[uid].isNullOrBlank() -> thread.participantNamesById[uid].orEmpty()
                 uid == thread.userAId -> thread.userAName.ifBlank { "Member" }
                 uid == thread.userBId -> thread.userBName.ifBlank { "Member" }
+                isVisibleHelpStaff -> "VOX Staff"
                 else -> "Member"
             }
             val colorHex = when {
@@ -171,9 +198,10 @@ fun DmUserListDrawerContent(
                 dir != null -> dir.tierEnum()
                 uid == thread.userAId -> StaffTier.fromRaw(thread.userATier)
                 uid == thread.userBId -> StaffTier.fromRaw(thread.userBTier)
+                isVisibleHelpStaff -> StaffTier.SUPPORT
                 else -> StaffTier.USER
             }
-            val status = if (isSelf) {
+            val status = if (isSelf || isVisibleHelpStaff) {
                 PresenceStatus.ONLINE
             } else {
                 dir?.displayedStatusFor(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)
@@ -209,7 +237,8 @@ fun DmUserListDrawerContent(
                 isOnMic = isOnMic,
                 isPttEnabled = isPttEnabled,
                 isBroadcastingVideo = isBroadcastingVideo,
-                isVideoViewing = isVideoViewing
+                isVideoViewing = isVideoViewing,
+                isVisibleHelpStaff = isVisibleHelpStaff
             )
         }.sortedWith(
             if (isMassVoxStaffList) {
@@ -219,7 +248,8 @@ fun DmUserListDrawerContent(
                     .thenByDescending { it.status == PresenceStatus.IDLE }
                     .thenBy { it.displayName.lowercase() }
             } else {
-                compareByDescending<DmUserListMember> { it.isBroadcastingVideo }
+                compareByDescending<DmUserListMember> { it.isVisibleHelpStaff }
+                    .thenByDescending { it.isBroadcastingVideo }
                     .thenByDescending { it.isOnMic }
                     .thenByDescending { it.isGroupAdmin }
                     .thenByDescending { it.isSupervisor || it.isSupport }
@@ -245,18 +275,21 @@ fun DmUserListDrawerContent(
         members.count { it.status == PresenceStatus.ONLINE }
     }
 
+    val visibleHelpStaffMembers = remember(filteredMembers, isMassVoxStaffList) {
+        if (isMassVoxStaffList) emptyList() else filteredMembers.filter { it.isVisibleHelpStaff }
+    }
     val leaders = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
         when {
             isMassVoxStaffList -> filteredMembers.filter { it.staffTier.isStaff() }
-            thread.isGroup -> filteredMembers.filter { it.isGroupAdmin || it.isSupervisor || it.isSupport }
+            thread.isGroup -> filteredMembers.filter { !it.isVisibleHelpStaff && (it.isGroupAdmin || it.isSupervisor || it.isSupport) }
             else -> emptyList()
         }
     }
     val regularMembers = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
         when {
             isMassVoxStaffList -> filteredMembers.filter { !it.staffTier.isStaff() }
-            thread.isGroup -> filteredMembers.filter { !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
-            else -> filteredMembers
+            thread.isGroup -> filteredMembers.filter { !it.isVisibleHelpStaff && !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
+            else -> filteredMembers.filter { !it.isVisibleHelpStaff }
         }
     }
 
@@ -441,6 +474,37 @@ fun DmUserListDrawerContent(
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        if (visibleHelpStaffMembers.isNotEmpty()) {
+            Text(
+                text = "Staff & Admin in Chat (${visibleHelpStaffMembers.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = SafetyEmerald
+            )
+            visibleHelpStaffMembers.forEach { member ->
+                DmUserListRow(
+                    member = member,
+                    isCompanyThread = thread.isCompanyThread(),
+                    showReportAction = false,
+                    onToggleVideo = {
+                        val opening = !member.isVideoViewing
+                        onToggleViewVideo(member)
+                        if (opening) onClose()
+                    },
+                    onClick = {
+                        if (!member.isSelf) {
+                            onClose()
+                            onSelectUser(member.uid)
+                        }
+                    },
+                    onLongClick = {
+                        if (!member.isSelf) {
+                            onLongPressUser(member)
+                        }
+                    }
+                )
+            }
+        }
 
         if (leaders.isNotEmpty()) {
             Text(
@@ -664,6 +728,7 @@ private fun DmUserListRow(
                         member.isOnMic && member.isGroupAdmin -> "Priority Mic Live (Talk-Over)"
                         member.isOnMic -> "On microphone"
                         member.isMuted -> "Muted"
+                        member.isVisibleHelpStaff -> "In Chat · Assisting"
                         member.isPttEnabled && member.status == PresenceStatus.ONLINE -> "PTT Ready · Online"
                         member.isPttEnabled -> "PTT Ready"
                         else -> member.status.label

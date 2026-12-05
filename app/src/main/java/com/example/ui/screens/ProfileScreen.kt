@@ -3206,7 +3206,7 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                // 1b. Collapsible Lock Screen Layout Card (VIP Pro, Admins & Staff)
+                                // 1b. Collapsible Lock Screen Layout Card (Same as App + VIP Pro / Staff layouts)
                                 item(key = "user_ptt_lock_screen_layout_card") {
                                     val canChooseLockLayouts = userProfile?.canCustomizeLockScreenLayout(staffCapabilities.tier)
                                         ?: staffCapabilities.isStaff
@@ -3261,7 +3261,11 @@ fun ProfileScreen(
                                                         color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                     Text(
-                                                        text = "Style: ${effectiveLockLayout.label}",
+                                                        text = if (effectiveLockLayout == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
+                                                            "Style: Same as App (${activeAppLayout.label})"
+                                                        } else {
+                                                            "Style: ${effectiveLockLayout.label}"
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -3306,9 +3310,9 @@ fun ProfileScreen(
                                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                                                     Text(
                                                         text = if (canChooseLockLayouts) {
-                                                            "Pick a professional lock-screen layout tuned for fast thumb reach and clear message reading."
+                                                            "Match your active App Layout automatically or pick a dedicated lock-screen layout."
                                                         } else {
-                                                            "Upgrade to VIP Pro (or use Admin/Staff access) to unlock Clean Studio Glass and Executive Compact layouts."
+                                                            "Match your active App Layout automatically, or upgrade to VIP Pro for dedicated lock-screen studio decks."
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3317,6 +3321,12 @@ fun ProfileScreen(
                                                     LockScreenLayoutOption.entries.forEach { option ->
                                                         val isSelected = effectiveLockLayout == option
                                                         val isLocked = option.requiresVipProOrStaff && !canChooseLockLayouts
+                                                        val isMatchAppOption = option == LockScreenLayoutOption.MATCH_APP_LAYOUT
+                                                        val resolvedSubtitle = if (isMatchAppOption) {
+                                                            "Auto-matches ${activeAppLayout.label} whenever you change your app layout."
+                                                        } else {
+                                                            option.description
+                                                        }
                                                         Surface(
                                                             onClick = {
                                                                 if (isLocked) {
@@ -3326,11 +3336,18 @@ fun ProfileScreen(
                                                                         Toast.LENGTH_SHORT
                                                                     ).show()
                                                                 } else {
+                                                                    if (isMatchAppOption) {
+                                                                        AppLayoutPreferences.setResolvedLayoutCache(context, activeAppLayout)
+                                                                    }
                                                                     lockScreenLayoutId = option.id
                                                                     DirectMessageNotificationPrefs.setLockScreenLayoutId(context, option.id)
                                                                     Toast.makeText(
                                                                         context,
-                                                                        "Lock screen layout set to ${option.label}",
+                                                                        if (isMatchAppOption) {
+                                                                            "Lock screen now matches App Layout (${activeAppLayout.label})"
+                                                                        } else {
+                                                                            "Lock screen layout set to ${option.label}"
+                                                                        },
                                                                         Toast.LENGTH_SHORT
                                                                     ).show()
                                                                 }
@@ -3362,7 +3379,10 @@ fun ProfileScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
                                                                 // Miniature visual layout preview thumbnail
-                                                                LockScreenLayoutMiniPreview(option = option)
+                                                                LockScreenLayoutMiniPreview(
+                                                                    option = option,
+                                                                    matchedAppLayout = activeAppLayout
+                                                                )
 
                                                                 Column(
                                                                     modifier = Modifier.weight(1f),
@@ -3389,7 +3409,11 @@ fun ProfileScreen(
                                                                             }
                                                                         ) {
                                                                             Text(
-                                                                                text = if (option.requiresVipProOrStaff) "VIP Pro" else "Default",
+                                                                                text = when {
+                                                                                    isMatchAppOption -> "Auto-Sync"
+                                                                                    option.requiresVipProOrStaff -> "VIP Pro"
+                                                                                    else -> "Default"
+                                                                                },
                                                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                                                 color = if (option.requiresVipProOrStaff) vipColor else MaterialTheme.colorScheme.primary,
                                                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -3397,7 +3421,7 @@ fun ProfileScreen(
                                                                         }
                                                                     }
                                                                     Text(
-                                                                        text = option.description,
+                                                                        text = resolvedSubtitle,
                                                                         style = MaterialTheme.typography.labelSmall,
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         maxLines = 2,
@@ -3446,7 +3470,11 @@ fun ProfileScreen(
                                                         )
                                                         Spacer(Modifier.width(6.dp))
                                                         Text(
-                                                            text = "Preview ${effectiveLockLayout.label}",
+                                                            text = if (effectiveLockLayout == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
+                                                                "Preview Same as App (${activeAppLayout.label})"
+                                                            } else {
+                                                                "Preview ${effectiveLockLayout.label}"
+                                                            },
                                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
@@ -6485,8 +6513,17 @@ private fun ProfileCompactSegmentedBar(
 }
 
 @Composable
-private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
-    val bgBrush = when (option) {
+private fun LockScreenLayoutMiniPreview(
+    option: LockScreenLayoutOption,
+    matchedAppLayout: AppLayoutOption = AppLayoutOption.FLOATING_PILL
+) {
+    val displayOption = if (option == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
+        LockScreenLayoutOption.fromAppLayout(matchedAppLayout)
+    } else {
+        option
+    }
+    val bgBrush = when (displayOption) {
+        LockScreenLayoutOption.MATCH_APP_LAYOUT,
         LockScreenLayoutOption.CLASSIC_WALKIE -> Brush.verticalGradient(
             listOf(Color(0xFF060B18), Color(0xFF0E1B36))
         )
@@ -6516,7 +6553,8 @@ private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
             .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
             .padding(4.dp)
     ) {
-        when (option) {
+        when (displayOption) {
+            LockScreenLayoutOption.MATCH_APP_LAYOUT,
             LockScreenLayoutOption.CLASSIC_WALKIE -> {
                 Column(
                     modifier = Modifier.fillMaxSize(),

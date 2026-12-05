@@ -256,7 +256,6 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserReportsDialog
 import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.EnableVolumeDownPttInDialog
-import com.example.ui.components.MistakeUndoBanner
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserListLongPressMenuDialog
 import com.example.ui.components.encodeBitmapToBase64Jpeg
@@ -379,7 +378,6 @@ fun DirectChatScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val pendingUndoAction by viewModel.pendingUndoAction.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     var composerText by remember { mutableStateOf("") }
@@ -425,22 +423,6 @@ fun DirectChatScreen(
     var editingOwnMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var deletingVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var reportTargetMessage by remember { mutableStateOf<DirectMessage?>(null) }
-
-    LaunchedEffect(viewModel) {
-        viewModel.restoredDraftEvents.collect { restored ->
-            if (composerText.isBlank()) {
-                composerText = restored
-            }
-        }
-    }
-    LaunchedEffect(viewModel) {
-        viewModel.quickEditMessageIdEvents.collect { msgId ->
-            val currentMessages = (viewModel.messagesState.value as? UiState.Success)?.data.orEmpty()
-            currentMessages.firstOrNull { it.id == msgId }?.let { target ->
-                editingOwnMessage = target
-            }
-        }
-    }
     val globalReadReceiptsEnabled = remember(context) {
         DirectMessageNotificationPrefs.isReadReceiptsEnabled(context)
     }
@@ -1178,11 +1160,16 @@ fun DirectChatScreen(
         messages.filterNot { msg ->
             val isPinned = pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId
             val shouldHideExpired = thread != null && msg.isExpired(expiryClockMs, isPinned = isPinned)
+            val trimmedText = msg.text.trim()
+            val isStaffHelpPresenceNotice = msg.isSupportHandoffNotice() && (
+                trimmedText.contains("(admin)", ignoreCase = true) ||
+                    trimmedText.contains("(support)", ignoreCase = true)
+                )
             msg.isHiddenFor(viewModel.currentUserId) ||
                 shouldHideExpired ||
-                (msg.isSystemNotice() && (
-                    msg.text.trim().endsWith("entered the chat", ignoreCase = true) ||
-                        msg.text.trim().endsWith("exited the chat", ignoreCase = true)
+                (msg.isSystemNotice() && !isStaffHelpPresenceNotice && (
+                    trimmedText.endsWith("entered the chat", ignoreCase = true) ||
+                        trimmedText.endsWith("exited the chat", ignoreCase = true)
                     ))
         }
     }
@@ -1295,11 +1282,12 @@ fun DirectChatScreen(
         !isCompanyOwnerMonitor &&
         !isVoxOfficial
 
-    LaunchedEffect(thread?.id, thread?.staffHelpRequested, thread?.reportStaffAccessOpen, isInvisibleOwnerMode, isAppStaff) {
+    LaunchedEffect(thread?.id, thread?.staffHelpRequested, thread?.reportStaffAccessOpen, isInvisibleOwnerMode, isAppStaff, myStaffTier) {
         if (isStaffModMonitor && !isInvisibleOwnerMode && thread?.hasStaffAccessOpen() == true) {
             viewModel.recordVisibleStaffJoinIfNeeded(
                 thread = thread,
                 staffName = userProfile.effectiveDisplayName(),
+                staffTier = myStaffTier,
                 isStaff = isAppStaff
             )
         }
@@ -1770,6 +1758,7 @@ fun DirectChatScreen(
     DisposableEffect(viewModel.threadId) {
         onDispose {
             viewModel.clearTypingNow(useExternalScope = true)
+            viewModel.leaveVisibleStaffSessionIfNeeded(useExternalScope = true)
         }
     }
     val hasRemoteTypingEntry = thread?.typingByUserId?.any { (uid, _) ->
@@ -2498,17 +2487,6 @@ fun DirectChatScreen(
             },
             onReportUser = { uid, name -> reportTargetUser = uid to name },
             onClose = { showUserListDrawer = false }
-        )
-
-        MistakeUndoBanner(
-            action = pendingUndoAction,
-            onUndo = { viewModel.triggerUndoAction() },
-            onSecondary = { viewModel.triggerUndoSecondaryAction() },
-            onDismiss = { viewModel.dismissUndoAction() },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 62.dp)
         )
 
         TopSnackbarOverlay(
@@ -4814,14 +4792,12 @@ private fun DmChatTopHeaderBar(
             }
 
             if (thread != null && (!isVoxOfficial || isAppStaff)) {
-                val memberCount = if (isVoxOfficial) {
-                    (directoryByUid.keys + thread.participantIds + currentUserId)
-                        .filter { it.isNotBlank() && it != DirectThread.VOX_OFFICIAL_SENDER_ID }
-                        .distinct()
-                        .size
-                } else {
-                    thread.participantIds.distinct().size
-                }
+                val memberCount = computeDmUserListMemberIds(
+                    thread = thread,
+                    directoryKeys = directoryByUid.keys,
+                    currentUserId = currentUserId,
+                    isMassVoxStaffList = isVoxOfficial && isAppStaff
+                ).size
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -5890,7 +5866,7 @@ private fun DmChatTopBannersAndPanel(
                 onToggleGroupStaffHelp = {
                     onSetShowTopActionsPanel(false)
                     if (activeThread.staffHelpRequested) {
-                        viewModel.endBusinessStaffHelp(userProfile.effectiveDisplayName())
+                        viewModel.endBusinessStaffHelp(userProfile.effectiveDisplayName(), staffTier = myStaffTier)
                     } else {
                         onOpenRequestStaffHelpDialog()
                     }
@@ -6709,7 +6685,7 @@ private fun DmChatBottomBar(
                     TextButton(
                         onClick = {
                             if (isStaffModMonitor) {
-                                viewModel.switchStaffVisibility(false, userProfile.effectiveDisplayName())
+                                viewModel.switchStaffVisibility(false, userProfile.effectiveDisplayName(), myStaffTier)
                             } else {
                                 viewModel.setInvisibleOwnerMode(false)
                             }
@@ -8644,13 +8620,12 @@ private fun BoxScope.DmUserListDrawerOverlay(
     ) {
         if (thread != null) {
             val maxDmNameChars = remember(thread, directoryByUid, userProfile, currentUserId, isAppStaff) {
-                val drawerIds = if (thread.voxOfficial && isAppStaff) {
-                    (directoryByUid.keys + thread.participantIds + currentUserId)
-                        .filter { it.isNotBlank() && it != DirectThread.VOX_OFFICIAL_SENDER_ID }
-                        .distinct()
-                } else {
-                    thread.participantIds.filter { it.isNotBlank() }.distinct()
-                }
+                val drawerIds = computeDmUserListMemberIds(
+                    thread = thread,
+                    directoryKeys = directoryByUid.keys,
+                    currentUserId = currentUserId,
+                    isMassVoxStaffList = thread.voxOfficial && isAppStaff
+                )
                 drawerIds.maxOfOrNull { uid ->
                     val isSelf = uid == currentUserId
                     val dir = directoryByUid[uid]
@@ -10370,7 +10345,7 @@ private fun SnapChatMessageBlock(
         val isVideoViewingNotice = lowerText.contains("is viewing") && lowerText.contains("live video")
         val isPttDisconnect = lowerText.contains("disconnected from push-to-talk")
         val isEntered = lowerText.endsWith("entered the chat")
-        val isExited = lowerText.endsWith("exited the chat")
+        val isExited = lowerText.endsWith("exited the chat") || lowerText.endsWith("left the chat")
         val isModNotice = lowerText.contains("was bounced") ||
             lowerText.contains("was banned") ||
             lowerText.contains("was unbanned") ||

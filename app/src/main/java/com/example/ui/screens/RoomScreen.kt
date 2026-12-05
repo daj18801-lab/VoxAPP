@@ -180,7 +180,6 @@ import com.example.ui.components.shouldShowTimeDivider
 import com.example.ui.components.StaffSendWarningDialog
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserReportsDialog
-import com.example.ui.components.MistakeUndoBanner
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserListLongPressMenuDialog
 import com.example.ui.components.VoiceWaveformBars
@@ -342,15 +341,6 @@ fun RoomScreen(
     }
     var dismissedVideoUserIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var messageInput by remember { mutableStateOf("") }
-    val pendingUndoAction by viewModel.pendingUndoAction.collectAsStateWithLifecycle()
-
-    LaunchedEffect(viewModel) {
-        viewModel.restoredDraftEvents.collect { restored ->
-            if (messageInput.isBlank()) {
-                messageInput = restored
-            }
-        }
-    }
 
     LaunchedEffect(staffCapabilities) {
         viewModel.updateStaffCapabilities(staffCapabilities)
@@ -1465,17 +1455,6 @@ fun RoomScreen(
                 }
             }
         }
-
-        MistakeUndoBanner(
-            action = pendingUndoAction,
-            onUndo = { viewModel.triggerUndoAction() },
-            onSecondary = { viewModel.triggerUndoSecondaryAction() },
-            onDismiss = { viewModel.dismissUndoAction() },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 62.dp)
-        )
 
         TopSnackbarOverlay(
             hostState = snackbarHostState,

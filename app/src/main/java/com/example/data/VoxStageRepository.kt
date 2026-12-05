@@ -17129,6 +17129,7 @@ class VoxStageRepository(
     suspend fun joinBusinessStaffHelp(
         thread: DirectThread,
         staffName: String,
+        staffTier: StaffTier = StaffTier.SUPPORT,
         invisible: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
@@ -17137,18 +17138,142 @@ class VoxStageRepository(
             return Result.success(Unit)
         }
         val path = "directThreads/${thread.id}"
-        val cleanName = staffName.trim().ifBlank { "VOX Staff" }.take(40)
+        val resolvedTier = if (staffTier == StaffTier.ADMIN) StaffTier.ADMIN else StaffTier.SUPPORT
+        val cleanName = staffName.trim().ifBlank {
+            if (resolvedTier == StaffTier.ADMIN) "Admin" else "Support"
+        }.take(40)
         return try {
-            val nextHelpers = (thread.staffHelpJoinedIds + uid).distinct().take(20)
-            val enterMsg = if (thread.isGroup) {
-                "$cleanName (VOX Staff) entered the group to help"
-            } else {
-                "$cleanName (VOX Staff) entered this private DM to monitor"
+            val threadRef = db.collection("directThreads").document(thread.id)
+            val snap = runCatching { threadRef.get().await() }.getOrNull()
+            val participantIds = (snap?.get("participantIds") as? List<*>)
+                ?.mapNotNull { it as? String }
+                ?.takeIf { it.isNotEmpty() }
+                ?: thread.participantIds
+            if (participantIds.contains(uid)) {
+                return Result.success(Unit)
             }
-            db.collection("directThreads").document(thread.id).update(
+            val helpOpen = if (snap != null && snap.exists()) {
+                (snap.getBoolean("staffHelpRequested") == true) ||
+                    (snap.getBoolean("reportStaffAccessOpen") == true)
+            } else {
+                thread.hasStaffAccessOpen()
+            }
+            if (!helpOpen) {
+                return Result.success(Unit)
+            }
+            val currentHelpers = if (snap != null && snap.exists()) {
+                (snap.get("staffHelpJoinedIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+            } else {
+                thread.staffHelpJoinedIds
+            }
+            if (currentHelpers.contains(uid)) {
+                return Result.success(Unit)
+            }
+            val nextHelpers = (currentHelpers + uid).distinct().take(20)
+            val enterMsg = formatStaffDmPresenceNotice(
+                staffName = cleanName,
+                staffTier = resolvedTier,
+                entered = true
+            )
+            threadRef.update(
                 mapOf(
                     "staffHelpJoinedIds" to nextHelpers,
                     "lastMessageText" to enterMsg,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val companyOwnerId = snap?.getString("companyOwnerId")
+                ?.takeIf { it.isNotBlank() }
+                ?: thread.companyOwnerId
+            val msgPayload = mutableMapOf<String, Any>(
+                "threadId" to thread.id,
+                "participantIds" to participantIds,
+                "senderId" to uid,
+                "senderName" to cleanName,
+                "senderTier" to resolvedTier.name,
+                "text" to enterMsg,
+                "messageType" to DirectMessage.TYPE_SUPPORT_HANDOFF,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (companyOwnerId.isNotBlank()) {
+                msgPayload["companyOwnerId"] = companyOwnerId
+            }
+            runCatching {
+                threadRef.collection("messages").document().set(msgPayload).await()
+            }.onFailure { err ->
+                Log.w(TAG, "Could not post staff enter chat notice for thread ${thread.id}", err)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveBusinessStaffHelp(
+        threadId: String,
+        staffName: String,
+        staffTier: StaffTier = StaffTier.SUPPORT
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/$threadId"
+        val resolvedTier = if (staffTier == StaffTier.ADMIN) StaffTier.ADMIN else StaffTier.SUPPORT
+        val cleanName = staffName.trim().ifBlank {
+            if (resolvedTier == StaffTier.ADMIN) "Admin" else "Support"
+        }.take(40)
+        return try {
+            val threadRef = db.collection("directThreads").document(threadId)
+            val snap = threadRef.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            val participantIds = (snap.get("participantIds") as? List<*>)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            if (participantIds.contains(uid)) return Result.success(Unit)
+            val helpOpen = (snap.getBoolean("staffHelpRequested") == true) ||
+                (snap.getBoolean("reportStaffAccessOpen") == true)
+            if (!helpOpen) return Result.success(Unit)
+            val currentHelpers = (snap.get("staffHelpJoinedIds") as? List<*>)
+                ?.mapNotNull { it as? String }
+                .orEmpty()
+            if (!currentHelpers.contains(uid)) return Result.success(Unit)
+
+            val nextHelpers = currentHelpers.filterNot { it == uid }
+            val leaveMsg = formatStaffDmPresenceNotice(
+                staffName = cleanName,
+                staffTier = resolvedTier,
+                entered = false
+            )
+            val companyOwnerId = snap.getString("companyOwnerId").orEmpty()
+            if (participantIds.isNotEmpty()) {
+                val msgPayload = mutableMapOf<String, Any>(
+                    "threadId" to threadId,
+                    "participantIds" to participantIds,
+                    "senderId" to uid,
+                    "senderName" to cleanName,
+                    "senderTier" to resolvedTier.name,
+                    "text" to leaveMsg,
+                    "messageType" to DirectMessage.TYPE_SUPPORT_HANDOFF,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (companyOwnerId.isNotBlank()) {
+                    msgPayload["companyOwnerId"] = companyOwnerId
+                }
+                runCatching {
+                    threadRef.collection("messages").document().set(msgPayload).await()
+                }.onFailure { err ->
+                    Log.w(TAG, "Could not post staff leave chat notice for thread $threadId", err)
+                }
+            }
+            threadRef.update(
+                mapOf(
+                    "staffHelpJoinedIds" to nextHelpers,
+                    "lastMessageText" to leaveMsg,
                     "lastMessageSenderId" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -17165,7 +17290,8 @@ class VoxStageRepository(
     suspend fun endBusinessStaffHelp(
         threadId: String,
         actorName: String,
-        notifId: String = ""
+        notifId: String = "",
+        staffTier: StaffTier = StaffTier.USER
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -17173,7 +17299,44 @@ class VoxStageRepository(
         val cleanName = actorName.trim().ifBlank { "Admin" }.take(40)
         val nowMs = System.currentTimeMillis()
         return try {
-            db.collection("directThreads").document(threadId).update(
+            val threadRef = db.collection("directThreads").document(threadId)
+            if (staffTier.isStaff()) {
+                runCatching {
+                    val snap = threadRef.get().await()
+                    val participantIds = (snap.get("participantIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val currentHelpers = (snap.get("staffHelpJoinedIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val helpOpen = (snap.getBoolean("staffHelpRequested") == true) ||
+                        (snap.getBoolean("reportStaffAccessOpen") == true)
+                    if (snap.exists() && helpOpen && currentHelpers.contains(uid) && !participantIds.contains(uid) && participantIds.isNotEmpty()) {
+                        val resolvedTier = if (staffTier == StaffTier.ADMIN) StaffTier.ADMIN else StaffTier.SUPPORT
+                        val leaveMsg = formatStaffDmPresenceNotice(
+                            staffName = cleanName,
+                            staffTier = resolvedTier,
+                            entered = false
+                        )
+                        val companyOwnerId = snap.getString("companyOwnerId").orEmpty()
+                        val msgPayload = mutableMapOf<String, Any>(
+                            "threadId" to threadId,
+                            "participantIds" to participantIds,
+                            "senderId" to uid,
+                            "senderName" to cleanName,
+                            "senderTier" to resolvedTier.name,
+                            "text" to leaveMsg,
+                            "messageType" to DirectMessage.TYPE_SUPPORT_HANDOFF,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                        if (companyOwnerId.isNotBlank()) {
+                            msgPayload["companyOwnerId"] = companyOwnerId
+                        }
+                        threadRef.collection("messages").document().set(msgPayload).await()
+                    }
+                }
+            }
+            threadRef.update(
                 mapOf(
                     "staffHelpRequested" to false,
                     "staffHelpReason" to "",

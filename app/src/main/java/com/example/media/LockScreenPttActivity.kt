@@ -158,6 +158,8 @@ import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
+import com.example.ui.theme.AppLayoutOption
+import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.VoxStageTheme
@@ -221,12 +223,13 @@ class LockScreenPttActivity : ComponentActivity() {
     private var replyFeedbackIsError by mutableStateOf(false)
     private var isVolumeAdjustMode by mutableStateOf(false)
     private var phoneVolumePercent by mutableIntStateOf(50)
-    private var lockScreenBgPresetId by mutableStateOf(LockScreenBackgroundPreset.MIDNIGHT_NAVY.id)
+    private var lockScreenBgPresetId by mutableStateOf(LockScreenBackgroundPreset.MATCH_APP_THEME.id)
     private var lockScreenBgPhotoBase64 by mutableStateOf("")
     private var isLockScreenCustomBgUnlocked by mutableStateOf(false)
-    private var lockScreenLayoutId by mutableStateOf(LockScreenLayoutOption.CLASSIC_WALKIE.id)
+    private var lockScreenLayoutId by mutableStateOf(LockScreenLayoutOption.MATCH_APP_LAYOUT.id)
     private var isLockScreenLayoutsUnlocked by mutableStateOf(false)
     private var matchedAppTheme by mutableStateOf(AppThemeOption.CLASSIC_LIGHT)
+    private var matchedAppLayout by mutableStateOf(AppLayoutOption.FLOATING_PILL)
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var messageHistoryByThreadId by mutableStateOf<Map<String, List<LockScreenDmMessageItem>>>(emptyMap())
     private var isReactingToDm by mutableStateOf(false)
@@ -659,6 +662,7 @@ class LockScreenPttActivity : ComponentActivity() {
         lockScreenLayoutId = DirectMessageNotificationPrefs.getLockScreenLayoutId(this)
         isLockScreenLayoutsUnlocked = DirectMessageNotificationPrefs.isLockScreenLayoutsUnlocked(this)
         matchedAppTheme = AppThemePreferences.getLastResolvedTheme(this)
+        matchedAppLayout = AppLayoutPreferences.getLastResolvedLayout(this)
     }
 
     private fun isInCommunicationOrPtt(): Boolean {
@@ -1057,7 +1061,15 @@ class LockScreenPttActivity : ComponentActivity() {
                             LivePttSessionManager.triggerPttHaptic(this)
                         }
                     },
+                    onSelectLockScreenBgPreset = { preset ->
+                        if (!preset.requiresPro || isLockScreenCustomBgUnlocked) {
+                            lockScreenBgPresetId = preset.id
+                            DirectMessageNotificationPrefs.setLockScreenBgPresetId(this, preset.id)
+                            LivePttSessionManager.triggerPttHaptic(this)
+                        }
+                    },
                     matchedAppTheme = matchedAppTheme,
+                    matchedAppLayout = matchedAppLayout,
                     recentDms = recentDms,
                     selectedDmThreadId = selectedDmThreadId,
                     isUserPinnedDm = isUserPinnedDm,
@@ -2385,7 +2397,9 @@ private fun LockScreenPttContent(
     lockScreenLayoutId: String,
     isLockScreenLayoutsUnlocked: Boolean,
     onSelectLockScreenLayout: (LockScreenLayoutOption) -> Unit,
+    onSelectLockScreenBgPreset: (LockScreenBackgroundPreset) -> Unit,
     matchedAppTheme: AppThemeOption,
+    matchedAppLayout: AppLayoutOption,
     recentDms: List<LockScreenRecentDm>,
     selectedDmThreadId: String?,
     isUserPinnedDm: Boolean,
@@ -2704,12 +2718,19 @@ private fun LockScreenPttContent(
         val requestedLayout = remember(lockScreenLayoutId) {
             LockScreenLayoutOption.fromId(lockScreenLayoutId)
         }
-        val effectiveLayout = remember(requestedLayout, isLockScreenLayoutsUnlocked) {
+        val selectedLayoutOption = remember(requestedLayout, isLockScreenLayoutsUnlocked) {
             if (requestedLayout.requiresVipProOrStaff && !isLockScreenLayoutsUnlocked) {
                 LockScreenLayoutOption.CLASSIC_WALKIE
             } else {
                 requestedLayout
             }
+        }
+        val effectiveLayout = remember(requestedLayout, matchedAppLayout, isLockScreenLayoutsUnlocked) {
+            LockScreenLayoutOption.resolve(
+                requested = requestedLayout,
+                matchedAppLayout = matchedAppLayout,
+                isLayoutsUnlocked = isLockScreenLayoutsUnlocked
+            )
         }
 
         // Recent DM Preview, Multi-DM Switcher, Double-Tap Keyboard Reply & Voice-to-Text Reply Selector Area
@@ -3011,6 +3032,11 @@ private fun LockScreenPttContent(
         }
         val stageUiState = LockScreenStageUiState(
             effectiveLayout = effectiveLayout,
+            selectedLayoutOption = selectedLayoutOption,
+            matchedAppLayoutLabel = matchedAppLayout.label,
+            selectedBgPreset = effectiveBgPreset,
+            matchedAppThemeLabel = matchedAppTheme.label,
+            isCustomBgUnlocked = isLockScreenCustomBgUnlocked,
             isLayoutsUnlocked = isLockScreenLayoutsUnlocked,
             showRecentDm = showRecentDm,
             voiceReplyModeActive = voiceReplyModeActive,
@@ -3060,6 +3086,7 @@ private fun LockScreenPttContent(
         )
         val stageActions = LockScreenStageActions(
             onSelectLayout = onSelectLockScreenLayout,
+            onSelectBgPreset = onSelectLockScreenBgPreset,
             onToggleShowRecentDm = onToggleShowRecentDm,
             onClose = onClose,
             onConnectPttLive = onConnectPttLive,
@@ -3133,6 +3160,7 @@ private fun LockScreenPttContent(
                 )
             }
 
+            LockScreenLayoutOption.MATCH_APP_LAYOUT,
             LockScreenLayoutOption.CLASSIC_WALKIE -> {
                 // Top Header with Privacy Toggle (Show/Hide Recent DM) & Close
                 Row(

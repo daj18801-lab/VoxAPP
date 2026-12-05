@@ -245,7 +245,6 @@ import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
 import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.ThemedInAppNotificationDialog
-import com.example.ui.components.MistakeUndoBanner
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
@@ -1200,6 +1199,9 @@ private fun AuthenticatedVoxStageApp(
     }
     LaunchedEffect(activeAppTheme) {
         AppThemePreferences.setResolvedThemeCache(context, activeAppTheme)
+    }
+    LaunchedEffect(activeAppLayout) {
+        AppLayoutPreferences.setResolvedLayoutCache(context, activeAppLayout)
     }
     val effectiveDarkTheme = activeAppTheme.isDark
     @Suppress("UNUSED_VARIABLE")
@@ -3057,8 +3059,6 @@ private fun AuthenticatedVoxStageApp(
         onBlockUser = { uid, name -> mainViewModel.blockContact(uid, name) },
         onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) }
     )
-
-    val pendingMainUndoAction by mainViewModel.pendingUndoAction.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
@@ -6475,16 +6475,6 @@ private fun AuthenticatedVoxStageApp(
                 }
 
                 StaffUserQuickControlsDialogHost(controller = staffUserQuickController)
-
-                MistakeUndoBanner(
-                    action = pendingMainUndoAction,
-                    onUndo = { mainViewModel.triggerUndoAction() },
-                    onDismiss = { mainViewModel.dismissUndoAction() },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 62.dp)
-                )
 
                 TopSnackbarOverlay(
                     hostState = snackbarHostState,
