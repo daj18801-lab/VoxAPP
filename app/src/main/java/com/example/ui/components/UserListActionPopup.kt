@@ -174,8 +174,10 @@ fun EnableVolumeDownPttInDialog() {
 /**
  * Shared popup menu displayed when long-pressing a username in either the
  * Chat Room User List or the Private / Group DM User List.
+ *
+ * For Admins & Support Staff, organizes Room/DM moderation and full Admin Console
+ * controls into instant-switch segmented tabs with descriptive, full-width rows.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UserListLongPressMenuDialog(
     targetUserId: String,
@@ -224,12 +226,132 @@ fun UserListLongPressMenuDialog(
         null
     }
 
-    val hasModControls = onViewReport != null ||
-        onSendWarning != null ||
-        onMuteToggle != null ||
-        onBounce != null ||
-        onBan != null ||
-        onToggleRoomAdmin != null
+    val roomModActionItems = buildList {
+        if (onViewReport != null) {
+            add(
+                AdminControlActionItem(
+                    label = if (openReportCount > 0) "Open Safety Reports" else "View Reports",
+                    subtitle = if (openReportCount > 0) {
+                        "$openReportCount open report${if (openReportCount == 1) "" else "s"} pending review"
+                    } else {
+                        "Inspect reports filed against this user"
+                    },
+                    icon = Icons.Rounded.Flag,
+                    tint = if (openReportCount > 0) LiveCoral else ModAmber,
+                    badgeText = if (openReportCount > 0) "$openReportCount" else null,
+                    testTag = "user_list_popup_view_report",
+                    onClick = {
+                        onDismiss()
+                        onViewReport()
+                    }
+                )
+            )
+        }
+        if (onSendWarning != null) {
+            add(
+                AdminControlActionItem(
+                    label = "Send Official Warning",
+                    subtitle = "Display a direct warning banner to user",
+                    icon = Icons.Rounded.Warning,
+                    tint = ModAmber,
+                    testTag = "user_list_popup_send_warning",
+                    onClick = {
+                        onDismiss()
+                        onSendWarning()
+                    }
+                )
+            )
+        }
+        if (onMuteToggle != null) {
+            add(
+                AdminControlActionItem(
+                    label = if (isTargetMuted) "Unmute User" else "Mute User",
+                    subtitle = if (isTargetMuted) {
+                        "Restore microphone & speaking ability"
+                    } else {
+                        "Silence microphone in this session"
+                    },
+                    icon = if (isTargetMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
+                    tint = if (isTargetMuted) SafetyEmerald else ModAmber,
+                    testTag = "user_list_popup_mute",
+                    onClick = {
+                        onMuteToggle(!isTargetMuted)
+                        onDismiss()
+                    }
+                )
+            )
+        }
+        if (onBounce != null) {
+            add(
+                AdminControlActionItem(
+                    label = "Bounce (24h)",
+                    subtitle = "Remove user from room for 24 hours",
+                    icon = Icons.Rounded.Eject,
+                    tint = ModAmber,
+                    testTag = "user_list_popup_bounce",
+                    onClick = {
+                        onBounce()
+                        onDismiss()
+                    }
+                )
+            )
+        }
+        if (onBan != null) {
+            add(
+                AdminControlActionItem(
+                    label = banActionLabel,
+                    subtitle = "Permanently remove & block re-entry",
+                    icon = Icons.Rounded.Gavel,
+                    tint = LiveCoral,
+                    isDestructive = true,
+                    testTag = "user_list_popup_ban",
+                    onClick = {
+                        onBan()
+                        onDismiss()
+                    }
+                )
+            )
+        }
+        if (onToggleRoomAdmin != null) {
+            add(
+                AdminControlActionItem(
+                    label = if (isTargetRoomAdmin) removeRoomAdminLabel else makeRoomAdminLabel,
+                    subtitle = if (isTargetRoomAdmin) {
+                        "Revoke room moderation privileges"
+                    } else {
+                        "Grant room moderation privileges"
+                    },
+                    icon = Icons.Rounded.VerifiedUser,
+                    tint = SafetyEmerald,
+                    testTag = "user_list_popup_make_room_admin",
+                    onClick = {
+                        onToggleRoomAdmin()
+                        onDismiss()
+                    }
+                )
+            )
+        }
+    }
+
+    val hasModControls = roomModActionItems.isNotEmpty()
+    val hasElevatedPanel = hasModControls || (staffQuickActions != null && staffSnapshot != null)
+    val panelAccent = when {
+        staffQuickActions?.isAdmin == true -> usernameColor(StaffTier.ADMIN)
+        staffQuickActions?.isStaff == true -> usernameColor(StaffTier.SUPPORT)
+        hasModControls -> ModAmber
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val statusPills = remember(staffSnapshot, openReportCount) {
+        buildList {
+            if (staffSnapshot?.isPrimaryOwner == true) add("APP OWNER" to LiveCoral)
+            if (staffSnapshot?.isBusinessAccount == true) add("BUSINESS" to ModAmber)
+            if (staffSnapshot?.isGloballyBanned == true) add("BANNED" to LiveCoral)
+            if (staffSnapshot?.isCurrentlySuspended == true) add("SUSPENDED" to ModAmber)
+            if (staffSnapshot?.isMessagingDisabled == true) add("NO MSG" to LiveCoral)
+            if (openReportCount > 0) add("$openReportCount OPEN ${if (openReportCount == 1) "REPORT" else "REPORTS"}" to LiveCoral)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -237,29 +359,27 @@ fun UserListLongPressMenuDialog(
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            shadowElevation = 14.dp,
+            shadowElevation = 18.dp,
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                panelAccent.copy(alpha = 0.30f)
             ),
             modifier = Modifier
-                .fillMaxWidth(0.80f)
-                .widthIn(max = 310.dp)
-                .padding(vertical = 8.dp)
+                .fillMaxWidth(if (hasElevatedPanel) 0.92f else 0.86f)
+                .widthIn(max = if (hasElevatedPanel) 420.dp else 340.dp)
+                .padding(vertical = 10.dp)
                 .testTag("user_list_long_press_popup")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 430.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Compact Header: avatar + colored username + badges + close button
+                // Header: Avatar + Colored Username + Role/Last-Seen + Close Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -269,19 +389,22 @@ fun UserListLongPressMenuDialog(
                         colorHex = targetColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 28.dp,
+                        size = 38.dp,
                         photoBase64 = targetPhotoBase64,
                         userId = targetUserId
                     )
-                    Spacer(modifier = Modifier.width(7.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = targetDisplayName,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = usernameColor(
                                     targetTier,
@@ -303,34 +426,41 @@ fun UserListLongPressMenuDialog(
                             ).joinToString(" · ")
                             Text(
                                 text = combinedSubtitle,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Surface(
+                    IconButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(48.dp)
                             .testTag("user_list_popup_close_button")
                     ) {
-                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close user menu",
-                                modifier = Modifier.size(15.dp)
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close user menu",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                if (statusPills.isNotEmpty()) {
+                    AdminUserStatusPillsRow(pills = statusPills)
+                }
 
-                // Compact 3-action primary bar: Friend · Message · Profile
+                // Quick Primary Social Bar: Friend · Message · Profile
                 val friendAccepted = friendship?.isAccepted() == true
                 val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
                 val friendOutgoing = friendship?.isOutgoingFor(currentUserId) == true
@@ -348,7 +478,7 @@ fun UserListLongPressMenuDialog(
                 val friendEnabled = !friendAccepted && !friendOutgoing
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     UserListPopupCompactTile(
                         icon = friendIcon,
@@ -392,154 +522,62 @@ fun UserListLongPressMenuDialog(
                     )
                 }
 
-                // 4. Admin, Staff & Room Admin Controls (2-column compact grid)
-                if (hasModControls) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Text(
-                        text = modSectionTitle,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = ModAmber,
-                        modifier = Modifier.padding(start = 2.dp)
-                    )
-
-                    val modActions = buildList<@Composable (Modifier) -> Unit> {
-                        if (onViewReport != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = Icons.Rounded.Flag,
-                                    label = if (openReportCount > 0) "Reports ($openReportCount)" else "View Report",
-                                    tint = if (openReportCount > 0) LiveCoral else ModAmber,
-                                    enabled = true,
-                                    testTag = "user_list_popup_view_report",
-                                    modifier = mod,
-                                    onClick = {
-                                        onDismiss()
-                                        onViewReport()
-                                    }
-                                )
-                            }
-                        }
-                        if (onSendWarning != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = Icons.Rounded.Warning,
-                                    label = "Send Warning",
-                                    tint = ModAmber,
-                                    enabled = true,
-                                    testTag = "user_list_popup_send_warning",
-                                    modifier = mod,
-                                    onClick = {
-                                        onDismiss()
-                                        onSendWarning()
-                                    }
-                                )
-                            }
-                        }
-                        if (onMuteToggle != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = if (isTargetMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.MicOff,
-                                    label = if (isTargetMuted) "Unmute User" else "Mute User",
-                                    tint = ModAmber,
-                                    enabled = true,
-                                    testTag = "user_list_popup_mute",
-                                    modifier = mod,
-                                    onClick = {
-                                        onMuteToggle(!isTargetMuted)
-                                        onDismiss()
-                                    }
-                                )
-                            }
-                        }
-                        if (onBounce != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = Icons.Rounded.Eject,
-                                    label = "Bounce (24h)",
-                                    tint = ModAmber,
-                                    enabled = true,
-                                    testTag = "user_list_popup_bounce",
-                                    modifier = mod,
-                                    onClick = {
-                                        onBounce()
-                                        onDismiss()
-                                    }
-                                )
-                            }
-                        }
-                        if (onBan != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = Icons.Rounded.Gavel,
-                                    label = banActionLabel,
-                                    tint = LiveCoral,
-                                    enabled = true,
-                                    testTag = "user_list_popup_ban",
-                                    modifier = mod,
-                                    onClick = {
-                                        onBan()
-                                        onDismiss()
-                                    }
-                                )
-                            }
-                        }
-                        if (onToggleRoomAdmin != null) {
-                            add { mod ->
-                                UserListPopupActionRow(
-                                    icon = Icons.Rounded.VerifiedUser,
-                                    label = if (isTargetRoomAdmin) removeRoomAdminLabel else makeRoomAdminLabel,
-                                    tint = SafetyEmerald,
-                                    enabled = true,
-                                    testTag = "user_list_popup_make_room_admin",
-                                    modifier = mod,
-                                    onClick = {
-                                        onToggleRoomAdmin()
-                                        onDismiss()
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        modActions.chunked(2).forEach { rowActions ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                rowActions.forEach { renderAction ->
-                                    renderAction(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4b. Full Admin Console / Support Console User Controls (compact chips inside popup)
+                // Elevated Controls Section: Unified Segmented Tabs for Admin/Staff, or Clean List for Room Admin
                 if (staffQuickActions != null && staffSnapshot != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     StaffUserQuickControlsSection(
                         staffQuickActions = staffQuickActions,
                         staffSnapshot = staffSnapshot,
                         onDismissParent = onDismiss,
-                        compact = true
+                        compact = true,
+                        leadingTabTitle = if (hasModControls) "Room" else null,
+                        leadingTabBadgeCount = openReportCount,
+                        leadingTabActions = roomModActionItems
                     )
+                } else if (hasModControls) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Text(
+                        text = modSectionTitle.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = ModAmber,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        roomModActionItems.forEach { action ->
+                            AdminControlActionRow(item = action)
+                        }
+                    }
                 }
 
                 // Optional Block / Unblock for 1-on-1 DM
                 if (onBlockToggle != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    UserListPopupActionRow(
-                        icon = Icons.Rounded.Block,
-                        label = if (isTargetBlocked) "Unblock User" else "Block User",
-                        tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
-                        enabled = true,
-                        testTag = "user_list_popup_block",
-                        onClick = {
-                            onDismiss()
-                            onBlockToggle()
-                        }
+                    AdminControlActionRow(
+                        item = AdminControlActionItem(
+                            label = if (isTargetBlocked) "Unblock User" else "Block User",
+                            subtitle = if (isTargetBlocked) {
+                                "Allow messages from this member again"
+                            } else {
+                                "Hide messages and block private chats"
+                            },
+                            icon = Icons.Rounded.Block,
+                            tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
+                            isDestructive = !isTargetBlocked,
+                            testTag = "user_list_popup_block",
+                            onClick = {
+                                onDismiss()
+                                onBlockToggle()
+                            }
+                        )
                     )
                 }
             }
@@ -547,272 +585,58 @@ fun UserListLongPressMenuDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StaffUserQuickControlsSection(
     staffQuickActions: StaffUserQuickController,
     staffSnapshot: StaffUserQuickSnapshot,
     onDismissParent: () -> Unit,
     sectionTitle: String? = null,
-    compact: Boolean = false
+    compact: Boolean = false,
+    leadingTabTitle: String? = null,
+    leadingTabBadgeCount: Int = 0,
+    leadingTabActions: List<AdminControlActionItem> = emptyList()
 ) {
-    val sectionAccent = if (staffQuickActions.isAdmin) {
+    val isAdmin = staffQuickActions.isAdmin
+    val sectionAccent = if (isAdmin) {
         usernameColor(StaffTier.ADMIN)
     } else {
         usernameColor(StaffTier.SUPPORT)
     }
-    Text(
-        text = sectionTitle ?: if (staffQuickActions.isAdmin) {
-            "Admin Console · User Controls"
-        } else {
-            "Support Staff · User Controls"
-        },
-        style = if (compact) {
-            MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
-        } else {
-            MaterialTheme.typography.labelLarge
-        },
-        fontWeight = FontWeight.Bold,
-        color = sectionAccent,
-        modifier = Modifier.padding(top = if (compact) 0.dp else 2.dp, start = 2.dp)
-    )
 
-    // Status badges (matches Admin Console Users card pills)
-    val hasStatusPills = staffSnapshot.isPrimaryOwner ||
-        staffSnapshot.isBusinessAccount ||
-        staffSnapshot.isGloballyBanned ||
-        staffSnapshot.isCurrentlySuspended ||
-        staffSnapshot.isMessagingDisabled
-    if (hasStatusPills) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
-        ) {
-            if (staffSnapshot.isPrimaryOwner) {
-                StaffStatusPill(label = "APP OWNER", color = usernameColor(StaffTier.ADMIN))
-            }
-            if (staffSnapshot.isBusinessAccount) {
-                StaffStatusPill(
-                    label = "BUSINESS",
-                    color = usernameColor(StaffTier.USER, isBusiness = true)
-                )
-            }
-            if (staffSnapshot.isGloballyBanned) {
-                StaffStatusPill(label = "BANNED", color = LiveCoral)
-            }
-            if (staffSnapshot.isCurrentlySuspended) {
-                StaffStatusPill(label = "SUSPENDED", color = ModAmber)
-            }
-            if (staffSnapshot.isMessagingDisabled) {
-                StaffStatusPill(label = "NO MSG", color = LiveCoral)
-            }
-        }
-    }
-
-    if (staffQuickActions.isAdmin) {
-        val adminChipsContent: @Composable () -> Unit = {
-            StaffQuickControlChipButton(
+    val inspectActions = buildList {
+        add(
+            AdminControlActionItem(
+                label = "User File & Notes",
+                subtitle = "Staff notes & investigation dossier",
                 icon = Icons.Rounded.Folder,
-                label = if (staffSnapshot.fileReportCount > 0) {
-                    "Notes (${staffSnapshot.fileReportCount})"
-                } else {
-                    "Notes"
-                },
                 tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                badgeText = if (staffSnapshot.fileReportCount > 0) "${staffSnapshot.fileReportCount}" else null,
                 testTag = "user_list_popup_notes",
-                compact = compact,
                 onClick = {
                     onDismissParent()
                     staffQuickActions.openUserFileNotes(staffSnapshot)
                 }
             )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.VisibilityOff,
+        )
+        add(
+            AdminControlActionItem(
                 label = "Activity Peek",
+                subtitle = "24h usage, quota limits & cooldowns",
+                icon = Icons.Rounded.VisibilityOff,
                 tint = VoiceCyan,
                 testTag = "user_list_popup_activity_peek",
-                compact = compact,
                 onClick = {
                     onDismissParent()
                     staffQuickActions.openActivityLimitPeek(staffSnapshot)
                 }
             )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.History,
-                label = "History Lookup",
-                tint = usernameColor(StaffTier.ADMIN),
-                testTag = "user_list_popup_admin_history_lookup",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openAdminHistoryLookup(staffSnapshot)
-                }
-            )
-            if (!staffSnapshot.isPrimaryOwner) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Tune,
-                    label = "Features / Timers",
-                    tint = ModAmber,
-                    testTag = "user_list_popup_features_timers",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
-                    }
-                )
-                if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
-                    StaffQuickControlChipButton(
-                        icon = Icons.Rounded.LockOpen,
-                        label = "Unban / Lift",
-                        tint = SafetyEmerald,
-                        testTag = "user_list_popup_lift_suspension",
-                        compact = compact,
-                        onClick = {
-                            onDismissParent()
-                            staffQuickActions.liftSuspension(staffSnapshot)
-                        }
-                    )
-                }
-            }
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.NotificationsActive,
-                label = "Alert",
-                tint = ModAmber,
-                testTag = "user_list_popup_send_alert",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendAlert(staffSnapshot)
-                }
-            )
-            if (!staffSnapshot.isPrimaryOwner) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    label = "Reset Session",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_force_disconnect",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
-                    }
-                )
-            }
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.Edit,
-                label = "Rename / Edit",
-                tint = MaterialTheme.colorScheme.onSurface,
-                testTag = "user_list_popup_rename_edit",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openEditUser(staffSnapshot)
-                }
-            )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SwapHoriz,
-                label = "Send to Room",
-                tint = VoiceCyan,
-                testTag = "user_list_popup_send_to_room",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendToRoom(staffSnapshot)
-                }
-            )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SupportAgent,
-                label = "Send to Support",
-                tint = SafetyEmerald,
-                testTag = "user_list_popup_send_to_support",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendToSupport(staffSnapshot)
-                }
-            )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.AdminPanelSettings,
-                label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
-                tint = usernameColor(StaffTier.ADMIN),
-                testTag = "user_list_popup_toggle_admin",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.toggleAdminTier(staffSnapshot)
-                }
-            )
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SupportAgent,
-                label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
-                tint = usernameColor(StaffTier.SUPPORT),
-                testTag = "user_list_popup_toggle_support",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.toggleSupportTier(staffSnapshot)
-                }
-            )
-            if (staffSnapshot.isBusinessAccount) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Business,
-                    label = "Remove Business",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_remove_business",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openRevokeBusiness(staffSnapshot)
-                    }
-                )
-            }
-        }
-        if (compact) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("user_list_popup_full_staff_controls"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                adminChipsContent()
-            }
-        } else {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("user_list_popup_full_staff_controls"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StaffAdminControlGroupCard(title = "Inspect & Files") {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Folder,
-                    label = if (staffSnapshot.fileReportCount > 0) {
-                        "Notes (${staffSnapshot.fileReportCount})"
-                    } else {
-                        "Notes"
-                    },
-                    tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                    testTag = "user_list_popup_notes",
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openUserFileNotes(staffSnapshot)
-                    }
-                )
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.VisibilityOff,
-                    label = "Activity Peek",
-                    tint = VoiceCyan,
-                    testTag = "user_list_popup_activity_peek",
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openActivityLimitPeek(staffSnapshot)
-                    }
-                )
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.History,
+        )
+        if (isAdmin) {
+            add(
+                AdminControlActionItem(
                     label = "History Lookup",
+                    subtitle = "Full bans, mutes, reports & perk log",
+                    icon = Icons.Rounded.History,
                     tint = usernameColor(StaffTier.ADMIN),
                     testTag = "user_list_popup_admin_history_lookup",
                     onClick = {
@@ -820,13 +644,18 @@ fun StaffUserQuickControlsSection(
                         staffQuickActions.openAdminHistoryLookup(staffSnapshot)
                     }
                 )
-            }
+            )
+        }
+    }
 
-            StaffAdminControlGroupCard(title = "Restrictions & Alerts") {
-                if (!staffSnapshot.isPrimaryOwner) {
-                    StaffQuickControlChipButton(
+    val enforceActions = buildList {
+        if (isAdmin) {
+            if (!staffSnapshot.isPrimaryOwner) {
+                add(
+                    AdminControlActionItem(
+                        label = "Features & Timers",
+                        subtitle = "Restrict mic, chat, video or set timers",
                         icon = Icons.Rounded.Tune,
-                        label = "Features / Timers",
                         tint = ModAmber,
                         testTag = "user_list_popup_features_timers",
                         onClick = {
@@ -834,10 +663,13 @@ fun StaffUserQuickControlsSection(
                             staffQuickActions.openFeatureRestrictions(staffSnapshot)
                         }
                     )
-                    if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
-                        StaffQuickControlChipButton(
+                )
+                if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) {
+                    add(
+                        AdminControlActionItem(
+                            label = "Unban / Lift Suspension",
+                            subtitle = "Restore full account access immediately",
                             icon = Icons.Rounded.LockOpen,
-                            label = "Unban / Lift",
                             tint = SafetyEmerald,
                             testTag = "user_list_popup_lift_suspension",
                             onClick = {
@@ -845,11 +677,14 @@ fun StaffUserQuickControlsSection(
                                 staffQuickActions.liftSuspension(staffSnapshot)
                             }
                         )
-                    }
+                    )
                 }
-                StaffQuickControlChipButton(
+            }
+            add(
+                AdminControlActionItem(
+                    label = "Send Official Alert",
+                    subtitle = "Deliver a direct in-app notice or warning",
                     icon = Icons.Rounded.NotificationsActive,
-                    label = "Alert",
                     tint = ModAmber,
                     testTag = "user_list_popup_send_alert",
                     onClick = {
@@ -857,34 +692,106 @@ fun StaffUserQuickControlsSection(
                         staffQuickActions.openSendAlert(staffSnapshot)
                     }
                 )
-                if (!staffSnapshot.isPrimaryOwner) {
-                    StaffQuickControlChipButton(
+            )
+            if (!staffSnapshot.isPrimaryOwner) {
+                add(
+                    AdminControlActionItem(
+                        label = "Reset Live Session",
+                        subtitle = "Force-disconnect stuck audio, video or PTT",
                         icon = Icons.Rounded.PowerSettingsNew,
-                        label = "Reset Session",
                         tint = LiveCoral,
+                        isDestructive = true,
                         testTag = "user_list_popup_force_disconnect",
                         onClick = {
                             onDismissParent()
                             staffQuickActions.openForceDisconnectSession(staffSnapshot)
                         }
                     )
-                }
-            }
-
-            StaffAdminControlGroupCard(title = "Account & Move") {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Edit,
-                    label = "Rename / Edit",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    testTag = "user_list_popup_rename_edit",
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openEditUser(staffSnapshot)
-                    }
                 )
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.SwapHoriz,
+            }
+        } else {
+            if (staffSnapshot.isBusinessAccount) {
+                add(
+                    AdminControlActionItem(
+                        label = "Request Admin Approval",
+                        subtitle = "Escalate Business account action to Admin",
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        tint = ModAmber,
+                        testTag = "user_list_popup_request_biz_approval",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openSupportBusinessApproval(staffSnapshot)
+                        }
+                    )
+                )
+            } else if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
+                add(
+                    AdminControlActionItem(
+                        label = "Features & Timers",
+                        subtitle = "Apply timed feature restrictions",
+                        icon = Icons.Rounded.Tune,
+                        tint = ModAmber,
+                        testTag = "user_list_popup_features_timers",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                        }
+                    )
+                )
+                add(
+                    AdminControlActionItem(
+                        label = if (staffSnapshot.isMessagingDisabled) "Enable Messaging" else "Disable Messaging",
+                        subtitle = if (staffSnapshot.isMessagingDisabled) {
+                            "Allow user to send direct messages again"
+                        } else {
+                            "Temporarily pause direct messaging"
+                        },
+                        icon = Icons.Rounded.Block,
+                        tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
+                        isDestructive = !staffSnapshot.isMessagingDisabled,
+                        testTag = "user_list_popup_toggle_msg",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.toggleMessagingDisabled(staffSnapshot)
+                        }
+                    )
+                )
+                add(
+                    AdminControlActionItem(
+                        label = "Request Suspension",
+                        subtitle = "Submit suspension request for Admin review",
+                        icon = Icons.Rounded.Gavel,
+                        tint = LiveCoral,
+                        isDestructive = true,
+                        testTag = "user_list_popup_request_suspend",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openSupportRequestSuspension(staffSnapshot)
+                        }
+                    )
+                )
+            }
+            if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
+                add(
+                    AdminControlActionItem(
+                        label = "Reset Live Session",
+                        subtitle = "Drop stuck audio, call or PTT session",
+                        icon = Icons.Rounded.PowerSettingsNew,
+                        tint = LiveCoral,
+                        isDestructive = true,
+                        testTag = "user_list_popup_force_disconnect",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                        }
+                    )
+                )
+            }
+            add(
+                AdminControlActionItem(
                     label = "Send to Room",
+                    subtitle = "Move user into a live chat room",
+                    icon = Icons.Rounded.SwapHoriz,
                     tint = VoiceCyan,
                     testTag = "user_list_popup_send_to_room",
                     onClick = {
@@ -892,9 +799,43 @@ fun StaffUserQuickControlsSection(
                         staffQuickActions.openSendToRoom(staffSnapshot)
                     }
                 )
-                StaffQuickControlChipButton(
+            )
+        }
+    }
+
+    val accountAndRolesActions = if (isAdmin) {
+        buildList {
+            add(
+                AdminControlActionItem(
+                    label = "Rename / Edit Account",
+                    subtitle = "Update name, handle, bio, points & Pro tier",
+                    icon = Icons.Rounded.Edit,
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "user_list_popup_rename_edit",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openEditUser(staffSnapshot)
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
+                    label = "Send to Room",
+                    subtitle = "Move user directly into another room",
+                    icon = Icons.Rounded.SwapHoriz,
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_send_to_room",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openSendToRoom(staffSnapshot)
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
+                    label = "Send to Support Chat",
+                    subtitle = "Route member to a private Support thread",
                     icon = Icons.Rounded.SupportAgent,
-                    label = "Send to Support",
                     tint = SafetyEmerald,
                     testTag = "user_list_popup_send_to_support",
                     onClick = {
@@ -902,263 +843,190 @@ fun StaffUserQuickControlsSection(
                         staffQuickActions.openSendToSupport(staffSnapshot)
                     }
                 )
-            }
-
-            StaffAdminControlGroupCard(title = "Staff Roles") {
-                StaffQuickControlChipButton(
+            )
+            add(
+                AdminControlActionItem(
+                    label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove App Admin" else "Promote to App Admin",
+                    subtitle = if (staffSnapshot.tier == StaffTier.ADMIN) {
+                        "Revoke full Admin Console access"
+                    } else {
+                        "Grant full Administrator permissions"
+                    },
                     icon = Icons.Rounded.AdminPanelSettings,
-                    label = if (staffSnapshot.tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
                     tint = usernameColor(StaffTier.ADMIN),
+                    isDestructive = staffSnapshot.tier == StaffTier.ADMIN,
                     testTag = "user_list_popup_toggle_admin",
                     onClick = {
                         onDismissParent()
                         staffQuickActions.toggleAdminTier(staffSnapshot)
                     }
                 )
-                StaffQuickControlChipButton(
+            )
+            add(
+                AdminControlActionItem(
+                    label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support Staff" else "Promote to Support Staff",
+                    subtitle = if (staffSnapshot.tier == StaffTier.SUPPORT) {
+                        "Return account to standard member"
+                    } else {
+                        "Grant Support Staff moderation tools"
+                    },
                     icon = Icons.Rounded.SupportAgent,
-                    label = if (staffSnapshot.tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
                     tint = usernameColor(StaffTier.SUPPORT),
+                    isDestructive = staffSnapshot.tier == StaffTier.SUPPORT,
                     testTag = "user_list_popup_toggle_support",
                     onClick = {
                         onDismissParent()
                         staffQuickActions.toggleSupportTier(staffSnapshot)
                     }
                 )
-                if (staffSnapshot.isBusinessAccount) {
-                    StaffQuickControlChipButton(
+            )
+            if (staffSnapshot.isBusinessAccount) {
+                add(
+                    AdminControlActionItem(
+                        label = "Revoke Business Account",
+                        subtitle = "Disable business tools & convert to standard",
                         icon = Icons.Rounded.Business,
-                        label = "Remove Business",
                         tint = LiveCoral,
+                        isDestructive = true,
                         testTag = "user_list_popup_remove_business",
                         onClick = {
                             onDismissParent()
                             staffQuickActions.openRevokeBusiness(staffSnapshot)
                         }
                     )
-                }
+                )
             }
-        }
         }
     } else {
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("user_list_popup_full_staff_controls"),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)
-        ) {
-            // 1. Notes (Support)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.Folder,
-                label = if (staffSnapshot.fileReportCount > 0) {
-                    "Notes (${staffSnapshot.fileReportCount})"
-                } else {
-                    "Notes"
-                },
-                tint = if (staffSnapshot.fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                testTag = "user_list_popup_notes",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openUserFileNotes(staffSnapshot)
-                }
-            )
+        emptyList()
+    }
 
-            // 1a. Quiet Activity & Limit Peek (Support)
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.VisibilityOff,
-                label = "Activity Peek",
-                tint = VoiceCyan,
-                testTag = "user_list_popup_activity_peek",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openActivityLimitPeek(staffSnapshot)
-                }
+    val hasLeadingTab = !leadingTabTitle.isNullOrBlank() && leadingTabActions.isNotEmpty()
+    val tabs = remember(
+        hasLeadingTab,
+        leadingTabTitle,
+        leadingTabBadgeCount,
+        isAdmin,
+        staffSnapshot.fileReportCount,
+        staffSnapshot.isCurrentlySuspended,
+        staffSnapshot.isGloballyBanned
+    ) {
+        buildList {
+            if (hasLeadingTab) {
+                add(
+                    AdminControlCategoryTab(
+                        id = "room",
+                        label = leadingTabTitle!!,
+                        icon = Icons.Rounded.VerifiedUser,
+                        badgeCount = leadingTabBadgeCount,
+                        testTag = "user_list_popup_tab_room"
+                    )
+                )
+            }
+            add(
+                AdminControlCategoryTab(
+                    id = "inspect",
+                    label = "Inspect",
+                    icon = Icons.Rounded.Folder,
+                    badgeCount = staffSnapshot.fileReportCount,
+                    testTag = "user_list_popup_tab_inspect"
+                )
             )
-
-            // Support Staff controls (non-Admin)
-            if (staffSnapshot.isBusinessAccount) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.AdminPanelSettings,
-                    label = "Request Admin Approval",
-                    tint = ModAmber,
-                    testTag = "user_list_popup_request_biz_approval",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSupportBusinessApproval(staffSnapshot)
-                    }
-                )
-            } else if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Tune,
-                    label = "Features / Timers",
-                    tint = ModAmber,
-                    testTag = "user_list_popup_features_timers",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openFeatureRestrictions(staffSnapshot)
-                    }
-                )
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.Block,
-                    label = if (staffSnapshot.isMessagingDisabled) "Enable Msg" else "Disable Msg",
-                    tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
-                    testTag = "user_list_popup_toggle_msg",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.toggleMessagingDisabled(staffSnapshot)
-                    }
-                )
-                StaffQuickControlChipButton(
+            add(
+                AdminControlCategoryTab(
+                    id = "enforce",
+                    label = if (isAdmin) "Enforce" else "Actions",
                     icon = Icons.Rounded.Gavel,
-                    label = "Request Suspend",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_request_suspend",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSupportRequestSuspension(staffSnapshot)
-                    }
+                    badgeCount = if (staffSnapshot.isCurrentlySuspended || staffSnapshot.isGloballyBanned) 1 else 0,
+                    testTag = "user_list_popup_tab_enforce"
                 )
-            }
-
-            if (!staffSnapshot.isPrimaryOwner && staffSnapshot.tier != StaffTier.ADMIN) {
-                StaffQuickControlChipButton(
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    label = "Reset Session",
-                    tint = LiveCoral,
-                    testTag = "user_list_popup_force_disconnect",
-                    compact = compact,
-                    onClick = {
-                        onDismissParent()
-                        staffQuickActions.openForceDisconnectSession(staffSnapshot)
-                    }
-                )
-            }
-
-            StaffQuickControlChipButton(
-                icon = Icons.Rounded.SwapHoriz,
-                label = "Send to Room",
-                tint = VoiceCyan,
-                testTag = "user_list_popup_send_to_room",
-                compact = compact,
-                onClick = {
-                    onDismissParent()
-                    staffQuickActions.openSendToRoom(staffSnapshot)
-                }
             )
+            if (isAdmin) {
+                add(
+                    AdminControlCategoryTab(
+                        id = "account",
+                        label = "Account",
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        testTag = "user_list_popup_tab_account"
+                    )
+                )
+            }
         }
     }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun StaffAdminControlGroupCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        ),
-        modifier = Modifier.fillMaxWidth()
+    val defaultTabId = if (hasLeadingTab) "room" else "inspect"
+    var selectedTabId by remember(staffSnapshot.userId, hasLeadingTab) { mutableStateOf(defaultTabId) }
+    if (tabs.none { it.id == selectedTabId }) {
+        selectedTabId = tabs.first().id
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("user_list_popup_full_staff_controls"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        if (!sectionTitle.isNullOrBlank() || !compact) {
             Text(
-                text = title.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = (sectionTitle ?: if (isAdmin) {
+                    "Admin Controls"
+                } else {
+                    "Support Controls"
+                }).uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
+                ),
+                color = sectionAccent,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                content()
+        }
+
+        // Status badges when rendered standalone (non-compact callers like Support Ticket popup)
+        if (!compact) {
+            val standalonePills = buildList {
+                if (staffSnapshot.isPrimaryOwner) add("APP OWNER" to usernameColor(StaffTier.ADMIN))
+                if (staffSnapshot.isBusinessAccount) add("BUSINESS" to usernameColor(StaffTier.USER, isBusiness = true))
+                if (staffSnapshot.isGloballyBanned) add("BANNED" to LiveCoral)
+                if (staffSnapshot.isCurrentlySuspended) add("SUSPENDED" to ModAmber)
+                if (staffSnapshot.isMessagingDisabled) add("NO MSG" to LiveCoral)
+            }
+            if (standalonePills.isNotEmpty()) {
+                AdminUserStatusPillsRow(pills = standalonePills)
             }
         }
-    }
-}
 
-@Composable
-private fun StaffStatusPill(
-    label: String,
-    color: Color
-) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        AdminControlCategoryBar(
+            tabs = tabs,
+            selectedTabId = selectedTabId,
+            accentColor = sectionAccent,
+            onSelectTab = { selectedTabId = it }
         )
-    }
-}
 
-@Composable
-private fun StaffQuickControlChipButton(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    testTag: String,
-    compact: Boolean = false,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
-        color = tint.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-        modifier = Modifier
-            .heightIn(min = if (compact) 28.dp else 34.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 7.dp else 9.dp,
-                vertical = if (compact) 4.dp else 6.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically
+        val displayedActions = when (selectedTabId) {
+            "room" -> leadingTabActions
+            "inspect" -> inspectActions
+            "enforce" -> enforceActions
+            "account" -> accountAndRolesActions
+            else -> inspectActions
+        }
+
+        val listModifier = if (compact) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 128.dp, max = 285.dp)
+                .verticalScroll(rememberScrollState())
+        } else {
+            Modifier.fillMaxWidth()
+        }
+
+        Column(
+            modifier = listModifier,
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(if (compact) 13.dp else 14.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = if (compact) {
-                    MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
-                } else {
-                    MaterialTheme.typography.labelSmall
-                },
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            displayedActions.forEach { action ->
+                AdminControlActionRow(item = action)
+            }
         }
     }
 }
@@ -1386,33 +1254,39 @@ private fun UserListPopupCompactTile(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(
-            alpha = if (enabled) 0.55f else 0.25f
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) {
+            tint.copy(alpha = 0.10f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            1.dp,
+            if (enabled) tint.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         ),
         modifier = modifier
-            .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(14.dp)
+                tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
@@ -1426,53 +1300,3 @@ private fun UserListPopupCompactTile(
     }
 }
 
-@Composable
-private fun UserListPopupActionRow(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    enabled: Boolean,
-    testTag: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(
-            alpha = if (enabled) 0.48f else 0.22f
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 7.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                fontWeight = FontWeight.SemiBold,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}

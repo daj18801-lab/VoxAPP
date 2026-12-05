@@ -164,6 +164,10 @@ import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
 import com.example.data.UserProfile
+import com.example.ui.components.AdminAlertsSubTab
+import com.example.ui.components.AdminAlertsSubTabBar
+import com.example.ui.components.AdminAttentionShortcutItem
+import com.example.ui.components.AdminConsoleCommandChrome
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
 import com.example.ui.components.AdminMembershipTallyBanner
@@ -171,6 +175,9 @@ import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
 import com.example.ui.components.AdminSandboxControlCard
+import com.example.ui.components.AdminUserSortOption
+import com.example.ui.components.AdminUserStaffControlsSheetDialog
+import com.example.ui.components.AdminUsersSortBar
 import com.example.ui.components.resolveAdminMemberTier
 import com.example.ui.components.AppPerkGrantsSection
 import com.example.ui.components.BroadcastRoomsNoticeComposerCard
@@ -488,8 +495,11 @@ fun SafetyScreen(
     var inviteName by remember { mutableStateOf("") }
     var inviteTier by remember { mutableStateOf(StaffTier.SUPPORT) }
     var inviteAllowInvisible by remember { mutableStateOf(false) }
+    var inviteStaffExpanded by remember { mutableStateOf(false) }
     var userSearch by remember { mutableStateOf("") }
     var userMembershipFilter by remember { mutableStateOf(AdminMembershipFilter.ALL) }
+    var userSortOption by remember { mutableStateOf(AdminUserSortOption.ONLINE_FIRST) }
+    var adminAlertsSubTab by remember { mutableStateOf(AdminAlertsSubTab.INBOX) }
     var businessSearch by remember { mutableStateOf("") }
 
     // App Banner, Trial Login & Hidden App Tabs Editor State (synced with Firestore AppConfig)
@@ -735,9 +745,21 @@ fun SafetyScreen(
         Triple(free, voxPro, vipPro)
     }
 
-    val filteredUsers = remember(allUsers, userSearch, userMembershipFilter, staffTierByUid, currentUserId, nowMillis) {
+    val modFileByUid = remember(moderationFiles) { moderationFiles.associateBy { it.userId } }
+
+    val filteredUsers = remember(
+        allUsers,
+        userSearch,
+        userMembershipFilter,
+        userSortOption,
+        staffTierByUid,
+        directoryByUid,
+        modFileByUid,
+        currentUserId,
+        nowMillis
+    ) {
         val q = userSearch.trim()
-        allUsers.filter { user ->
+        val matched = allUsers.filter { user ->
             val effStaffTier = if (user.userId == currentUserId) {
                 StaffTier.ADMIN
             } else {
@@ -754,6 +776,49 @@ fun SafetyScreen(
                 user.displayName.contains(q, ignoreCase = true) ||
                 (effStaffTier != StaffTier.ADMIN && user.handle.contains(q, ignoreCase = true))
             matchesMembership && matchesQuery
+        }
+
+        when (userSortOption) {
+            AdminUserSortOption.ONLINE_FIRST -> matched.sortedWith(
+                compareBy<UserProfile> { user ->
+                    val status = directoryByUid[user.userId]?.displayedStatusFor(
+                        viewerIsStaff = true,
+                        nowMillis = nowMillis
+                    ) ?: if (directoryByUid[user.userId]?.isCurrentlyOnline(nowMillis) == true) {
+                        PresenceStatus.ONLINE
+                    } else {
+                        PresenceStatus.OFFLINE
+                    }
+                    when (status) {
+                        PresenceStatus.ONLINE -> 0
+                        PresenceStatus.IDLE -> 1
+                        PresenceStatus.OFFLINE -> 2
+                    }
+                }.thenBy { it.displayName.lowercase() }
+            )
+            AdminUserSortOption.NAME_ASC -> matched.sortedBy { it.displayName.lowercase() }
+            AdminUserSortOption.RESTRICTED -> matched.sortedWith(
+                compareByDescending<UserProfile> { user ->
+                    val modReports = modFileByUid[user.userId]?.reportCount ?: 0
+                    val hasRestriction = user.disableCreateRoom ||
+                        user.disableEnterRoom ||
+                        user.disableMic ||
+                        user.disableVideo ||
+                        user.disableMessaging ||
+                        user.activeFeatureRestrictionBadges(nowMillis).isNotEmpty()
+                    when {
+                        user.globallyBanned -> 400 + modReports
+                        user.currentlySuspended(nowMillis) -> 300 + modReports
+                        hasRestriction -> 200 + modReports
+                        modReports > 0 -> 100 + modReports
+                        else -> 0
+                    }
+                }.thenBy { it.displayName.lowercase() }
+            )
+            AdminUserSortOption.MOST_ACTIVE -> matched.sortedWith(
+                compareByDescending<UserProfile> { it.totalTimeSpentSec }
+                    .thenBy { it.displayName.lowercase() }
+            )
         }
     }
 
@@ -796,15 +861,15 @@ fun SafetyScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (staffCapabilities.isAdmin) "Admin & Safety Command" else "Safety Center",
-                                style = MaterialTheme.typography.headlineMedium,
+                                text = if (staffCapabilities.isAdmin) "Admin Console" else "Safety Center",
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             StaffTierBadge(tier = staffCapabilities.tier)
                         }
                         Text(
                             text = if (staffCapabilities.isAdmin) {
-                                "Manage Support Staff, user files, investigations, alerts, and safety reports"
+                                "People, safety queues, communications & system settings"
                             } else {
                                 "Incident reports, community shield & personal blocklist"
                             },
@@ -826,7 +891,7 @@ fun SafetyScreen(
                 }
             }
 
-            // Full Admin Command Console (only visible to Main App Owner Administrator)
+            // Full Admin Command Console (only visible to App Administrators)
             if (staffCapabilities.isAdmin) {
                 val pendingSuspCount = suspensionRequests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
                 val pendingAppealsCount = supportTickets.count { it.isSuspensionAppeal() && it.staffResponse.isBlank() }
@@ -844,261 +909,125 @@ fun SafetyScreen(
                     .map { it.userId }
                     .distinct()
                     .size
-                val adminTabs = listOf(
-                    Triple(0, "Users", "admin_tab_users") to (Icons.Rounded.ManageAccounts to 0),
-                    Triple(1, "Reports", "admin_tab_reports") to (Icons.Rounded.Flag to reportsTabBadge),
-                    Triple(8, "Limits", "admin_tab_limits") to (Icons.Rounded.Speed to todayUniqueLimitUsers),
-                    Triple(7, "Identity", "admin_tab_identity") to (Icons.Rounded.SwapHoriz to 0),
-                    Triple(2, "Staff", "admin_tab_support") to (Icons.Rounded.SupportAgent to 0),
-                    Triple(3, "Alerts", "admin_tab_alerts") to (Icons.Rounded.NotificationsActive to alertsTabBadge),
-                    Triple(4, "Billing", "admin_tab_billing") to (Icons.Rounded.Verified to 0),
-                    Triple(9, "Log", "admin_tab_audit_log") to (Icons.Rounded.History to 0),
-                    Triple(6, "App", "admin_tab_app_config") to (Icons.Rounded.Tune to 0)
-                )
-                item(key = "admin_console_header") {
-                    val adminColor = usernameColor(StaffTier.ADMIN)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = adminColor.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, adminColor.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                val onlineUsersCount = allUsers.count {
+                    directoryByUid[it.userId]?.isCurrentlyOnline(nowMillis) == true
+                }
+                val attentionShortcuts = buildList {
+                    if (openCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (openCount == 1) "Open Report" else "Open Reports",
+                                count = openCount,
+                                severityTint = LiveCoral,
+                                testTag = "admin_attention_open_reports"
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AdminPanelSettings,
-                                    contentDescription = "Admin console",
-                                    tint = adminColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Admin Console",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = adminColor,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (totalAdminNeedsAttention > 0) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = LiveCoral
-                                    ) {
-                                        Text(
-                                            text = "$totalAdminNeedsAttention pending",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
+                                navigateAdminTab(1, 0)
+                                reportQueueFilter = 0
                             }
-
-                            if (totalAdminNeedsAttention > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = LiveCoral.copy(alpha = 0.10f),
-                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.38f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_needs_attention_card")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Needs Attention ($totalAdminNeedsAttention) — tap to jump right to it:",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = LiveCoral
-                                        )
-                                        @OptIn(ExperimentalLayoutApi::class)
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            data class AttentionShortcut(
-                                                val label: String,
-                                                val tag: String,
-                                                val onClick: () -> Unit
-                                            )
-                                            val shortcuts = buildList {
-                                                if (openCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$openCount Open ${if (openCount == 1) "Report" else "Reports"}",
-                                                            tag = "admin_attention_open_reports"
-                                                        ) {
-                                                            navigateAdminTab(1, 0)
-                                                            reportQueueFilter = 0
-                                                        }
-                                                    )
-                                                }
-                                                if (pendingSuspCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$pendingSuspCount Suspension ${if (pendingSuspCount == 1) "Request" else "Requests"}",
-                                                            tag = "admin_attention_susp_requests"
-                                                        ) {
-                                                            navigateAdminTab(1, 1)
-                                                        }
-                                                    )
-                                                }
-                                                if (pendingAppealsCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$pendingAppealsCount Suspension ${if (pendingAppealsCount == 1) "Appeal" else "Appeals"}",
-                                                            tag = "admin_attention_appeals"
-                                                        ) {
-                                                            navigateAdminTab(1, 1)
-                                                        }
-                                                    )
-                                                }
-                                                if (activeInvCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$activeInvCount ${if (activeInvCount == 1) "Investigation" else "Investigations"}",
-                                                            tag = "admin_attention_investigations"
-                                                        ) {
-                                                            navigateAdminTab(1, 2)
-                                                        }
-                                                    )
-                                                }
-                                                if (pendingDeletedFilesCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$pendingDeletedFilesCount Deleted ${if (pendingDeletedFilesCount == 1) "Account File" else "Account Files"}",
-                                                            tag = "admin_attention_deleted_files"
-                                                        ) {
-                                                            navigateAdminTab(1, 2)
-                                                        }
-                                                    )
-                                                }
-                                                if (pendingFlaggedDevCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$pendingFlaggedDevCount Flagged ${if (pendingFlaggedDevCount == 1) "Device" else "Devices"}",
-                                                            tag = "admin_attention_devices"
-                                                        ) {
-                                                            navigateAdminTab(1, 3)
-                                                        }
-                                                    )
-                                                }
-                                                if (unreadAdminNotifCount > 0) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "$unreadAdminNotifCount Admin ${if (unreadAdminNotifCount == 1) "Alert" else "Alerts"}",
-                                                            tag = "admin_attention_admin_alerts"
-                                                        ) {
-                                                            navigateAdminTab(3)
-                                                        }
-                                                    )
-                                                }
-                                                if (unreadPersonalAlerts.isNotEmpty()) {
-                                                    add(
-                                                        AttentionShortcut(
-                                                            label = "${unreadPersonalAlerts.size} Personal ${if (unreadPersonalAlerts.size == 1) "Alert" else "Alerts"}",
-                                                            tag = "admin_attention_personal_alerts"
-                                                        ) {
-                                                            navigateAdminTab(3)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            shortcuts.forEach { shortcut ->
-                                                Surface(
-                                                    onClick = shortcut.onClick,
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = LiveCoral,
-                                                    modifier = Modifier.testTag(shortcut.tag)
-                                                ) {
-                                                    Text(
-                                                        text = "${shortcut.label} →",
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Balanced 3x3 grid so all 9 Admin tabs are immediately tappable with no horizontal scrolling
-                            val tabRows = adminTabs.chunked(3)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                tabRows.forEach { rowTabs ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        rowTabs.forEach { (tabMeta, iconAndBadge) ->
-                                            val (tabIndex, label, tag) = tabMeta
-                                            val (icon, badgeCount) = iconAndBadge
-                                            val selected = adminConsoleTab == tabIndex
-                                            Surface(
-                                                onClick = { navigateAdminTab(tabIndex) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = when {
-                                                    selected -> adminColor
-                                                    badgeCount > 0 -> LiveCoral.copy(alpha = 0.12f)
-                                                    else -> MaterialTheme.colorScheme.surface
-                                                },
-                                                border = BorderStroke(
-                                                    width = if (selected || badgeCount > 0) 1.25.dp else 1.dp,
-                                                    color = when {
-                                                        selected -> adminColor
-                                                        badgeCount > 0 -> LiveCoral.copy(alpha = 0.7f)
-                                                        else -> MaterialTheme.colorScheme.outlineVariant
-                                                    }
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag(tag)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = label,
-                                                        tint = when {
-                                                            selected -> Color.White
-                                                            badgeCount > 0 -> LiveCoral
-                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        text = if (badgeCount > 0) "$label $badgeCount" else label,
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontWeight = if (selected || badgeCount > 0) FontWeight.Bold else FontWeight.Medium
-                                                        ),
-                                                        color = when {
-                                                            selected -> Color.White
-                                                            badgeCount > 0 -> LiveCoral
-                                                            else -> MaterialTheme.colorScheme.onSurface
-                                                        },
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
+                    if (pendingSuspCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (pendingSuspCount == 1) "Suspension Request" else "Suspension Requests",
+                                count = pendingSuspCount,
+                                severityTint = LiveCoral,
+                                testTag = "admin_attention_susp_requests"
+                            ) {
+                                navigateAdminTab(1, 1)
+                            }
+                        )
+                    }
+                    if (pendingAppealsCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (pendingAppealsCount == 1) "Appeal" else "Appeals",
+                                count = pendingAppealsCount,
+                                severityTint = ModAmber,
+                                testTag = "admin_attention_appeals"
+                            ) {
+                                navigateAdminTab(1, 1)
+                            }
+                        )
+                    }
+                    if (activeInvCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (activeInvCount == 1) "Investigation" else "Investigations",
+                                count = activeInvCount,
+                                severityTint = ModAmber,
+                                testTag = "admin_attention_investigations"
+                            ) {
+                                navigateAdminTab(1, 2)
+                            }
+                        )
+                    }
+                    if (pendingFlaggedDevCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (pendingFlaggedDevCount == 1) "Flagged Device" else "Flagged Devices",
+                                count = pendingFlaggedDevCount,
+                                severityTint = ModAmber,
+                                testTag = "admin_attention_devices"
+                            ) {
+                                navigateAdminTab(1, 3)
+                            }
+                        )
+                    }
+                    if (pendingDeletedFilesCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (pendingDeletedFilesCount == 1) "Deleted File" else "Deleted Files",
+                                count = pendingDeletedFilesCount,
+                                severityTint = VoiceCyan,
+                                testTag = "admin_attention_deleted_files"
+                            ) {
+                                navigateAdminTab(1, 2)
+                            }
+                        )
+                    }
+                    if (unreadAdminNotifCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (unreadAdminNotifCount == 1) "Admin Alert" else "Admin Alerts",
+                                count = unreadAdminNotifCount,
+                                severityTint = LiveCoral,
+                                testTag = "admin_attention_admin_alerts"
+                            ) {
+                                adminAlertsSubTab = AdminAlertsSubTab.INBOX
+                                navigateAdminTab(3)
+                            }
+                        )
+                    }
+                    if (unreadPersonalAlerts.isNotEmpty()) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (unreadPersonalAlerts.size == 1) "Personal Alert" else "Personal Alerts",
+                                count = unreadPersonalAlerts.size,
+                                severityTint = LiveCoral,
+                                testTag = "admin_attention_personal_alerts"
+                            ) {
+                                adminAlertsSubTab = AdminAlertsSubTab.INBOX
+                                navigateAdminTab(3)
+                            }
+                        )
+                    }
+                }
+
+                item(key = "admin_console_header") {
+                    AdminConsoleCommandChrome(
+                        activeTab = adminConsoleTab,
+                        totalUsersCount = allUsers.size,
+                        onlineUsersCount = onlineUsersCount,
+                        staffCount = staffRoles.size,
+                        businessCount = businessAccounts.size,
+                        reportsTabBadge = reportsTabBadge,
+                        alertsTabBadge = alertsTabBadge,
+                        todayUniqueLimitUsers = todayUniqueLimitUsers,
+                        totalAdminNeedsAttention = totalAdminNeedsAttention,
+                        attentionShortcuts = attentionShortcuts,
+                        onSelectTab = { nextTab -> navigateAdminTab(nextTab) }
+                    )
                 }
 
                 when (adminConsoleTab) {
@@ -1115,6 +1044,10 @@ fun SafetyScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { inviteStaffExpanded = !inviteStaffExpanded }
+                                            .testTag("toggle_invite_staff_card"),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
@@ -1126,150 +1059,172 @@ fun SafetyScreen(
                                             },
                                             contentDescription = "Add Staff",
                                             tint = usernameColor(inviteTier),
-                                            modifier = Modifier.size(19.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Text(
-                                            text = "Invite App Admin or Support by Email",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Invite App Admin or Support by Email",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = if (inviteStaffExpanded) "Enter a Google email to pre-assign role" else "Tap to add a new Admin or Support member",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (inviteStaffExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (inviteStaffExpanded) "Collapse staff invite" else "Expand staff invite",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val isSupportSelected = inviteTier == StaffTier.SUPPORT
-                                        val isAdminSelected = inviteTier == StaffTier.ADMIN
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isSupportSelected) {
-                                                usernameColor(StaffTier.SUPPORT).copy(alpha = 0.16f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerLow
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { inviteTier = StaffTier.SUPPORT }
-                                                .testTag("invite_tier_support")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "Support Staff",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                    AnimatedVisibility(visible = inviteStaffExpanded) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val isSupportSelected = inviteTier == StaffTier.SUPPORT
+                                                val isAdminSelected = inviteTier == StaffTier.ADMIN
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isSupportSelected) {
+                                                        usernameColor(StaffTier.SUPPORT).copy(alpha = 0.16f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                                    },
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { inviteTier = StaffTier.SUPPORT }
+                                                        .testTag("invite_tier_support")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "Support Staff",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (isSupportSelected) usernameColor(StaffTier.SUPPORT) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isAdminSelected) {
+                                                        usernameColor(StaffTier.ADMIN).copy(alpha = 0.16f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                                    },
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { inviteTier = StaffTier.ADMIN }
+                                                        .testTag("invite_tier_admin")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "App Admin",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isAdminSelected) {
-                                                usernameColor(StaffTier.ADMIN).copy(alpha = 0.16f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerLow
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(34.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { inviteTier = StaffTier.ADMIN }
-                                                .testTag("invite_tier_admin")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "App Admin",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (isAdminSelected) usernameColor(StaffTier.ADMIN) else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
 
-                                    OutlinedTextField(
-                                        value = inviteEmail,
-                                        onValueChange = { inviteEmail = it.take(120) },
-                                        label = { Text("Google Email Address") },
-                                        placeholder = { Text("member@gmail.com") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("support_invite_email_input")
-                                    )
-                                    OutlinedTextField(
-                                        value = inviteName,
-                                        onValueChange = { inviteName = it.take(40) },
-                                        label = { Text("Display Name (Optional)") },
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("support_invite_name_input")
-                                    )
-                                    if (inviteTier == StaffTier.SUPPORT) {
-                                        ToggleSettingRow(
-                                            title = "Allow Invisible Room Entry",
-                                            subtitle = "Let this Support member enter rooms invisibly (must be visible to use mic)",
-                                            checked = inviteAllowInvisible,
-                                            onCheckedChange = { inviteAllowInvisible = it }
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "App Admins get full console control, user renaming, room editing, invisible entry, and exclusive mic priority.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = usernameColor(StaffTier.ADMIN)
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (inviteEmail.contains("@")) {
-                                                onAddStaffInvite(
-                                                    inviteEmail.trim(),
-                                                    inviteName.trim(),
-                                                    inviteTier,
-                                                    inviteTier == StaffTier.ADMIN || inviteAllowInvisible
+                                            OutlinedTextField(
+                                                value = inviteEmail,
+                                                onValueChange = { inviteEmail = it.take(120) },
+                                                label = { Text("Google Email Address") },
+                                                placeholder = { Text("member@gmail.com") },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("support_invite_email_input")
+                                            )
+                                            OutlinedTextField(
+                                                value = inviteName,
+                                                onValueChange = { inviteName = it.take(40) },
+                                                label = { Text("Display Name (Optional)") },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("support_invite_name_input")
+                                            )
+                                            if (inviteTier == StaffTier.SUPPORT) {
+                                                ToggleSettingRow(
+                                                    title = "Allow Invisible Room Entry",
+                                                    subtitle = "Let this Support member enter rooms invisibly (must be visible to use mic)",
+                                                    checked = inviteAllowInvisible,
+                                                    onCheckedChange = { inviteAllowInvisible = it }
                                                 )
-                                                inviteEmail = ""
-                                                inviteName = ""
-                                                inviteAllowInvisible = false
+                                            } else {
+                                                Text(
+                                                    text = "App Admins get full console control, user renaming, room editing, invisible entry, and exclusive mic priority.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = usernameColor(StaffTier.ADMIN)
+                                                )
                                             }
-                                        },
-                                        enabled = inviteEmail.contains("@"),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = usernameColor(inviteTier),
-                                            contentColor = Color.White
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(36.dp)
-                                            .testTag("add_support_invite_button")
-                                    ) {
-                                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (inviteTier == StaffTier.ADMIN) "Add App Admin" else "Add Support Staff",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                            Button(
+                                                onClick = {
+                                                    if (inviteEmail.contains("@")) {
+                                                        onAddStaffInvite(
+                                                            inviteEmail.trim(),
+                                                            inviteName.trim(),
+                                                            inviteTier,
+                                                            inviteTier == StaffTier.ADMIN || inviteAllowInvisible
+                                                        )
+                                                        inviteEmail = ""
+                                                        inviteName = ""
+                                                        inviteAllowInvisible = false
+                                                        inviteStaffExpanded = false
+                                                    }
+                                                },
+                                                enabled = inviteEmail.contains("@"),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = usernameColor(inviteTier),
+                                                    contentColor = Color.White
+                                                ),
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(42.dp)
+                                                    .testTag("add_support_invite_button")
+                                            ) {
+                                                Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (inviteTier == StaffTier.ADMIN) "Add App Admin" else "Add Support Staff",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        val activeAdmins = staffRoles.filter { it.tierEnum() == StaffTier.ADMIN }
+                        val activeAdmins = staffRoles
+                            .filter { it.tierEnum() == StaffTier.ADMIN }
+                            .sortedWith(
+                                compareByDescending<StaffRole> { it.email.equals("daj18801@gmail.com", ignoreCase = true) }
+                                    .thenBy { it.displayName.lowercase() }
+                            )
                         if (activeAdmins.isNotEmpty()) {
                             item(key = "active_admins_label") {
                                 Text(
                                     text = "App Administrators (${activeAdmins.size})",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = usernameColor(StaffTier.ADMIN)
                                 )
                             }
@@ -1354,12 +1309,14 @@ fun SafetyScreen(
                             }
                         }
 
-                        val activeSupport = staffRoles.filter { it.tierEnum() == StaffTier.SUPPORT }
+                        val activeSupport = staffRoles
+                            .filter { it.tierEnum() == StaffTier.SUPPORT }
+                            .sortedBy { it.displayName.lowercase() }
                         if (activeSupport.isNotEmpty()) {
                             item(key = "active_support_label") {
                                 Text(
                                     text = "Active Support Staff (${activeSupport.size})",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = usernameColor(StaffTier.SUPPORT)
                                 )
                             }
@@ -1585,10 +1542,25 @@ fun SafetyScreen(
                                 onValueChange = { userSearch = it.take(40) },
                                 label = { Text("Search Users") },
                                 placeholder = { Text("Filter by display name or handle…") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search users",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_user_search_input")
+                            )
+                        }
+
+                        item(key = "user_sort_bar") {
+                            AdminUsersSortBar(
+                                selectedSort = userSortOption,
+                                onSelectSort = { userSortOption = it }
                             )
                         }
 
@@ -1708,95 +1680,97 @@ fun SafetyScreen(
                     }
 
                     3 -> {
-                        item(key = "admin_broadcast_all_rooms_notice") {
-                            BroadcastRoomsNoticeComposerCard(
-                                activeNotice = globalChatNotice,
-                                onPublishNotice = onPublishGlobalChatNotice,
-                                onClearNotice = onClearGlobalChatNotice,
-                                collapsible = true,
-                                initiallyExpanded = false
+                        val alertsHistoryCount = massVoxMessages.size + appBroadcasts.size + allAlerts.size
+                        item(key = "admin_alerts_subtabs") {
+                            AdminAlertsSubTabBar(
+                                selectedSubTab = adminAlertsSubTab,
+                                inboxUnreadCount = alertsTabBadge,
+                                historyTotalCount = alertsHistoryCount,
+                                onSelectSubTab = { adminAlertsSubTab = it }
                             )
                         }
-                        if (unreadPersonalAlerts.isNotEmpty()) {
-                            item(key = "admin_personal_unread_alerts_section") {
-                                var expandPersonalAlerts by remember { mutableStateOf(true) }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = LiveCoral.copy(alpha = 0.08f),
-                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_personal_unread_alerts_card")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        if (adminAlertsSubTab == AdminAlertsSubTab.INBOX) {
+                            if (unreadPersonalAlerts.isNotEmpty()) {
+                                item(key = "admin_personal_unread_alerts_section") {
+                                    var expandPersonalAlerts by remember { mutableStateOf(true) }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = LiveCoral.copy(alpha = 0.08f),
+                                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_personal_unread_alerts_card")
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { expandPersonalAlerts = !expandPersonalAlerts }
-                                                .testTag("admin_personal_unread_alerts_toggle"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = "Your Unread Account Alerts (${unreadPersonalAlerts.size})",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = LiveCoral,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Icon(
-                                                imageVector = if (expandPersonalAlerts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                contentDescription = if (expandPersonalAlerts) "Collapse personal alerts" else "Expand personal alerts",
-                                                tint = LiveCoral
-                                            )
-                                        }
-                                        AnimatedVisibility(visible = expandPersonalAlerts) {
-                                            LazyColumn(
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 72.dp, max = 220.dp)
-                                                    .testTag("admin_personal_unread_alerts_scrollable_list"),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    .clickable { expandPersonalAlerts = !expandPersonalAlerts }
+                                                    .testTag("admin_personal_unread_alerts_toggle"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                items(unreadPersonalAlerts, key = { "personal_alert_${it.id}" }) { alert ->
-                                                    Surface(
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        color = MaterialTheme.colorScheme.surface,
-                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                Text(
+                                                    text = "Your Unread Account Alerts (${unreadPersonalAlerts.size})",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = LiveCoral,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Icon(
+                                                    imageVector = if (expandPersonalAlerts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                    contentDescription = if (expandPersonalAlerts) "Collapse personal alerts" else "Expand personal alerts",
+                                                    tint = LiveCoral
+                                                )
+                                            }
+                                            AnimatedVisibility(visible = expandPersonalAlerts) {
+                                                LazyColumn(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 72.dp, max = 220.dp)
+                                                        .testTag("admin_personal_unread_alerts_scrollable_list"),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    items(unreadPersonalAlerts, key = { "personal_alert_${it.id}" }) { alert ->
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = MaterialTheme.colorScheme.surface,
+                                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                            modifier = Modifier.fillMaxWidth()
                                                         ) {
-                                                            Column(modifier = Modifier.weight(1f)) {
-                                                                Text(
-                                                                    text = alert.title.ifBlank { "Account Alert" },
-                                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                                    color = MaterialTheme.colorScheme.onSurface
-                                                                )
-                                                                if (alert.message.isNotBlank()) {
-                                                                    Text(
-                                                                        text = alert.message,
-                                                                        style = MaterialTheme.typography.bodySmall,
-                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                    )
-                                                                }
-                                                            }
-                                                            OutlinedButton(
-                                                                onClick = { onAcknowledgePersonalAlert(alert.id) },
-                                                                shape = RoundedCornerShape(8.dp),
-                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                            Row(
                                                                 modifier = Modifier
-                                                                    .height(30.dp)
-                                                                    .testTag("admin_ack_personal_alert_${alert.id}")
+                                                                    .fillMaxWidth()
+                                                                    .padding(10.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                             ) {
-                                                                Text("Mark Read", fontSize = 11.sp)
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(
+                                                                        text = alert.title.ifBlank { "Account Alert" },
+                                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                        color = MaterialTheme.colorScheme.onSurface
+                                                                    )
+                                                                    if (alert.message.isNotBlank()) {
+                                                                        Text(
+                                                                            text = alert.message,
+                                                                            style = MaterialTheme.typography.bodySmall,
+                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                        )
+                                                                    }
+                                                                }
+                                                                OutlinedButton(
+                                                                    onClick = { onAcknowledgePersonalAlert(alert.id) },
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                                    modifier = Modifier
+                                                                        .height(30.dp)
+                                                                        .testTag("admin_ack_personal_alert_${alert.id}")
+                                                                ) {
+                                                                    Text("Mark Read", fontSize = 11.sp)
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1806,14 +1780,25 @@ fun SafetyScreen(
                                     }
                                 }
                             }
+                            item(key = "admin_notifications_section") {
+                                AdminNotificationsCard(
+                                    notifications = adminNotifications,
+                                    onMarkRead = onMarkAdminNotificationRead,
+                                    collapsible = true,
+                                    initiallyExpanded = true,
+                                    onOpenDmThread = onEnterReportedGroupDmById
+                                )
+                            }
                         }
-                        item(key = "admin_notifications_section") {
-                            AdminNotificationsCard(
-                                notifications = adminNotifications,
-                                onMarkRead = onMarkAdminNotificationRead,
+
+                        if (adminAlertsSubTab == AdminAlertsSubTab.COMPOSE) {
+                        item(key = "admin_broadcast_all_rooms_notice") {
+                            BroadcastRoomsNoticeComposerCard(
+                                activeNotice = globalChatNotice,
+                                onPublishNotice = onPublishGlobalChatNotice,
+                                onClearNotice = onClearGlobalChatNotice,
                                 collapsible = true,
-                                initiallyExpanded = adminNotifications.any { !it.read },
-                                onOpenDmThread = onEnterReportedGroupDmById
+                                initiallyExpanded = false
                             )
                         }
                         item(key = "admin_alerts_users_scrollable_card") {
@@ -2137,7 +2122,9 @@ fun SafetyScreen(
                                 }
                             }
                         }
+                        }
 
+                        if (adminAlertsSubTab == AdminAlertsSubTab.HISTORY) {
                         if (massVoxMessages.isNotEmpty()) {
                             item(key = "admin_mass_vox_scrollable_card") {
                                 var expandSentMassVox by remember { mutableStateOf(false) }
@@ -2451,6 +2438,7 @@ fun SafetyScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
 
@@ -4677,6 +4665,17 @@ fun SafetyScreen(
                         nextTier == StaffTier.ADMIN
                     )
                 }
+            },
+            onLiftSuspension = {
+                userControlsPopupTarget = null
+                if (protectOwnerFromCaller) {
+                    onReportOwnerTamperAttempt(freshUser.userId, "modify the App Owner's suspension state")
+                } else {
+                    onAdminRemoveUserSuspension(
+                        freshUser.userId,
+                        freshUser.displayName.ifBlank { freshUser.handle.ifBlank { "User" } }
+                    )
+                }
             }
         )
     }
@@ -5925,25 +5924,51 @@ private fun AdminUserDirectoryCard(
                 }
 
                 if (!isSelf) {
-                    OutlinedButton(
-                        onClick = onOpenUserFileNotes,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_user_notes_${profile.userId}")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Folder,
-                            contentDescription = "Open notes for ${profile.displayName}",
-                            tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
-                        )
+                        OutlinedButton(
+                            onClick = onOpenUserFileNotes,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_user_notes_${profile.userId}")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Folder,
+                                contentDescription = "Open notes for ${profile.displayName}",
+                                tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onLongPressControls,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("admin_user_controls_btn_${profile.userId}")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "Open admin controls for ${profile.displayName}",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -5996,328 +6021,31 @@ private fun AdminUserStaffControlsDialog(
     onSendToSupport: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onToggleMessagingDisabled: () -> Unit,
     onRevokeBusiness: () -> Unit,
-    onSetStaffTier: (StaffTier) -> Unit
+    onSetStaffTier: (StaffTier) -> Unit,
+    onLiftSuspension: (() -> Unit)? = null
 ) {
-    val trueOnline = directoryEntry?.isCurrentlyOnline(nowMillis) == true
-    val displayedStatus = directoryEntry?.displayedStatusFor(
-        viewerIsStaff = true,
-        nowMillis = nowMillis
-    ) ?: if (trueOnline) PresenceStatus.ONLINE else PresenceStatus.OFFLINE
-    val idleLastSeen = directoryEntry?.idleLastSeenText(
-        viewerIsStaff = true,
-        nowMillis = nowMillis
-    )
-    val staffQuickActions = com.example.ui.components.LocalStaffUserQuickActions.current
-    val quickSnapshot = remember(profile, tier, staffQuickActions) {
-        staffQuickActions?.resolveSnapshot(
-            targetUserId = profile.userId,
-            fallbackName = profile.displayName,
-            fallbackTier = tier,
-            liveProfileOverride = profile
-        )
-    }
-
-    data class AdminMenuAction(
-        val label: String,
-        val icon: ImageVector,
-        val tint: Color,
-        val testTag: String,
-        val onClick: () -> Unit
-    )
-
-    val inspectActions = buildList {
-        add(
-            AdminMenuAction(
-                label = "Current Sessions",
-                icon = Icons.Rounded.GraphicEq,
-                tint = SafetyEmerald,
-                testTag = "admin_menu_current_sessions",
-                onClick = onOpenCurrentSessions
-            )
-        )
-        if (isViewerAppOwner && onOpenOwnerInvisibleDms != null) {
-            add(
-                AdminMenuAction(
-                    label = "View DMs (Invisible)",
-                    icon = Icons.Rounded.VisibilityOff,
-                    tint = VoiceCyan,
-                    testTag = "admin_menu_owner_view_dms",
-                    onClick = onOpenOwnerInvisibleDms
-                )
-            )
-        }
-        if (staffQuickActions != null && quickSnapshot != null) {
-            add(
-                AdminMenuAction(
-                    label = "Activity Peek",
-                    icon = Icons.Rounded.VisibilityOff,
-                    tint = VoiceCyan,
-                    testTag = "admin_menu_activity_peek"
-                ) {
-                    onDismiss()
-                    staffQuickActions.openActivityLimitPeek(quickSnapshot)
-                }
-            )
-        }
-        if (staffQuickActions != null && quickSnapshot != null && staffQuickActions.isAdmin) {
-            add(
-                AdminMenuAction(
-                    label = "History Lookup",
-                    icon = Icons.Rounded.History,
-                    tint = usernameColor(StaffTier.ADMIN),
-                    testTag = "admin_menu_history_lookup"
-                ) {
-                    onDismiss()
-                    staffQuickActions.openAdminHistoryLookup(quickSnapshot)
-                }
-            )
-        }
-        add(
-            AdminMenuAction(
-                label = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
-                icon = Icons.Rounded.Folder,
-                tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                testTag = "admin_menu_notes",
-                onClick = onOpenUserFileNotes
-            )
-        )
-    }
-
-    val moderationActions = buildList {
-        if (!isPrimaryOwner) {
-            add(
-                AdminMenuAction(
-                    label = "Features / Timers",
-                    icon = Icons.Rounded.Tune,
-                    tint = ModAmber,
-                    testTag = "admin_menu_features_timers",
-                    onClick = onOpenFeatureRestrictions
-                )
-            )
-        }
-        add(
-            AdminMenuAction(
-                label = "Alert User",
-                icon = Icons.Rounded.NotificationsActive,
-                tint = ModAmber,
-                testTag = "admin_menu_alert_user",
-                onClick = onAlert
-            )
-        )
-        if (!isPrimaryOwner && staffQuickActions != null && quickSnapshot != null) {
-            add(
-                AdminMenuAction(
-                    label = "Reset Session",
-                    icon = Icons.Rounded.PowerSettingsNew,
-                    tint = LiveCoral,
-                    testTag = "admin_menu_reset_session"
-                ) {
-                    onDismiss()
-                    staffQuickActions.openForceDisconnectSession(quickSnapshot)
-                }
-            )
-        }
-    }
-
-    val accountMoveActions = listOf(
-        AdminMenuAction(
-            label = "Rename / Edit",
-            icon = Icons.Rounded.Edit,
-            tint = MaterialTheme.colorScheme.onSurface,
-            testTag = "admin_menu_rename_edit",
-            onClick = onEdit
-        ),
-        AdminMenuAction(
-            label = "Send to Room",
-            icon = Icons.Rounded.SwapHoriz,
-            tint = VoiceCyan,
-            testTag = "admin_menu_send_to_room",
-            onClick = onSendToRoom
-        ),
-        AdminMenuAction(
-            label = "Send to Support",
-            icon = Icons.Rounded.SupportAgent,
-            tint = SafetyEmerald,
-            testTag = "admin_menu_send_to_support",
-            onClick = onSendToSupport
-        )
-    )
-
-    val roleActions = buildList {
-        add(
-            AdminMenuAction(
-                label = if (tier == StaffTier.ADMIN) "Remove Admin" else "Make Admin",
-                icon = Icons.Rounded.AdminPanelSettings,
-                tint = usernameColor(StaffTier.ADMIN),
-                testTag = "admin_menu_toggle_admin"
-            ) {
-                onSetStaffTier(if (tier == StaffTier.ADMIN) StaffTier.USER else StaffTier.ADMIN)
-            }
-        )
-        add(
-            AdminMenuAction(
-                label = if (tier == StaffTier.SUPPORT) "Remove Support" else "Make Support",
-                icon = Icons.Rounded.SupportAgent,
-                tint = usernameColor(StaffTier.SUPPORT),
-                testTag = "admin_menu_toggle_support"
-            ) {
-                onSetStaffTier(if (tier == StaffTier.SUPPORT) StaffTier.USER else StaffTier.SUPPORT)
-            }
-        )
-        if (isBusinessAccount) {
-            add(
-                AdminMenuAction(
-                    label = "Remove Business",
-                    icon = Icons.Rounded.Business,
-                    tint = LiveCoral,
-                    testTag = "admin_menu_remove_business",
-                    onClick = onRevokeBusiness
-                )
-            )
-        }
-    }
-
-    val actionSections = listOf(
-        "Inspect & Files" to inspectActions,
-        "Restrictions & Alerts" to moderationActions,
-        "Account & Move" to accountMoveActions,
-        "Staff Roles" to roleActions
-    ).filter { it.second.isNotEmpty() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PresenceStatusDot(
-                        status = displayedStatus
-                    )
-                    Text(
-                        text = profile.displayName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = usernameColor(tier = tier, isBusiness = isBusinessAccount),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    StaffTierBadge(tier = tier)
-                }
-                Text(
-                    text = buildString {
-                        if (tier != StaffTier.ADMIN) append("@${profile.handle} · ")
-                        when {
-                            displayedStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank() ->
-                                append("Idle · $idleLastSeen")
-                            displayedStatus == PresenceStatus.IDLE -> append("Idle")
-                            trueOnline -> append("Online")
-                            else -> append("Offline")
-                        }
-                        append(" · App Time: ${profile.formattedTimeSpent()}")
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (displayedStatus) {
-                        PresenceStatus.ONLINE -> PresenceOnlineGreen
-                        PresenceStatus.IDLE -> ModAmber
-                        PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .testTag("admin_user_staff_controls_dialog"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                actionSections.forEach { (sectionTitle, sectionActions) ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Text(
-                                text = sectionTitle.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 2.dp)
-                            )
-                            sectionActions.chunked(2).forEach { rowActions ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    rowActions.forEach { action ->
-                                        OutlinedButton(
-                                            onClick = action.onClick,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, action.tint.copy(alpha = 0.42f)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag(action.testTag)
-                                        ) {
-                                            Icon(
-                                                imageVector = action.icon,
-                                                contentDescription = action.label,
-                                                tint = action.tint,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text(
-                                                text = action.label,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = action.tint,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
-                                    }
-                                    if (rowActions.size == 1 && sectionActions.size > 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (tier == StaffTier.SUPPORT) {
-                    SupportStaffPerkAuditSection(
-                        staffUserId = profile.userId,
-                        staffDisplayName = profile.displayName.ifBlank { "Support Member" },
-                        perkGrants = staffPerkGrants,
-                        isAdmin = true,
-                        onRemoveSupportStaff = { onSetStaffTier(StaffTier.USER) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("admin_user_staff_controls_close")
-            ) {
-                Text("Close")
-            }
-        }
+    AdminUserStaffControlsSheetDialog(
+        profile = profile,
+        directoryEntry = directoryEntry,
+        nowMillis = nowMillis,
+        tier = tier,
+        isBusinessAccount = isBusinessAccount,
+        isPrimaryOwner = isPrimaryOwner,
+        isViewerAppOwner = isViewerAppOwner,
+        staffPerkGrants = staffPerkGrants,
+        fileReportCount = fileReportCount,
+        onDismiss = onDismiss,
+        onOpenCurrentSessions = onOpenCurrentSessions,
+        onOpenOwnerInvisibleDms = onOpenOwnerInvisibleDms,
+        onOpenUserFileNotes = onOpenUserFileNotes,
+        onEdit = onEdit,
+        onOpenFeatureRestrictions = onOpenFeatureRestrictions,
+        onAlert = onAlert,
+        onSendToRoom = onSendToRoom,
+        onSendToSupport = onSendToSupport,
+        onRevokeBusiness = onRevokeBusiness,
+        onSetStaffTier = onSetStaffTier,
+        onLiftSuspension = onLiftSuspension
     )
 }
 
