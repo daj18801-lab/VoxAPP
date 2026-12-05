@@ -738,7 +738,7 @@ fun UserProfileScreen(
                                                         contentPadding = compactPadding,
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = MaterialTheme.colorScheme.primary,
-                                                            contentColor = Color.White
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
                                                         ),
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -988,8 +988,8 @@ fun UserProfileScreen(
                             shape = RoundedCornerShape(999.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("user_profile_tab_posts")
                         )
@@ -1012,8 +1012,8 @@ fun UserProfileScreen(
                             shape = RoundedCornerShape(999.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White,
-                                selectedLeadingIconColor = Color.White
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("user_profile_tab_photos")
                         )

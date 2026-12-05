@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -226,22 +227,26 @@ fun LobbyScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isNarrowPane = maxWidth < 355.dp
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(
+                horizontal = if (isNarrowPane) 10.dp else 16.dp,
+                vertical = 12.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "header") {
                 val livePublicCount = (publicRoomsState as? UiState.Success)?.data?.size ?: 0
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -254,14 +259,14 @@ fun LobbyScreen(
                             ) {
                                 Text(
                                     text = "Live Rooms",
-                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
                                 StaffTierBadge(tier = staffCapabilities.tier)
                             }
                             Text(
                                 text = "Voice, video & moderated chat lounges",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -271,18 +276,18 @@ fun LobbyScreen(
                         )
                     }
 
-                    // Featured Live Stage Hero Banner
+                    // Compact Featured Live Stage Hero Banner
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
+                        shadowElevation = 2.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(138.dp)
+                                .height(78.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.img_lounge_hero_1795298732457),
@@ -296,9 +301,9 @@ fun LobbyScreen(
                                     .background(
                                         Brush.horizontalGradient(
                                             colors = listOf(
-                                                Color(0xE0061224),
-                                                Color(0xB8091B35),
-                                                Color(0x66091B35)
+                                                Color(0xE6061224),
+                                                Color(0xBF091B35),
+                                                Color(0x70091B35)
                                             )
                                         )
                                     )
@@ -306,72 +311,93 @@ fun LobbyScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = if (isNarrowPane) 10.dp else 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 6.dp else 10.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = SafetyEmerald.copy(alpha = 0.24f),
-                                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.65f))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        Text(
+                                            text = "Jump on the Mic",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = if (isNarrowPane) 13.sp else 14.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = SafetyEmerald.copy(alpha = 0.24f),
+                                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.65f))
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(SafetyEmerald)
-                                            )
-                                            Text(
-                                                text = if (livePublicCount == 1) "1 Stage Live" else "$livePublicCount Stages Live",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(SafetyEmerald)
+                                                )
+                                                Text(
+                                                    text = if (livePublicCount == 1) "1 Live" else "$livePublicCount Live",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.5.sp
+                                                    ),
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
                                         }
                                     }
                                     Text(
-                                        text = "Jump on the Mic",
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Drop into any public lounge or host your own room in one tap.",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "Drop into a lounge or host your own room.",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.84f),
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Button(
                                     onClick = { showCreateSheet = true },
                                     enabled = canCreateRooms,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = LiveCoral,
                                         contentColor = Color.White
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                                    modifier = Modifier.testTag("go_live_button")
+                                    contentPadding = PaddingValues(
+                                        horizontal = if (isNarrowPane) 8.dp else 11.dp,
+                                        vertical = 6.dp
+                                    ),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .testTag("go_live_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
                                         contentDescription = "Create live room",
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = stringResource(R.string.action_create_room),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        text = if (isNarrowPane) "Create" else stringResource(R.string.action_create_room),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -983,7 +1009,7 @@ private fun LiveRoomCard(
                     if (isOfficial) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = SnapBlue.copy(alpha = 0.16f)
+                            color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
@@ -993,13 +1019,13 @@ private fun LiveRoomCard(
                                 Icon(
                                     imageVector = Icons.Rounded.Verified,
                                     contentDescription = "Official VOX room",
-                                    tint = SnapBlue,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
                                     text = "OFFICIAL",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = SnapBlue
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }

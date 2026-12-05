@@ -11,6 +11,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -168,7 +170,7 @@ private val EmeraldDarkColorScheme = darkColorScheme(
     surface = Color(0xFF0B1F19),
     onSurface = Color(0xFFECFDF5),
     surfaceVariant = Color(0xFF133027),
-    onSurfaceVariant = Color(0xFF9AC5B6),
+    onSurfaceVariant = Color(0xFFAAD4C5),
     surfaceContainerLowest = Color(0xFF061410),
     surfaceContainerLow = Color(0xFF0B1F19),
     surfaceContainer = Color(0xFF133027),
@@ -200,7 +202,7 @@ private val RoyalVioletColorScheme = darkColorScheme(
     surface = Color(0xFF17102B),
     onSurface = Color(0xFFF5F3FF),
     surfaceVariant = Color(0xFF241942),
-    onSurfaceVariant = Color(0xFFBBAAD9),
+    onSurfaceVariant = Color(0xFFCBBBE8),
     surfaceContainerLowest = Color(0xFF0E091B),
     surfaceContainerLow = Color(0xFF17102B),
     surfaceContainer = Color(0xFF241942),
@@ -232,7 +234,7 @@ private val ObsidianAmoledColorScheme = darkColorScheme(
     surface = Color(0xFF0B0E14),
     onSurface = Color(0xFFF8FAFC),
     surfaceVariant = Color(0xFF151A24),
-    onSurfaceVariant = Color(0xFF94A3B8),
+    onSurfaceVariant = Color(0xFFB2C2D6),
     surfaceContainerLowest = Color(0xFF000000),
     surfaceContainerLow = Color(0xFF0B0E14),
     surfaceContainer = Color(0xFF151A24),
@@ -240,6 +242,134 @@ private val ObsidianAmoledColorScheme = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2A3344),
     outline = Color(0xFF334155),
     outlineVariant = Color(0xFF1E293B)
+)
+
+private val SlateExecutiveColorScheme = lightColorScheme(
+    primary = Color(0xFF334155),
+    onPrimary = PureWhite,
+    primaryContainer = Color(0xFFE2E8F0),
+    onPrimaryContainer = Color(0xFF0F172A),
+    secondary = Color(0xFF2563EB),
+    onSecondary = PureWhite,
+    secondaryContainer = Color(0xFFDBEAFE),
+    onSecondaryContainer = Color(0xFF1E3A8A),
+    tertiary = Color(0xFFB45309),
+    onTertiary = PureWhite,
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF78350F),
+    error = Color(0xFFDC2626),
+    onError = PureWhite,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    background = Color(0xFFF4F6F8),
+    onBackground = Color(0xFF0F172A),
+    surface = PureWhite,
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFE9EEF3),
+    onSurfaceVariant = Color(0xFF475569),
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = Color(0xFFF8FAFC),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE8EEF5),
+    surfaceContainerHighest = Color(0xFFDDE5EE),
+    outline = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFFCBD5E1)
+)
+
+private val WarmSandstoneColorScheme = lightColorScheme(
+    primary = Color(0xFF9A5B2C),
+    onPrimary = PureWhite,
+    primaryContainer = Color(0xFFF6E3D3),
+    onPrimaryContainer = Color(0xFF43230C),
+    secondary = Color(0xFF3F6A58),
+    onSecondary = PureWhite,
+    secondaryContainer = Color(0xFFDCEEE5),
+    onSecondaryContainer = Color(0xFF18382B),
+    tertiary = Color(0xFFB47B1B),
+    onTertiary = PureWhite,
+    tertiaryContainer = Color(0xFFFAEDD0),
+    onTertiaryContainer = Color(0xFF4A3005),
+    error = Color(0xFFB91C1C),
+    onError = PureWhite,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF7F1D1D),
+    background = Color(0xFFFAF7F2),
+    onBackground = Color(0xFF1F1915),
+    surface = PureWhite,
+    onSurface = Color(0xFF1F1915),
+    surfaceVariant = Color(0xFFF2ECE4),
+    onSurfaceVariant = Color(0xFF5D5248),
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = Color(0xFFFDFBF8),
+    surfaceContainer = Color(0xFFF6F1EA),
+    surfaceContainerHigh = Color(0xFFEFE7DD),
+    surfaceContainerHighest = Color(0xFFE6DACB),
+    outline = Color(0xFFC2B2A2),
+    outlineVariant = Color(0xFFE2D6C8)
+)
+
+private val CarbonGoldColorScheme = darkColorScheme(
+    primary = Color(0xFFF0BE4F),
+    onPrimary = Color(0xFF231802),
+    primaryContainer = Color(0xFF4D380B),
+    onPrimaryContainer = Color(0xFFFFEDC2),
+    secondary = Color(0xFF94A3B8),
+    onSecondary = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFF252D3B),
+    onSecondaryContainer = Color(0xFFE2E8F0),
+    tertiary = Color(0xFF38BDF8),
+    onTertiary = Color(0xFF042033),
+    tertiaryContainer = Color(0xFF0C3B59),
+    onTertiaryContainer = Color(0xFFE0F2FE),
+    error = LiveCoral,
+    onError = Color.White,
+    errorContainer = LiveCoralContainer,
+    onErrorContainer = Color(0xFFFFD9DF),
+    background = Color(0xFF0B0C0F),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF13151B),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF1E222C),
+    onSurfaceVariant = Color(0xFFB6C0CF),
+    surfaceContainerLowest = Color(0xFF08090C),
+    surfaceContainerLow = Color(0xFF13151B),
+    surfaceContainer = Color(0xFF1A1E26),
+    surfaceContainerHigh = Color(0xFF242934),
+    surfaceContainerHighest = Color(0xFF2F3644),
+    outline = Color(0xFF475063),
+    outlineVariant = Color(0xFF272D39)
+)
+
+private val NordicFrostColorScheme = darkColorScheme(
+    primary = Color(0xFF7DD3FC),
+    onPrimary = Color(0xFF052336),
+    primaryContainer = Color(0xFF0E3F5C),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = Color(0xFF5EEAD4),
+    onSecondary = Color(0xFF042F2E),
+    secondaryContainer = Color(0xFF114C49),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFFFBBF24),
+    onTertiary = Color(0xFF2B1B00),
+    tertiaryContainer = Color(0xFF523805),
+    onTertiaryContainer = Color(0xFFFEF3C7),
+    error = LiveCoral,
+    onError = Color.White,
+    errorContainer = LiveCoralContainer,
+    onErrorContainer = Color(0xFFFFD9DF),
+    background = Color(0xFF0E141B),
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF151E28),
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF202E3D),
+    onSurfaceVariant = Color(0xFFB6C7D8),
+    surfaceContainerLowest = Color(0xFF0A1016),
+    surfaceContainerLow = Color(0xFF151E28),
+    surfaceContainer = Color(0xFF1C2835),
+    surfaceContainerHigh = Color(0xFF253546),
+    surfaceContainerHighest = Color(0xFF304459),
+    outline = Color(0xFF4A637D),
+    outlineVariant = Color(0xFF283A4D)
 )
 
 /**
@@ -332,6 +462,50 @@ enum class AppThemeOption(
         previewSurface = Color(0xFF0B0E14),
         previewAccent = Color(0xFF38BDF8),
         colorScheme = ObsidianAmoledColorScheme
+    ),
+    SLATE_EXECUTIVE(
+        id = "slate_executive",
+        label = "Slate Executive",
+        subtitle = "Graphite Light",
+        isDark = false,
+        isProOnly = true,
+        previewBg = Color(0xFFF4F6F8),
+        previewSurface = Color(0xFFFFFFFF),
+        previewAccent = Color(0xFF334155),
+        colorScheme = SlateExecutiveColorScheme
+    ),
+    WARM_SANDSTONE(
+        id = "warm_sandstone",
+        label = "Warm Sandstone",
+        subtitle = "Ivory & Bronze",
+        isDark = false,
+        isProOnly = true,
+        previewBg = Color(0xFFFAF7F2),
+        previewSurface = Color(0xFFFFFFFF),
+        previewAccent = Color(0xFF9A5B2C),
+        colorScheme = WarmSandstoneColorScheme
+    ),
+    CARBON_GOLD(
+        id = "carbon_gold",
+        label = "Carbon & Gold",
+        subtitle = "Luxury Matte Dark",
+        isDark = true,
+        isProOnly = true,
+        previewBg = Color(0xFF0B0C0F),
+        previewSurface = Color(0xFF13151B),
+        previewAccent = Color(0xFFF0BE4F),
+        colorScheme = CarbonGoldColorScheme
+    ),
+    NORDIC_FROST(
+        id = "nordic_frost",
+        label = "Nordic Slate",
+        subtitle = "Arctic Steel Dark",
+        isDark = true,
+        isProOnly = true,
+        previewBg = Color(0xFF0E141B),
+        previewSurface = Color(0xFF151E28),
+        previewAccent = Color(0xFF7DD3FC),
+        colorScheme = NordicFrostColorScheme
     );
 
     fun lockScreenGradientColors(): Triple<Color, Color, Color> = when (this) {
@@ -342,6 +516,10 @@ enum class AppThemeOption(
         EMERALD_DARK -> Triple(Color(0xFF061410), Color(0xFF0B2920), Color(0xFF04100C))
         ROYAL_VIOLET -> Triple(Color(0xFF17102B), Color(0xFF311A62), Color(0xFF0E091B))
         OBSIDIAN_AMOLED -> Triple(Color(0xFF000000), Color(0xFF0B0E14), Color(0xFF000000))
+        SLATE_EXECUTIVE -> Triple(Color(0xFF1E293B), Color(0xFF334155), Color(0xFF0F172A))
+        WARM_SANDSTONE -> Triple(Color(0xFF3E2616), Color(0xFF6B4123), Color(0xFF23140B))
+        CARBON_GOLD -> Triple(Color(0xFF12100C), Color(0xFF2B2316), Color(0xFF090806))
+        NORDIC_FROST -> Triple(Color(0xFF0D1B2A), Color(0xFF1B344D), Color(0xFF08111A))
     }
 
     companion object {
@@ -465,4 +643,26 @@ fun VoxStageTheme(
         shapes = VoxStageShapes,
         content = content
     )
+}
+
+/**
+ * Returns a high-contrast foreground color (dark ink on bright fills, crisp white on deep fills)
+ * so text and icons on buttons, chips, and segmented tabs remain clearly legible in every theme.
+ */
+fun Color.contrastingForeground(): Color =
+    if (luminance() > 0.34f) Color(0xFF071320) else Color.White
+
+/**
+ * Ensures any accent or custom text color remains clearly visible against the active theme's
+ * surface/background — lifting overly dark colors on dark themes and deepening pale colors on light themes.
+ */
+@Composable
+fun Color.readableOnCurrentTheme(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val lum = luminance()
+    return when {
+        isDark && lum < 0.24f -> lerp(this, Color.White, 0.45f)
+        !isDark && lum > 0.72f -> lerp(this, InkNavy, 0.48f)
+        else -> this
+    }
 }

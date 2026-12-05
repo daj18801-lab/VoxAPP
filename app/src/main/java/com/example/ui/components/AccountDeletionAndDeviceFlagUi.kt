@@ -715,7 +715,7 @@ fun DeletedAccountsReportsCard(
                                     Text(
                                         text = "Device ID: ${file.deletedDeviceHash.take(18)}…",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = SnapBlue
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }

@@ -572,7 +572,7 @@ fun ProfilePeekBottomSheet(
                         Text(
                             text = "See all →",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = SnapBlue,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {

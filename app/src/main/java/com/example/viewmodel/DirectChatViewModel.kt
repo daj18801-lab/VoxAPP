@@ -777,7 +777,9 @@ class DirectChatViewModel(
         val isOwnerMonitor = !thread.isGroup &&
             thread.companyOwnerId == currentUserId &&
             !thread.participantIds.contains(currentUserId)
-        if (isOwnerMonitor && _isInvisibleOwnerMode.value) {
+        val isStaffMonitor = senderTier.isStaff() &&
+            !thread.participantIds.contains(currentUserId)
+        if ((isOwnerMonitor || isStaffMonitor) && _isInvisibleOwnerMode.value) {
             _snackbarEvents.tryEmit("You are in Invisible Mode. Switch to Visible Mode to send messages.")
             return
         }
@@ -2323,10 +2325,35 @@ class DirectChatViewModel(
         }
     }
 
+    private var recordedVisibleStaffJoinThreadId: String? = null
+
+    fun recordVisibleStaffJoinIfNeeded(
+        thread: DirectThread?,
+        staffName: String,
+        isStaff: Boolean
+    ) {
+        if (!isStaff || thread == null || _isInvisibleOwnerMode.value) return
+        if (!thread.hasStaffAccessOpen() || thread.participantIds.contains(currentUserId)) return
+        if (thread.staffHelpJoinedIds.contains(currentUserId)) return
+        if (recordedVisibleStaffJoinThreadId == thread.id) return
+        recordedVisibleStaffJoinThreadId = thread.id
+        viewModelScope.launch {
+            repository.joinBusinessStaffHelp(thread, staffName, invisible = false)
+        }
+    }
+
     fun switchStaffVisibility(invisible: Boolean, staffName: String) {
-        setInvisibleOwnerMode(invisible)
+        _isInvisibleOwnerMode.value = invisible
+        if (invisible) {
+            clearTypingNow()
+        }
+        _snackbarEvents.tryEmit(
+            if (invisible) "Switched to Invisible Staff Mode — participants cannot see you."
+            else "Switched to Visible Staff Mode — you can now send messages in this DM."
+        )
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (!invisible && thread.hasStaffAccessOpen() && !thread.staffHelpJoinedIds.contains(currentUserId)) {
+            recordedVisibleStaffJoinThreadId = thread.id
             viewModelScope.launch {
                 repository.joinBusinessStaffHelp(thread, staffName, invisible = false)
             }
@@ -2557,11 +2584,11 @@ class DirectChatViewModel(
         viewModelScope.launch {
             repository.endBusinessStaffHelp(threadId, actorName)
                 .onSuccess {
-                    _snackbarEvents.tryEmit("VOX Staff help session ended. DM privacy restored.")
+                    _snackbarEvents.tryEmit("Marked Resolved — Admin DM access is now closed.")
                     onEnded()
                 }
                 .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not end staff help session")
+                    _snackbarEvents.tryEmit(err.message ?: "Could not mark help session resolved")
                 }
         }
     }

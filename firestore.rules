@@ -3380,7 +3380,7 @@ service cloud.firestore {
       allow update: if canModifyAdminNotif(existing()) &&
                        incoming().read is bool &&
                        isTs(incoming().updatedAt) &&
-                       changedOnly(['read', 'updatedAt']);
+                       changedOnly(['read', 'resolved', 'resolvedById', 'resolvedByName', 'resolvedAtMillis', 'updatedAt']);
     }
 
     // --- 25. BANNED & FLAGGED DEVICES REGISTRY (Device Bans + Deleted-Report / Returning-User / Bounce-Evasion Flags) ---

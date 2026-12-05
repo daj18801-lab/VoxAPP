@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material3.HorizontalDivider
@@ -79,12 +84,16 @@ fun AdminMonthlyRevenueSectionCard(
     selectedFilter: AdminMembershipFilter? = null,
     onSelectFilter: (AdminMembershipFilter) -> Unit,
     modifier: Modifier = Modifier,
-    cardTestTag: String = "admin_total_monthly_revenue_card"
+    cardTestTag: String = "admin_total_monthly_revenue_card",
+    collapsible: Boolean = false,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {}
 ) {
     val voxProCents = voxProCount.toLong() * ProTier.PRO.priceCents
     val vipProCents = vipProCount.toLong() * ProTier.VIP_PRO.priceCents
     val totalMonthlyCents = voxProCents + vipProCents
     val totalPaidCount = voxProCount + vipProCount
+    val contentVisible = !collapsible || expanded
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -96,10 +105,22 @@ fun AdminMonthlyRevenueSectionCard(
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 10.dp else 0.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleExpanded)
+                                .testTag("admin_revenue_section_header")
+                        } else {
+                            Modifier
+                        }
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -132,66 +153,91 @@ fun AdminMonthlyRevenueSectionCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "$totalPaidCount active paid ${if (totalPaidCount == 1) "member" else "members"} · Tap a tier to view list",
+                            text = if (contentVisible) {
+                                "$totalPaidCount active paid ${if (totalPaidCount == 1) "member" else "members"} · Tap a tier to view list"
+                            } else {
+                                "$totalPaidCount paid · $freeCount free · Tap to view breakdown"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = SafetyEmerald,
-                    modifier = Modifier.testTag("admin_total_monthly_revenue_value")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "${formatMonthlyRevenueUsd(totalMonthlyCents)}/mo",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color(0xFF00261A),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SafetyEmerald,
+                        modifier = Modifier.testTag("admin_total_monthly_revenue_value")
+                    ) {
+                        Text(
+                            text = "${formatMonthlyRevenueUsd(totalMonthlyCents)}/mo",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color(0xFF00261A),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    if (collapsible) {
+                        Icon(
+                            imageVector = if (contentVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (contentVisible) "Collapse monthly revenue" else "Expand monthly revenue",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
-                MembershipRevenueTile(
-                    title = "Free",
-                    count = freeCount,
-                    revenueText = "$0.00/mo",
-                    priceNote = "Free tier",
-                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selected = selectedFilter == AdminMembershipFilter.FREE,
-                    onClick = { onSelectFilter(AdminMembershipFilter.FREE) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("admin_revenue_tile_free")
-                )
-                MembershipRevenueTile(
-                    title = "VOX Pro",
-                    count = voxProCount,
-                    revenueText = "${formatMonthlyRevenueUsd(voxProCents)}/mo",
-                    priceNote = ProTier.PRO.priceLabel,
-                    accentColor = VoiceCyan,
-                    selected = selectedFilter == AdminMembershipFilter.VOX_PRO,
-                    onClick = { onSelectFilter(AdminMembershipFilter.VOX_PRO) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("admin_revenue_tile_vox_pro")
-                )
-                MembershipRevenueTile(
-                    title = "VIP Pro",
-                    count = vipProCount,
-                    revenueText = "${formatMonthlyRevenueUsd(vipProCents)}/mo",
-                    priceNote = ProTier.VIP_PRO.priceLabel,
-                    accentColor = ModAmber,
-                    selected = selectedFilter == AdminMembershipFilter.VIP_PRO,
-                    onClick = { onSelectFilter(AdminMembershipFilter.VIP_PRO) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("admin_revenue_tile_vip_pro")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MembershipRevenueTile(
+                        title = "Free",
+                        count = freeCount,
+                        revenueText = "$0.00/mo",
+                        priceNote = "Free tier",
+                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        selected = selectedFilter == AdminMembershipFilter.FREE,
+                        onClick = { onSelectFilter(AdminMembershipFilter.FREE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_revenue_tile_free")
+                    )
+                    MembershipRevenueTile(
+                        title = "VOX Pro",
+                        count = voxProCount,
+                        revenueText = "${formatMonthlyRevenueUsd(voxProCents)}/mo",
+                        priceNote = ProTier.PRO.priceLabel,
+                        accentColor = VoiceCyan,
+                        selected = selectedFilter == AdminMembershipFilter.VOX_PRO,
+                        onClick = { onSelectFilter(AdminMembershipFilter.VOX_PRO) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_revenue_tile_vox_pro")
+                    )
+                    MembershipRevenueTile(
+                        title = "VIP Pro",
+                        count = vipProCount,
+                        revenueText = "${formatMonthlyRevenueUsd(vipProCents)}/mo",
+                        priceNote = ProTier.VIP_PRO.priceLabel,
+                        accentColor = ModAmber,
+                        selected = selectedFilter == AdminMembershipFilter.VIP_PRO,
+                        onClick = { onSelectFilter(AdminMembershipFilter.VIP_PRO) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_revenue_tile_vip_pro")
+                    )
+                }
             }
         }
     }

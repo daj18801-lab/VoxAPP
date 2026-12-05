@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
 import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
@@ -53,7 +54,8 @@ data class RemoteVideoStream(
 
 class LiveKitRoomManager(
     private val appContext: Context,
-    private val forceLoudspeaker: Boolean = false
+    private val forceLoudspeaker: Boolean = false,
+    private val useMediaAudioType: Boolean = false
 ) {
 
     private val audioHandler = AudioSwitchHandler(appContext).apply {
@@ -77,9 +79,16 @@ class LiveKitRoomManager(
     val room: Room = LiveKit.create(
         appContext = appContext,
         overrides = LiveKitOverrides(
-            audioOptions = AudioOptions(
-                audioHandler = audioHandler
-            )
+            audioOptions = if (useMediaAudioType) {
+                AudioOptions(
+                    audioOutputType = AudioType.MediaAudioType(),
+                    audioHandler = audioHandler
+                )
+            } else {
+                AudioOptions(
+                    audioHandler = audioHandler
+                )
+            }
         )
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -371,21 +380,25 @@ class LiveKitRoomManager(
     }
 
     private fun enforceBluetoothRoute() {
-        runCatching {
-            val btDevice = audioHandler.availableAudioDevices.firstOrNull {
-                it is AudioDevice.BluetoothHeadset
+        val keepNormal = useMediaAudioType &&
+            LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+        if (!keepNormal) {
+            runCatching {
+                val btDevice = audioHandler.availableAudioDevices.firstOrNull {
+                    it is AudioDevice.BluetoothHeadset
+                }
+                if (btDevice != null) {
+                    audioHandler.selectDevice(btDevice)
+                }
+            }.onFailure {
+                Log.w(TAG, "AudioSwitchHandler Bluetooth selection failed: ${it.message}")
             }
-            if (btDevice != null) {
-                audioHandler.selectDevice(btDevice)
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioSwitchHandler Bluetooth selection failed: ${it.message}")
         }
 
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = appContext,
             route = AudioOutputRoute.BLUETOOTH,
-            forceInCommunicationMode = true
+            forceInCommunicationMode = !keepNormal
         )
     }
 
@@ -416,7 +429,8 @@ class LiveKitRoomManager(
      * Essential for walkie-talkie Push-to-Talk sessions.
      */
     fun enforceLoudspeakerRoute() {
-        val keepNormal = LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+        val keepNormal = useMediaAudioType ||
+            LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
         if (!keepNormal) {
             runCatching {
                 val speakerDevice = audioHandler.availableAudioDevices.firstOrNull {

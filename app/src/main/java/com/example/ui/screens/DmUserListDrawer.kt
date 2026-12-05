@@ -108,7 +108,7 @@ fun DmUserListDrawerContent(
     isLocalOnMic: Boolean,
     remoteSpeakingName: String?,
     activeVideoBroadcasterIds: Set<String> = emptySet(),
-    viewingVideoUserId: String? = null,
+    viewingVideoUserIds: Set<String> = emptySet(),
     canManageGroup: Boolean,
     nowMillis: Long,
     onSelectUser: (String) -> Unit,
@@ -132,7 +132,7 @@ fun DmUserListDrawerContent(
         isLocalOnMic,
         remoteSpeakingName,
         activeVideoBroadcasterIds,
-        viewingVideoUserId,
+        viewingVideoUserIds,
         nowMillis,
         isMassVoxStaffList
     ) {
@@ -193,7 +193,7 @@ fun DmUserListDrawerContent(
             }
             val isPttEnabled = thread.isPttEnabledFor(uid)
             val isBroadcastingVideo = activeVideoBroadcasterIds.contains(uid)
-            val isVideoViewing = isBroadcastingVideo && viewingVideoUserId == uid
+            val isVideoViewing = isBroadcastingVideo && uid in viewingVideoUserIds
             DmUserListMember(
                 uid = uid,
                 displayName = name,

@@ -24,8 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
@@ -40,6 +44,8 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +73,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.contrastingForeground
 
 /**
  * Top-level operational domains for the Admin Console.
@@ -81,7 +88,7 @@ enum class AdminConsoleDomain(
     PEOPLE(
         label = "People",
         icon = Icons.Rounded.Groups,
-        tabIds = listOf(0, 2, 5), // Users, Staff, Business
+        tabIds = listOf(0, 2), // Users, Staff
         testTag = "admin_domain_people"
     ),
     SAFETY(
@@ -202,8 +209,7 @@ fun AdminConsoleCommandChrome(
         when (activeDomain) {
             AdminConsoleDomain.PEOPLE -> listOf(
                 AdminSubTabMeta(0, "Users ($totalUsersCount)", Icons.Rounded.ManageAccounts, 0, "admin_tab_users"),
-                AdminSubTabMeta(2, "Staff ($staffCount)", Icons.Rounded.SupportAgent, 0, "admin_tab_support"),
-                AdminSubTabMeta(5, "Business ($businessCount)", Icons.Rounded.Business, 0, "admin_tab_business")
+                AdminSubTabMeta(2, "Staff ($staffCount)", Icons.Rounded.SupportAgent, 0, "admin_tab_support")
             )
             AdminConsoleDomain.SAFETY -> listOf(
                 AdminSubTabMeta(1, "Reports", Icons.Rounded.Flag, reportsTabBadge, "admin_tab_reports"),
@@ -403,6 +409,7 @@ fun AdminConsoleCommandChrome(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val onSelectedDomain = adminAccent.contrastingForeground()
                     AdminConsoleDomain.entries.forEach { domain ->
                         val selected = domain == activeDomain
                         val badge = domainBadgeCount(domain)
@@ -412,7 +419,7 @@ fun AdminConsoleCommandChrome(
                         )
                         val contentColor by animateColorAsState(
                             targetValue = when {
-                                selected -> Color.White
+                                selected -> onSelectedDomain
                                 badge > 0 -> LiveCoral
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -451,7 +458,7 @@ fun AdminConsoleCommandChrome(
                                     if (badge > 0) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (selected) Color.White.copy(alpha = 0.25f) else LiveCoral
+                                            color = if (selected) onSelectedDomain.copy(alpha = 0.22f) else LiveCoral
                                         ) {
                                             Text(
                                                 text = if (badge > 99) "99+" else "$badge",
@@ -459,7 +466,7 @@ fun AdminConsoleCommandChrome(
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.ExtraBold
                                                 ),
-                                                color = Color.White,
+                                                color = if (selected) onSelectedDomain else Color.White,
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
                                         }
@@ -696,3 +703,274 @@ fun AdminAlertsSubTabBar(
         }
     }
 }
+
+/**
+ * Executive Billing Workspace control strip with:
+ * - Section quick-toggle pills (Revenue, Giveaway, Refunds, Perks) with live status badges
+ * - Instant quick-action buttons (Issue Refund, Grant Perk) and Expand All / Collapse All control
+ */
+@Composable
+fun AdminBillingControlStrip(
+    revenueExpanded: Boolean,
+    giveawayExpanded: Boolean,
+    refundsExpanded: Boolean,
+    perksExpanded: Boolean,
+    giveawayLive: Boolean,
+    pendingRefundsCount: Int,
+    perkAlertActive: Boolean,
+    onToggleRevenue: () -> Unit,
+    onToggleGiveaway: () -> Unit,
+    onToggleRefunds: () -> Unit,
+    onTogglePerks: () -> Unit,
+    onToggleAll: (expandAll: Boolean) -> Unit,
+    onQuickIssueRefund: () -> Unit,
+    onQuickGrantPerk: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val allExpanded = revenueExpanded && giveawayExpanded && refundsExpanded && perksExpanded
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("admin_billing_control_strip")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Billing & Perks Workspace",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Tap any section below to expand or collapse",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    onClick = { onToggleAll(!allExpanded) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("admin_billing_toggle_all")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                            contentDescription = if (allExpanded) "Collapse all billing sections" else "Expand all billing sections",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (allExpanded) "Collapse all" else "Expand all",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            // Section visibility pills
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AdminBillingSectionPill(
+                    label = "Revenue",
+                    icon = Icons.Rounded.AttachMoney,
+                    accent = SafetyEmerald,
+                    expanded = revenueExpanded,
+                    badgeText = null,
+                    badgeTint = SafetyEmerald,
+                    testTag = "admin_billing_nav_revenue",
+                    onClick = onToggleRevenue
+                )
+                AdminBillingSectionPill(
+                    label = "Giveaway",
+                    icon = Icons.Rounded.AutoAwesome,
+                    accent = ModAmber,
+                    expanded = giveawayExpanded,
+                    badgeText = if (giveawayLive) "LIVE" else null,
+                    badgeTint = ModAmber,
+                    testTag = "admin_billing_nav_giveaway",
+                    onClick = onToggleGiveaway
+                )
+                AdminBillingSectionPill(
+                    label = "Refunds",
+                    icon = Icons.Rounded.CurrencyExchange,
+                    accent = ModAmber,
+                    expanded = refundsExpanded,
+                    badgeText = if (pendingRefundsCount > 0) pendingRefundsCount.toString() else null,
+                    badgeTint = ModAmber,
+                    testTag = "admin_billing_nav_refunds",
+                    onClick = onToggleRefunds
+                )
+                AdminBillingSectionPill(
+                    label = "Perks",
+                    icon = Icons.Rounded.CardGiftcard,
+                    accent = if (perkAlertActive) LiveCoral else VoiceCyan,
+                    expanded = perksExpanded,
+                    badgeText = if (perkAlertActive) "!" else null,
+                    badgeTint = LiveCoral,
+                    testTag = "admin_billing_nav_perks",
+                    onClick = onTogglePerks
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            // Instant Quick Actions Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = onQuickIssueRefund,
+                    shape = RoundedCornerShape(12.dp),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .testTag("admin_billing_quick_refund")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CurrencyExchange,
+                            contentDescription = "Issue Refund",
+                            tint = ModAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Issue Refund",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onQuickGrantPerk,
+                    shape = RoundedCornerShape(12.dp),
+                    color = VoiceCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .testTag("admin_billing_quick_perk")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Grant Perk or Points",
+                            tint = VoiceCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Grant Perk",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminBillingSectionPill(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    expanded: Boolean,
+    badgeText: String?,
+    badgeTint: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (expanded) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (expanded) 1.3.dp else 1.dp,
+            color = if (expanded) accent else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (expanded) FontWeight.ExtraBold else FontWeight.SemiBold
+                ),
+                color = if (expanded) accent else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeTint
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

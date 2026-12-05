@@ -159,7 +159,9 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
 import io.livekit.android.room.Room
+import com.example.ui.components.ChatBoxMultiCameraOverlay
 import com.example.ui.components.ChatBoxVideoBroadcastOverlay
+import com.example.ui.components.MAX_VIEWED_CAMERAS
 import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
@@ -313,7 +315,7 @@ fun RoomScreen(
     var editUserProfileTarget by remember { mutableStateOf<UserProfile?>(null) }
     val openSafetyReportsByUserId = LocalOpenSafetyReportsByUserId.current
     var stageExpanded by remember { mutableStateOf(true) }
-    var miniPreviewUserId by remember { mutableStateOf<String?>(null) }
+    var viewedCameraUserIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val globalFloatingVideo by com.example.media.GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
     val pendingGlobalDockTarget by com.example.media.GlobalFloatingVideoManager.pendingDockTarget.collectAsStateWithLifecycle()
     val floatingCameraUserId = remember(globalFloatingVideo, viewModel.roomId) {
@@ -327,7 +329,13 @@ fun RoomScreen(
     LaunchedEffect(pendingGlobalDockTarget, viewModel.roomId) {
         val dockedUid = com.example.media.GlobalFloatingVideoManager.consumePendingDockFor(viewModel.roomId)
         if (!dockedUid.isNullOrBlank()) {
-            miniPreviewUserId = dockedUid
+            viewedCameraUserIds = if (dockedUid in viewedCameraUserIds) {
+                viewedCameraUserIds
+            } else if (viewedCameraUserIds.size >= MAX_VIEWED_CAMERAS) {
+                viewedCameraUserIds.drop(1) + dockedUid
+            } else {
+                viewedCameraUserIds + dockedUid
+            }
             stageExpanded = true
         }
     }
@@ -426,7 +434,7 @@ fun RoomScreen(
             showRoomStatusDropdown -> showRoomStatusDropdown = false
             showModCenter -> showModCenter = false
             showEditRoomDialog -> showEditRoomDialog = false
-            miniPreviewUserId != null -> miniPreviewUserId = null
+            viewedCameraUserIds.isNotEmpty() -> viewedCameraUserIds = emptyList()
             reactStripMessageId != null -> reactStripMessageId = null
             isMicActive || isCamActive -> showConfirmLeaveLiveRoomDialog = true
             else -> viewModel.leaveRoomAndExit(onExitRoom)
@@ -618,8 +626,8 @@ fun RoomScreen(
 
     LaunchedEffect(videoStreamEntries) {
         val activeIds = videoStreamEntries.mapTo(mutableSetOf()) { it.userId }
-        if (miniPreviewUserId != null && miniPreviewUserId !in activeIds) {
-            miniPreviewUserId = null
+        if (viewedCameraUserIds.any { it !in activeIds }) {
+            viewedCameraUserIds = viewedCameraUserIds.filter { it in activeIds }
         }
         if (floatingCameraUserId != null && floatingCameraUserId !in activeIds) {
             com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
@@ -634,8 +642,18 @@ fun RoomScreen(
     }
 
     fun openRoomMiniVideoNow(uid: String) {
-        com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
-        miniPreviewUserId = uid
+        if (floatingCameraUserId == uid) {
+            com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
+        }
+        if (uid !in viewedCameraUserIds) {
+            if (viewedCameraUserIds.size >= MAX_VIEWED_CAMERAS) {
+                scope.launch {
+                    snackbarHostState.showTopMessage("You can only view $MAX_VIEWED_CAMERAS cameras at a time. Close one first.")
+                }
+                return
+            }
+            viewedCameraUserIds = viewedCameraUserIds + uid
+        }
         dismissedVideoUserIds = dismissedVideoUserIds - uid
         stageExpanded = true
     }
@@ -667,7 +685,7 @@ fun RoomScreen(
             ),
             liveKitManager = viewModel.liveKitManager
         )
-        miniPreviewUserId = null
+        viewedCameraUserIds = viewedCameraUserIds - uid
         dismissedVideoUserIds = dismissedVideoUserIds - uid
     }
 
@@ -676,9 +694,14 @@ fun RoomScreen(
             floatingCameraUserId == uid -> {
                 openRoomMiniVideoNow(uid)
             }
-            miniPreviewUserId == uid -> {
-                miniPreviewUserId = null
+            uid in viewedCameraUserIds -> {
+                viewedCameraUserIds = viewedCameraUserIds - uid
                 dismissedVideoUserIds = dismissedVideoUserIds + uid
+            }
+            viewedCameraUserIds.size >= MAX_VIEWED_CAMERAS -> {
+                scope.launch {
+                    snackbarHostState.showTopMessage("You can only view $MAX_VIEWED_CAMERAS cameras at a time. Close one first.")
+                }
             }
             uid != viewModel.currentUserId && isPttActive -> {
                 val targetName = videoStreamEntries.firstOrNull { it.userId == uid }?.displayName
@@ -692,7 +715,7 @@ fun RoomScreen(
     }
 
     val onPopOutFloatingVideo: (String) -> Unit = { uid ->
-        val alreadyViewing = miniPreviewUserId == uid || floatingCameraUserId == uid
+        val alreadyViewing = uid in viewedCameraUserIds || floatingCameraUserId == uid
         if (uid != viewModel.currentUserId && isPttActive && !alreadyViewing) {
             val targetName = videoStreamEntries.firstOrNull { it.userId == uid }?.displayName
                 ?.ifBlank { "this user" } ?: "this user"
@@ -702,15 +725,23 @@ fun RoomScreen(
         }
     }
 
-    val onCloseChatBoxVideo: () -> Unit = {
-        val closingUid = miniPreviewUserId
-        miniPreviewUserId = null
-        if (closingUid == viewModel.currentUserId) {
+    val onCloseSingleChatBoxVideo: (RoomVideoStreamEntry) -> Unit = { closingEntry ->
+        val wasSingleSelf = viewedCameraUserIds.size <= 1 && closingEntry.userId == viewModel.currentUserId
+        viewedCameraUserIds = viewedCameraUserIds - closingEntry.userId
+        if (wasSingleSelf) {
             if (isCamActive) {
                 viewModel.setCameraLive(false)
             }
-        } else if (closingUid != null) {
-            dismissedVideoUserIds = dismissedVideoUserIds + closingUid
+        } else if (closingEntry.userId != viewModel.currentUserId) {
+            dismissedVideoUserIds = dismissedVideoUserIds + closingEntry.userId
+        }
+    }
+
+    val onCloseAllChatBoxVideos: () -> Unit = {
+        val remoteIds = viewedCameraUserIds.filter { it != viewModel.currentUserId }
+        viewedCameraUserIds = emptyList()
+        if (remoteIds.isNotEmpty()) {
+            dismissedVideoUserIds = dismissedVideoUserIds + remoteIds
         }
     }
 
@@ -1038,10 +1069,12 @@ fun RoomScreen(
                         }
 
                         // Adaptive Stage + Chat Body
-                        val activeChatBoxVideoEntry = remember(videoStreamEntries, miniPreviewUserId, floatingCameraUserId) {
-                            videoStreamEntries.firstOrNull {
-                                it.userId == miniPreviewUserId && it.userId != floatingCameraUserId
-                            }
+                        val activeChatBoxVideoEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+                            viewedCameraUserIds.mapNotNull { uid ->
+                                videoStreamEntries.firstOrNull {
+                                    it.userId == uid && it.userId != floatingCameraUserId
+                                }
+                            }.take(MAX_VIEWED_CAMERAS)
                         }
                         val roomSelfPipEntry = remember(videoStreamEntries) {
                             videoStreamEntries.firstOrNull { it.isSelf && it.activeVideoTrack != null }
@@ -1058,7 +1091,7 @@ fun RoomScreen(
                                         room = activeRoom,
                                         liveKitRoom = viewModel.liveKitManager.room,
                                         videoStreamEntries = videoStreamEntries,
-                                        miniPreviewUserId = miniPreviewUserId,
+                                        viewedCameraUserIds = viewedCameraUserIds,
                                         floatingCameraUserId = floatingCameraUserId,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
@@ -1069,7 +1102,7 @@ fun RoomScreen(
                                         onToggleExpand = {},
                                         onToggleMiniVideoUser = onToggleMiniVideoUser,
                                         onPopOutFloatingVideo = onPopOutFloatingVideo,
-                                        onCloseMiniVideo = onCloseChatBoxVideo,
+                                        onCloseMiniVideo = onCloseAllChatBoxVideos,
                                         onFlipCamera = { viewModel.flipCamera() },
                                         canForceReleaseMic = isMod,
                                         onForceReleaseStageMic = {
@@ -1144,15 +1177,16 @@ fun RoomScreen(
                                                 },
                                                 modifier = Modifier.fillMaxSize()
                                             )
-                                        if (activeChatBoxVideoEntry != null) {
-                                            ChatBoxVideoBroadcastOverlay(
-                                                entry = activeChatBoxVideoEntry,
+                                        if (activeChatBoxVideoEntries.isNotEmpty()) {
+                                            ChatBoxMultiCameraOverlay(
+                                                entries = activeChatBoxVideoEntries,
                                                 liveKitRoom = viewModel.liveKitManager.room,
                                                 liveAmplitude = liveVoiceAmplitude,
-                                                selfPreviewEntry = if (!activeChatBoxVideoEntry.isSelf) roomSelfPipEntry else null,
-                                                onDoubleTapPopOut = { onPopOutFloatingVideo(activeChatBoxVideoEntry.userId) },
+                                                selfPreviewEntry = roomSelfPipEntry,
+                                                onDoubleTapPopOut = { entry -> onPopOutFloatingVideo(entry.userId) },
                                                 onFlipCamera = { viewModel.flipCamera() },
-                                                onClose = onCloseChatBoxVideo,
+                                                onCloseCamera = onCloseSingleChatBoxVideo,
+                                                onCloseAll = onCloseAllChatBoxVideos,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -1164,7 +1198,7 @@ fun RoomScreen(
                                         room = activeRoom,
                                         liveKitRoom = viewModel.liveKitManager.room,
                                         videoStreamEntries = videoStreamEntries,
-                                        miniPreviewUserId = miniPreviewUserId,
+                                        viewedCameraUserIds = viewedCameraUserIds,
                                         floatingCameraUserId = floatingCameraUserId,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
@@ -1175,7 +1209,7 @@ fun RoomScreen(
                                         onToggleExpand = { stageExpanded = !stageExpanded },
                                         onToggleMiniVideoUser = onToggleMiniVideoUser,
                                         onPopOutFloatingVideo = onPopOutFloatingVideo,
-                                        onCloseMiniVideo = onCloseChatBoxVideo,
+                                        onCloseMiniVideo = onCloseAllChatBoxVideos,
                                         onFlipCamera = { viewModel.flipCamera() },
                                         canForceReleaseMic = isMod,
                                         onForceReleaseStageMic = {
@@ -1248,15 +1282,16 @@ fun RoomScreen(
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        if (activeChatBoxVideoEntry != null) {
-                                            ChatBoxVideoBroadcastOverlay(
-                                                entry = activeChatBoxVideoEntry,
+                                        if (activeChatBoxVideoEntries.isNotEmpty()) {
+                                            ChatBoxMultiCameraOverlay(
+                                                entries = activeChatBoxVideoEntries,
                                                 liveKitRoom = viewModel.liveKitManager.room,
                                                 liveAmplitude = liveVoiceAmplitude,
-                                                selfPreviewEntry = if (!activeChatBoxVideoEntry.isSelf) roomSelfPipEntry else null,
-                                                onDoubleTapPopOut = { onPopOutFloatingVideo(activeChatBoxVideoEntry.userId) },
+                                                selfPreviewEntry = roomSelfPipEntry,
+                                                onDoubleTapPopOut = { entry -> onPopOutFloatingVideo(entry.userId) },
                                                 onFlipCamera = { viewModel.flipCamera() },
-                                                onClose = onCloseChatBoxVideo,
+                                                onCloseCamera = onCloseSingleChatBoxVideo,
+                                                onCloseAll = onCloseAllChatBoxVideos,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -1684,6 +1719,37 @@ fun RoomScreen(
                         targetName = lpParticipant.displayName,
                         actorName = actorDisplay,
                         newRole = if (targetIsCoAdmin) ParticipantRole.SPEAKER else ParticipantRole.MODERATOR
+                    )
+                }
+            } else null,
+            isTargetBlocked = userProfile.blockedUserIds.contains(targetUid),
+            onBlockToggle = if (!isSelfTarget && targetTier != StaffTier.ADMIN) {
+                {
+                    val currentlyBlocked = userProfile.blockedUserIds.contains(targetUid)
+                    if (currentlyBlocked) {
+                        viewModel.unblockUser(
+                            targetUserId = targetUid,
+                            targetName = lpParticipant.displayName,
+                            currentBlocked = userProfile.blockedUserIds
+                        )
+                    } else {
+                        viewModel.blockUser(
+                            targetUserId = targetUid,
+                            targetName = lpParticipant.displayName,
+                            currentBlocked = userProfile.blockedUserIds
+                        )
+                    }
+                }
+            } else null,
+            onReportUser = if (!isSelfTarget && !staffCapabilities.isStaff) {
+                {
+                    showParticipants = false
+                    reportTarget = ActionTarget(
+                        userId = targetUid,
+                        displayName = lpParticipant.displayName,
+                        tier = targetTier,
+                        participant = lpParticipant,
+                        message = null
                     )
                 }
             } else null,
@@ -2685,39 +2751,56 @@ private fun RoomTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.testTag("leave_room_button")
+                modifier = Modifier
+                    .size(width = 38.dp, height = 44.dp)
+                    .testTag("leave_room_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Leave room"
+                    contentDescription = "Leave room",
+                    modifier = Modifier.size(21.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 2.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    LivePulseBadge()
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(LiveCoral)
+                    )
                     Text(
                         text = room.displayTitle(),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = room.categoryEnum().label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VoiceCyan
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VoiceCyan,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (room.pinLocked) {
                         Surface(
@@ -2725,7 +2808,7 @@ private fun RoomTopBar(
                             color = ModAmber.copy(alpha = 0.16f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
@@ -2733,12 +2816,14 @@ private fun RoomTopBar(
                                     imageVector = Icons.Rounded.Pin,
                                     contentDescription = "PIN locked room",
                                     tint = ModAmber,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(10.dp)
                                 )
                                 Text(
                                     text = "PIN",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = ModAmber
+                                    color = ModAmber,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -2748,14 +2833,17 @@ private fun RoomTopBar(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = "Room locked",
                             tint = LiveCoral,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                     if (room.stageMicLocked) {
                         Text(
                             text = "· Mics Locked",
                             style = MaterialTheme.typography.labelSmall,
-                            color = LiveCoral
+                            color = LiveCoral,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2764,27 +2852,29 @@ private fun RoomTopBar(
             IconButton(
                 onClick = onMinimizeRoom,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(width = 34.dp, height = 44.dp)
                     .testTag("room_topbar_minimize_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PictureInPictureAlt,
                     contentDescription = "Minimize room to floating pill",
                     tint = VoiceCyan,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             if (canEditRoom) {
                 IconButton(
                     onClick = onEditRoomName,
-                    modifier = Modifier.testTag("room_topbar_edit_name")
+                    modifier = Modifier
+                        .size(width = 34.dp, height = 44.dp)
+                        .testTag("room_topbar_edit_name")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Change or delete room name",
                         tint = VoiceCyan,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -2793,7 +2883,7 @@ private fun RoomTopBar(
                 IconButton(
                     onClick = onToggleStatusDropdown,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(width = 34.dp, height = 44.dp)
                         .testTag("room_topbar_status_dropdown_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -2804,7 +2894,7 @@ private fun RoomTopBar(
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -2819,7 +2909,7 @@ private fun RoomTopBar(
                                         "Show PTT and invisible status"
                                     },
                                     tint = if (isStatusDropdownExpanded) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -2827,7 +2917,7 @@ private fun RoomTopBar(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(9.dp)
+                                    .size(8.dp)
                                     .clip(CircleShape)
                                     .background(statusIndicatorColor)
                             )
@@ -2839,46 +2929,52 @@ private fun RoomTopBar(
             com.example.ui.components.AudioOutputSwitcherButton(
                 testTag = "room_topbar_audio_output_button",
                 isAudioSessionActive = true,
-                circleSize = 32.dp,
-                touchWidth = 38.dp,
-                iconSize = 18.dp,
+                circleSize = 28.dp,
+                touchWidth = 34.dp,
+                iconSize = 16.dp,
                 activeRoomManager = activeRoomManager,
                 onRouteSwitched = onAudioRouteSwitched
             )
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
+                    .padding(horizontal = 2.dp)
                     .clickable(onClick = onOpenParticipants)
                     .testTag("participants_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Participants",
                         tint = VoiceCyan,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = "$participantCount",
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
 
             IconButton(
                 onClick = onOpenModCenter,
-                modifier = Modifier.testTag("moderation_shield_button")
+                modifier = Modifier
+                    .size(width = 36.dp, height = 44.dp)
+                    .testTag("moderation_shield_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = "Moderation controls",
-                    tint = if (isMod) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (isMod) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -2890,7 +2986,7 @@ private fun StageSection(
     room: ChatRoom,
     liveKitRoom: Room,
     videoStreamEntries: List<RoomVideoStreamEntry>,
-    miniPreviewUserId: String?,
+    viewedCameraUserIds: List<String>,
     floatingCameraUserId: String?,
     participants: List<RoomParticipant>,
     currentUserId: String,
@@ -2911,8 +3007,9 @@ private fun StageSection(
 ) {
     val stageParticipants = participants.filter { it.onStage() }
     val hasActiveStageMic = room.adminMicPriorityActive || participants.any { it.micActive }
-    val miniPreviewEntry = remember(videoStreamEntries, miniPreviewUserId) {
-        videoStreamEntries.firstOrNull { it.userId == miniPreviewUserId }
+    val activeViewedCount = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+        val viewedSet = viewedCameraUserIds.toSet()
+        videoStreamEntries.count { it.userId in viewedSet && it.userId != floatingCameraUserId }
     }
 
     Surface(
@@ -3039,10 +3136,10 @@ private fun StageSection(
                             )
                         }
                         Text(
-                            text = if (miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId) {
-                                "Double-tap video to float"
+                            text = if (activeViewedCount > 0) {
+                                "$activeViewedCount/$MAX_VIEWED_CAMERAS viewing · Tap up to $MAX_VIEWED_CAMERAS"
                             } else {
-                                "Tap name to view over chat"
+                                "Tap up to $MAX_VIEWED_CAMERAS names to view"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3056,7 +3153,7 @@ private fun StageSection(
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
                         items(videoStreamEntries, key = { "cam_${it.userId}" }) { entry ->
-                            val isMiniOpen = entry.userId == miniPreviewUserId && entry.userId != floatingCameraUserId
+                            val isMiniOpen = entry.userId in viewedCameraUserIds && entry.userId != floatingCameraUserId
                             val isFloating = entry.userId == floatingCameraUserId
                             Surface(
                                 shape = RoundedCornerShape(999.dp),

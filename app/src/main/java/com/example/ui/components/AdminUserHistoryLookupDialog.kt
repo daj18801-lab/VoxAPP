@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -76,10 +77,27 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
+
+internal fun formatHistoryDateTime(ts: Timestamp?): String {
+    val ms = ts?.toDate()?.time ?: 0L
+    return formatHistoryDateTimeMillis(ms)
+}
+
+private fun formatHistoryDateTimeMillis(ms: Long): String {
+    if (ms <= 0L) return "Date unavailable"
+    return SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(ms))
+}
+
+private fun formatHistoryDateOnly(ts: Timestamp?): String {
+    val ms = ts?.toDate()?.time ?: 0L
+    if (ms <= 0L) return ""
+    return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(ms))
+}
 
 private enum class AdminHistoryFilterTab(val label: String) {
     ALL("All"),
@@ -208,7 +226,10 @@ fun AdminUserHistoryLookupDialog(
     onForceDisconnectSession: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
-    val notes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rawNotes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val notes = remember(rawNotes) {
+        rawNotes.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+    }
     var selectedTab by remember { mutableStateOf(AdminHistoryFilterTab.ALL) }
     var noteDraft by remember { mutableStateOf("") }
     var isSavingNote by remember { mutableStateOf(false) }
@@ -366,6 +387,10 @@ fun AdminUserHistoryLookupDialog(
                             HistoryStatusBadge(proTier.label.uppercase(), VoiceCyan)
                         }
                         HistoryStatusBadge("${profile.formattedPointsBalance()} pts", SafetyEmerald)
+                        val joinedDate = formatHistoryDateOnly(profile.createdAt)
+                        if (joinedDate.isNotBlank()) {
+                            HistoryStatusBadge("Joined $joinedDate", MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
 
@@ -539,6 +564,32 @@ fun AdminUserHistoryLookupDialog(
                                                 text = "Reason: $reason",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        val effectiveSuspendedUntil = maxOf(
+                                            profile?.suspendedUntilMillis ?: 0L,
+                                            modFile?.suspendedUntilMillis ?: 0L
+                                        )
+                                        if (effectiveSuspendedUntil > nowMs) {
+                                            Text(
+                                                text = "Suspended until: ${formatHistoryDateTimeMillis(effectiveSuspendedUntil)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        val lastWarnMs = modFile?.lastWarningAtMillis ?: 0L
+                                        if (lastWarnMs > 0L) {
+                                            Text(
+                                                text = "Last warning: ${formatHistoryDateTimeMillis(lastWarnMs)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (modFile?.updatedAt != null) {
+                                            Text(
+                                                text = "File updated: ${formatHistoryDateTime(modFile.updatedAt)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         if (activeRestrictionBadges.isNotEmpty()) {
@@ -841,6 +892,33 @@ private fun HistoryEmptyCard(message: String) {
 }
 
 @Composable
+private fun HistoryDateStamp(
+    dateText: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = dateText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun HistoryModLogRow(log: ModerationLog) {
     val action = log.actionTypeEnum()
     val tint = when (action) {
@@ -854,6 +932,7 @@ private fun HistoryModLogRow(log: ModerationLog) {
         ModActionType.BAN -> Icons.Rounded.Block
         else -> Icons.Rounded.Gavel
     }
+    val dateLabel = remember(log.createdAt) { formatHistoryDateTime(log.createdAt) }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = tint.copy(alpha = 0.08f),
@@ -862,37 +941,29 @@ private fun HistoryModLogRow(log: ModerationLog) {
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = action.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = tint
-                    )
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(15.dp)
+                )
                 Text(
-                    text = formatTimestampShort(log.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = action.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            HistoryDateStamp(dateText = dateLabel)
             if (log.reason.isNotBlank()) {
                 Text(
                     text = log.reason,
@@ -913,6 +984,10 @@ private fun HistoryModLogRow(log: ModerationLog) {
 private fun HistorySafetyReportRow(report: SafetyReport) {
     val isOpen = report.status.equals("OPEN", ignoreCase = true)
     val tint = if (isOpen) LiveCoral else ModAmber
+    val dateLabel = remember(report.createdAt) { formatHistoryDateTime(report.createdAt) }
+    val updatedLabel = remember(report.updatedAt) {
+        report.updatedAt?.let { formatHistoryDateTime(it) }.orEmpty()
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = tint.copy(alpha = 0.07f),
@@ -921,36 +996,29 @@ private fun HistorySafetyReportRow(report: SafetyReport) {
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Flag,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Report · ${report.categoryEnum().label} (${report.status})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = tint
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Flag,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = formatTimestampShort(report.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Report · ${report.categoryEnum().label} (${report.status})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = tint,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            HistoryDateStamp(dateText = dateLabel)
             if (report.details.isNotBlank()) {
                 Text(
                     text = report.details,
@@ -959,8 +1027,11 @@ private fun HistorySafetyReportRow(report: SafetyReport) {
                 )
             }
             if (report.resolutionNote.isNotBlank()) {
+                val resolvedSuffix = if (!isOpen && updatedLabel.isNotBlank() && updatedLabel != dateLabel) {
+                    " ($updatedLabel)"
+                } else ""
                 Text(
-                    text = "Resolution: ${report.resolutionNote}",
+                    text = "Resolution: ${report.resolutionNote}$resolvedSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     color = SafetyEmerald
                 )
@@ -976,10 +1047,8 @@ private fun HistorySafetyReportRow(report: SafetyReport) {
 
 @Composable
 private fun HistoryPerkGrantRow(grant: PerkGrant) {
-    val timeLabel = remember(grant.effectiveTimestampMillis()) {
-        val ms = grant.effectiveTimestampMillis()
-        if (ms <= 0L) "Just now"
-        else SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(ms))
+    val dateLabel = remember(grant.effectiveTimestampMillis()) {
+        formatHistoryDateTimeMillis(grant.effectiveTimestampMillis())
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -989,39 +1058,29 @@ private fun HistoryPerkGrantRow(grant: PerkGrant) {
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = null,
-                        tint = VoiceCyan,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = grant.perkLabel.ifBlank { grant.perkTypeEnum().label },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = VoiceCyan,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Verified,
+                    contentDescription = null,
+                    tint = VoiceCyan,
+                    modifier = Modifier.size(15.dp)
+                )
                 Text(
-                    text = timeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = grant.perkLabel.ifBlank { grant.perkTypeEnum().label },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = VoiceCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            HistoryDateStamp(dateText = dateLabel)
             if (grant.perkDetail.isNotBlank()) {
                 Text(
                     text = grant.perkDetail,
@@ -1050,6 +1109,7 @@ private fun HistoryInternalNoteRow(
     note: UserFileNote,
     onDelete: () -> Unit
 ) {
+    val dateLabel = remember(note.createdAt) { formatHistoryDateTime(note.createdAt) }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1065,25 +1125,17 @@ private fun HistoryInternalNoteRow(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${note.reporterName.ifBlank { "Staff" }} · ${note.actorRole}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SnapBlue
-                    )
-                    Text(
-                        text = formatTimestampShort(note.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "${note.reporterName.ifBlank { "Staff" }} · ${note.actorRole}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                HistoryDateStamp(dateText = dateLabel)
                 if (note.reason.isNotBlank()) {
                     Text(
                         text = note.reason,
@@ -1095,7 +1147,7 @@ private fun HistoryInternalNoteRow(
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .testTag("admin_history_delete_note_${note.id}")
             ) {
                 Icon(

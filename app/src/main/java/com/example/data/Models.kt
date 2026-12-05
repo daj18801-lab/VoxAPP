@@ -3273,6 +3273,10 @@ data class AdminNotification(
     val referenceId: String = "",
     val countValue: Int = 0,
     val read: Boolean = false,
+    val resolved: Boolean = false,
+    val resolvedById: String = "",
+    val resolvedByName: String = "",
+    val resolvedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

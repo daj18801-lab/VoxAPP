@@ -4440,6 +4440,22 @@ class MainViewModel(
         }
     }
 
+    fun resolveDmHelpNotification(threadId: String, notifId: String) {
+        if (!staffCapabilities.value.isAdmin) return
+        val me = effectiveMyProfile()
+        viewModelScope.launch {
+            repository.markAdminDmNotificationResolved(
+                threadId = threadId,
+                notifId = notifId,
+                actorName = me.effectiveDisplayName()
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Marked Resolved — Admin can no longer enter this DM.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not mark alert resolved")
+            }
+        }
+    }
+
     fun grantAppPerk(
         targetUserId: String,
         targetName: String,
@@ -4734,10 +4750,10 @@ class MainViewModel(
         viewModelScope.launch {
             repository.endBusinessStaffHelp(threadId, me.effectiveDisplayName())
                 .onSuccess {
-                    _snackbarEvents.tryEmit("Closed VOX Staff help session.")
+                    _snackbarEvents.tryEmit("Marked Resolved — Admin DM access is now closed.")
                 }
                 .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not close staff help session")
+                    _snackbarEvents.tryEmit(err.message ?: "Could not mark help session resolved")
                 }
         }
     }
@@ -5292,21 +5308,23 @@ class MainViewModel(
     suspend fun loadUserCurrentSessions(targetUserId: String): Result<UserCurrentSessionsSnapshot> {
         val caps = realStaffCapabilities.value
         if (!caps.isAdmin) {
-            return Result.failure(IllegalStateException("Admin privileges required to inspect user sessions."))
+            return Result.failure(SecurityException("Only Admins can view user live sessions."))
         }
         return repository.loadUserCurrentSessions(targetUserId)
     }
 
     suspend fun loadUserDirectThreadsInvisible(targetUserId: String): Result<List<DirectThread>> {
-        if (!isCurrentUserAppOwner()) {
-            return Result.failure(SecurityException("Only the App Owner can view DMs invisibly."))
+        val caps = realStaffCapabilities.value
+        if (!caps.isAdmin) {
+            return Result.failure(SecurityException("Only Admins can view user DMs invisibly."))
         }
         return repository.loadUserDirectThreadsInvisible(targetUserId)
     }
 
     suspend fun loadDirectThreadMessagesInvisible(threadId: String): Result<List<DirectMessage>> {
-        if (!isCurrentUserAppOwner()) {
-            return Result.failure(SecurityException("Only the App Owner can view DM chat history invisibly."))
+        val caps = realStaffCapabilities.value
+        if (!caps.isAdmin) {
+            return Result.failure(SecurityException("Only Admins can view DM chat history invisibly."))
         }
         return repository.loadDirectThreadMessagesInvisible(threadId)
     }
@@ -5316,8 +5334,9 @@ class MainViewModel(
         threadId: String,
         title: String
     ) {
-        if (!isCurrentUserAppOwner()) {
-            _snackbarEvents.tryEmit("Only the App Owner can listen in on PTT sessions invisibly.")
+        val caps = realStaffCapabilities.value
+        if (!caps.isAdmin) {
+            _snackbarEvents.tryEmit("Only Admins can listen in on PTT sessions invisibly.")
             return
         }
         val uid = currentUserId

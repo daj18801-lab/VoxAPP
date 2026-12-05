@@ -1362,6 +1362,14 @@ class RoomViewModel(
         }
     }
 
+    fun unblockUser(targetUserId: String, targetName: String, currentBlocked: List<String>) {
+        viewModelScope.launch {
+            repository.setUserBlocked(targetUserId, block = false, currentBlocked = currentBlocked)
+                .onSuccess { _events.tryEmit("Unblocked $targetName.") }
+                .onFailure { err -> _events.tryEmit(err.message ?: "Could not unblock user") }
+        }
+    }
+
     fun closeRoomAsHostOrAdmin(actorName: String, onClosed: () -> Unit) {
         isLeavingVoluntarily = true
         com.example.media.ActiveRoomSessionManager.clearForExplicitRoomExit(roomId)

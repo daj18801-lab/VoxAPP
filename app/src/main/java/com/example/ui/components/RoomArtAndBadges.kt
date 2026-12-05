@@ -83,6 +83,7 @@ import com.example.ui.theme.SupportNameGreenLight
 import com.example.ui.theme.UserNameBlueDark
 import com.example.ui.theme.UserNameBlueLight
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.readableOnCurrentTheme
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -191,7 +192,7 @@ fun usernameColor(
 ): Color {
     val customHex = userId?.let { LocalCustomNameColors.current[it] }
     if (!customHex.isNullOrBlank()) {
-        return parseHexColor(customHex)
+        return parseHexColor(customHex).readableOnCurrentTheme()
     }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val proIds = LocalProUserIds.current
@@ -364,7 +365,9 @@ fun LivePulseBadge(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -404,11 +407,12 @@ fun SafetyTagChip(
     tint: Color,
     modifier: Modifier = Modifier
 ) {
+    val readableTint = tint.readableOnCurrentTheme()
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.32f))
+        color = readableTint.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, readableTint.copy(alpha = 0.34f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -417,14 +421,14 @@ fun SafetyTagChip(
             Icon(
                 imageVector = icon,
                 contentDescription = text,
-                tint = tint,
+                tint = readableTint,
                 modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = tint
+                color = readableTint
             )
         }
     }
@@ -557,7 +561,7 @@ fun SpeakingAvatarCircle(
             Text(
                 text = initials,
                 style = if (size >= 52.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
-                color = accent
+                color = accent.readableOnCurrentTheme()
             )
         }
     }

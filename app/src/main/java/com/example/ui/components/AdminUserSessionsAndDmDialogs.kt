@@ -110,7 +110,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun UserCurrentSessionsDialog(
     targetUser: UserProfile,
-    isAppOwner: Boolean,
+    canListenInPtt: Boolean,
     activeOwnerMonitorThreadId: String?,
     onLoadSessions: suspend (String) -> Result<UserCurrentSessionsSnapshot>,
     onListenInPtt: (threadId: String, title: String) -> Unit,
@@ -147,8 +147,8 @@ fun UserCurrentSessionsDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isAppOwner) {
-                            "PTT, Voice & Video · Owner Invisible Listen-In"
+                        text = if (canListenInPtt) {
+                            "PTT, Voice & Video · Admin Invisible Listen-In"
                         } else {
                             "Live PTT, Voice Call & Video Call status"
                         },
@@ -247,7 +247,7 @@ fun UserCurrentSessionsDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (isAppOwner) {
+                                        if (canListenInPtt) {
                                             FilledTonalButton(
                                                 onClick = {
                                                     if (isMonitoringThis) {
@@ -509,7 +509,7 @@ fun OwnerInvisibleDmListDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            SessionMiniChip(label = "App Owner · Invisible", tint = VoiceCyan)
+                            SessionMiniChip(label = "Admin · Invisible", tint = VoiceCyan)
                             Text(
                                 text = "Read-Only · No receipts",
                                 style = MaterialTheme.typography.labelSmall,
@@ -898,7 +898,7 @@ fun OwnerInvisibleDmHistoryDialog(
                                                     color = if (isTargetSender) VoiceCyan else MaterialTheme.colorScheme.primary
                                                 )
                                                 Text(
-                                                    text = formatTimestampShort(msg.createdAt),
+                                                    text = formatHistoryDateTime(msg.createdAt),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -955,6 +955,7 @@ fun OwnerInvisibleDmHistoryDialog(
 @Composable
 private fun OwnerDmImagePreview(imageBase64: String) {
     var bitmap by remember(imageBase64) { mutableStateOf<ImageBitmap?>(null) }
+    var showZoomViewer by remember(imageBase64) { mutableStateOf(false) }
     LaunchedEffect(imageBase64) {
         bitmap = withContext(Dispatchers.Default) {
             runCatching {
@@ -968,12 +969,14 @@ private fun OwnerDmImagePreview(imageBase64: String) {
     if (img != null) {
         Image(
             bitmap = img,
-            contentDescription = "DM image attachment",
+            contentDescription = "DM image attachment — tap to zoom",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 180.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .clickable { showZoomViewer = true }
+                .testTag("admin_dm_image_preview")
         )
     } else {
         Row(
@@ -983,6 +986,13 @@ private fun OwnerDmImagePreview(imageBase64: String) {
             Icon(Icons.Rounded.Image, contentDescription = "Photo attachment", modifier = Modifier.size(16.dp))
             Text("Photo attachment", style = MaterialTheme.typography.labelSmall)
         }
+    }
+    if (showZoomViewer) {
+        FullScreenPhotoDialog(
+            photoBase64 = imageBase64,
+            contentDescription = "DM image attachment",
+            onDismiss = { showZoomViewer = false }
+        )
     }
 }
 

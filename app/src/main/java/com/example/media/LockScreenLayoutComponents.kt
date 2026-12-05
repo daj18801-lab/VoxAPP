@@ -35,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturbOn
@@ -134,7 +136,12 @@ internal data class LockScreenStageUiState(
     val livePttTranscript: String,
     val lastPttTranscriptFeedback: String?,
     val beepFeedbackText: String?,
-    val beepFeedbackIsError: Boolean
+    val beepFeedbackIsError: Boolean,
+    val isVoiceCallActive: Boolean = false,
+    val isVoiceCallRinging: Boolean = false,
+    val isVoiceCallConnecting: Boolean = false,
+    val activeVoiceCallThreadId: String? = null,
+    val activeVoiceCallPeerName: String = ""
 )
 
 internal data class LockScreenStageActions(
@@ -143,6 +150,7 @@ internal data class LockScreenStageActions(
     val onClose: () -> Unit,
     val onConnectPttLive: (String, String) -> Unit,
     val onDisconnectPttLive: () -> Unit,
+    val onToggleVoiceCall: (String, String) -> Unit = { _, _ -> },
     val onSendBeep: () -> Unit,
     val onToggleVolumeAdjustMode: () -> Unit,
     val onStepPhoneVolume: (Int) -> Unit,
@@ -350,6 +358,70 @@ internal fun LockScreenConnectPttIconButton(
 }
 
 @Composable
+internal fun LockScreenVoiceCallIconButton(
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    shape: Shape = CircleShape,
+    idleContainerColor: Color = Color(0xFF10B981).copy(alpha = 0.22f),
+    idleBorderColor: Color = Color(0xFF34D399).copy(alpha = 0.65f),
+    modifier: Modifier = Modifier
+) {
+    val candidate = state.connectPttCandidate
+    val isInOrRingingCall = state.isVoiceCallActive || state.isVoiceCallRinging
+    val containerColor = when {
+        isInOrRingingCall -> Color(0xFFEF4444).copy(alpha = 0.28f)
+        state.isVoiceCallConnecting -> Color(0xFF10B981).copy(alpha = 0.26f)
+        else -> idleContainerColor
+    }
+    val borderColor = when {
+        isInOrRingingCall -> Color(0xFFF87171).copy(alpha = 0.88f)
+        state.isVoiceCallConnecting -> Color(0xFF34D399).copy(alpha = 0.80f)
+        else -> idleBorderColor
+    }
+    val tintColor = when {
+        isInOrRingingCall -> Color(0xFFFCA5A5)
+        candidate != null -> Color(0xFF34D399)
+        else -> Color.White.copy(alpha = 0.72f)
+    }
+    val description = when {
+        state.isVoiceCallConnecting -> "Connecting voice call"
+        state.isVoiceCallActive -> "End voice call with ${state.activeVoiceCallPeerName.ifBlank { "chat" }}"
+        state.isVoiceCallRinging -> "Cancel ringing voice call"
+        candidate != null -> "Voice call ${candidate.second}"
+        else -> "Start voice call"
+    }
+
+    Surface(
+        onClick = {
+            actions.onToggleVoiceCall(candidate?.first.orEmpty(), candidate?.second.orEmpty())
+        },
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .size(48.dp)
+            .testTag("lock_screen_voice_call_icon_button")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (state.isVoiceCallConnecting) {
+                CircularProgressIndicator(
+                    color = Color(0xFF6EE7B7),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = if (isInOrRingingCall) Icons.Filled.CallEnd else Icons.Filled.Call,
+                    contentDescription = description,
+                    tint = tintColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CleanStudioGlassLockScreenStage(
     context: Context,
     state: LockScreenStageUiState,
@@ -442,9 +514,16 @@ internal fun CleanStudioGlassLockScreenStage(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    LockScreenVoiceCallIconButton(
+                        state = state,
+                        actions = actions,
+                        shape = CircleShape,
+                        idleContainerColor = Color(0xFF10B981).copy(alpha = 0.18f),
+                        idleBorderColor = Color(0xFF34D399).copy(alpha = 0.55f)
+                    )
                     LockScreenConnectPttIconButton(
                         state = state,
                         actions = actions,
@@ -911,9 +990,16 @@ internal fun ExecutiveCompactLockScreenStage(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                LockScreenVoiceCallIconButton(
+                    state = state,
+                    actions = actions,
+                    shape = RoundedCornerShape(12.dp),
+                    idleContainerColor = slateCardBg,
+                    idleBorderColor = Color(0xFF34D399).copy(alpha = 0.55f)
+                )
                 LockScreenConnectPttIconButton(
                     state = state,
                     actions = actions,

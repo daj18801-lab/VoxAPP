@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -35,12 +37,15 @@ import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,7 +106,8 @@ fun AdminNotificationsCard(
     modifier: Modifier = Modifier,
     collapsible: Boolean = false,
     initiallyExpanded: Boolean = true,
-    onOpenDmThread: ((threadId: String, invisible: Boolean) -> Unit)? = null
+    onOpenDmThread: ((threadId: String, invisible: Boolean) -> Unit)? = null,
+    onResolveDmHelp: ((threadId: String, notifId: String) -> Unit)? = null
 ) {
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
@@ -236,27 +242,33 @@ fun AdminNotificationsCard(
                             notifType == AdminNotificationType.DM_HELP_REQUEST ||
                             notifType == AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
                         val accent = if (isUrgentAlert) LiveCoral else ModAmber
-                        val canJoinDmFromNotif = onOpenDmThread != null &&
-                            notif.referenceId.isNotBlank() &&
+                        val isDmHelpNotif = notif.referenceId.isNotBlank() &&
                             (notifType == AdminNotificationType.DM_HELP_REQUEST ||
                                 (notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION &&
                                     notif.title.contains("DM", ignoreCase = true)))
+                        val isResolvedDmNotif = isDmHelpNotif && notif.resolved
+                        val canJoinDmFromNotif = onOpenDmThread != null && isDmHelpNotif && !notif.resolved
+                        val effectiveAccent = if (isResolvedDmNotif) SafetyEmerald else accent
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = if (!notif.read) {
-                                accent.copy(alpha = 0.10f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
+                            color = when {
+                                isResolvedDmNotif -> SafetyEmerald.copy(alpha = 0.06f)
+                                !notif.read -> effectiveAccent.copy(alpha = 0.10f)
+                                else -> MaterialTheme.colorScheme.surface
                             },
                             border = BorderStroke(
                                 1.dp,
-                                if (!notif.read) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                                when {
+                                    isResolvedDmNotif -> SafetyEmerald.copy(alpha = 0.4f)
+                                    !notif.read -> effectiveAccent.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                }
                             )
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -264,12 +276,13 @@ fun AdminNotificationsCard(
                                 ) {
                                     Icon(
                                         imageVector = when {
+                                            isResolvedDmNotif -> Icons.Rounded.CheckCircle
                                             isOwnerAlert -> Icons.Rounded.Shield
                                             isUrgentAlert -> Icons.Rounded.WarningAmber
                                             else -> Icons.Rounded.CurrencyExchange
                                         },
                                         contentDescription = notif.typeEnum().label,
-                                        tint = accent,
+                                        tint = effectiveAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
@@ -278,6 +291,22 @@ fun AdminNotificationsCard(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (isResolvedDmNotif) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = SafetyEmerald.copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = "RESOLVED",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = SafetyEmerald,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = formatTimestampShort(notif.createdAt),
                                         style = MaterialTheme.typography.labelSmall,
@@ -289,40 +318,124 @@ fun AdminNotificationsCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (canJoinDmFromNotif || !notif.read) {
+                                if (isResolvedDmNotif) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_notif_resolved_locked_${notif.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Resolved and locked",
+                                            tint = SafetyEmerald,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append("Resolved")
+                                                if (notif.resolvedByName.isNotBlank()) {
+                                                    append(" by ${notif.resolvedByName}")
+                                                }
+                                                append(" · DM access closed")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = SafetyEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else if (canJoinDmFromNotif) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (!notif.read) onMarkRead(notif.id)
+                                                onOpenDmThread?.invoke(notif.referenceId, false)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SafetyEmerald,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .testTag("admin_notif_join_dm_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "Join Visible",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (!notif.read) onMarkRead(notif.id)
+                                                onOpenDmThread?.invoke(notif.referenceId, true)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .testTag("admin_notif_join_dm_invisible_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.VisibilityOff,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = "Join Invisible",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (canJoinDmFromNotif) {
-                                            Button(
-                                                onClick = {
-                                                    if (!notif.read) onMarkRead(notif.id)
-                                                    onOpenDmThread?.invoke(notif.referenceId, false)
-                                                },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = SafetyEmerald,
-                                                    contentColor = Color.White
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                modifier = Modifier
-                                                    .height(32.dp)
-                                                    .testTag("admin_notif_join_dm_${notif.id}")
-                                            ) {
-                                                Text("Join DM", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                        if (onResolveDmHelp != null) {
                                             OutlinedButton(
-                                                onClick = {
-                                                    if (!notif.read) onMarkRead(notif.id)
-                                                    onOpenDmThread?.invoke(notif.referenceId, true)
-                                                },
+                                                onClick = { onResolveDmHelp(notif.referenceId, notif.id) },
+                                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.65f)),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                                 modifier = Modifier
                                                     .height(32.dp)
-                                                    .testTag("admin_notif_join_dm_invisible_${notif.id}")
+                                                    .testTag("admin_notif_resolve_dm_${notif.id}")
                                             ) {
-                                                Text("Invisible", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = "Mark Resolved",
+                                                    tint = SafetyEmerald,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Mark Resolved",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SafetyEmerald,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
                                             }
                                         }
                                         if (!notif.read) {
@@ -339,8 +452,30 @@ fun AdminNotificationsCard(
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Mark Read", fontSize = 11.sp)
+                                                Text("Mark Read", fontSize = 11.sp, maxLines = 1, softWrap = false)
                                             }
+                                        }
+                                    }
+                                } else if (!notif.read) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(
+                                            onClick = { onMarkRead(notif.id) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .height(32.dp)
+                                                .testTag("mark_admin_notif_read_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MarkEmailRead,
+                                                contentDescription = "Mark Read",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Mark Read", fontSize = 11.sp, maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
@@ -361,35 +496,123 @@ fun RefundsManagementSection(
     refundReports: List<RefundReport>,
     onOpenIssueRefund: () -> Unit,
     onAcknowledgeReport: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapsible: Boolean = false,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {}
 ) {
+    val pendingAdminAckCount = remember(refundReports) {
+        refundReports.count { it.reportedToAdmins && !it.acknowledgedByAdmin }
+    }
+    val contentVisible = !collapsible || expanded
+    var logExpanded by remember(collapsible, pendingAdminAckCount > 0) {
+        mutableStateOf(!collapsible || pendingAdminAckCount > 0)
+    }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("refunds_management_card"),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (pendingAdminAckCount > 0) 1.4.dp else 1.dp,
+            color = if (pendingAdminAckCount > 0) ModAmber.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 10.dp else 0.dp)
         ) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleExpanded)
+                                .testTag("admin_billing_refunds_header")
+                        } else {
+                            Modifier
+                        }
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CurrencyExchange,
-                    contentDescription = "Refunds & Memberships",
-                    tint = ModAmber
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.CurrencyExchange,
+                            contentDescription = "Refunds & Memberships",
+                            tint = ModAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
-                        text = "Refunds & Membership Revocation",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "Refunds & Revocation",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (pendingAdminAckCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ModAmber.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "$pendingAdminAckCount pending review",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ModAmber,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${refundReports.size} ${if (refundReports.size == 1) "record" else "records"}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (contentVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (contentVisible) "Collapse refunds section" else "Expand refunds section",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Text(
                         text = if (isSupport && !isAdmin) {
                             "Refunding a membership unsubscribes the user and automatically sends a record report to App Admins."
@@ -399,159 +622,206 @@ fun RefundsManagementSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
 
-            Button(
-                onClick = onOpenIssueRefund,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("open_issue_refund_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CurrencyExchange,
-                    contentDescription = "Issue Refund",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Issue Refund", fontWeight = FontWeight.Bold)
-            }
-
-            if (refundReports.isEmpty()) {
-                Text(
-                    text = "No refunds have been issued yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                HorizontalDivider()
-                Text(
-                    text = "Refund Record Log (${refundReports.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                refundReports.take(10).forEach { report ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (report.reportedToAdmins && !report.acknowledgedByAdmin) {
-                                ModAmber.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        )
+                    Button(
+                        onClick = onOpenIssueRefund,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_issue_refund_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        Icon(
+                            imageVector = Icons.Rounded.CurrencyExchange,
+                            contentDescription = "Issue Refund",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Issue Refund", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (refundReports.isEmpty()) {
+                        Text(
+                            text = "No refunds have been issued yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { logExpanded = !logExpanded }
+                                .testTag("refund_record_log_toggle")
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "${report.targetName} · ${formatUsdCents(report.amountCents)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (report.issuedByTierEnum() == StaffTier.USER) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = ModAmber.copy(alpha = 0.18f)
-                                    ) {
-                                        Text(
-                                            text = "SELF-CANCEL",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = ModAmber,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                } else {
-                                    StaffTierBadge(tier = report.issuedByTierEnum())
-                                }
-                            }
-                            Text(
-                                text = "${report.itemLabel} · Issued by ${report.issuedByName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Reason: ${report.reason}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (report.membershipRevoked) {
-                                    Surface(
-                                        color = LiveCoral.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            text = "Membership Unsubscribed",
-                                            color = LiveCoral,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                if (report.reportedToAdmins) {
-                                    Surface(
-                                        color = if (report.acknowledgedByAdmin) {
-                                            SafetyEmerald.copy(alpha = 0.14f)
-                                        } else {
-                                            ModAmber.copy(alpha = 0.16f)
-                                        },
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            text = if (report.acknowledgedByAdmin) {
-                                                "Logged by ${report.acknowledgedByAdminName.ifBlank { "Admin" }}"
-                                            } else {
-                                                "Sent to Admins"
-                                            },
-                                            color = if (report.acknowledgedByAdmin) SafetyEmerald else ModAmber,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    text = formatTimestampShort(report.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (isAdmin && report.reportedToAdmins && !report.acknowledgedByAdmin) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    OutlinedButton(
-                                        onClick = { onAcknowledgeReport(report.id) },
-                                        modifier = Modifier.testTag("ack_refund_report_${report.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "Acknowledge Refund Report",
-                                            modifier = Modifier.size(16.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Refund Record Log (${refundReports.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (logExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (logExpanded) "Collapse refund log" else "Expand refund log",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = logExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                refundReports.take(10).forEach { report ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (report.reportedToAdmins && !report.acknowledgedByAdmin) {
+                                                ModAmber.copy(alpha = 0.6f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            }
                                         )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Acknowledge Record")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${report.targetName} · ${formatUsdCents(report.amountCents)}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (report.issuedByTierEnum() == StaffTier.USER) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = ModAmber.copy(alpha = 0.18f)
+                                                    ) {
+                                                        Text(
+                                                            text = "SELF-CANCEL",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = ModAmber,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    StaffTierBadge(tier = report.issuedByTierEnum())
+                                                }
+                                            }
+                                            Text(
+                                                text = "${report.itemLabel} · Issued by ${report.issuedByName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "Reason: ${report.reason}",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (report.membershipRevoked) {
+                                                    Surface(
+                                                        color = LiveCoral.copy(alpha = 0.14f),
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Membership Unsubscribed",
+                                                            color = LiveCoral,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (report.reportedToAdmins) {
+                                                    Surface(
+                                                        color = if (report.acknowledgedByAdmin) {
+                                                            SafetyEmerald.copy(alpha = 0.14f)
+                                                        } else {
+                                                            ModAmber.copy(alpha = 0.16f)
+                                                        },
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (report.acknowledgedByAdmin) {
+                                                                "Logged by ${report.acknowledgedByAdminName.ifBlank { "Admin" }}"
+                                                            } else {
+                                                                "Sent to Admins"
+                                                            },
+                                                            color = if (report.acknowledgedByAdmin) SafetyEmerald else ModAmber,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    text = formatTimestampShort(report.createdAt),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (isAdmin && report.reportedToAdmins && !report.acknowledgedByAdmin) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = { onAcknowledgeReport(report.id) },
+                                                        modifier = Modifier.testTag("ack_refund_report_${report.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                            contentDescription = "Acknowledge Refund Report",
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Acknowledge Record")
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -567,7 +837,10 @@ fun RefundsManagementSection(
 fun AppPerkGrantsSection(
     perkGrants: List<PerkGrant>,
     onOpenGrantPerk: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    collapsible: Boolean = false,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {}
 ) {
     val nowMs = rememberPresenceClockMillis()
     val cutoff = nowMs - PerkGrant.SUPPORT_ALERT_WINDOW_MS
@@ -606,236 +879,373 @@ fun AppPerkGrantsSection(
     val pointsAlertReached = maxSingleStaffPoints5d > PerkGrant.SUPPORT_POINTS_THRESHOLD
     val thresholdReached = support5dCount >= PerkGrant.SUPPORT_ALERT_THRESHOLD || proAlertReached || pointsAlertReached
 
+    val contentVisible = !collapsible || expanded
+    var logExpanded by remember(collapsible) { mutableStateOf(!collapsible) }
+    val headerAccent = if (thresholdReached) LiveCoral else VoiceCyan
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("app_perk_grants_card"),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            1.dp,
-            if (thresholdReached) LiveCoral.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            width = if (thresholdReached) 1.4.dp else 1.dp,
+            color = if (thresholdReached) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 10.dp else 0.dp)
         ) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (collapsible) {
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleExpanded)
+                                .testTag("admin_billing_perks_header")
+                        } else {
+                            Modifier
+                        }
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CardGiftcard,
-                    contentDescription = "Grant App Perks",
-                    tint = VoiceCyan
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = headerAccent.copy(alpha = 0.14f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Grant App Perks",
+                            tint = headerAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
-                        text = "Grant Pro Packages, Points & Perks",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "Pro Packages, Points & Perks",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (thresholdReached) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = LiveCoral.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "LIMIT ALERT",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = LiveCoral,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = VoiceCyan.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = "5d: $support5dCount/${PerkGrant.SUPPORT_ALERT_THRESHOLD}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (thresholdReached) LiveCoral else VoiceCyan,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "${perkGrants.size} logged",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (contentVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (contentVisible) "Collapse perks section" else "Expand perks section",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Text(
                         text = "Support Staff get all VOX perks free of charge (logged under their profile) and can gift Pro packages or add points to users.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
 
-            // Live Support 5-day perk & abuse monitors
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = if (thresholdReached) LiveCoral.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (thresholdReached) LiveCoral.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (proAlertReached) LiveCoral.copy(alpha = 0.14f) else VoiceCyan.copy(alpha = 0.10f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                Text(
-                                    text = "Pro Pkgs (5d)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$support5dProPackages (alert ≥ ${PerkGrant.SUPPORT_PRO_PACKAGE_THRESHOLD})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (proAlertReached) LiveCoral else VoiceCyan
-                                )
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (pointsAlertReached) LiveCoral.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.12f)
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                                Text(
-                                    text = "Points Given (5d)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$support5dPoints pts (alert > ${PerkGrant.SUPPORT_POINTS_THRESHOLD})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (pointsAlertReached) LiveCoral else ModAmber
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Support 5-Day Total Grants",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "$support5dCount / ${PerkGrant.SUPPORT_ALERT_THRESHOLD}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (support5dCount >= PerkGrant.SUPPORT_ALERT_THRESHOLD) LiveCoral else VoiceCyan
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (thresholdReached) LiveCoral else VoiceCyan,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    Text(
-                        text = if (thresholdReached) {
-                            "Admin Alert Triggered: A Support Staff member exceeded a 5-day grant limit (5 Pro packages, >50 points, or 30 total perks). Check Admin Alerts or Staff Logs."
-                        } else {
-                            "App Admins are automatically notified if a Support Staff member gives 5+ Pro packages or >50 points within 5 days. Abuse results in Support Staff removal."
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (thresholdReached) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Button(
-                onClick = onOpenGrantPerk,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("open_grant_perk_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CardGiftcard,
-                    contentDescription = "Grant Pro Package, Points or Perk",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("Give Pro Package, Points or Perk", fontWeight = FontWeight.Bold)
-            }
-
-            if (perkGrants.isNotEmpty()) {
-                HorizontalDivider()
-                Text(
-                    text = "Recent Perk & Usage Log (${perkGrants.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                perkGrants.take(10).forEach { grant ->
-                    val isSelfUsage = grant.isSelfPerkUsage()
+                    // Live Support 5-day perk & abuse monitors
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
+                        color = if (thresholdReached) LiveCoral.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(
                             1.dp,
-                            if (isSelfUsage) VoiceCyan.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+                            if (thresholdReached) LiveCoral.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
                         )
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (proAlertReached) LiveCoral.copy(alpha = 0.14f) else VoiceCyan.copy(alpha = 0.10f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                        Text(
+                                            text = "Pro Pkgs (5d)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "$support5dProPackages (alert ≥ ${PerkGrant.SUPPORT_PRO_PACKAGE_THRESHOLD})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (proAlertReached) LiveCoral else VoiceCyan
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (pointsAlertReached) LiveCoral.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.12f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                        Text(
+                                            text = "Points Given (5d)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "$support5dPoints pts (alert > ${PerkGrant.SUPPORT_POINTS_THRESHOLD})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pointsAlertReached) LiveCoral else ModAmber
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (isSelfUsage) {
-                                        "${grant.perkLabel} (Self Perk)"
-                                    } else {
-                                        "${grant.perkLabel} → ${grant.targetName}"
-                                    },
+                                    text = "Support 5-Day Total Grants",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "$support5dCount / ${PerkGrant.SUPPORT_ALERT_THRESHOLD}",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isSelfUsage) VoiceCyan.copy(alpha = 0.14f) else SafetyEmerald.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = if (isSelfUsage) "SELF PERK" else "GRANTED",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelfUsage) VoiceCyan else SafetyEmerald,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                StaffTierBadge(tier = grant.grantedByTierEnum())
-                            }
-                            if (grant.perkDetail.isNotBlank()) {
-                                Text(
-                                    text = grant.perkDetail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = VoiceCyan,
-                                    fontWeight = FontWeight.Medium
+                                    color = if (support5dCount >= PerkGrant.SUPPORT_ALERT_THRESHOLD) LiveCoral else VoiceCyan
                                 )
                             }
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = if (thresholdReached) LiveCoral else VoiceCyan,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            Text(
+                                text = if (thresholdReached) {
+                                    "Admin Alert Triggered: A Support Staff member exceeded a 5-day grant limit (5 Pro packages, >50 points, or 30 total perks). Check Admin Alerts or Staff Logs."
+                                } else {
+                                    "App Admins are automatically notified if a Support Staff member gives 5+ Pro packages or >50 points within 5 days. Abuse results in Support Staff removal."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (thresholdReached) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onOpenGrantPerk,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_grant_perk_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Grant Pro Package, Points or Perk",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Give Pro Package, Points or Perk", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (perkGrants.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { logExpanded = !logExpanded }
+                                .testTag("perk_usage_log_toggle")
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "By ${grant.grantedByName}" +
-                                        if (grant.reason.isNotBlank()) " · ${grant.reason}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Recent Perk & Usage Log (${perkGrants.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (logExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (logExpanded) "Collapse perk log" else "Expand perk log",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = formatTimestampShort(grant.createdAt),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = logExpanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                perkGrants.take(10).forEach { grant ->
+                                    val isSelfUsage = grant.isSelfPerkUsage()
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelfUsage) VoiceCyan.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isSelfUsage) {
+                                                        "${grant.perkLabel} (Self Perk)"
+                                                    } else {
+                                                        "${grant.perkLabel} → ${grant.targetName}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (isSelfUsage) VoiceCyan.copy(alpha = 0.14f) else SafetyEmerald.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = if (isSelfUsage) "SELF PERK" else "GRANTED",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSelfUsage) VoiceCyan else SafetyEmerald,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                StaffTierBadge(tier = grant.grantedByTierEnum())
+                                            }
+                                            if (grant.perkDetail.isNotBlank()) {
+                                                Text(
+                                                    text = grant.perkDetail,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = VoiceCyan,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "By ${grant.grantedByName}" +
+                                                        if (grant.reason.isNotBlank()) " · ${grant.reason}" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = formatTimestampShort(grant.createdAt),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

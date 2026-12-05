@@ -75,6 +75,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.contrastingForeground
 
 /**
  * Category tab definition for segmented Admin & Staff user control menus.
@@ -126,6 +127,7 @@ fun AdminControlCategoryBar(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val onSelectedAccent = accentColor.contrastingForeground()
             tabs.forEach { tab ->
                 val selected = tab.id == selectedTabId
                 val bgColor by animateColorAsState(
@@ -134,7 +136,7 @@ fun AdminControlCategoryBar(
                 )
                 val contentColor by animateColorAsState(
                     targetValue = when {
-                        selected -> Color.White
+                        selected -> onSelectedAccent
                         tab.badgeCount > 0 -> LiveCoral
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -169,7 +171,7 @@ fun AdminControlCategoryBar(
                             if (tab.badgeCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) Color.White.copy(alpha = 0.24f) else LiveCoral
+                                    color = if (selected) onSelectedAccent.copy(alpha = 0.20f) else LiveCoral
                                 ) {
                                     Text(
                                         text = if (tab.badgeCount > 99) "99+" else "${tab.badgeCount}",
@@ -177,7 +179,7 @@ fun AdminControlCategoryBar(
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         ),
-                                        color = Color.White,
+                                        color = if (selected) onSelectedAccent else Color.White,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
@@ -363,7 +365,7 @@ fun AdminUserStaffControlsSheetDialog(
     staffPerkGrants: List<PerkGrant>,
     fileReportCount: Int,
     onDismiss: () -> Unit,
-    onOpenCurrentSessions: () -> Unit,
+    onOpenCurrentSessions: (() -> Unit)?,
     onOpenOwnerInvisibleDms: (() -> Unit)?,
     onOpenUserFileNotes: () -> Unit,
     onEdit: () -> Unit,
@@ -418,17 +420,19 @@ fun AdminUserStaffControlsSheetDialog(
     val adminAccent = usernameColor(StaffTier.ADMIN)
 
     val inspectActions = buildList {
-        add(
-            AdminControlActionItem(
-                label = "Current Sessions",
-                subtitle = "Inspect live rooms, calls & audio monitor",
-                icon = Icons.Rounded.GraphicEq,
-                tint = SafetyEmerald,
-                testTag = "admin_menu_current_sessions",
-                onClick = onOpenCurrentSessions
+        if (onOpenCurrentSessions != null) {
+            add(
+                AdminControlActionItem(
+                    label = "Current Sessions",
+                    subtitle = "Inspect live rooms, calls & audio monitor",
+                    icon = Icons.Rounded.GraphicEq,
+                    tint = SafetyEmerald,
+                    testTag = "admin_menu_current_sessions",
+                    onClick = onOpenCurrentSessions
+                )
             )
-        )
-        if (isViewerAppOwner && onOpenOwnerInvisibleDms != null) {
+        }
+        if (onOpenOwnerInvisibleDms != null) {
             add(
                 AdminControlActionItem(
                     label = "View DMs (Invisible)",

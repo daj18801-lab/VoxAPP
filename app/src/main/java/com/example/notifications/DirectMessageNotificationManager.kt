@@ -179,6 +179,38 @@ enum class LockScreenBackgroundPreset(
         bottomHex = "#090D16",
         requiresPro = true
     ),
+    GRAPHITE_TITANIUM(
+        id = "GRAPHITE_TITANIUM",
+        label = "Graphite Titanium",
+        topHex = "#10131A",
+        midHex = "#222938",
+        bottomHex = "#0A0D12",
+        requiresPro = true
+    ),
+    SAPPHIRE_HORIZON(
+        id = "SAPPHIRE_HORIZON",
+        label = "Sapphire Horizon",
+        topHex = "#071A38",
+        midHex = "#103970",
+        bottomHex = "#040E21",
+        requiresPro = true
+    ),
+    OBSIDIAN_BRONZE(
+        id = "OBSIDIAN_BRONZE",
+        label = "Obsidian Bronze",
+        topHex = "#14110E",
+        midHex = "#302418",
+        bottomHex = "#0A0806",
+        requiresPro = true
+    ),
+    NORDIC_PINE(
+        id = "NORDIC_PINE",
+        label = "Nordic Pine",
+        topHex = "#0A1C1E",
+        midHex = "#163B42",
+        bottomHex = "#061114",
+        requiresPro = true
+    ),
     CUSTOM_PHOTO(
         id = "CUSTOM_PHOTO",
         label = "Custom Photo",
@@ -197,7 +229,7 @@ enum class LockScreenBackgroundPreset(
 
 /**
  * Selectable Push-to-Talk lock screen layouts. Classic Radio is available to everyone;
- * Clean Studio Glass and Executive Compact are unlocked for VIP Pro members, Admins, and Staff.
+ * studio & executive layouts are unlocked for VIP Pro members, Admins, and Staff.
  */
 enum class LockScreenLayoutOption(
     val id: String,
@@ -225,6 +257,27 @@ enum class LockScreenLayoutOption(
         label = "Executive Compact",
         tagline = "VIP Pro · Split Thumb Deck",
         description = "Matte telemetry bar paired with a 1-tap quick-control column and wide thumb PTT pad.",
+        requiresVipProOrStaff = true
+    ),
+    COMMAND_CONSOLE(
+        id = "COMMAND_CONSOLE",
+        label = "Command Console",
+        tagline = "VIP Pro · Studio Console",
+        description = "Live broadcast header, 4-button top command strip, and wide bottom thumb transmit bar.",
+        requiresVipProOrStaff = true
+    ),
+    MINIMAL_DRIVE(
+        id = "MINIMAL_DRIVE",
+        label = "Minimal Drive",
+        tagline = "VIP Pro · Oversized Pad",
+        description = "Distraction-free high-contrast deck with an oversized transmit pad for instant eyes-free control.",
+        requiresVipProOrStaff = true
+    ),
+    TACTICAL_SPLIT(
+        id = "TACTICAL_SPLIT",
+        label = "Broadcast Pro",
+        tagline = "VIP Pro · Dual-Pane Studio",
+        description = "Side-by-side live channel monitor and tall vertical thumb transmit paddle.",
         requiresVipProOrStaff = true
     );
 

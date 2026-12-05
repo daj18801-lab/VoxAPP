@@ -716,6 +716,47 @@ object LivePttSessionManager {
     )
 
     private val threadPttPolicyById = ConcurrentHashMap<String, ThreadPttPolicy>()
+    private val threadPeerNameById = ConcurrentHashMap<String, String>()
+
+    /**
+     * Resolves the user's currently active live PTT broadcast session (if any),
+     * optionally excluding [excludeThreadId]. Ensures hardware Volume Down PTT
+     * always transmits live audio to an active PTT session rather than falling back
+     * to Voice-to-Text in an unrelated DM the user happens to be viewing.
+     */
+    fun resolveActiveLivePttSession(excludeThreadId: String? = null): Pair<String, String>? {
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && it != excludeThreadId }
+        if (activeTid != null) {
+            val activePolicy = threadPttPolicyById[activeTid]
+            val activeConnectedBroadcast = (_isConnected.value || _isConnecting.value) && !_isListenOnlyMode.value
+            val activePolicyLive = activePolicy != null &&
+                activeTid !in _pendingDisablePttThreadIds.value &&
+                activePolicy.myPttEnabled &&
+                activePolicy.hasAnyLiveListener &&
+                !activePolicy.senderSelfVttOn &&
+                !activePolicy.myListenOnlyOn
+            if (activeConnectedBroadcast || activePolicyLive) {
+                val peer = _activePeerName.value.ifBlank {
+                    threadPeerNameById[activeTid].orEmpty().ifBlank { "Private Chat" }
+                }
+                return activeTid to peer
+            }
+        }
+        val fallbackEntry = threadPttPolicyById.entries.firstOrNull { (tid, policy) ->
+            tid.isNotBlank() &&
+                tid != excludeThreadId &&
+                tid !in _pendingDisablePttThreadIds.value &&
+                policy.myPttEnabled &&
+                policy.hasAnyLiveListener &&
+                !policy.senderSelfVttOn &&
+                !policy.myListenOnlyOn
+        } ?: return null
+        val fallbackPeer = threadPeerNameById[fallbackEntry.key].orEmpty().ifBlank { "Private Chat" }
+        return fallbackEntry.key to fallbackPeer
+    }
+
+    fun hasActiveLivePttSession(excludeThreadId: String? = null): Boolean =
+        resolveActiveLivePttSession(excludeThreadId) != null
 
     /** True when the current LiveKit connection is listen-only (user can hear PTT audio without broadcasting back). */
     private val _isListenOnlyMode = MutableStateFlow(false)
@@ -896,6 +937,8 @@ object LivePttSessionManager {
             myPttEnabled = thread.isPttEnabledFor(currentUserId)
         )
         threadPttPolicyById[thread.id] = policy
+        val syncedPeerName = thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+        threadPeerNameById[thread.id] = syncedPeerName
         val activeTid = _activeThreadId.value
         if (!activeTid.isNullOrBlank() && thread.id == activeTid) {
             _threadRequiresVoiceToText.value = policy.anyNeedsVtt
@@ -2976,6 +3019,51 @@ object LivePttSessionManager {
                 target.onSetTransmitting(true)
                 return true
             }
+            val activeLivePtt = resolveActiveLivePttSession()
+            if (activeLivePtt != null) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasMic) return false
+                // If already listening in hands-free VTT-only mode, pressing Volume Down again finishes & sends immediately
+                if (_isTransmitting.value && _isVoiceToTextOnlyTransmitting.value) {
+                    hardwarePttStoppedOnDown = true
+                    activeHardwareTargetId = null
+                    setTransmitting(
+                        context = context,
+                        transmitting = false,
+                        threadId = _vttTargetThreadId.value ?: activeLivePtt.first,
+                        peerName = activeLivePtt.second,
+                        forceVoiceToTextOnly = true,
+                        keepListeningIfNotReady = false
+                    )
+                    return true
+                }
+                val (liveThreadId, livePeerName) = activeLivePtt
+                if (_activeThreadId.value != liveThreadId) {
+                    _activeThreadId.value = liveThreadId
+                    _activePeerName.value = livePeerName
+                }
+                val livePolicy = threadPttPolicyById[liveThreadId]
+                _activeThreadHasLiveListener.value = livePolicy?.hasAnyLiveListener ?: true
+                val liveSelfVtt = livePolicy?.senderSelfVttOn ?: false
+                _activeThreadSenderSelfVttOn.value = liveSelfVtt
+                if (!liveSelfVtt && _isPttVoiceToTextEnabled.value) {
+                    _isPttVoiceToTextEnabled.value = false
+                }
+                hardwarePttStoppedOnDown = false
+                hardwarePttPressedAtMs = SystemClock.elapsedRealtime()
+                activeHardwareTargetId = "live_dm_ptt"
+                setTransmitting(
+                    context = context,
+                    transmitting = true,
+                    threadId = liveThreadId,
+                    peerName = livePeerName,
+                    forceVoiceToTextOnly = false
+                )
+                return true
+            }
             val resolvedThreadId = _activeThreadId.value?.takeIf { it.isNotBlank() }
                 ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
             if (!resolvedThreadId.isNullOrBlank()) {
@@ -2994,7 +3082,7 @@ object LivePttSessionManager {
                     setTransmitting(
                         context = context,
                         transmitting = false,
-                        threadId = resolvedThreadId,
+                        threadId = _vttTargetThreadId.value ?: resolvedThreadId,
                         peerName = resolvedPeer,
                         forceVoiceToTextOnly = true,
                         keepListeningIfNotReady = false
@@ -3122,7 +3210,7 @@ object LivePttSessionManager {
         cachedMyUserId = myUserId
         cachedMyDisplayName = myDisplayName.ifBlank { "Member" }
         val cleanPeer = peerName.ifBlank { "Private Chat" }
-        saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
+        threadPeerNameById[threadId] = cleanPeer
 
         val existingPolicy = threadPttPolicyById[threadId]
         threadPttPolicyById[threadId] = existingPolicy?.copy(
@@ -3137,10 +3225,13 @@ object LivePttSessionManager {
             myListenOnlyOn = false
         )
 
-        val hasOtherLiveConnection = (_isConnected.value || _isConnecting.value) &&
-            !_activeThreadId.value.isNullOrBlank() &&
-            _activeThreadId.value != threadId
+        val hasOtherLiveConnection = hasActiveLivePttSession(excludeThreadId = threadId) || (
+            (_isConnected.value || _isConnecting.value) &&
+                !_activeThreadId.value.isNullOrBlank() &&
+                _activeThreadId.value != threadId
+            )
         if (!hasOtherLiveConnection) {
+            saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
             _activeThreadId.value = threadId
             _activePeerName.value = cleanPeer
             _activeThreadHasLiveListener.value = hasOtherLiveListener
@@ -3195,6 +3286,7 @@ object LivePttSessionManager {
         cachedMyDisplayName = myDisplayName.ifBlank { "Member" }
 
         val cleanPeer = peerName.ifBlank { "Private Chat" }
+        threadPeerNameById[threadId] = cleanPeer
         _activePeerName.value = cleanPeer
         saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
 
@@ -3314,12 +3406,16 @@ object LivePttSessionManager {
             connectingThreadId = threadId
 
             // Sync thread-scoped policy flags immediately for this active thread
-            threadPttPolicyById[threadId]?.let { policy ->
-                _threadRequiresVoiceToText.value = policy.anyNeedsVtt
-                _threadDndActiveForMe.value = policy.myDndActive
-                _activeThreadHasLiveListener.value = policy.hasAnyLiveListener
-                _activeThreadSenderSelfVttOn.value = policy.senderSelfVttOn
-                allOtherRecipientsInDnd = policy.allOthersInDnd
+            val threadPolicy = threadPttPolicyById[threadId]
+            if (threadPolicy != null) {
+                _threadRequiresVoiceToText.value = threadPolicy.anyNeedsVtt
+                _threadDndActiveForMe.value = threadPolicy.myDndActive
+                _activeThreadHasLiveListener.value = threadPolicy.hasAnyLiveListener
+                _activeThreadSenderSelfVttOn.value = threadPolicy.senderSelfVttOn
+                allOtherRecipientsInDnd = threadPolicy.allOthersInDnd
+            } else {
+                _activeThreadHasLiveListener.value = !listenOnly
+                _activeThreadSenderSelfVttOn.value = false
             }
 
             syncAudioPrefs(appContext)
@@ -3330,7 +3426,11 @@ object LivePttSessionManager {
                 }
                 syncSelfThreadListFieldInFirestore(appContext, threadId, "pttDndUserIds", true)
             }
-            val manager = LiveKitRoomManager(appContext, forceLoudspeaker = true)
+            val manager = LiveKitRoomManager(
+                appContext = appContext,
+                forceLoudspeaker = true,
+                useMediaAudioType = AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.EARPIECE
+            )
             manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
             manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
@@ -3501,7 +3601,9 @@ object LivePttSessionManager {
             if (voiceToTextOnly) {
                 if (uid.isNotBlank()) cachedMyUserId = uid
                 if (name.isNotBlank()) cachedMyDisplayName = name
-                if (!_isConnected.value || _activeThreadId.value.isNullOrBlank()) {
+                if ((!_isConnected.value || _activeThreadId.value.isNullOrBlank()) &&
+                    !hasActiveLivePttSession(excludeThreadId = targetThreadId)
+                ) {
                     _activeThreadId.value = targetThreadId
                     _activePeerName.value = targetPeer
                 }

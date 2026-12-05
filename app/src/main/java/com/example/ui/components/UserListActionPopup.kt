@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.LockOpen
@@ -209,6 +210,7 @@ fun UserListLongPressMenuDialog(
     onToggleRoomAdmin: (() -> Unit)? = null,
     isTargetBlocked: Boolean = false,
     onBlockToggle: (() -> Unit)? = null,
+    onReportUser: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val staffQuickActions = LocalStaffUserQuickActions.current
@@ -511,7 +513,7 @@ fun UserListLongPressMenuDialog(
                     UserListPopupCompactTile(
                         icon = Icons.Rounded.Person,
                         label = "Profile",
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         enabled = true,
                         testTag = "user_list_popup_view_profile",
                         modifier = Modifier.weight(1f),
@@ -558,27 +560,60 @@ fun UserListLongPressMenuDialog(
                     }
                 }
 
-                // Optional Block / Unblock for 1-on-1 DM
-                if (onBlockToggle != null) {
+                // Safety actions for regular users (and DM/Room block & report controls)
+                if (onReportUser != null || onBlockToggle != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    AdminControlActionRow(
-                        item = AdminControlActionItem(
-                            label = if (isTargetBlocked) "Unblock User" else "Block User",
-                            subtitle = if (isTargetBlocked) {
-                                "Allow messages from this member again"
-                            } else {
-                                "Hide messages and block private chats"
-                            },
-                            icon = Icons.Rounded.Block,
-                            tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
-                            isDestructive = !isTargetBlocked,
-                            testTag = "user_list_popup_block",
-                            onClick = {
-                                onDismiss()
-                                onBlockToggle()
-                            }
+                    if (staffQuickActions == null && !hasModControls) {
+                        Text(
+                            text = "SAFETY",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 2.dp)
                         )
-                    )
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        if (onReportUser != null) {
+                            AdminControlActionRow(
+                                item = AdminControlActionItem(
+                                    label = "Report User",
+                                    subtitle = "Report harassment, spam, or rule violations",
+                                    icon = Icons.Rounded.Flag,
+                                    tint = ModAmber,
+                                    testTag = "user_list_popup_report_user",
+                                    onClick = {
+                                        onDismiss()
+                                        onReportUser()
+                                    }
+                                )
+                            )
+                        }
+                        if (onBlockToggle != null) {
+                            AdminControlActionRow(
+                                item = AdminControlActionItem(
+                                    label = if (isTargetBlocked) "Unblock User" else "Block User",
+                                    subtitle = if (isTargetBlocked) {
+                                        "Allow messages from this member again"
+                                    } else {
+                                        "Hide messages and block private chats"
+                                    },
+                                    icon = Icons.Rounded.Block,
+                                    tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
+                                    isDestructive = !isTargetBlocked,
+                                    testTag = "user_list_popup_block",
+                                    onClick = {
+                                        onDismiss()
+                                        onBlockToggle()
+                                    }
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -632,6 +667,32 @@ fun StaffUserQuickControlsSection(
             )
         )
         if (isAdmin) {
+            add(
+                AdminControlActionItem(
+                    label = "Current Sessions",
+                    subtitle = "Inspect live rooms, calls & audio monitor",
+                    icon = Icons.Rounded.GraphicEq,
+                    tint = SafetyEmerald,
+                    testTag = "user_list_popup_current_sessions",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openUserCurrentSessions(staffSnapshot)
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
+                    label = "View DMs (Invisible)",
+                    subtitle = "Quietly review private DM conversations",
+                    icon = Icons.Rounded.VisibilityOff,
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_view_dms_invisible",
+                    onClick = {
+                        onDismissParent()
+                        staffQuickActions.openInvisibleUserDms(staffSnapshot)
+                    }
+                )
+            )
             add(
                 AdminControlActionItem(
                     label = "History Lookup",

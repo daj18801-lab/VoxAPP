@@ -9367,5 +9367,134 @@ test("Membership self-cancel revokes VIP Pro, enforces 1x/month cooldown, allows
   );
 });
 
+test("Admin DM help: non-participant Admin can send in requested 1:1 DM, mark alert Resolved, and cannot send after resolution", async () => {
+  const created = pastDate(10000);
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("staffRoles").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      displayName: "Admin",
+      staffTier: "ADMIN",
+      canEnterInvisible: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#6C63FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#00C4B4",
+      userBTier: "USER",
+      lastMessageText: "Help requested",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [BOB_UID],
+      staffHelpRequested: true,
+      staffHelpRequestedAtMillis: Date.now() - 5000,
+      staffHelpReason: "Need admin help here",
+      staffHelpJoinedIds: [],
+      reportStaffAccessOpen: false,
+      lastReportSummary: "",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("adminNotifications").doc("dm_help_notif_1").set({
+      type: "DM_HELP_REQUEST",
+      title: "DM Help Requested: Alice",
+      message: "Alice requested Staff/Admin help in DM.",
+      createdById: ALICE_UID,
+      createdByName: "Alice",
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      referenceId: threadId,
+      countValue: 1,
+      read: false,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Admin sends a message + updates directThread without participant-only talk streak fields
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadId).collection("messages").doc("admin_reply_1").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderTier: "ADMIN",
+      text: "Hello! How can I help?",
+      messageType: "TEXT",
+      createdAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadId).update({
+      lastMessageText: "Hello! How can I help?",
+      lastMessageSenderId: ADMIN_UID,
+      unreadByUserIds: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(1400),
+    })
+  );
+
+  // Admin marks DM help session resolved on thread and marks Admin Console alert resolved
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadId).update({
+      staffHelpRequested: false,
+      staffHelpReason: "",
+      staffHelpJoinedIds: [],
+      reportStaffAccessOpen: false,
+      lastReportSummary: "",
+      lastMessageText: "VOX Staff help session marked Resolved by Admin",
+      lastMessageSenderId: ADMIN_UID,
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("adminNotifications").doc("dm_help_notif_1").update({
+      read: true,
+      resolved: true,
+      resolvedById: ADMIN_UID,
+      resolvedByName: "Admin",
+      resolvedAtMillis: Date.now() - 1000,
+      updatedAt: pastDate(1100),
+    })
+  );
+
+  // Regular user cannot resolve adminNotifications
+  await assertFails(
+    aliceDb.collection("adminNotifications").doc("dm_help_notif_1").update({
+      read: true,
+      resolved: true,
+      resolvedById: ALICE_UID,
+      resolvedByName: "Alice",
+      resolvedAtMillis: Date.now() - 1000,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Once resolved (staffHelpRequested == false), non-participant Admin cannot send regular TEXT message into DM
+  await assertFails(
+    adminDb.collection("directThreads").doc(threadId).collection("messages").doc("admin_reply_after_resolve").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderTier: "ADMIN",
+      text: "Should fail after resolve",
+      messageType: "TEXT",
+      createdAt: pastDate(900),
+    })
+  );
+});
+
+
 
 

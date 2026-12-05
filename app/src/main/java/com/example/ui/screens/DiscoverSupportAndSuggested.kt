@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.DirectoryEntry
 import com.example.data.PresenceStatus
@@ -87,6 +88,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.contrastingForeground
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -121,8 +123,9 @@ internal fun DiscoverChatStylePill(
             color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
         )
     }
+    val onSelectedColor = selectedColor.contrastingForeground()
     val contentColor = when {
-        selected -> Color.White
+        selected -> onSelectedColor
         accentAlert -> selectedColor
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -140,12 +143,12 @@ internal fun DiscoverChatStylePill(
             modifier = Modifier
                 .then(if (compact) Modifier.fillMaxWidth() else Modifier)
                 .padding(
-                    horizontal = if (compact) 6.dp else 11.dp,
+                    horizontal = if (compact) 4.dp else 11.dp,
                     vertical = if (compact) 6.dp else 7.dp
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (compact) {
-                Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                Arrangement.spacedBy(2.5.dp, Alignment.CenterHorizontally)
             } else {
                 Arrangement.spacedBy(5.dp)
             }
@@ -154,14 +157,17 @@ internal fun DiscoverChatStylePill(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (selected) Color.White else if (accentAlert) selectedColor else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(if (compact) 13.dp else 15.dp)
+                    tint = if (selected) onSelectedColor else if (accentAlert) selectedColor else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(if (compact) 11.5.dp else 15.dp)
                 )
             }
             Text(
                 text = label,
                 style = if (compact) {
-                    MaterialTheme.typography.labelSmall
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        letterSpacing = (-0.15).sp
+                    )
                 } else {
                     MaterialTheme.typography.labelMedium
                 },
@@ -175,7 +181,7 @@ internal fun DiscoverChatStylePill(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = when {
-                        selected -> Color.White.copy(alpha = 0.24f)
+                        selected -> onSelectedColor.copy(alpha = 0.22f)
                         accentAlert -> selectedColor
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     }
@@ -185,7 +191,7 @@ internal fun DiscoverChatStylePill(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            selected || accentAlert -> Color.White
+                            selected || accentAlert -> onSelectedColor
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         modifier = Modifier.padding(
@@ -330,7 +336,7 @@ internal fun SuggestedFriendCard(
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
@@ -490,7 +496,7 @@ internal fun SupportStaffMemberCard(
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier

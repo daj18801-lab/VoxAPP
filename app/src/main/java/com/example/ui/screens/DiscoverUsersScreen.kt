@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -84,6 +85,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -92,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AgeFilterRange
@@ -138,6 +141,11 @@ import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoiceCyan
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -210,6 +218,8 @@ fun DiscoverUsersScreen(
         onPosted: () -> Unit
     ) -> Unit = { _, _, _, _, _, _ -> },
     followerCountsByUserId: Map<String, Int> = emptyMap(),
+    pttUsedSecondsByUserId: Map<String, Long> = emptyMap(),
+    joinedAtMillisByUserId: Map<String, Long> = emptyMap(),
     safetyBadgeCount: Int = 0,
     onOpenSafety: () -> Unit = {},
     resetToPostsToken: Int = 0,
@@ -242,6 +252,7 @@ fun DiscoverUsersScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(2) } // 2=Posts (default), 7=Stories, 0=People, 3=Suggested, 4=Friends, 6=Top 10
+    var selectedTop10Mode by remember { mutableIntStateOf(0) } // 0=Most Followed, 1=PTT Minutes Used, 2=Newest Users
     val subTabHistory = remember { mutableStateListOf<Int>() }
     fun selectDiscoverTab(nextTab: Int) {
         if (nextTab != selectedTab) {
@@ -622,6 +633,48 @@ fun DiscoverUsersScreen(
             .take(10)
     }
 
+    val top10PttMinutesUsers = remember(directoryEntries, pttUsedSecondsByUserId, searchQuery) {
+        val q = searchQuery.trim()
+        directoryEntries
+            .filter { entry ->
+                q.isEmpty() ||
+                    entry.displayName.contains(q, ignoreCase = true) ||
+                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.bio.contains(q, ignoreCase = true)
+            }
+            .sortedWith(
+                compareByDescending<DirectoryEntry> { entry ->
+                    pttUsedSecondsByUserId[entry.userId] ?: entry.totalTimeSpentSec
+                }
+                    .thenByDescending { it.totalTimeSpentSec }
+                    .thenBy { it.displayName.lowercase() }
+            )
+            .take(10)
+    }
+
+    val top10NewestUsers = remember(directoryEntries, joinedAtMillisByUserId, searchQuery) {
+        val q = searchQuery.trim()
+        directoryEntries
+            .filter { entry ->
+                q.isEmpty() ||
+                    entry.displayName.contains(q, ignoreCase = true) ||
+                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.bio.contains(q, ignoreCase = true)
+            }
+            .sortedWith(
+                compareByDescending<DirectoryEntry> { entry ->
+                    val joinedMs = joinedAtMillisByUserId[entry.userId] ?: 0L
+                    if (joinedMs > 0L) 1 else 0
+                }
+                    .thenByDescending { entry ->
+                        joinedAtMillisByUserId[entry.userId] ?: (entry.updatedAt?.toDate()?.time ?: 0L)
+                    }
+                    .thenBy { it.totalTimeSpentSec }
+                    .thenBy { it.displayName.lowercase() }
+            )
+            .take(10)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -663,7 +716,11 @@ fun DiscoverUsersScreen(
                                     3 -> "${suggestedFriends.size} mutual suggestions"
                                     4 -> "${acceptedFriends.size} friends"
                                     7 -> "${discoveryStoryGroups.size} active stories"
-                                    else -> "Top 10 most followed"
+                                    else -> when (selectedTop10Mode) {
+                                        1 -> "Top 10 PTT minutes used"
+                                        2 -> "Top 10 newest users"
+                                        else -> "Top 10 most followed"
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -757,7 +814,6 @@ fun DiscoverUsersScreen(
                                 label = "Posts",
                                 selected = selectedTab == 2,
                                 icon = Icons.Rounded.DynamicFeed,
-                                count = allRecentPosts.size,
                                 compact = true,
                                 onClick = { selectDiscoverTab(2) },
                                 modifier = Modifier
@@ -769,7 +825,6 @@ fun DiscoverUsersScreen(
                                 selected = selectedTab == 7,
                                 icon = Icons.Rounded.AutoAwesome,
                                 selectedColor = LiveCoral,
-                                count = discoveryStoryGroups.size,
                                 accentAlert = unviewedDiscoveryStoriesCount > 0,
                                 compact = true,
                                 onClick = { selectDiscoverTab(7) },
@@ -781,7 +836,6 @@ fun DiscoverUsersScreen(
                                 label = "People",
                                 selected = selectedTab == 0,
                                 icon = Icons.Rounded.People,
-                                count = browseUsers.size,
                                 compact = true,
                                 onClick = { selectDiscoverTab(0) },
                                 modifier = Modifier
@@ -797,7 +851,6 @@ fun DiscoverUsersScreen(
                                 label = "Suggested",
                                 selected = selectedTab == 3,
                                 icon = Icons.Rounded.PersonSearch,
-                                count = suggestedFriends.size,
                                 compact = true,
                                 onClick = { selectDiscoverTab(3) },
                                 modifier = Modifier
@@ -842,8 +895,13 @@ fun DiscoverUsersScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = if (selectedTab == 0) 8.dp else 12.dp,
+                    bottom = 96.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (selectedTab == 0) 7.dp else 10.dp)
             ) {
             when (selectedTab) {
                 // TAB 0: BROWSE USERS (Filter by Age, Male, Female, Online, Offline)
@@ -928,29 +986,30 @@ fun DiscoverUsersScreen(
                     if (browseUsers.isEmpty()) {
                         item(key = "discover_people_empty") {
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(24.dp),
+                                    modifier = Modifier.padding(18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Group,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(28.dp)
                                     )
                                     Text(
                                         text = "No matching people found",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Try adjusting your Age, Male/Female, or Online/Offline filters. Members can set their Age and Sex in Profile Settings.",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "Try adjusting your Age, Male/Female, or Online/Offline filters.",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1897,13 +1956,80 @@ fun DiscoverUsersScreen(
                     }
                 }
 
-                // TAB 6: TOP 10 MOST FOLLOWED USERS
+                // TAB 6: TOP 10 LEADERBOARDS (Most Followed, PTT Minutes Used, Newest Users)
                 6 -> {
+                    val activeTop10Users = when (selectedTop10Mode) {
+                        1 -> top10PttMinutesUsers
+                        2 -> top10NewestUsers
+                        else -> top10FollowedUsers
+                    }
+                    val top10Accent = when (selectedTop10Mode) {
+                        1 -> VoiceCyan
+                        2 -> SafetyEmerald
+                        else -> ModAmber
+                    }
+                    val top10BannerIcon = when (selectedTop10Mode) {
+                        1 -> Icons.Rounded.Mic
+                        2 -> Icons.Rounded.PersonAdd
+                        else -> Icons.Rounded.EmojiEvents
+                    }
+                    val top10BannerTitle = when (selectedTop10Mode) {
+                        1 -> "Top 10 PTT Minutes Used"
+                        2 -> "Top 10 Newest Users"
+                        else -> "Top 10 Most Followed"
+                    }
+                    val top10BannerSubtitle = when (selectedTop10Mode) {
+                        1 -> "Members ranked by Push-to-Talk minutes used on VOX."
+                        2 -> "Most recently joined members across VOX."
+                        else -> "Members ranked live by total followers across VOX."
+                    }
+
+                    item(key = "discover_top10_mode_buttons") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DiscoverChatStylePill(
+                                label = "Most Followed",
+                                selected = selectedTop10Mode == 0,
+                                icon = Icons.Rounded.Group,
+                                selectedColor = ModAmber,
+                                compact = true,
+                                onClick = { selectedTop10Mode = 0 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_top10_btn_followed")
+                            )
+                            DiscoverChatStylePill(
+                                label = "PTT Minutes",
+                                selected = selectedTop10Mode == 1,
+                                icon = Icons.Rounded.Mic,
+                                selectedColor = VoiceCyan,
+                                compact = true,
+                                onClick = { selectedTop10Mode = 1 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_top10_btn_ptt")
+                            )
+                            DiscoverChatStylePill(
+                                label = "Newest Users",
+                                selected = selectedTop10Mode == 2,
+                                icon = Icons.Rounded.PersonAdd,
+                                selectedColor = SafetyEmerald,
+                                compact = true,
+                                onClick = { selectedTop10Mode = 2 },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_top10_btn_newest")
+                            )
+                        }
+                    }
+
                     item(key = "discover_top10_header") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = ModAmber.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.35f)),
+                            color = top10Accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, top10Accent.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("discover_top10_banner")
@@ -1915,13 +2041,13 @@ fun DiscoverUsersScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = ModAmber,
+                                    color = top10Accent,
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Rounded.EmojiEvents,
-                                            contentDescription = "Top 10 leaderboard",
+                                            imageVector = top10BannerIcon,
+                                            contentDescription = top10BannerTitle,
                                             tint = Color.White,
                                             modifier = Modifier.size(24.dp)
                                         )
@@ -1929,12 +2055,12 @@ fun DiscoverUsersScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Top 10 Most Followed",
+                                        text = top10BannerTitle,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Members ranked live by total followers across VOX.",
+                                        text = top10BannerSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1943,7 +2069,7 @@ fun DiscoverUsersScreen(
                         }
                     }
 
-                    if (top10FollowedUsers.isEmpty()) {
+                    if (activeTop10Users.isEmpty()) {
                         item(key = "discover_top10_empty") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -1961,11 +2087,44 @@ fun DiscoverUsersScreen(
                         }
                     } else {
                         itemsIndexed(
-                            items = top10FollowedUsers,
-                            key = { _, entry -> "top10_${entry.userId}" }
+                            items = activeTop10Users,
+                            key = { _, entry -> "top10_${selectedTop10Mode}_${entry.userId}" }
                         ) { index, entry ->
                             val rank = index + 1
                             val followerCount = followerCountsByUserId[entry.userId] ?: 0
+                            val hasExactPtt = pttUsedSecondsByUserId.containsKey(entry.userId)
+                            val pttSeconds = pttUsedSecondsByUserId[entry.userId] ?: entry.totalTimeSpentSec
+                            val pttTotalMin = (pttSeconds / 60L).coerceAtLeast(0L)
+                            val pttMetricLabel = when {
+                                pttSeconds <= 0L -> if (hasExactPtt) "0m PTT" else "0m"
+                                pttTotalMin == 0L -> if (hasExactPtt) "<1m PTT" else "<1m"
+                                pttTotalMin >= 60L -> {
+                                    val hrs = pttTotalMin / 60L
+                                    val rem = pttTotalMin % 60L
+                                    val base = if (rem > 0L) "${hrs}h ${rem}m" else "${hrs}h"
+                                    if (hasExactPtt) "$base PTT" else "$base active"
+                                }
+                                else -> if (hasExactPtt) "${pttTotalMin}m PTT" else "${pttTotalMin}m active"
+                            }
+                            val joinedMs = joinedAtMillisByUserId[entry.userId] ?: 0L
+                            val newestMetricLabel = remember(joinedMs, entry.updatedAt) {
+                                val fmt = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+                                when {
+                                    joinedMs > 0L -> "Joined ${fmt.format(Date(joinedMs))}"
+                                    entry.updatedAt != null -> "Active ${fmt.format(entry.updatedAt.toDate())}"
+                                    else -> "New member"
+                                }
+                            }
+                            val metricIcon = when (selectedTop10Mode) {
+                                1 -> Icons.Rounded.Mic
+                                2 -> Icons.Rounded.PersonAdd
+                                else -> Icons.Rounded.Group
+                            }
+                            val metricText = when (selectedTop10Mode) {
+                                1 -> pttMetricLabel
+                                2 -> newestMetricLabel
+                                else -> if (followerCount == 1) "1 follower" else "$followerCount followers"
+                            }
                             val tier = entry.tierEnum()
                             val presenceStatus = entry.displayedStatusFor(
                                 viewerIsStaff = staffCapabilities.isStaff,
@@ -2065,15 +2224,17 @@ fun DiscoverUsersScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Group,
+                                                    imageVector = metricIcon,
                                                     contentDescription = null,
                                                     tint = rankBadgeColor,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = if (followerCount == 1) "1 follower" else "$followerCount followers",
+                                                    text = metricText,
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                    color = rankBadgeColor
+                                                    color = rankBadgeColor,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -2728,11 +2889,16 @@ private fun DiscoverUserCard(
     val tier = entry.tierEnum()
     val isPromoted = entry.isProfileBoosted()
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
         border = BorderStroke(
-            width = if (isPromoted) 1.5.dp else 1.dp,
-            color = if (isPromoted) ModAmber.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant
+            width = if (isPromoted) 1.25.dp else 1.dp,
+            color = if (isPromoted) {
+                ModAmber.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -2740,32 +2906,52 @@ private fun DiscoverUserCard(
             .testTag("discover_user_card_${entry.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeakingAvatarCircle(
-                    displayName = entry.displayName,
-                    colorHex = entry.avatarColorHex,
-                    speakingLevel = 0f,
-                    micActive = false,
-                    size = 56.dp,
-                    photoBase64 = entry.photoBase64,
-                    userId = entry.userId
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(modifier = Modifier.size(42.dp)) {
+                    SpeakingAvatarCircle(
+                        displayName = entry.displayName,
+                        colorHex = entry.avatarColorHex,
+                        speakingLevel = 0f,
+                        micActive = false,
+                        size = 42.dp,
+                        photoBase64 = entry.photoBase64,
+                        userId = entry.userId
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(1.5.dp)
                     ) {
                         PresenceStatusDot(
                             status = presenceStatus,
+                            size = 8.dp,
                             modifier = Modifier.testTag("discover_user_presence_${entry.userId}")
                         )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Text(
                             text = entry.displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            ),
                             color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2774,48 +2960,47 @@ private fun DiscoverUserCard(
                         if (isPromoted) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = ModAmber.copy(alpha = 0.18f)
+                                color = ModAmber.copy(alpha = 0.16f)
                             ) {
                                 Text(
                                     text = "PROMOTED",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 8.5.sp
+                                    ),
                                     color = ModAmber,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                         StaffTierBadge(tier = tier)
                     }
-                    if (!staffTrueOnlineHiddenLabel.isNullOrBlank()) {
-                        Text(
-                            text = staffTrueOnlineHiddenLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = PresenceOnlineGreen
-                        )
-                    } else if (presenceStatus == PresenceStatus.IDLE && !idleLastSeenText.isNullOrBlank()) {
-                        Text(
-                            text = "Idle · $idleLastSeenText",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ModAmber
-                        )
-                    }
+
                     val demoParts = buildList {
                         if (entry.effectiveAge() >= 18) add("${entry.effectiveAge()}")
                         if (entry.sexEnum() != UserSex.UNSPECIFIED) add(entry.sexEnum().label)
                     }
-                    val demoSuffix = if (demoParts.isNotEmpty()) " · ${demoParts.joinToString(" · ")}" else ""
+                    val metaText = buildString {
+                        if (tier != StaffTier.ADMIN) {
+                            append("@${entry.handle} · ")
+                        }
+                        append("${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}")
+                        if (demoParts.isNotEmpty()) {
+                            append(" · ${demoParts.joinToString(" · ")}")
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = if (tier == StaffTier.ADMIN) {
-                                "${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}$demoSuffix"
-                            } else {
-                                "@${entry.handle} · ${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}$demoSuffix"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
+                            text = metaText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         when (entry.dmPolicyEnum()) {
                             DmPolicy.FRIENDS_ONLY -> {
@@ -2823,23 +3008,15 @@ private fun DiscoverUserCard(
                                     shape = RoundedCornerShape(999.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Group,
-                                            contentDescription = "Friends only private messages",
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = "Friends DM",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
+                                    Text(
+                                        text = "Friends DM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 9.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
                             DmPolicy.PAID -> {
@@ -2847,23 +3024,15 @@ private fun DiscoverUserCard(
                                     shape = RoundedCornerShape(999.dp),
                                     color = ModAmber.copy(alpha = 0.16f)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Lock,
-                                            contentDescription = "Paid private messages",
-                                            tint = ModAmber,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = "\$5 DM",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = ModAmber
-                                        )
-                                    }
+                                    Text(
+                                        text = "\$5 DM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp
+                                        ),
+                                        color = ModAmber,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
                             DmPolicy.DISABLED -> {
@@ -2871,160 +3040,182 @@ private fun DiscoverUserCard(
                                     shape = RoundedCornerShape(999.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Block,
-                                            contentDescription = "Private messages off",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = "DMs Off",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Text(
+                                        text = "DMs Off",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
                             DmPolicy.OPEN -> Unit
                         }
                     }
-                    if (entry.bio.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+
+                    if (!staffTrueOnlineHiddenLabel.isNullOrBlank()) {
+                        Text(
+                            text = staffTrueOnlineHiddenLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.5.sp
+                            ),
+                            color = PresenceOnlineGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (presenceStatus == PresenceStatus.IDLE && !idleLastSeenText.isNullOrBlank()) {
+                        Text(
+                            text = "Idle · $idleLastSeenText",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp
+                            ),
+                            color = ModAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (entry.bio.isNotBlank()) {
                         Text(
                             text = entry.bio,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onClickProfile,
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("discover_view_profile_${entry.userId}")
+                // Compact inline action cluster
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("View Profile", style = MaterialTheme.typography.labelMedium)
-                }
-
-                when {
-                    friendship == null -> {
-                        Button(
-                            onClick = onSendFriendRequest,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("discover_add_friend_${entry.userId}")
-                        ) {
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Add Friend", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-
-                    friendship.isAccepted() -> {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                    when {
+                        friendship == null -> {
+                            Surface(
+                                onClick = onSendFriendRequest,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("discover_add_friend_${entry.userId}")
                             ) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = "Friends",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Friends",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonAdd,
+                                        contentDescription = "Add ${entry.displayName}",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Add",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+
+                        friendship.isAccepted() -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "Friends",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "Friends",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        friendship.isIncomingFor(currentUserId) -> {
+                            Surface(
+                                onClick = { onAcceptFriendRequest(friendship) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "Accept friend request",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Accept",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.HourglassTop,
+                                        contentDescription = "Pending",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "Pending",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
 
-                    friendship.isIncomingFor(currentUserId) -> {
-                        Button(
-                            onClick = { onAcceptFriendRequest(friendship) },
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Accept", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-
-                    else -> {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.HourglassTop,
-                                    contentDescription = "Pending",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Pending",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    IconButton(
+                    Surface(
                         onClick = onMessageUser,
-                        modifier = Modifier.testTag("discover_message_${entry.userId}")
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("discover_message_${entry.userId}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubble,
-                            contentDescription = "Message ${entry.displayName}",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubble,
+                                contentDescription = "Message ${entry.displayName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3044,14 +3235,14 @@ private fun DiscoverCollapsibleFilterSection(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
             if (activeFilterCount > 0) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
             } else {
-                MaterialTheme.colorScheme.outlineVariant
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
             }
         ),
         modifier = Modifier.fillMaxWidth()
@@ -3061,25 +3252,25 @@ private fun DiscoverCollapsibleFilterSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 11.dp, vertical = 7.dp)
                     .testTag(toggleTestTag),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Filters",
                         tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -3091,9 +3282,12 @@ private fun DiscoverCollapsibleFilterSection(
                         ) {
                             Text(
                                 text = "$activeFilterCount active",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -3106,23 +3300,25 @@ private fun DiscoverCollapsibleFilterSection(
                     if (activeFilterCount > 0) {
                         TextButton(
                             onClick = onClear,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.testTag(clearTestTag)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag(clearTestTag)
                         ) {
-                            Text("Clear", style = MaterialTheme.typography.labelMedium)
+                            Text("Clear", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Surface(
                         shape = CircleShape,
                         color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(24.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = if (expanded) "Hide filters" else "Show filters",
                                 tint = if (expanded) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -3137,8 +3333,8 @@ private fun DiscoverCollapsibleFilterSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     content()
                 }

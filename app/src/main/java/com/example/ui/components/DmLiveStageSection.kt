@@ -59,7 +59,7 @@ import io.livekit.android.room.Room
 fun DmLiveStageSection(
     liveKitRoom: Room,
     videoStreamEntries: List<RoomVideoStreamEntry>,
-    miniPreviewUserId: String?,
+    viewedCameraUserIds: List<String>,
     floatingCameraUserId: String?,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
@@ -69,8 +69,9 @@ fun DmLiveStageSection(
     onFlipCamera: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val miniPreviewEntry = remember(videoStreamEntries, miniPreviewUserId) {
-        videoStreamEntries.firstOrNull { it.userId == miniPreviewUserId }
+    val activeGridEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+        val allowedSet = viewedCameraUserIds.toSet()
+        videoStreamEntries.filter { it.userId in allowedSet && it.userId != floatingCameraUserId }
     }
 
     Surface(
@@ -78,7 +79,7 @@ fun DmLiveStageSection(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("dm_live_stage_section")
     ) {
-        val isShowingMiniPreview = miniPreviewEntry != null && miniPreviewEntry.userId != floatingCameraUserId
+        val isShowingMiniPreview = activeGridEntries.isNotEmpty()
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             Row(
                 modifier = Modifier
@@ -176,7 +177,11 @@ fun DmLiveStageSection(
                                 )
                             }
                             Text(
-                                text = "Tap name to view over chat · 2× tap to float",
+                                text = if (activeGridEntries.isNotEmpty()) {
+                                    "${activeGridEntries.size}/$MAX_VIEWED_CAMERAS viewing · Tap up to $MAX_VIEWED_CAMERAS"
+                                } else {
+                                    "Tap up to $MAX_VIEWED_CAMERAS names to view · 2× tap to float"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -190,7 +195,7 @@ fun DmLiveStageSection(
                         contentPadding = PaddingValues(vertical = 1.dp)
                     ) {
                         items(videoStreamEntries, key = { "dm_cam_${it.userId}" }) { entry ->
-                            val isMiniOpen = entry.userId == miniPreviewUserId && entry.userId != floatingCameraUserId
+                            val isMiniOpen = entry.userId in viewedCameraUserIds && entry.userId != floatingCameraUserId
                             val isFloating = entry.userId == floatingCameraUserId
                             val isViewing = isMiniOpen || isFloating
                             Surface(

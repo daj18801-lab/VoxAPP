@@ -117,6 +117,12 @@ class VoxStageRepository(
         return isBootstrappedAdmin(user.email, user.isEmailVerified)
     }
 
+    suspend fun isCurrentUserAdmin(): Boolean {
+        if (isCurrentUserAppOwner()) return true
+        val uid = auth.currentUser?.uid ?: return false
+        return resolveRealStaffTier(uid) == StaffTier.ADMIN
+    }
+
     suspend fun isTargetAppOwner(targetUserId: String): Boolean {
         if (targetUserId.isBlank()) return false
         val snap = runCatching {
@@ -6668,7 +6674,7 @@ class VoxStageRepository(
                     "Only members selected by the Group DM Administrator can use Push-to-Talk in groups with more than 15 users."
                 }
             }
-            require(thread.isGroup || !thread.hasAnyBlock()) { "Messaging is blocked in this conversation." }
+            require(thread.isGroup || !thread.hasAnyBlock() || (senderTier.isStaff() && thread.hasStaffAccessOpen())) { "Messaging is blocked in this conversation." }
             require(cleanImage.length <= 460_000) { "Picture is too large to send. Please try again." }
             require(cleanAudio.length <= 300_000) { "Voice note is too long. Please keep voice notes under 30 seconds." }
             val updatedPicTimestamps = if (cleanImage.isNotEmpty()) {
@@ -6738,11 +6744,12 @@ class VoxStageRepository(
                 "unreadByUserIds" to unreadRecipients,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!thread.isGroup && !isVisibleCompanyOwner && safeType == DirectMessage.TYPE_TEXT) {
+            val isParticipant = thread.participantIds.contains(uid)
+            if (!thread.isGroup && isParticipant && !isVisibleCompanyOwner && safeType == DirectMessage.TYPE_TEXT) {
                 val streakFields = computeNextTalkStreakUpdate(thread, uid)
                 threadUpdate.putAll(streakFields)
             }
-            if (!isVisibleCompanyOwner && thread.participantIds.contains(uid) && thread.typingByUserId.containsKey(uid)) {
+            if (!isVisibleCompanyOwner && isParticipant && thread.typingByUserId.containsKey(uid)) {
                 threadUpdate["typingByUserId.$uid"] = FieldValue.delete()
             }
             val batch = db.batch()
@@ -6840,13 +6847,28 @@ class VoxStageRepository(
             .collection("messages").document(messageId)
         val path = msgRef.path
         return try {
-            val next = currentReactions.toMutableMap()
-            if (next[uid] == emoji) {
-                next.remove(uid)
-            } else {
-                next[uid] = emoji
-            }
-            msgRef.update("reactionsByUserId", next).await()
+            db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                if (!snap.exists()) {
+                    throw IllegalStateException("Message no longer exists.")
+                }
+                val rawMap = (snap.get("reactionsByUserId") as? Map<*, *>)
+                    ?: currentReactions
+                val next = LinkedHashMap<String, String>()
+                rawMap.forEach { (k, v) ->
+                    val keyStr = k as? String
+                    val valStr = v as? String
+                    if (!keyStr.isNullOrBlank() && !valStr.isNullOrBlank()) {
+                        next[keyStr] = valStr
+                    }
+                }
+                if (next[uid] == emoji) {
+                    next.remove(uid)
+                } else {
+                    next[uid] = emoji
+                }
+                tx.update(msgRef, "reactionsByUserId", next)
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -10370,6 +10392,7 @@ class VoxStageRepository(
                             "senderName" to senderLabel,
                             "senderTier" to StaffTier.ADMIN.name,
                             "text" to formattedFull,
+                            "reactionsByUserId" to emptyMap<String, String>(),
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -10489,6 +10512,7 @@ class VoxStageRepository(
                             "senderName" to safeName,
                             "senderTier" to enforcedTier,
                             "text" to cleanText,
+                            "reactionsByUserId" to emptyMap<String, String>(),
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -17077,12 +17101,14 @@ class VoxStageRepository(
 
     suspend fun endBusinessStaffHelp(
         threadId: String,
-        actorName: String
+        actorName: String,
+        notifId: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/$threadId"
-        val cleanName = actorName.trim().ifBlank { "Staff" }.take(40)
+        val cleanName = actorName.trim().ifBlank { "Admin" }.take(40)
+        val nowMs = System.currentTimeMillis()
         return try {
             db.collection("directThreads").document(threadId).update(
                 mapOf(
@@ -17091,11 +17117,120 @@ class VoxStageRepository(
                     "staffHelpJoinedIds" to emptyList<String>(),
                     "reportStaffAccessOpen" to false,
                     "lastReportSummary" to "",
-                    "lastMessageText" to "VOX Staff help session ended by $cleanName",
+                    "lastMessageText" to "VOX Staff help session marked Resolved by $cleanName",
                     "lastMessageSenderId" to uid,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            markMatchingDmAdminNotificationsResolved(
+                threadId = threadId,
+                explicitNotifId = notifId,
+                resolverUid = uid,
+                resolverName = cleanName,
+                resolvedAtMillis = nowMs
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun markMatchingDmAdminNotificationsResolved(
+        threadId: String,
+        explicitNotifId: String,
+        resolverUid: String,
+        resolverName: String,
+        resolvedAtMillis: Long
+    ) {
+        val resolvePayload = mapOf(
+            "read" to true,
+            "resolved" to true,
+            "resolvedById" to resolverUid,
+            "resolvedByName" to resolverName,
+            "resolvedAtMillis" to resolvedAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val updatedIds = mutableSetOf<String>()
+        if (explicitNotifId.isNotBlank()) {
+            runCatching {
+                db.collection("adminNotifications").document(explicitNotifId)
+                    .update(resolvePayload)
+                    .await()
+                updatedIds.add(explicitNotifId)
+            }
+        }
+        if (threadId.isNotBlank()) {
+            runCatching {
+                val matching = db.collection("adminNotifications")
+                    .whereEqualTo("referenceId", threadId)
+                    .get()
+                    .await()
+                matching.documents.forEach { doc ->
+                    val type = doc.getString("type").orEmpty()
+                    val title = doc.getString("title").orEmpty()
+                    val isDmAlert = type == AdminNotificationType.DM_HELP_REQUEST.name ||
+                        (type == AdminNotificationType.STAFF_ADMIN_ESCALATION.name &&
+                            title.contains("DM", ignoreCase = true))
+                    if (isDmAlert && doc.id !in updatedIds) {
+                        runCatching {
+                            doc.reference.update(resolvePayload).await()
+                            updatedIds.add(doc.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun markAdminDmNotificationResolved(
+        threadId: String,
+        notifId: String,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanName = actorName.trim().ifBlank { "Admin" }.take(40)
+        val nowMs = System.currentTimeMillis()
+        val path = if (notifId.isNotBlank()) "adminNotifications/$notifId" else "directThreads/$threadId"
+        return try {
+            if (threadId.isNotBlank()) {
+                runCatching {
+                    db.collection("directThreads").document(threadId).update(
+                        mapOf(
+                            "staffHelpRequested" to false,
+                            "staffHelpReason" to "",
+                            "staffHelpJoinedIds" to emptyList<String>(),
+                            "reportStaffAccessOpen" to false,
+                            "lastReportSummary" to "",
+                            "lastMessageText" to "VOX Staff help session marked Resolved by $cleanName",
+                            "lastMessageSenderId" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            if (notifId.isNotBlank()) {
+                db.collection("adminNotifications").document(notifId).update(
+                    mapOf(
+                        "read" to true,
+                        "resolved" to true,
+                        "resolvedById" to uid,
+                        "resolvedByName" to cleanName,
+                        "resolvedAtMillis" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            markMatchingDmAdminNotificationsResolved(
+                threadId = threadId,
+                explicitNotifId = notifId,
+                resolverUid = uid,
+                resolverName = cleanName,
+                resolvedAtMillis = nowMs
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -18435,6 +18570,9 @@ class VoxStageRepository(
      * Voice Call sessions, and Video Call sessions across DMs and Live Rooms.
      */
     suspend fun loadUserCurrentSessions(targetUserId: String): Result<UserCurrentSessionsSnapshot> {
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(SecurityException("Only Admins can view user live sessions."))
+        }
         val cleanUid = targetUserId.trim()
         if (cleanUid.isBlank()) {
             return Result.failure(IllegalArgumentException("Missing user ID."))
@@ -18596,12 +18734,12 @@ class VoxStageRepository(
     }
 
     /**
-     * Strictly read-only, App-Owner-only invisible fetch of all DM threads involving [targetUserId].
+     * Strictly read-only, Admin-only (not Support Staff) invisible fetch of all DM threads involving [targetUserId].
      * Performs zero writes, read-receipt updates, or presence side effects.
      */
     suspend fun loadUserDirectThreadsInvisible(targetUserId: String): Result<List<DirectThread>> {
-        if (!isCurrentUserAppOwner()) {
-            return Result.failure(SecurityException("Only the App Owner can view DMs invisibly."))
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(SecurityException("Only Admins can view user DMs invisibly."))
         }
         val cleanUid = targetUserId.trim()
         if (cleanUid.isBlank()) {
@@ -18626,15 +18764,15 @@ class VoxStageRepository(
     }
 
     /**
-     * Strictly read-only, App-Owner-only invisible fetch of DM chat history for [threadId].
+     * Strictly read-only, Admin-only (not Support Staff) invisible fetch of DM chat history for [threadId].
      * Performs zero writes or read-receipt updates.
      */
     suspend fun loadDirectThreadMessagesInvisible(
         threadId: String,
         limitCount: Long = 150L
     ): Result<List<DirectMessage>> {
-        if (!isCurrentUserAppOwner()) {
-            return Result.failure(SecurityException("Only the App Owner can view DM chat history invisibly."))
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(SecurityException("Only Admins can view DM chat history invisibly."))
         }
         val cleanThreadId = threadId.trim()
         if (cleanThreadId.isBlank()) {

@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,6 +115,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -131,6 +133,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -144,6 +147,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -153,10 +157,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.R
 import com.example.auth.AuthScreen
 import com.example.auth.SubAccountLoginPrefs
@@ -532,6 +538,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         LivePttSessionManager.syncAudioPrefs(this)
         // Register lowest-priority root back handler BEFORE setContent so NavHost & dialogs
         // still consume back presses first. When at root, minimize to background instead of
@@ -933,7 +942,11 @@ fun VoxStageRoot(
             )
         }
         if (showFirstOpenOverlayDialog) {
-            VoxStageTheme(darkTheme = false) {
+            val resolvedOverlayTheme = AppThemePreferences.getLastResolvedTheme(context)
+            VoxStageTheme(
+                darkTheme = resolvedOverlayTheme.isDark,
+                themeOption = resolvedOverlayTheme
+            ) {
                 FirstOpenOverlayPermissionDialog(
                     onOpenSettings = {
                         DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
@@ -1201,6 +1214,7 @@ private fun AuthenticatedVoxStageApp(
     var notifViewerStory by remember(currentUserId) { mutableStateOf<ProfilePost?>(null) }
     var notifViewerStoryOpenComments by remember(currentUserId) { mutableStateOf(false) }
     var addUserToPttThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
+    var showAgeVerificationDialog by remember(currentUserId) { mutableStateOf(false) }
 
     LaunchedEffect(currentUserId, realUserProfile?.userId) {
         SubAccountLoginPrefs.clearAll(context)
@@ -3025,7 +3039,17 @@ private fun AuthenticatedVoxStageApp(
         onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt,
         onForceDisconnectUserSessions = mainViewModel::forceDisconnectUserSessions,
         onLoadAdminUserHistory = mainViewModel::loadAdminUserHistoryBundle,
-        onLoadActivityLimitPeek = mainViewModel::loadUserActivityLimitPeek
+        onLoadActivityLimitPeek = mainViewModel::loadUserActivityLimitPeek,
+        onLoadUserCurrentSessions = mainViewModel::loadUserCurrentSessions,
+        onStartInvisiblePttListenIn = { threadId, title ->
+            mainViewModel.startOwnerInvisiblePttListenIn(
+                context = context,
+                threadId = threadId,
+                title = title
+            )
+        },
+        onLoadUserDirectThreadsInvisible = mainViewModel::loadUserDirectThreadsInvisible,
+        onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible
     )
 
     CompositionLocalProvider(
@@ -3085,8 +3109,9 @@ private fun AuthenticatedVoxStageApp(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideViewport = maxWidth >= 600.dp
                 val useSideRail = showTopNav && (isWideViewport || activeAppLayout == AppLayoutOption.SIDE_RAIL)
+                val useRightSideRail = showTopNav && !isWideViewport && activeAppLayout == AppLayoutOption.RIGHT_RAIL
                 val useTopTabs = showTopNav && !isWideViewport && activeAppLayout == AppLayoutOption.TOP_SWITCHER
-                val useBottomNav = showTopNav && !useSideRail && !useTopTabs
+                val useBottomNav = showTopNav && !useSideRail && !useRightSideRail && !useTopTabs
                 val activeNavDestinations = when {
                     isSubAccount -> subAccountTopDestinations
                     isBusinessAccount -> businessOwnerTopDestinations
@@ -3138,7 +3163,7 @@ private fun AuthenticatedVoxStageApp(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .statusBarsPadding()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                                     .testTag("top_switcher_nav_bar"),
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(
@@ -3149,8 +3174,8 @@ private fun AuthenticatedVoxStageApp(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     activeNavDestinations.forEach { dest ->
@@ -3166,12 +3191,12 @@ private fun AuthenticatedVoxStageApp(
                                                 .clickable { navigateToTopTab(dest.route) }
                                                 .testTag(dest.testTag)
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
+                                                    .padding(horizontal = 2.dp, vertical = 5.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                                             ) {
                                                 if (badgeCount > 0) {
                                                     BadgedBox(
@@ -3199,11 +3224,12 @@ private fun AuthenticatedVoxStageApp(
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
-                                                Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
                                                     text = dest.label,
                                                     style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        letterSpacing = (-0.1).sp
                                                     ),
                                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -3261,7 +3287,7 @@ private fun AuthenticatedVoxStageApp(
                                                             .testTag(dest.testTag)
                                                     ) {
                                                         Column(
-                                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
                                                             horizontalAlignment = Alignment.CenterHorizontally,
                                                             verticalArrangement = Arrangement.Center
                                                         ) {
@@ -3280,7 +3306,7 @@ private fun AuthenticatedVoxStageApp(
                                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                         contentDescription = dest.label,
                                                                         tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                        modifier = Modifier.size(21.dp)
+                                                                        modifier = Modifier.size(20.dp)
                                                                     )
                                                                 }
                                                             } else {
@@ -3288,13 +3314,15 @@ private fun AuthenticatedVoxStageApp(
                                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                     contentDescription = dest.label,
                                                                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                    modifier = Modifier.size(21.dp)
+                                                                    modifier = Modifier.size(20.dp)
                                                                 )
                                                             }
                                                             Text(
                                                                 text = dest.label,
                                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                                    letterSpacing = (-0.1).sp
                                                                 ),
                                                                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 maxLines = 1,
@@ -3397,6 +3425,207 @@ private fun AuthenticatedVoxStageApp(
                                     }
                                 }
 
+                                AppLayoutOption.GLASS_CAPSULE -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .testTag("glass_capsule_nav_bar"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                            tonalElevation = 8.dp,
+                                            shadowElevation = 14.dp,
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                                    )
+                                                )
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                activeNavDestinations.forEach { dest ->
+                                                    val selected = isNavDestSelected(dest)
+                                                    val badgeCount = navBadgeCountFor(dest)
+                                                    val selectedWeight = if (activeNavDestinations.size >= 5) 1.85f else 1.65f
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                        modifier = Modifier
+                                                            .weight(if (selected) selectedWeight else 0.78f)
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clickable { navigateToTopTab(dest.route) }
+                                                            .testTag(dest.testTag)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            val iconTint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            if (badgeCount > 0) {
+                                                                BadgedBox(
+                                                                    badge = {
+                                                                        Badge(
+                                                                            containerColor = LiveCoral,
+                                                                            contentColor = Color.White
+                                                                        ) {
+                                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                        contentDescription = dest.label,
+                                                                        tint = iconTint,
+                                                                        modifier = Modifier.size(19.dp)
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                    contentDescription = dest.label,
+                                                                    tint = iconTint,
+                                                                    modifier = Modifier.size(19.dp)
+                                                                )
+                                                            }
+                                                            if (selected) {
+                                                                Text(
+                                                                    text = dest.label,
+                                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                                        fontSize = 10.5.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        letterSpacing = (-0.1).sp
+                                                                    ),
+                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AppLayoutOption.EXECUTIVE_BAR -> {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        tonalElevation = 4.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("executive_bar_nav_bar")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .navigationBarsPadding()
+                                        ) {
+                                            androidx.compose.material3.HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                                thickness = 0.8.dp
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 58.dp),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                activeNavDestinations.forEach { dest ->
+                                                    val selected = isNavDestSelected(dest)
+                                                    val badgeCount = navBadgeCountFor(dest)
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
+                                                            .background(
+                                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                                                else Color.Transparent
+                                                            )
+                                                            .clickable { navigateToTopTab(dest.route) }
+                                                            .testTag(dest.testTag),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth(0.55f)
+                                                                .height(2.5.dp)
+                                                                .background(
+                                                                    if (selected) MaterialTheme.colorScheme.primary
+                                                                    else Color.Transparent
+                                                                )
+                                                        )
+                                                        Column(
+                                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            if (badgeCount > 0) {
+                                                                BadgedBox(
+                                                                    badge = {
+                                                                        Badge(
+                                                                            containerColor = LiveCoral,
+                                                                            contentColor = Color.White
+                                                                        ) {
+                                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                                        }
+                                                                    }
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                        contentDescription = dest.label,
+                                                                        tint = tint,
+                                                                        modifier = Modifier.size(20.dp)
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                                    contentDescription = dest.label,
+                                                                    tint = tint,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = dest.label.uppercase(),
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 9.sp,
+                                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                                    letterSpacing = 0.2.sp
+                                                                ),
+                                                                color = tint,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 else -> {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         androidx.compose.material3.HorizontalDivider(
@@ -3448,7 +3677,9 @@ private fun AuthenticatedVoxStageApp(
                                                         Text(
                                                             text = dest.label,
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                                                                fontSize = 10.sp,
+                                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                                letterSpacing = (-0.1).sp
                                                             ),
                                                             maxLines = 1,
                                                             softWrap = false,
@@ -3478,57 +3709,62 @@ private fun AuthenticatedVoxStageApp(
                             )
                     ) {
                         if (useSideRail) {
-                            NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .statusBarsPadding()
-                                    .navigationBarsPadding()
-                                    .then(
-                                        if (!isWideViewport) Modifier.width(72.dp) else Modifier
-                                    )
-                                    .testTag("side_rail_nav_bar")
-                            ) {
-                                activeNavDestinations.forEach { dest ->
-                                    val selected = isNavDestSelected(dest)
-                                    val badgeCount = navBadgeCountFor(dest)
-                                    NavigationRailItem(
-                                        selected = selected,
-                                        onClick = { navigateToTopTab(dest.route) },
-                                        icon = {
-                                            if (badgeCount > 0) {
-                                                BadgedBox(
-                                                    badge = {
-                                                        Badge(
-                                                            containerColor = LiveCoral,
-                                                            contentColor = Color.White
-                                                        ) {
-                                                            Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                            if (isWideViewport) {
+                                NavigationRail(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.testTag("side_rail_nav_bar")
+                                ) {
+                                    activeNavDestinations.forEach { dest ->
+                                        val selected = isNavDestSelected(dest)
+                                        val badgeCount = navBadgeCountFor(dest)
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateToTopTab(dest.route) },
+                                            icon = {
+                                                if (badgeCount > 0) {
+                                                    BadgedBox(
+                                                        badge = {
+                                                            Badge(
+                                                                containerColor = LiveCoral,
+                                                                contentColor = Color.White
+                                                            ) {
+                                                                Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                                                            }
                                                         }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                            contentDescription = dest.label
+                                                        )
                                                     }
-                                                ) {
+                                                } else {
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                         contentDescription = dest.label
                                                     )
                                                 }
-                                            } else {
-                                                Icon(
-                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                    contentDescription = dest.label
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = dest.label,
+                                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = dest.label,
-                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(dest.testTag)
-                                    )
+                                            },
+                                            modifier = Modifier.testTag(dest.testTag)
+                                        )
+                                    }
                                 }
+                            } else {
+                                CompactPhoneSideRail(
+                                    destinations = activeNavDestinations,
+                                    isSelected = ::isNavDestSelected,
+                                    badgeCountFor = ::navBadgeCountFor,
+                                    onSelect = { navigateToTopTab(it.route) },
+                                    dividerOnEnd = true,
+                                    modifier = Modifier.testTag("side_rail_nav_bar")
+                                )
                             }
                         }
                         Box(modifier = Modifier.weight(1f)) {
@@ -3574,7 +3810,7 @@ private fun AuthenticatedVoxStageApp(
                                             )
                                         },
                                         onCreateQuickPost = mainViewModel::createProfilePost,
-                                        onRequestAgeVerification = {},
+                                        onRequestAgeVerification = { showAgeVerificationDialog = true },
                                         onOpenBuyPoints = ::openProfileBuyPoints,
                                         onOpenUserProfile = ::openUserProfile,
                                         onOpenFriendsTab = { navigateToTopTab(ROUTE_FRIENDS) },
@@ -3885,6 +4121,34 @@ private fun AuthenticatedVoxStageApp(
                                 }
 
                                 composable(ROUTE_DISCOVER_USERS) {
+                                    val liveUsageQuota by com.example.media.UsageQuotaManager.snapshot.collectAsStateWithLifecycle()
+                                    val pttUsedSecondsByUserId = remember(allUsers, userProfile, liveUsageQuota, currentUserId) {
+                                        buildMap<String, Long> {
+                                            allUsers.forEach { u ->
+                                                val pttSec = u.usageQuota["pttMonthSec"] ?: 0L
+                                                put(u.userId, pttSec.coerceAtLeast(0L))
+                                            }
+                                            if (currentUserId.isNotBlank()) {
+                                                val selfProfilePtt = userProfile?.usageQuota?.get("pttMonthSec") ?: 0L
+                                                val selfLivePtt = if (liveUsageQuota.userId == currentUserId || liveUsageQuota.userId.isBlank()) {
+                                                    liveUsageQuota.pttMonthSec
+                                                } else 0L
+                                                put(currentUserId, maxOf(selfProfilePtt, selfLivePtt).coerceAtLeast(0L))
+                                            }
+                                        }
+                                    }
+                                    val joinedAtMillisByUserId = remember(allUsers, userProfile, currentUserId) {
+                                        buildMap<String, Long> {
+                                            allUsers.forEach { u ->
+                                                val joinedMs = u.createdAt?.toDate()?.time ?: 0L
+                                                if (joinedMs > 0L) put(u.userId, joinedMs)
+                                            }
+                                            if (currentUserId.isNotBlank()) {
+                                                val selfJoinedMs = userProfile?.createdAt?.toDate()?.time ?: 0L
+                                                if (selfJoinedMs > 0L) put(currentUserId, selfJoinedMs)
+                                            }
+                                        }
+                                    }
                                     DiscoverUsersScreen(
                                         currentUserId = currentUserId,
                                         staffCapabilities = staffCapabilities,
@@ -3892,11 +4156,13 @@ private fun AuthenticatedVoxStageApp(
                                         friendships = friendships,
                                         recentPostsState = recentPostsState,
                                         followerCountsByUserId = followerCountsByUserId,
+                                        pttUsedSecondsByUserId = pttUsedSecondsByUserId,
+                                        joinedAtMillisByUserId = joinedAtMillisByUserId,
                                         myPointsBalance = userProfile?.pointsBalance ?: 0L,
                                         subscribedCreatorIds = subscribedCreatorIds,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
                                         isProcessingWallet = isWalletBusy,
-                                        onRequestAgeVerification = {},
+                                        onRequestAgeVerification = { showAgeVerificationDialog = true },
                                         onOpenUserProfile = ::openUserProfile,
                                         onSendFriendRequest = mainViewModel::sendFriendRequest,
                                         onAcceptFriendRequest = ::handleAcceptFriendRequest,
@@ -4176,7 +4442,7 @@ private fun AuthenticatedVoxStageApp(
                                         incomingReferral = incomingReferral,
                                         invitedReferrals = invitedReferrals,
                                         onRedeemReferralCode = mainViewModel::redeemReferralCode,
-                                        onRequestAgeVerification = {},
+                                        onRequestAgeVerification = { showAgeVerificationDialog = true },
                                         onSetDmPolicy = mainViewModel::setDmPolicy,
                                         onSetStoryFriendsOnly = mainViewModel::setStoryFriendsOnly,
                                         onKickPaidDmMember = mainViewModel::kickPaidDmMember,
@@ -4358,6 +4624,7 @@ private fun AuthenticatedVoxStageApp(
                                         },
                                         onAcknowledgeRefundReport = mainViewModel::acknowledgeRefundReport,
                                         onMarkAdminNotificationRead = mainViewModel::markAdminNotificationRead,
+                                        onResolveDmHelpNotification = mainViewModel::resolveDmHelpNotification,
                                         onAcknowledgePersonalAlert = mainViewModel::acknowledgeAlert,
                                         isAppOwner = isAppOwner,
                                         onReportOwnerTamperAttempt = mainViewModel::reportAppOwnerProtectionAttempt,
@@ -4450,9 +4717,20 @@ private fun AuthenticatedVoxStageApp(
                                     )
                                 }
 
-                                composable(ROUTE_DM) { backStack ->
+                                composable(
+                                    route = ROUTE_DM,
+                                    arguments = listOf(
+                                        navArgument("threadId") { type = NavType.StringType },
+                                        navArgument("invisible") {
+                                            type = NavType.StringType
+                                            defaultValue = "false"
+                                            nullable = true
+                                        }
+                                    )
+                                ) { backStack ->
                                     val threadId = backStack.arguments?.getString("threadId").orEmpty()
-                                    val initialInvisible = backStack.arguments?.getString("invisible")?.toBooleanStrictOrNull() ?: false
+                                    val initialInvisible = backStack.arguments?.getString("invisible")
+                                        ?.equals("true", ignoreCase = true) == true
                                     if (threadId.isNotBlank()) {
                                         val dmViewModel: DirectChatViewModel = viewModel(
                                             key = "dm_${currentUserId}_$threadId",
@@ -4660,7 +4938,7 @@ private fun AuthenticatedVoxStageApp(
                                             activeSubscription = targetSub,
                                             viewerIsAdultVerified = viewerIsAdultVerified,
                                             isProcessingWallet = isWalletBusy,
-                                            onRequestAgeVerification = {},
+                                            onRequestAgeVerification = { showAgeVerificationDialog = true },
                                             onBack = { stepBackOneScreen() },
                                             onOpenUserProfile = ::openUserProfile,
                                             onMessageUser = { otherUid, otherName, otherColor, otherTier ->
@@ -4708,6 +4986,16 @@ private fun AuthenticatedVoxStageApp(
                                     }
                                 }
                             }
+                        }
+                        if (useRightSideRail) {
+                            CompactPhoneSideRail(
+                                destinations = activeNavDestinations,
+                                isSelected = ::isNavDestSelected,
+                                badgeCountFor = ::navBadgeCountFor,
+                                onSelect = { navigateToTopTab(it.route) },
+                                dividerOnEnd = false,
+                                modifier = Modifier.testTag("right_side_rail_nav_bar")
+                            )
                         }
                     }
                 }
@@ -5340,13 +5628,14 @@ private fun AuthenticatedVoxStageApp(
                 )
 
                 val ownerInvisibleMonitor by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
-                LaunchedEffect(isAppOwner, currentUserId) {
-                    if (!isAppOwner || currentUserId.isBlank()) {
+                val canMonitorPttInvisibly = realStaffCapabilities.isAdmin
+                LaunchedEffect(canMonitorPttInvisibly, currentUserId) {
+                    if (!canMonitorPttInvisibly || currentUserId.isBlank()) {
                         LivePttSessionManager.stopOwnerInvisiblePttListenIn()
                     }
                 }
                 OwnerInvisiblePttListenBar(
-                    monitorState = if (isAppOwner && !isLockScreenOpen) ownerInvisibleMonitor else null,
+                    monitorState = if (canMonitorPttInvisibly && !isLockScreenOpen) ownerInvisibleMonitor else null,
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
@@ -5963,6 +6252,21 @@ private fun AuthenticatedVoxStageApp(
                     )
                 }
 
+                if (showAgeVerificationDialog) {
+                    com.example.ui.components.AgeVerificationDialog(
+                        userEmail = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email,
+                        onConfirmBirthYear = { birthYear, verificationSource ->
+                            mainViewModel.verifyAge18Plus(
+                                birthYear = birthYear,
+                                verificationSource = verificationSource
+                            ) {
+                                showAgeVerificationDialog = false
+                            }
+                        },
+                        onDismiss = { showAgeVerificationDialog = false }
+                    )
+                }
+
                 notifViewerPost?.let { targetPost ->
                     val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
                     val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
@@ -6155,3 +6459,105 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 }
+
+@Composable
+private fun CompactPhoneSideRail(
+    destinations: List<TopDestination>,
+    isSelected: (TopDestination) -> Boolean,
+    badgeCountFor: (TopDestination) -> Int,
+    onSelect: (TopDestination) -> Unit,
+    dividerOnEnd: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        if (!dividerOnEnd) {
+            VerticalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .width(56.dp)
+                .fillMaxHeight()
+                .padding(vertical = 10.dp, horizontal = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)
+        ) {
+            destinations.forEach { dest ->
+                val selected = isSelected(dest)
+                val badgeCount = badgeCountFor(dest)
+                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else Color.Transparent
+                        )
+                        .clickable { onSelect(dest) }
+                        .padding(horizontal = 2.dp, vertical = 6.dp)
+                        .testTag(dest.testTag),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                ) {
+                    if (badgeCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(
+                                    containerColor = LiveCoral,
+                                    contentColor = Color.White
+                                ) {
+                                    Text(
+                                        text = if (badgeCount > 9) "9+" else "$badgeCount",
+                                        fontSize = 8.5.sp
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                contentDescription = dest.label,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                            contentDescription = dest.label,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            letterSpacing = (-0.2).sp
+                        ),
+                        color = tint,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        if (dividerOnEnd) {
+            VerticalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            )
+        }
+    }
+}
+

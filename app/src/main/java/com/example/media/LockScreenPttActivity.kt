@@ -148,6 +148,7 @@ import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.StaffTier
+import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.FriendCustomizationPrefs
@@ -163,8 +164,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -222,12 +225,364 @@ class LockScreenPttActivity : ComponentActivity() {
     private var isLockScreenCustomBgUnlocked by mutableStateOf(false)
     private var lockScreenLayoutId by mutableStateOf(LockScreenLayoutOption.CLASSIC_WALKIE.id)
     private var isLockScreenLayoutsUnlocked by mutableStateOf(false)
-    private var matchedAppTheme by mutableStateOf(AppThemeOption.MIDNIGHT_DARK)
+    private var matchedAppTheme by mutableStateOf(AppThemeOption.CLASSIC_LIGHT)
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var messageHistoryByThreadId by mutableStateOf<Map<String, List<LockScreenDmMessageItem>>>(emptyMap())
     private var isReactingToDm by mutableStateOf(false)
     private var pttSpamAlertDialog by mutableStateOf<LivePttSessionManager.PttSpamAlertEvent?>(null)
     private var pendingLockScreenPttConnect: Pair<String, String>? = null
+    private var pendingLockScreenVoiceCall: Pair<String, String>? = null
+    private val voiceCallRepository by lazy { VoxStageRepository(applicationContext) }
+    private var lockScreenOutgoingCallThreadId by mutableStateOf<String?>(null)
+    private var lockScreenOutgoingCallId by mutableStateOf<String?>(null)
+    private var lockScreenOutgoingCallPeerName by mutableStateOf("")
+    private var isLockScreenVoiceCallBusy by mutableStateOf(false)
+    private var voiceCallSignalListener: ListenerRegistration? = null
+    private var outgoingCallTimeoutJob: Job? = null
+
+    private fun clearLockScreenVoiceCallSignalTracking(stopRingtone: Boolean) {
+        outgoingCallTimeoutJob?.cancel()
+        outgoingCallTimeoutJob = null
+        voiceCallSignalListener?.remove()
+        voiceCallSignalListener = null
+        lockScreenOutgoingCallThreadId = null
+        lockScreenOutgoingCallId = null
+        lockScreenOutgoingCallPeerName = ""
+        if (stopRingtone) {
+            CallRingtoneEngine.stopAll()
+        }
+    }
+
+    private fun resolveMyDisplayNameForThread(thread: DirectThread, uid: String): String {
+        val fromThread = when (uid) {
+            thread.userAId -> thread.userAName
+            thread.userBId -> thread.userBName
+            else -> thread.participantNamesById[uid].orEmpty()
+        }.trim()
+        if (fromThread.isNotBlank()) return fromThread.take(40)
+        return Firebase.auth.currentUser?.displayName?.trim()?.ifBlank { "Member" }?.take(40) ?: "Member"
+    }
+
+    private fun toggleLockScreenVoiceCall(threadId: String, peerName: String) {
+        if (isLockScreenVoiceCallBusy) return
+        LivePttSessionManager.triggerPttHaptic(this)
+
+        // 1) If already in an active voice call, end it immediately (and restore paused PTT).
+        if (PrivateVoiceCallSessionManager.isVoiceCallActive.value) {
+            endActiveLockScreenVoiceCall()
+            return
+        }
+
+        // 2) If currently ringing an outgoing call from lock screen, cancel it.
+        val outgoingTid = lockScreenOutgoingCallThreadId
+        val outgoingCallId = lockScreenOutgoingCallId
+        if (!outgoingTid.isNullOrBlank()) {
+            cancelLockScreenOutgoingVoiceCall(outgoingTid, outgoingCallId, timedOut = false)
+            return
+        }
+
+        // 3) Otherwise start or answer a voice call with the target DM.
+        val cleanThreadId = threadId.trim()
+        val cleanPeer = peerName.trim().ifBlank { "Private Chat" }
+        if (cleanThreadId.isBlank()) {
+            replyFeedbackIsError = false
+            replyFeedbackMessage = "Open or select a DM first to start a voice call."
+            return
+        }
+
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            pendingLockScreenVoiceCall = cleanThreadId to cleanPeer
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                203
+            )
+            return
+        }
+
+        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(cleanThreadId)
+        if (!allowed) {
+            replyFeedbackIsError = true
+            replyFeedbackMessage = reason ?: "You can only be in 1 voice call at a time."
+            return
+        }
+        val (quotaOk, quotaMsg) = UsageQuotaManager.canUseVoiceCall(triggerPrompt = false)
+        if (!quotaOk) {
+            replyFeedbackIsError = true
+            replyFeedbackMessage = quotaMsg ?: "Voice call limit reached."
+            return
+        }
+
+        if (isDictating) cancelDictation()
+        isLockScreenVoiceCallBusy = true
+        activityScope.launch {
+            try {
+                val uid = Firebase.auth.currentUser?.uid.orEmpty()
+                if (uid.isBlank()) {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = "Sign in to VOX to start a voice call."
+                    return@launch
+                }
+                val db = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+                val snap = db.collection("directThreads").document(cleanThreadId).get().await()
+                val thread = snap.toObject(DirectThread::class.java)?.copy(id = snap.id)
+                if (thread == null) {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = "Could not load that chat for a voice call."
+                    return@launch
+                }
+                if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(uid)) {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = "Voice calls are not available in this chat."
+                    return@launch
+                }
+                if (thread.isBlockedByGroupAdminTalking(uid)) {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = "Group DM Admin has priority mic right now."
+                    return@launch
+                }
+
+                val myName = resolveMyDisplayNameForThread(thread, uid)
+                val displayPeer = thread.displayTitle(uid).ifBlank { cleanPeer }
+
+                // If someone is already ringing us OR a voice call is already active in this thread, join right away.
+                if (thread.isIncomingVoiceCallRingingFor(uid) ||
+                    (thread.voiceCallState == DirectThread.VOICE_CALL_ACTIVE && thread.voiceCallId.isNotBlank())
+                ) {
+                    CallRingtoneEngine.stopAll()
+                    voiceCallRepository.acceptDirectThreadVoiceCall(thread)
+                        .onSuccess {
+                            connectLockScreenAcceptedVoiceCall(
+                                thread = thread,
+                                uid = uid,
+                                myName = myName,
+                                peerName = displayPeer,
+                                callId = thread.voiceCallId
+                            )
+                        }
+                        .onFailure { err ->
+                            replyFeedbackIsError = true
+                            replyFeedbackMessage = err.message ?: "Could not join voice call."
+                        }
+                    return@launch
+                }
+
+                // Start a fresh outgoing ringing voice call.
+                voiceCallRepository.startDirectThreadVoiceCallRing(thread, myName)
+                    .onSuccess { callId ->
+                        lockScreenOutgoingCallThreadId = thread.id
+                        lockScreenOutgoingCallId = callId
+                        lockScreenOutgoingCallPeerName = displayPeer
+                        CallRingtoneEngine.startOutgoingRingback(applicationContext, callId)
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = "Calling $displayPeer…"
+                        attachLockScreenVoiceCallListener(
+                            db = db,
+                            thread = thread,
+                            uid = uid,
+                            myName = myName,
+                            peerName = displayPeer,
+                            expectedCallId = callId
+                        )
+                        outgoingCallTimeoutJob?.cancel()
+                        outgoingCallTimeoutJob = activityScope.launch {
+                            delay(45_000L)
+                            if (lockScreenOutgoingCallThreadId == thread.id &&
+                                lockScreenOutgoingCallId == callId &&
+                                !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+                            ) {
+                                cancelLockScreenOutgoingVoiceCall(thread.id, callId, timedOut = true)
+                            }
+                        }
+                    }
+                    .onFailure { err ->
+                        clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+                        replyFeedbackIsError = true
+                        replyFeedbackMessage = err.message ?: "Could not start voice call."
+                    }
+            } catch (e: Exception) {
+                clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+                replyFeedbackIsError = true
+                replyFeedbackMessage = e.message ?: "Unable to start voice call right now."
+            } finally {
+                isLockScreenVoiceCallBusy = false
+            }
+        }
+    }
+
+    private fun attachLockScreenVoiceCallListener(
+        db: FirebaseFirestore,
+        thread: DirectThread,
+        uid: String,
+        myName: String,
+        peerName: String,
+        expectedCallId: String
+    ) {
+        voiceCallSignalListener?.remove()
+        voiceCallSignalListener = db.collection("directThreads").document(thread.id)
+            .addSnapshotListener { snapshot, _ ->
+                val updated = snapshot?.toObject(DirectThread::class.java)?.copy(id = snapshot.id)
+                    ?: return@addSnapshotListener
+                if (expectedCallId.isNotBlank() && updated.voiceCallId != expectedCallId) return@addSnapshotListener
+
+                when (updated.voiceCallState) {
+                    DirectThread.VOICE_CALL_ACTIVE -> {
+                        if (lockScreenOutgoingCallId == expectedCallId &&
+                            !PrivateVoiceCallSessionManager.isVoiceCallActiveFor(thread.id)
+                        ) {
+                            outgoingCallTimeoutJob?.cancel()
+                            outgoingCallTimeoutJob = null
+                            lockScreenOutgoingCallThreadId = null
+                            lockScreenOutgoingCallId = null
+                            lockScreenOutgoingCallPeerName = ""
+                            CallRingtoneEngine.stopAll()
+                            activityScope.launch {
+                                connectLockScreenAcceptedVoiceCall(
+                                    thread = updated,
+                                    uid = uid,
+                                    myName = myName,
+                                    peerName = peerName,
+                                    callId = expectedCallId
+                                )
+                            }
+                        }
+                    }
+
+                    DirectThread.VOICE_CALL_REJECTED -> {
+                        clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = "$peerName declined the voice call."
+                    }
+
+                    DirectThread.VOICE_CALL_ENDED -> {
+                        val wasActiveHere = PrivateVoiceCallSessionManager.isVoiceCallActiveFor(thread.id)
+                        clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+                        if (wasActiveHere) {
+                            val restored = PrivateVoiceCallSessionManager.endCallForThread(applicationContext, thread.id)
+                            replyFeedbackIsError = false
+                            replyFeedbackMessage = if (restored) {
+                                "$peerName ended the call — PTT restored."
+                            } else {
+                                "$peerName ended the voice call."
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    private suspend fun connectLockScreenAcceptedVoiceCall(
+        thread: DirectThread,
+        uid: String,
+        myName: String,
+        peerName: String,
+        callId: String
+    ) {
+        LivePttSessionManager.pauseAllPttForVoiceCall(applicationContext)
+        PrivateVoiceCallSessionManager.setActiveVoiceCallId(callId)
+        val result = PrivateVoiceCallSessionManager.connectForThread(
+            context = applicationContext,
+            threadId = thread.id,
+            peerName = peerName,
+            userId = uid,
+            displayName = myName,
+            markAsVoiceCall = true,
+            isExplicitVoiceCall = true,
+            isListenOnly = false,
+            startForegroundService = true
+        )
+        if (result.isFailure) {
+            PrivateVoiceCallSessionManager.setActiveVoiceCallId(null)
+            LivePttSessionManager.resumePausedPttAfterVoiceCall(applicationContext)
+            replyFeedbackIsError = true
+            replyFeedbackMessage = result.exceptionOrNull()?.message ?: "Could not connect voice call."
+            return
+        }
+        PrivateVoiceCallSessionManager.setActiveVoiceCallId(callId)
+        PrivateVoiceCallSessionManager.setRemoteAudioMuted(applicationContext, false)
+        PrivateVoiceCallSessionManager.setMicEnabled(
+            context = applicationContext,
+            threadId = thread.id,
+            peerName = peerName,
+            enabled = true,
+            markExplicitVoiceCall = true
+        )
+        if (thread.isGroupAdmin(uid)) {
+            runCatching { voiceCallRepository.setGroupDmAdminTalking(thread.id, true) }
+        }
+        if (voiceCallSignalListener == null && callId.isNotBlank()) {
+            val db = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+            attachLockScreenVoiceCallListener(
+                db = db,
+                thread = thread,
+                uid = uid,
+                myName = myName,
+                peerName = peerName,
+                expectedCallId = callId
+            )
+        }
+        refreshPhoneVolumePercent()
+        replyFeedbackIsError = false
+        replyFeedbackMessage = "Voice call connected with $peerName"
+    }
+
+    private fun cancelLockScreenOutgoingVoiceCall(
+        threadId: String,
+        callId: String?,
+        timedOut: Boolean
+    ) {
+        val peerName = lockScreenOutgoingCallPeerName.ifBlank { "Private Chat" }
+        clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+        replyFeedbackIsError = false
+        replyFeedbackMessage = if (timedOut) "No answer from $peerName." else "Call cancelled."
+        activityScope.launch {
+            runCatching {
+                val uid = Firebase.auth.currentUser?.uid.orEmpty()
+                val db = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+                val snap = db.collection("directThreads").document(threadId).get().await()
+                val thread = snap.toObject(DirectThread::class.java)?.copy(id = snap.id) ?: return@runCatching
+                voiceCallRepository.endDirectThreadVoiceCall(
+                    thread = thread,
+                    expectedCallId = callId,
+                    endedByName = resolveMyDisplayNameForThread(thread, uid),
+                    wasMissed = !thread.isGroup
+                )
+            }
+        }
+    }
+
+    private fun endActiveLockScreenVoiceCall() {
+        val activeTid = PrivateVoiceCallSessionManager.activeThreadId.value
+        val activeCallId = PrivateVoiceCallSessionManager.activeVoiceCallId.value
+        clearLockScreenVoiceCallSignalTracking(stopRingtone = true)
+        val restoredPtt = PrivateVoiceCallSessionManager.endAnyActiveCall(applicationContext)
+        replyFeedbackIsError = false
+        replyFeedbackMessage = if (restoredPtt) {
+            "Voice call ended — PTT restored."
+        } else {
+            "Voice call ended."
+        }
+        if (!activeTid.isNullOrBlank()) {
+            activityScope.launch {
+                runCatching {
+                    val uid = Firebase.auth.currentUser?.uid.orEmpty()
+                    val db = FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+                    val snap = db.collection("directThreads").document(activeTid).get().await()
+                    val thread = snap.toObject(DirectThread::class.java)?.copy(id = snap.id) ?: return@runCatching
+                    voiceCallRepository.endDirectThreadVoiceCall(
+                        thread = thread,
+                        expectedCallId = activeCallId,
+                        endedByName = resolveMyDisplayNameForThread(thread, uid),
+                        forceEndSession = true
+                    )
+                }
+            }
+        }
+    }
 
     private fun connectPttLiveForTarget(threadId: String, peerName: String) {
         val cleanThreadId = threadId.trim()
@@ -284,6 +639,15 @@ class LockScreenPttActivity : ComponentActivity() {
                 replyFeedbackIsError = true
                 replyFeedbackMessage = "Microphone permission is needed to connect PTT Live."
             }
+        } else if (requestCode == 203) {
+            val pending = pendingLockScreenVoiceCall
+            pendingLockScreenVoiceCall = null
+            if (pending != null && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                toggleLockScreenVoiceCall(pending.first, pending.second)
+            } else if (pending != null) {
+                replyFeedbackIsError = true
+                replyFeedbackMessage = "Microphone permission is needed for voice calls."
+            }
         }
     }
 
@@ -302,7 +666,9 @@ class LockScreenPttActivity : ComponentActivity() {
             am?.mode == AudioManager.MODE_IN_CALL
         val pttActive = LivePttSessionManager.isConnected.value ||
             LivePttSessionManager.isConnecting.value
-        return inComm || pttActive
+        val voiceCallActive = PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+            PrivateVoiceCallSessionManager.isConnecting.value
+        return inComm || pttActive || voiceCallActive
     }
 
     private fun activeVolumeStream(): Int {
@@ -616,6 +982,9 @@ class LockScreenPttActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         activeInstanceRef = java.lang.ref.WeakReference(this)
         isPreviewLaunch = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
         val isManualLaunch = intent?.getBooleanExtra(EXTRA_MANUAL_LAUNCH, false) == true
@@ -811,6 +1180,12 @@ class LockScreenPttActivity : ComponentActivity() {
                         )
                         replyFeedbackIsError = false
                         replyFeedbackMessage = "Disconnected from PTT Live."
+                    },
+                    isOutgoingVoiceCallRinging = !lockScreenOutgoingCallThreadId.isNullOrBlank(),
+                    outgoingVoiceCallPeerName = lockScreenOutgoingCallPeerName,
+                    isVoiceCallBusy = isLockScreenVoiceCallBusy,
+                    onToggleVoiceCall = { threadId, peerName ->
+                        toggleLockScreenVoiceCall(threadId, peerName)
                     },
                     onClose = { dismissLockScreenUntilNextScreenOff() }
                 )
@@ -1495,6 +1870,7 @@ class LockScreenPttActivity : ComponentActivity() {
         LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
         cancelStopGrace()
         cancelFallbackCommit()
+        clearLockScreenVoiceCallSignalTracking(stopRingtone = !lockScreenOutgoingCallThreadId.isNullOrBlank())
         destroySpeechRecognizer()
         activityScope.cancel()
         super.onDestroy()
@@ -1996,6 +2372,10 @@ private fun LockScreenPttContent(
     onSetPhoneVolumePercent: (Int) -> Unit,
     onConnectPttLive: (threadId: String, peerName: String) -> Unit,
     onDisconnectPttLive: (threadId: String?) -> Unit,
+    isOutgoingVoiceCallRinging: Boolean,
+    outgoingVoiceCallPeerName: String,
+    isVoiceCallBusy: Boolean,
+    onToggleVoiceCall: (threadId: String, peerName: String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2003,6 +2383,11 @@ private fun LockScreenPttContent(
     val peerName by LivePttSessionManager.activePeerName.collectAsStateWithLifecycle()
     val isConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
     val isConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val isVoiceCallConnectingFlow by PrivateVoiceCallSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
+    val activeVoiceCallPeerName by PrivateVoiceCallSessionManager.activePeerName.collectAsStateWithLifecycle()
+    val isVoiceCallConnecting = isVoiceCallBusy || isVoiceCallConnectingFlow
     val isLockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
     val isTransmitting by LivePttSessionManager.isTransmitting.collectAsStateWithLifecycle()
     val remoteSpeakingName by LivePttSessionManager.remoteSpeakingName.collectAsStateWithLifecycle()
@@ -2527,6 +2912,9 @@ private fun LockScreenPttContent(
 
         val activeHeaderDm = if (voiceReplyModeActive) recentDm else effectiveDmList.firstOrNull { it.threadId == effectivePttThreadId }
         val statusText = when {
+            isVoiceCallActive -> "ON VOICE CALL • ${activeVoiceCallPeerName.ifBlank { "Private Chat" }}"
+            isOutgoingVoiceCallRinging -> "RINGING ${outgoingVoiceCallPeerName.ifBlank { "Private Chat" }}…"
+            isVoiceCallConnecting -> "CONNECTING VOICE CALL…"
             voiceReplyModeActive && isSendingReply -> "SENDING VOICE-TO-TEXT REPLY…"
             voiceReplyModeActive && isDictating -> "LISTENING • Release or tap PTT to send"
             voiceReplyModeActive -> "VOICE-TO-TEXT • Press or hold PTT"
@@ -2602,7 +2990,12 @@ private fun LockScreenPttContent(
             livePttTranscript = livePttTranscript,
             lastPttTranscriptFeedback = lastPttTranscriptFeedback,
             beepFeedbackText = beepFeedbackText,
-            beepFeedbackIsError = beepFeedbackIsError
+            beepFeedbackIsError = beepFeedbackIsError,
+            isVoiceCallActive = isVoiceCallActive,
+            isVoiceCallRinging = isOutgoingVoiceCallRinging,
+            isVoiceCallConnecting = isVoiceCallConnecting,
+            activeVoiceCallThreadId = activeVoiceCallThreadId,
+            activeVoiceCallPeerName = activeVoiceCallPeerName.ifBlank { outgoingVoiceCallPeerName }
         )
         val stageActions = LockScreenStageActions(
             onSelectLayout = onSelectLockScreenLayout,
@@ -2610,6 +3003,7 @@ private fun LockScreenPttContent(
             onClose = onClose,
             onConnectPttLive = onConnectPttLive,
             onDisconnectPttLive = { onDisconnectPttLive(effectivePttThreadId) },
+            onToggleVoiceCall = onToggleVoiceCall,
             onSendBeep = {
                 LivePttSessionManager.sendPttBeep(
                     context = context,
@@ -2644,6 +3038,33 @@ private fun LockScreenPttContent(
 
             LockScreenLayoutOption.EXECUTIVE_DECK -> {
                 ExecutiveCompactLockScreenStage(
+                    context = context,
+                    state = stageUiState,
+                    actions = stageActions,
+                    recentDmSection = recentDmSection
+                )
+            }
+
+            LockScreenLayoutOption.COMMAND_CONSOLE -> {
+                CommandConsoleLockScreenStage(
+                    context = context,
+                    state = stageUiState,
+                    actions = stageActions,
+                    recentDmSection = recentDmSection
+                )
+            }
+
+            LockScreenLayoutOption.MINIMAL_DRIVE -> {
+                MinimalDriveLockScreenStage(
+                    context = context,
+                    state = stageUiState,
+                    actions = stageActions,
+                    recentDmSection = recentDmSection
+                )
+            }
+
+            LockScreenLayoutOption.TACTICAL_SPLIT -> {
+                BroadcastProLockScreenStage(
                     context = context,
                     state = stageUiState,
                     actions = stageActions,
@@ -2692,9 +3113,16 @@ private fun LockScreenPttContent(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        LockScreenVoiceCallIconButton(
+                            state = stageUiState,
+                            actions = stageActions,
+                            shape = CircleShape,
+                            idleContainerColor = Color.Black.copy(alpha = 0.36f),
+                            idleBorderColor = Color(0xFF34D399).copy(alpha = 0.65f)
+                        )
                         LockScreenConnectPttIconButton(
                             state = stageUiState,
                             actions = stageActions,
@@ -3324,8 +3752,11 @@ internal fun LockScreenRecentDmCard(
 ) {
     val accentBlue = Color(0xFF38BDF8)
     val isHighlighted = isSelected || isReactionPickerOpen
-    val isGlass = layoutOption == LockScreenLayoutOption.CLEAN_STUDIO_GLASS
-    val isExec = layoutOption == LockScreenLayoutOption.EXECUTIVE_DECK
+    val isGlass = layoutOption == LockScreenLayoutOption.CLEAN_STUDIO_GLASS ||
+        layoutOption == LockScreenLayoutOption.MINIMAL_DRIVE
+    val isExec = layoutOption == LockScreenLayoutOption.EXECUTIVE_DECK ||
+        layoutOption == LockScreenLayoutOption.COMMAND_CONSOLE ||
+        layoutOption == LockScreenLayoutOption.TACTICAL_SPLIT
     val cardShape = RoundedCornerShape(
         when {
             isGlass -> 22.dp

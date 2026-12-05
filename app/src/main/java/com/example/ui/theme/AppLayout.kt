@@ -15,17 +15,17 @@ enum class AppLayoutOption(
     val subtitle: String,
     val isVipOrStaffOnly: Boolean
 ) {
+    FLOATING_PILL(
+        id = "floating_pill",
+        label = "Floating Capsule",
+        subtitle = "Default floating dock",
+        isVipOrStaffOnly = false
+    ),
     CLASSIC_DOCK(
         id = "classic_dock",
         label = "Classic Dock",
         subtitle = "Standard bottom bar",
         isVipOrStaffOnly = false
-    ),
-    FLOATING_PILL(
-        id = "floating_pill",
-        label = "Floating Capsule",
-        subtitle = "Rounded floating dock",
-        isVipOrStaffOnly = true
     ),
     SIDE_RAIL(
         id = "side_rail",
@@ -43,6 +43,24 @@ enum class AppLayoutOption(
         id = "compact_zen",
         label = "Minimal Zen",
         subtitle = "Slim compact dock",
+        isVipOrStaffOnly = true
+    ),
+    GLASS_CAPSULE(
+        id = "glass_capsule",
+        label = "Frosted Capsule",
+        subtitle = "Glass expanding dock",
+        isVipOrStaffOnly = true
+    ),
+    EXECUTIVE_BAR(
+        id = "executive_bar",
+        label = "Executive Bar",
+        subtitle = "Top-accent studio bar",
+        isVipOrStaffOnly = true
+    ),
+    RIGHT_RAIL(
+        id = "right_rail",
+        label = "Right Thumb Rail",
+        subtitle = "Right-edge thumb rail",
         isVipOrStaffOnly = true
     );
 
@@ -62,7 +80,7 @@ object AppLayoutPreferences {
     private const val PREFS_NAME = "vox_app_layout_prefs"
     private const val KEY_LAYOUT_ID = "selected_app_layout_id"
 
-    private val _selectedLayout = MutableStateFlow(AppLayoutOption.CLASSIC_DOCK)
+    private val _selectedLayout = MutableStateFlow(AppLayoutOption.FLOATING_PILL)
     val selectedLayout: StateFlow<AppLayoutOption> = _selectedLayout.asStateFlow()
 
     @Volatile
@@ -75,7 +93,7 @@ object AppLayoutPreferences {
             val savedId = context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_LAYOUT_ID, null)
-            _selectedLayout.value = AppLayoutOption.fromId(savedId) ?: AppLayoutOption.CLASSIC_DOCK
+            _selectedLayout.value = AppLayoutOption.fromId(savedId) ?: AppLayoutOption.FLOATING_PILL
         }
     }
 
@@ -95,9 +113,9 @@ object AppLayoutPreferences {
         selected: AppLayoutOption?,
         allowCustomLayouts: Boolean
     ): AppLayoutOption {
-        val candidate = selected ?: AppLayoutOption.CLASSIC_DOCK
+        val candidate = selected ?: AppLayoutOption.FLOATING_PILL
         return if (!allowCustomLayouts && candidate.isVipOrStaffOnly) {
-            AppLayoutOption.CLASSIC_DOCK
+            AppLayoutOption.FLOATING_PILL
         } else {
             candidate
         }

@@ -529,12 +529,12 @@ fun GiftProPassRecipientDialog(
                                             } else if (isFriend) {
                                                 Surface(
                                                     shape = RoundedCornerShape(999.dp),
-                                                    color = SnapBlue.copy(alpha = 0.16f)
+                                                    color = MaterialTheme.colorScheme.primaryContainer
                                                 ) {
                                                     Text(
                                                         text = "FRIEND",
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = SnapBlue,
+                                                        color = MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                                     )
                                                 }

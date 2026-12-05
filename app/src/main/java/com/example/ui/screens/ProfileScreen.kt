@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -125,6 +126,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -209,7 +211,9 @@ import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
+import com.example.ui.theme.RoomLeaderPurpleDark
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.readableOnCurrentTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -715,269 +719,294 @@ fun ProfileScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Sticky Compact Profile Header & Single-Row Chat-Style Navigation Pills
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 2.dp,
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
-                .testTag("profile_sticky_header")
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            val isNarrowPane = maxWidth < 355.dp
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_sticky_header")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (isNarrowPane) 10.dp else 16.dp,
+                                vertical = if (isNarrowPane) 8.dp else 10.dp
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "My Profile",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        // Compact live status pill (tap to switch status from anywhere in Profile)
-                        Box {
-                            val statusColor = when (currentAppearanceStatus) {
-                                PresenceStatus.ONLINE -> SafetyEmerald
-                                PresenceStatus.IDLE -> ModAmber
-                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                            Surface(
-                                onClick = { showQuickStatusMenu = true },
-                                shape = RoundedCornerShape(999.dp),
-                                color = statusColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
-                                modifier = Modifier.testTag("profile_header_status_pill")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    PresenceStatusDot(status = currentAppearanceStatus, size = 7.dp)
-                                    Text(
-                                        text = if (!ownIdleLastSeenText.isNullOrBlank()) {
-                                            "${currentAppearanceStatus.label} · $ownIdleLastSeenText"
-                                        } else {
-                                            currentAppearanceStatus.label
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = statusColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 5.dp else 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (isNarrowPane) "Profile" else "My Profile",
+                                style = (if (isNarrowPane) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                                    .copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            // Compact live status pill (tap to switch status from anywhere in Profile)
+                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                                val statusColor = when (currentAppearanceStatus) {
+                                    PresenceStatus.ONLINE -> SafetyEmerald
+                                    PresenceStatus.IDLE -> ModAmber
+                                    PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                            }
-                            androidx.compose.material3.DropdownMenu(
-                                expanded = showQuickStatusMenu,
-                                onDismissRequest = { showQuickStatusMenu = false }
-                            ) {
-                                PresenceStatus.entries.forEach { option ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                PresenceStatusDot(status = option, size = 9.dp)
-                                                Text(
-                                                    text = option.label,
-                                                    fontWeight = if (currentAppearanceStatus == option) {
-                                                        FontWeight.ExtraBold
-                                                    } else {
-                                                        FontWeight.Medium
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            showQuickStatusMenu = false
-                                            optimisticAppearance = option
-                                            onChangeAppearanceStatus(option)
-                                        },
-                                        modifier = Modifier.testTag("profile_quick_status_${option.name}")
-                                    )
+                                Surface(
+                                    onClick = { showQuickStatusMenu = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = statusColor.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
+                                    modifier = Modifier.testTag("profile_header_status_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = if (isNarrowPane) 6.dp else 8.dp,
+                                            vertical = if (isNarrowPane) 3.dp else 4.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        PresenceStatusDot(status = currentAppearanceStatus, size = 6.dp)
+                                        Text(
+                                            text = if (!isNarrowPane && !ownIdleLastSeenText.isNullOrBlank()) {
+                                                "${currentAppearanceStatus.label} · $ownIdleLastSeenText"
+                                            } else {
+                                                currentAppearanceStatus.label
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (isNarrowPane) 10.sp else 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = statusColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = showQuickStatusMenu,
+                                    onDismissRequest = { showQuickStatusMenu = false }
+                                ) {
+                                    PresenceStatus.entries.forEach { option ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    PresenceStatusDot(status = option, size = 9.dp)
+                                                    Text(
+                                                        text = option.label,
+                                                        fontWeight = if (currentAppearanceStatus == option) {
+                                                            FontWeight.ExtraBold
+                                                        } else {
+                                                            FontWeight.Medium
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                showQuickStatusMenu = false
+                                                optimisticAppearance = option
+                                                onChangeAppearanceStatus(option)
+                                            },
+                                            modifier = Modifier.testTag("profile_quick_status_${option.name}")
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            onClick = { showQuickLayoutDialog = true },
-                            shape = CircleShape,
-                            color = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.CLASSIC_DOCK) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.CLASSIC_DOCK) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .testTag("profile_top_layout_button")
+                        val headerBtnSize = if (isNarrowPane) 32.dp else 38.dp
+                        val headerIconSize = if (isNarrowPane) 16.dp else 19.dp
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 4.dp else 6.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Layers,
-                                    contentDescription = "Choose App Layout",
-                                    tint = if (canUseCustomAppLayouts) {
+                            Surface(
+                                onClick = { showQuickLayoutDialog = true },
+                                shape = CircleShape,
+                                color = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
-                                        ModAmber
-                                    },
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .size(headerBtnSize)
+                                    .testTag("profile_top_layout_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Layers,
+                                        contentDescription = "Choose App Layout",
+                                        tint = if (canUseCustomAppLayouts) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            ModAmber
+                                        },
+                                        modifier = Modifier.size(headerIconSize)
+                                    )
+                                }
                             }
-                        }
-                        Surface(
-                            onClick = { showWelcomeGuide = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("profile_top_help_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.HelpOutline,
-                                    contentDescription = "Open VOX Quick Tour",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                            Surface(
+                                onClick = { showWelcomeGuide = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .size(headerBtnSize)
+                                    .testTag("profile_top_help_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HelpOutline,
+                                        contentDescription = "Open VOX Quick Tour",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(headerIconSize)
+                                    )
+                                }
                             }
+                            Surface(
+                                onClick = {
+                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 0)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                shape = CircleShape,
+                                color = if (selectedTab == 1) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .size(headerBtnSize)
+                                    .testTag("profile_top_settings_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Open Profile Settings",
+                                        tint = if (selectedTab == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(if (isNarrowPane) 16.dp else 18.dp)
+                                    )
+                                }
+                            }
+                            TopBarSafetyShieldButton(
+                                badgeCount = safetyBadgeCount,
+                                onClick = onOpenSafety,
+                                circleSize = if (isNarrowPane) 32.dp else 36.dp,
+                                iconSize = if (isNarrowPane) 16.dp else 18.dp,
+                                touchWidth = if (isNarrowPane) 34.dp else 44.dp
+                            )
                         }
-                        Surface(
+                    }
+
+                    // All 5 Profile Quick Navigation Buttons Fit Cleanly Side-by-Side (No Horizontal Scrolling)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isNarrowPane) 6.dp else 10.dp)
+                            .padding(bottom = 10.dp)
+                            .testTag("profile_top_icon_tabs"),
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 3.dp else 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileNavPill(
+                            label = "Posts",
+                            count = myPosts.size,
+                            icon = Icons.Rounded.DynamicFeed,
+                            selected = selectedTab == 0,
+                            compact = isNarrowPane,
                             onClick = {
-                                navigateProfileSubTab(nextTab = 1, nextSubTab = 0)
+                                navigateProfileSubTab(nextTab = 0)
                                 scope.launch { profileListState.animateScrollToItem(0) }
                             },
-                            shape = CircleShape,
-                            color = if (selectedTab == 1) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                            ),
                             modifier = Modifier
-                                .size(38.dp)
-                                .testTag("profile_top_settings_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "Open Profile Settings",
-                                    tint = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
+                                .weight(1f)
+                                .testTag("profile_top_my_posts_tab")
+                        )
+                        ProfileNavPill(
+                            label = "Friends",
+                            count = effectiveFriendsCount,
+                            icon = Icons.Rounded.Groups,
+                            selected = selectedTab == 2,
+                            compact = isNarrowPane,
+                            onClick = {
+                                navigateProfileSubTab(nextTab = 2)
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_tab_friends")
+                        )
+                        ProfileNavPill(
+                            label = "VIP",
+                            icon = Icons.Rounded.Stars,
+                            selected = selectedTab == 1 && settingsSubTab == 1,
+                            compact = isNarrowPane,
+                            onClick = {
+                                navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_top_vip_tab")
+                        )
+                        ProfileNavPill(
+                            label = "PTT",
+                            icon = Icons.Rounded.Palette,
+                            selected = selectedTab == 1 && settingsSubTab == 2,
+                            compact = isNarrowPane,
+                            onClick = {
+                                navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_top_ptt_tab")
+                        )
+                        ProfileNavPill(
+                            label = "Settings",
+                            icon = Icons.Rounded.Settings,
+                            selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
+                            compact = isNarrowPane,
+                            onClick = {
+                                navigateProfileSubTab(
+                                    nextTab = 1,
+                                    nextSubTab = if (settingsSubTab != 3) 0 else 3
                                 )
-                            }
-                        }
-                        TopBarSafetyShieldButton(
-                            badgeCount = safetyBadgeCount,
-                            onClick = onOpenSafety
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_top_settings_tab")
                         )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 }
-
-                // All 5 Profile Quick Navigation Buttons Fit Cleanly Side-by-Side (No Horizontal Scrolling)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                        .padding(bottom = 10.dp)
-                        .testTag("profile_top_icon_tabs"),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProfileNavPill(
-                        label = "Posts",
-                        count = myPosts.size,
-                        icon = Icons.Rounded.DynamicFeed,
-                        selected = selectedTab == 0,
-                        onClick = {
-                            navigateProfileSubTab(nextTab = 0)
-                            scope.launch { profileListState.animateScrollToItem(0) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("profile_top_my_posts_tab")
-                    )
-                    ProfileNavPill(
-                        label = "Friends",
-                        count = effectiveFriendsCount,
-                        icon = Icons.Rounded.Groups,
-                        selected = selectedTab == 2,
-                        onClick = {
-                            navigateProfileSubTab(nextTab = 2)
-                            scope.launch { profileListState.animateScrollToItem(0) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("profile_tab_friends")
-                    )
-                    ProfileNavPill(
-                        label = "VIP",
-                        icon = Icons.Rounded.Stars,
-                        selected = selectedTab == 1 && settingsSubTab == 1,
-                        onClick = {
-                            navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
-                            scope.launch { profileListState.animateScrollToItem(0) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("profile_top_vip_tab")
-                    )
-                    ProfileNavPill(
-                        label = "PTT",
-                        icon = Icons.Rounded.Palette,
-                        selected = selectedTab == 1 && settingsSubTab == 2,
-                        onClick = {
-                            navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
-                            scope.launch { profileListState.animateScrollToItem(0) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("profile_top_ptt_tab")
-                    )
-                    ProfileNavPill(
-                        label = "Settings",
-                        icon = Icons.Rounded.Settings,
-                        selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
-                        onClick = {
-                            navigateProfileSubTab(
-                                nextTab = 1,
-                                nextSubTab = if (settingsSubTab != 3) 0 else 3
-                            )
-                            scope.launch { profileListState.animateScrollToItem(0) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("profile_top_settings_tab")
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
         }
 
@@ -1737,7 +1766,7 @@ fun ProfileScreen(
                         selectedIndex = settingsSubTab,
                         onSelect = { navigateProfileSubTab(nextTab = 1, nextSubTab = it) },
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedContentColor = Color.White,
+                        selectedContentColor = MaterialTheme.colorScheme.onPrimary,
                         containerTestTag = "profile_settings_sub_tabs",
                         itemTestTagPrefix = "profile_settings_subtab_"
                     )
@@ -1938,7 +1967,7 @@ fun ProfileScreen(
                                                 shape = RoundedCornerShape(999.dp),
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                    selectedLabelColor = Color.White
+                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                                 ),
                                                 modifier = Modifier.testTag("profile_sex_chip_${sexOption.name}")
                                             )
@@ -2361,9 +2390,9 @@ fun ProfileScreen(
                                         }
                                         Text(
                                             text = if (canUseCustomAppLayouts) {
-                                                "VIP Pro & Staff exclusive — switch how VOX navigates across screens"
+                                                "VIP Pro & Staff unlocked — switch how VOX navigates across screens"
                                             } else {
-                                                "Available for VIP Pro, Staff & Admins — unlock 5 custom app layouts"
+                                                "Floating Capsule & Classic Dock included — VIP Pro unlocks 6 extra layouts"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -3181,7 +3210,7 @@ fun ProfileScreen(
                                     } else {
                                         requestedLockLayout
                                     }
-                                    val vipColor = Color(0xFF7C3AED)
+                                    val vipColor = Color(0xFF7C3AED).readableOnCurrentTheme()
 
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
@@ -6036,7 +6065,7 @@ private fun BuyPointsPackageButton(
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = Color.White
+            contentColor = MaterialTheme.colorScheme.onPrimary
         ),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         modifier = modifier.height(52.dp)
@@ -6049,7 +6078,7 @@ private fun BuyPointsPackageButton(
             Text(
                 text = priceLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.9f)
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
             )
         }
     }
@@ -6315,7 +6344,8 @@ private fun ProfileNavPill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    count: Int? = null
+    count: Int? = null,
+    compact: Boolean = false
 ) {
     Surface(
         onClick = onClick,
@@ -6334,27 +6364,28 @@ private fun ProfileNavPill(
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
                 if (count != null) {
                     Text(
                         text = if (count > 99) "99+" else "$count",
                         style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = if (compact) 9.5.sp else 11.sp,
                             fontWeight = FontWeight.ExtraBold
                         ),
-                        color = if (selected) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.90f) else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -6363,9 +6394,11 @@ private fun ProfileNavPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                    fontSize = if (compact) 9.sp else 11.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    letterSpacing = if (compact) (-0.2).sp else 0.sp
                 ),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -6450,6 +6483,15 @@ private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
         )
         LockScreenLayoutOption.EXECUTIVE_DECK -> Brush.verticalGradient(
             listOf(Color(0xFF090D16), Color(0xFF161F30))
+        )
+        LockScreenLayoutOption.COMMAND_CONSOLE -> Brush.verticalGradient(
+            listOf(Color(0xFF0B111E), Color(0xFF17253B))
+        )
+        LockScreenLayoutOption.MINIMAL_DRIVE -> Brush.verticalGradient(
+            listOf(Color(0xFF070B12), Color(0xFF102A43))
+        )
+        LockScreenLayoutOption.TACTICAL_SPLIT -> Brush.verticalGradient(
+            listOf(Color(0xFF0A101D), Color(0xFF182235))
         )
     }
 
@@ -6583,6 +6625,128 @@ private fun LockScreenLayoutMiniPreview(option: LockScreenLayoutOption) {
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0xFF0EA5E9).copy(alpha = 0.85f))
                                 .border(1.dp, Color(0xFF7DD3FC), RoundedCornerShape(6.dp))
+                        )
+                    }
+                }
+            }
+
+            LockScreenLayoutOption.COMMAND_CONSOLE -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        repeat(4) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.22f))
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.85f))
+                            .border(1.dp, Color(0xFF6EE7B7), RoundedCornerShape(6.dp))
+                    )
+                }
+            }
+
+            LockScreenLayoutOption.MINIMAL_DRIVE -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFF0284C7).copy(alpha = 0.80f))
+                            .border(1.dp, Color(0xFF7DD3FC), RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.85f))
+                        )
+                    }
+                }
+            }
+
+            LockScreenLayoutOption.TACTICAL_SPLIT -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1.4f)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.18f))
+                            )
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(0.7f)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color(0xFF10B981).copy(alpha = 0.82f))
+                                .border(1.dp, Color(0xFF6EE7B7), RoundedCornerShape(7.dp))
                         )
                     }
                 }
@@ -6777,6 +6941,123 @@ private fun AppLayoutPreviewDiagram(
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (idx == 0) accent else accent.copy(alpha = 0.4f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            AppLayoutOption.GLASS_CAPSULE -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(0.88f)
+                            .padding(bottom = 2.dp)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.90f))
+                            .border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accent)
+                        )
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.5.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.45f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            AppLayoutOption.EXECUTIVE_BAR -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.28f)
+                                .height(2.dp)
+                                .background(accent)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(4) { idx ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (idx == 0) 10.dp else 6.dp)
+                                        .height(3.dp)
+                                        .background(if (idx == 0) accent else accent.copy(alpha = 0.4f))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AppLayoutOption.RIGHT_RAIL -> {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(itemPlaceholder)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .width(12.dp)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(accent.copy(alpha = 0.24f)),
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        repeat(4) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (idx == 0) 6.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) accent else accent.copy(alpha = 0.5f))
                             )
                         }
                     }

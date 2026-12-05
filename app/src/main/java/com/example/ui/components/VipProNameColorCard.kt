@@ -47,6 +47,7 @@ import com.example.data.UserProfile
 import com.example.data.VipProNameColorPalette
 import com.example.data.isAllowedVipProNameColorHex
 import com.example.ui.theme.ModAmber
+import com.example.ui.theme.readableOnCurrentTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,7 +63,7 @@ fun VipProUsernameColorCard(
     val effectiveSelectedHex = if (isAllowedVipProNameColorHex(currentHex)) currentHex else ""
     val previewName = userProfile?.effectiveDisplayName()?.ifBlank { "Your Username" } ?: "Your Username"
     val previewColor = if (canCustomize && effectiveSelectedHex.isNotBlank()) {
-        parseHexColor(effectiveSelectedHex)
+        parseHexColor(effectiveSelectedHex).readableOnCurrentTheme()
     } else {
         usernameColor(
             tier = staffTier,

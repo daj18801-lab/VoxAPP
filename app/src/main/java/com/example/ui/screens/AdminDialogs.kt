@@ -3,23 +3,31 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,14 +35,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,14 +53,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.AlertSeverity
 import com.example.data.ChatRoom
 import com.example.data.UserAlert
 import com.example.data.UserProfile
 import com.example.data.UsernamePolicy
+import com.example.ui.components.EnableVolumeDownPttInDialog
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -244,7 +262,7 @@ fun SendOrEditAlertDialog(
                 enabled = title.trim().isNotEmpty() && message.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (severity == AlertSeverity.URGENT) LiveCoral else MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White
+                    contentColor = if (severity == AlertSeverity.URGENT) Color.White else MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier.testTag("confirm_alert_button")
             ) {
@@ -385,247 +403,509 @@ fun EditUserAdminDialog(
     var disableMessaging by remember(profile.userId) { mutableStateOf(profile.disableMessaging) }
     var suspendedUntilMillis by remember(profile.userId) { mutableLongStateOf(profile.suspendedUntilMillis) }
     var suspensionReason by remember(profile.userId) { mutableStateOf(profile.suspensionReason) }
+    var selectedTab by remember(profile.userId) { mutableIntStateOf(0) } // 0=Profile, 1=Perks, 2=Restrict
 
     val isCurrentlySuspended = suspendedUntilMillis > System.currentTimeMillis()
     val parsedPoints = pointsInput.trim().toLongOrNull()?.coerceIn(0L, 1_000_000L) ?: profile.pointsBalance
+    val activeRestrictionCount = listOf(
+        globallyBanned,
+        disableCreateRoom,
+        disableEnterRoom,
+        disableMic,
+        disableVideo,
+        disableMessaging,
+        isCurrentlySuspended
+    ).count { it }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.ManageAccounts,
-                contentDescription = "Edit user",
-                tint = LiveCoral
-            )
-        },
-        title = { Text("Admin: Edit User & Perks") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it.take(UsernamePolicy.MAX_LENGTH) },
-                    label = { Text("Display Name (Admin: symbols allowed)") },
-                    supportingText = {
-                        Text("${displayName.length}/${UsernamePolicy.MAX_LENGTH} · Max ${UsernamePolicy.MAX_LENGTH} chars · Admin can add symbols")
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_edit_user_name")
-                )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        EnableVolumeDownPttInDialog()
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 420.dp)
+                .testTag("admin_edit_user_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Compact Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Add symbol:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    UsernamePolicy.ADMIN_QUICK_SYMBOLS.forEachIndexed { idx, sym ->
-                        FilterChip(
-                            selected = false,
-                            enabled = displayName.length + sym.length <= UsernamePolicy.MAX_LENGTH,
-                            onClick = {
-                                if (displayName.length + sym.length <= UsernamePolicy.MAX_LENGTH) {
-                                    displayName += sym
-                                }
-                            },
-                            label = { Text(sym) },
-                            modifier = Modifier.testTag("admin_user_name_symbol_$idx")
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = handle,
-                    onValueChange = { handle = it.replace(" ", "_").take(30) },
-                    label = { Text("Handle") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_edit_user_handle")
-                )
-                OutlinedTextField(
-                    value = bio,
-                    onValueChange = { bio = it.take(200) },
-                    label = { Text("Bio") },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_edit_user_bio")
-                )
-
-                HorizontalDivider()
-                Text(
-                    text = "Points & Lifetime Pro Membership",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                OutlinedTextField(
-                    value = pointsInput,
-                    onValueChange = { raw ->
-                        pointsInput = raw.filter { it.isDigit() }.take(7)
-                    },
-                    label = { Text("Points Balance") },
-                    supportingText = { Text("Current: ${profile.pointsBalance} pts · New: $parsedPoints pts") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_edit_user_points_input")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(5L, 10L, 50L).forEach { bonus ->
-                        OutlinedButton(
-                            onClick = {
-                                val next = (parsedPoints + bonus).coerceAtMost(1_000_000L)
-                                pointsInput = next.toString()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("admin_give_points_$bonus")
-                        ) {
-                            Text("+$bonus pts")
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.testTag("admin_lifetime_pro_switch")) {
-                    ToggleSettingRow(
-                        title = "Lifetime Pro Member (Never Expires)",
-                        subtitle = "Grants permanent VOX Pro status without monthly renewal",
-                        checked = proLifetime,
-                        onCheckedChange = { proLifetime = it }
-                    )
-                }
-
-                HorizontalDivider()
-                Text(
-                    text = "Account Restrictions",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = LiveCoral
-                )
-
-                ToggleSettingRow(
-                    title = "Global Ban",
-                    subtitle = "Block user from creating or entering any room",
-                    checked = globallyBanned,
-                    onCheckedChange = { globallyBanned = it }
-                )
-                ToggleSettingRow(
-                    title = "Disable Creating Rooms",
-                    subtitle = "Prevent user from hosting new rooms",
-                    checked = disableCreateRoom,
-                    onCheckedChange = { disableCreateRoom = it }
-                )
-                ToggleSettingRow(
-                    title = "Disable Entering Rooms",
-                    subtitle = "Prevent user from joining any live room",
-                    checked = disableEnterRoom,
-                    onCheckedChange = { disableEnterRoom = it }
-                )
-                ToggleSettingRow(
-                    title = "Disable Microphone",
-                    subtitle = "Lock user's microphone across all rooms",
-                    checked = disableMic,
-                    onCheckedChange = { disableMic = it }
-                )
-                ToggleSettingRow(
-                    title = "Disable Video Streaming",
-                    subtitle = "Lock user's camera broadcasting across all rooms",
-                    checked = disableVideo,
-                    onCheckedChange = { disableVideo = it }
-                )
-                Column(modifier = Modifier.testTag("admin_disable_messaging_switch")) {
-                    ToggleSettingRow(
-                        title = "Disable Messaging",
-                        subtitle = "Block user from sending messages in rooms and DMs",
-                        checked = disableMessaging,
-                        onCheckedChange = { disableMessaging = it }
-                    )
-                }
-
-                if (isCurrentlySuspended) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ModAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(9.dp),
+                        color = LiveCoral.copy(alpha = 0.14f),
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Active Suspension",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ModAmber
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ManageAccounts,
+                                contentDescription = "Edit user",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (suspensionReason.isNotBlank()) {
-                                Text(
-                                    text = suspensionReason,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    suspendedUntilMillis = 0L
-                                    suspensionReason = ""
-                                },
-                                modifier = Modifier.fillMaxWidth()
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Admin: Edit User & Perks",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${profile.displayName} · @${profile.handle}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close dialog",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Compact 3-Tab Segmented Switcher
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        CompactEditUserTabPill(
+                            label = "Profile",
+                            icon = Icons.Rounded.Person,
+                            selected = selectedTab == 0,
+                            accent = MaterialTheme.colorScheme.primary,
+                            badgeCount = 0,
+                            testTag = "admin_edit_tab_profile",
+                            onClick = { selectedTab = 0 },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactEditUserTabPill(
+                            label = "Perks",
+                            icon = Icons.Rounded.Stars,
+                            selected = selectedTab == 1,
+                            accent = VoiceCyan,
+                            badgeCount = 0,
+                            testTag = "admin_edit_tab_perks",
+                            onClick = { selectedTab = 1 },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactEditUserTabPill(
+                            label = "Restrict",
+                            icon = Icons.Rounded.Shield,
+                            selected = selectedTab == 2,
+                            accent = LiveCoral,
+                            badgeCount = activeRestrictionCount,
+                            testTag = "admin_edit_tab_restrict",
+                            onClick = { selectedTab = 2 },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // Compact Tab Content
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (selectedTab) {
+                        0 -> {
+                            OutlinedTextField(
+                                value = displayName,
+                                onValueChange = { displayName = it.take(UsernamePolicy.MAX_LENGTH) },
+                                label = { Text("Display Name (${displayName.length}/${UsernamePolicy.MAX_LENGTH})", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_edit_user_name")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Lift Suspension")
+                                Text(
+                                    text = "Symbols:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                UsernamePolicy.ADMIN_QUICK_SYMBOLS.forEachIndexed { idx, sym ->
+                                    val canAppend = displayName.length + sym.length <= UsernamePolicy.MAX_LENGTH
+                                    Surface(
+                                        onClick = {
+                                            if (canAppend) {
+                                                displayName += sym
+                                            }
+                                        },
+                                        enabled = canAppend,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .heightIn(min = 30.dp)
+                                            .testTag("admin_user_name_symbol_$idx")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(text = sym, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
                             }
+                            OutlinedTextField(
+                                value = handle,
+                                onValueChange = { handle = it.replace(" ", "_").take(30) },
+                                label = { Text("Handle", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_edit_user_handle")
+                            )
+                            OutlinedTextField(
+                                value = bio,
+                                onValueChange = { bio = it.take(200) },
+                                label = { Text("Bio", fontSize = 12.sp) },
+                                minLines = 1,
+                                maxLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_edit_user_bio")
+                            )
+                        }
+
+                        1 -> {
+                            OutlinedTextField(
+                                value = pointsInput,
+                                onValueChange = { raw ->
+                                    pointsInput = raw.filter { it.isDigit() }.take(7)
+                                },
+                                label = { Text("Points (Current: ${profile.pointsBalance} → $parsedPoints)", fontSize = 12.sp) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_edit_user_points_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(5L, 10L, 50L).forEach { bonus ->
+                                    Surface(
+                                        onClick = {
+                                            val next = (parsedPoints + bonus).coerceAtMost(1_000_000L)
+                                            pointsInput = next.toString()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VoiceCyan.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 38.dp)
+                                            .testTag("admin_give_points_$bonus")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "+$bonus pts",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = VoiceCyan
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            CompactAdminToggleRow(
+                                title = "Lifetime Pro Member",
+                                subtitle = "Permanent VOX Pro without renewal",
+                                checked = proLifetime,
+                                onCheckedChange = { proLifetime = it },
+                                modifier = Modifier.testTag("admin_lifetime_pro_switch")
+                            )
+                        }
+
+                        else -> {
+                            if (isCurrentlySuspended) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ModAmber.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Active Suspension",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = ModAmber
+                                            )
+                                            if (suspensionReason.isNotBlank()) {
+                                                Text(
+                                                    text = suspensionReason,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                suspendedUntilMillis = 0L
+                                                suspensionReason = ""
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Text("Lift", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                        }
+                                    }
+                                }
+                            }
+
+                            CompactAdminToggleRow(
+                                title = "Global Ban",
+                                subtitle = "Block from creating or entering rooms",
+                                checked = globallyBanned,
+                                accent = LiveCoral,
+                                onCheckedChange = { globallyBanned = it }
+                            )
+                            CompactAdminToggleRow(
+                                title = "Disable Room Creation",
+                                subtitle = null,
+                                checked = disableCreateRoom,
+                                accent = LiveCoral,
+                                onCheckedChange = { disableCreateRoom = it }
+                            )
+                            CompactAdminToggleRow(
+                                title = "Disable Entering Rooms",
+                                subtitle = null,
+                                checked = disableEnterRoom,
+                                accent = LiveCoral,
+                                onCheckedChange = { disableEnterRoom = it }
+                            )
+                            CompactAdminToggleRow(
+                                title = "Disable Microphone",
+                                subtitle = null,
+                                checked = disableMic,
+                                accent = ModAmber,
+                                onCheckedChange = { disableMic = it }
+                            )
+                            CompactAdminToggleRow(
+                                title = "Disable Video Streaming",
+                                subtitle = null,
+                                checked = disableVideo,
+                                accent = ModAmber,
+                                onCheckedChange = { disableVideo = it }
+                            )
+                            CompactAdminToggleRow(
+                                title = "Disable Messaging",
+                                subtitle = null,
+                                checked = disableMessaging,
+                                accent = LiveCoral,
+                                onCheckedChange = { disableMessaging = it },
+                                modifier = Modifier.testTag("admin_disable_messaging_switch")
+                            )
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (displayName.trim().isNotEmpty() && handle.trim().length >= 2) {
-                        onSave(
-                            displayName.trim(),
-                            handle.trim(),
-                            bio.trim(),
-                            globallyBanned,
-                            disableCreateRoom,
-                            disableEnterRoom,
-                            disableMic,
-                            disableVideo,
-                            suspendedUntilMillis,
-                            suspensionReason.trim(),
-                            parsedPoints,
-                            proLifetime,
-                            disableMessaging
-                        )
-                        onDismiss()
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // Compact Footer Actions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 42.dp)
+                    ) {
+                        Text("Cancel")
                     }
-                },
-                enabled = displayName.trim().isNotEmpty() && handle.trim().length >= 2,
-                modifier = Modifier.testTag("confirm_edit_user_button")
-            ) {
-                Text("Save Changes")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            if (displayName.trim().isNotEmpty() && handle.trim().length >= 2) {
+                                onSave(
+                                    displayName.trim(),
+                                    handle.trim(),
+                                    bio.trim(),
+                                    globallyBanned,
+                                    disableCreateRoom,
+                                    disableEnterRoom,
+                                    disableMic,
+                                    disableVideo,
+                                    suspendedUntilMillis,
+                                    suspensionReason.trim(),
+                                    parsedPoints,
+                                    proLifetime,
+                                    disableMessaging
+                                )
+                                onDismiss()
+                            }
+                        },
+                        enabled = displayName.trim().isNotEmpty() && handle.trim().length >= 2,
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 42.dp)
+                            .testTag("confirm_edit_user_button")
+                    ) {
+                        Text("Save Changes", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
             }
         }
-    )
+    }
+}
+
+@Composable
+private fun CompactEditUserTabPill(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    accent: Color,
+    badgeCount: Int,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) accent else Color.Transparent,
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = if (badgeCount > 0) "$label ($badgeCount)" else label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                ),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactAdminToggleRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    accent: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = { onCheckedChange(!checked) },
+        shape = RoundedCornerShape(10.dp),
+        color = if (checked) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (checked) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (checked) accent else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
 }
 
 @Composable

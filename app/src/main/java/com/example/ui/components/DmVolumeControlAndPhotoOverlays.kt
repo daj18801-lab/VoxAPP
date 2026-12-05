@@ -197,14 +197,14 @@ fun DmQuickVolumeControlCard(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = "Open phone volume sliders",
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Phone Sliders",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = SnapBlue
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

@@ -234,32 +234,40 @@ object AudioOutputRouteManager {
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val devices = audioManager.availableCommunicationDevices
-                when (route) {
-                    AudioOutputRoute.SPEAKER -> {
-                        val speaker = devices.firstOrNull {
-                            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                if (keepNormalModeForBgVolumePtt && route == AudioOutputRoute.SPEAKER) {
+                    // In MODE_NORMAL, clearing any communication device lets audio play on the
+                    // built-in loudspeaker without activating a VoIP communication route in
+                    // AudioDeviceBroker (which would bypass MediaSession VolumeProvider and send
+                    // hardware Volume Down straight to STREAM_VOICE_CALL).
+                    audioManager.clearCommunicationDevice()
+                } else {
+                    val devices = audioManager.availableCommunicationDevices
+                    when (route) {
+                        AudioOutputRoute.SPEAKER -> {
+                            val speaker = devices.firstOrNull {
+                                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                            }
+                            if (speaker != null) {
+                                audioManager.setCommunicationDevice(speaker)
+                            }
                         }
-                        if (speaker != null) {
-                            audioManager.setCommunicationDevice(speaker)
+                        AudioOutputRoute.EARPIECE -> {
+                            val earpiece = devices.firstOrNull {
+                                it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                            }
+                            if (earpiece != null) {
+                                audioManager.setCommunicationDevice(earpiece)
+                            } else {
+                                audioManager.clearCommunicationDevice()
+                            }
                         }
-                    }
-                    AudioOutputRoute.EARPIECE -> {
-                        val earpiece = devices.firstOrNull {
-                            it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                        }
-                        if (earpiece != null) {
-                            audioManager.setCommunicationDevice(earpiece)
-                        } else {
-                            audioManager.clearCommunicationDevice()
-                        }
-                    }
-                    AudioOutputRoute.BLUETOOTH -> {
-                        val btDevice = devices.firstOrNull {
-                            isBluetoothCommunicationDeviceType(it.type)
-                        }
-                        if (btDevice != null) {
-                            audioManager.setCommunicationDevice(btDevice)
+                        AudioOutputRoute.BLUETOOTH -> {
+                            val btDevice = devices.firstOrNull {
+                                isBluetoothCommunicationDeviceType(it.type)
+                            }
+                            if (btDevice != null) {
+                                audioManager.setCommunicationDevice(btDevice)
+                            }
                         }
                     }
                 }

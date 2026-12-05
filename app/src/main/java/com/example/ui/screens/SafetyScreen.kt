@@ -167,6 +167,7 @@ import com.example.data.UserProfile
 import com.example.ui.components.AdminAlertsSubTab
 import com.example.ui.components.AdminAlertsSubTabBar
 import com.example.ui.components.AdminAttentionShortcutItem
+import com.example.ui.components.AdminBillingControlStrip
 import com.example.ui.components.AdminConsoleCommandChrome
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
@@ -360,6 +361,7 @@ fun SafetyScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onAcknowledgeRefundReport: (String) -> Unit = {},
     onMarkAdminNotificationRead: (String) -> Unit = {},
+    onResolveDmHelpNotification: (threadId: String, notifId: String) -> Unit = { _, _ -> },
     onAcknowledgePersonalAlert: (String) -> Unit = {},
     isAppOwner: Boolean = false,
     onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit = { _, _ -> },
@@ -500,6 +502,10 @@ fun SafetyScreen(
     var userMembershipFilter by remember { mutableStateOf(AdminMembershipFilter.ALL) }
     var userSortOption by remember { mutableStateOf(AdminUserSortOption.ONLINE_FIRST) }
     var adminAlertsSubTab by remember { mutableStateOf(AdminAlertsSubTab.INBOX) }
+    var billingRevenueExpanded by remember { mutableStateOf(true) }
+    var billingGiveawayExpanded by remember { mutableStateOf(false) }
+    var billingRefundsExpanded by remember { mutableStateOf(false) }
+    var billingPerksExpanded by remember { mutableStateOf(false) }
     var businessSearch by remember { mutableStateOf("") }
 
     // App Banner, Trial Login & Hidden App Tabs Editor State (synced with Firestore AppConfig)
@@ -1628,7 +1634,6 @@ fun SafetyScreen(
                                                 val isOwnerTarget = staffRoles.any {
                                                     it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
                                                 }
-                                                val existingModFile = moderationFiles.firstOrNull { it.userId == user.userId }
                                                 val isBiz = directoryByUid[user.userId]?.isBusinessAccount(nowMillis) == true ||
                                                     user.isBusinessAccount(userTier, nowMillis)
                                                 val paidTier = resolveAdminMemberTier(user, userTier, nowMillis)
@@ -1641,18 +1646,10 @@ fun SafetyScreen(
                                                     isBusinessAccount = isBiz,
                                                     isSelf = user.userId == currentUserId,
                                                     isPrimaryOwner = isOwnerTarget,
-                                                    fileReportCount = existingModFile?.reportCount ?: 0,
                                                     onLongPressControls = {
                                                         if (user.userId != currentUserId) {
                                                             userControlsPopupTarget = user
                                                         }
-                                                    },
-                                                    onOpenUserFileNotes = {
-                                                        inspectingModerationFile = existingModFile ?: UserModerationFile(
-                                                            id = user.userId,
-                                                            userId = user.userId,
-                                                            targetName = user.displayName.ifBlank { user.handle.ifBlank { "User" } }
-                                                        )
                                                     }
                                                 )
                                             }
@@ -1786,7 +1783,8 @@ fun SafetyScreen(
                                     onMarkRead = onMarkAdminNotificationRead,
                                     collapsible = true,
                                     initiallyExpanded = true,
-                                    onOpenDmThread = onEnterReportedGroupDmById
+                                    onOpenDmThread = onEnterReportedGroupDmById,
+                                    onResolveDmHelp = onResolveDmHelpNotification
                                 )
                             }
                         }
@@ -2443,6 +2441,51 @@ fun SafetyScreen(
                     }
 
                     4 -> {
+                        val giveawayLive = appConfig.isGlobalVipProActive(nowMillis)
+                        val pendingRefundAckCount = refundReports.count { it.reportedToAdmins && !it.acknowledgedByAdmin }
+                        val perkCutoff = nowMillis - PerkGrant.SUPPORT_ALERT_WINDOW_MS
+                        val recentSupportPerks = perkGrants.filter { grant ->
+                            grant.grantedByTierEnum() == StaffTier.SUPPORT &&
+                                !grant.isSelfPerkUsage() &&
+                                grant.effectiveTimestampMillis() >= perkCutoff
+                        }
+                        val maxStaffPro5d = recentSupportPerks
+                            .filter { it.perkTypeEnum().isProPackage() }
+                            .groupBy { it.grantedById }
+                            .values
+                            .maxOfOrNull { it.size } ?: 0
+                        val maxStaffPts5d = recentSupportPerks
+                            .filter { it.perkTypeEnum() == AppPerkType.BONUS_POINTS }
+                            .groupBy { it.grantedById }
+                            .values
+                            .maxOfOrNull { list -> list.sumOf { it.effectivePointsAmount() } } ?: 0L
+                        val perkAlertActive = recentSupportPerks.size >= PerkGrant.SUPPORT_ALERT_THRESHOLD ||
+                            maxStaffPro5d >= PerkGrant.SUPPORT_PRO_PACKAGE_THRESHOLD ||
+                            maxStaffPts5d > PerkGrant.SUPPORT_POINTS_THRESHOLD
+
+                        item(key = "admin_billing_control_strip_item") {
+                            AdminBillingControlStrip(
+                                revenueExpanded = billingRevenueExpanded,
+                                giveawayExpanded = billingGiveawayExpanded,
+                                refundsExpanded = billingRefundsExpanded,
+                                perksExpanded = billingPerksExpanded,
+                                giveawayLive = giveawayLive,
+                                pendingRefundsCount = pendingRefundAckCount,
+                                perkAlertActive = perkAlertActive,
+                                onToggleRevenue = { billingRevenueExpanded = !billingRevenueExpanded },
+                                onToggleGiveaway = { billingGiveawayExpanded = !billingGiveawayExpanded },
+                                onToggleRefunds = { billingRefundsExpanded = !billingRefundsExpanded },
+                                onTogglePerks = { billingPerksExpanded = !billingPerksExpanded },
+                                onToggleAll = { expandAll ->
+                                    billingRevenueExpanded = expandAll
+                                    billingGiveawayExpanded = expandAll
+                                    billingRefundsExpanded = expandAll
+                                    billingPerksExpanded = expandAll
+                                },
+                                onQuickIssueRefund = { showIssueRefundDialog = true },
+                                onQuickGrantPerk = { showGrantPerkDialog = true }
+                            )
+                        }
                         item(key = "admin_billing_total_monthly_revenue") {
                             AdminMonthlyRevenueSectionCard(
                                 freeCount = membershipCounts.first,
@@ -2450,6 +2493,9 @@ fun SafetyScreen(
                                 vipProCount = membershipCounts.third,
                                 selectedFilter = null,
                                 cardTestTag = "admin_billing_monthly_revenue_card",
+                                collapsible = true,
+                                expanded = billingRevenueExpanded,
+                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded },
                                 onSelectFilter = { chosen ->
                                     userMembershipFilter = chosen
                                     navigateAdminTab(0)
@@ -2461,7 +2507,9 @@ fun SafetyScreen(
                                 appConfig = appConfig,
                                 onGrantGlobalVipPro = onGrantGlobalVipPro,
                                 onEndGlobalVipPro = onEndGlobalVipPro,
-                                collapsible = false
+                                collapsible = true,
+                                expanded = billingGiveawayExpanded,
+                                onToggleExpanded = { billingGiveawayExpanded = !billingGiveawayExpanded }
                             )
                         }
                         item(key = "admin_billing_refunds_section") {
@@ -2470,13 +2518,19 @@ fun SafetyScreen(
                                 isSupport = false,
                                 refundReports = refundReports,
                                 onOpenIssueRefund = { showIssueRefundDialog = true },
-                                onAcknowledgeReport = onAcknowledgeRefundReport
+                                onAcknowledgeReport = onAcknowledgeRefundReport,
+                                collapsible = true,
+                                expanded = billingRefundsExpanded,
+                                onToggleExpanded = { billingRefundsExpanded = !billingRefundsExpanded }
                             )
                         }
                         item(key = "admin_billing_perks_section") {
                             AppPerkGrantsSection(
                                 perkGrants = perkGrants,
-                                onOpenGrantPerk = { showGrantPerkDialog = true }
+                                onOpenGrantPerk = { showGrantPerkDialog = true },
+                                collapsible = true,
+                                expanded = billingPerksExpanded,
+                                onToggleExpanded = { billingPerksExpanded = !billingPerksExpanded }
                             )
                         }
                     }
@@ -4189,7 +4243,7 @@ fun SafetyScreen(
                                         .height(36.dp)
                                         .testTag("end_business_help_dm_${bizThread.id}")
                                 ) {
-                                    Text("End", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    Text("Resolve", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -4568,11 +4622,13 @@ fun SafetyScreen(
             staffPerkGrants = if (userTier == StaffTier.SUPPORT) perkGrants else emptyList(),
             fileReportCount = existingModFile?.reportCount ?: 0,
             onDismiss = { userControlsPopupTarget = null },
-            onOpenCurrentSessions = {
-                userControlsPopupTarget = null
-                sessionsInspectTarget = freshUser
-            },
-            onOpenOwnerInvisibleDms = if (isAppOwner) {
+            onOpenCurrentSessions = if (realStaffCapabilities.isAdmin) {
+                {
+                    userControlsPopupTarget = null
+                    sessionsInspectTarget = freshUser
+                }
+            } else null,
+            onOpenOwnerInvisibleDms = if (realStaffCapabilities.isAdmin) {
                 {
                     userControlsPopupTarget = null
                     ownerDmListTarget = freshUser
@@ -4681,23 +4737,25 @@ fun SafetyScreen(
     }
 
     sessionsInspectTarget?.let { targetUser ->
-        val freshTarget = profileByUid[targetUser.userId] ?: targetUser
-        val ownerMonitorState by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
-        UserCurrentSessionsDialog(
-            targetUser = freshTarget,
-            isAppOwner = isAppOwner,
-            activeOwnerMonitorThreadId = ownerMonitorState?.threadId,
-            onLoadSessions = onLoadUserCurrentSessions,
-            onListenInPtt = { threadId, title ->
-                onStartOwnerInvisiblePttListenIn(threadId, title)
-            },
-            onStopListenIn = { LivePttSessionManager.stopOwnerInvisiblePttListenIn() },
-            onDismiss = { sessionsInspectTarget = null }
-        )
+        if (realStaffCapabilities.isAdmin) {
+            val freshTarget = profileByUid[targetUser.userId] ?: targetUser
+            val ownerMonitorState by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
+            UserCurrentSessionsDialog(
+                targetUser = freshTarget,
+                canListenInPtt = realStaffCapabilities.isAdmin,
+                activeOwnerMonitorThreadId = ownerMonitorState?.threadId,
+                onLoadSessions = onLoadUserCurrentSessions,
+                onListenInPtt = { threadId, title ->
+                    onStartOwnerInvisiblePttListenIn(threadId, title)
+                },
+                onStopListenIn = { LivePttSessionManager.stopOwnerInvisiblePttListenIn() },
+                onDismiss = { sessionsInspectTarget = null }
+            )
+        }
     }
 
     ownerDmListTarget?.let { targetUser ->
-        if (isAppOwner && ownerDmHistorySelection == null) {
+        if (realStaffCapabilities.isAdmin && ownerDmHistorySelection == null) {
             val freshTarget = profileByUid[targetUser.userId] ?: targetUser
             OwnerInvisibleDmListDialog(
                 targetUser = freshTarget,
@@ -4711,7 +4769,7 @@ fun SafetyScreen(
     }
 
     ownerDmHistorySelection?.let { (targetUser, thread) ->
-        if (isAppOwner) {
+        if (realStaffCapabilities.isAdmin) {
             OwnerInvisibleDmHistoryDialog(
                 targetUser = targetUser,
                 thread = thread,
@@ -5773,9 +5831,7 @@ private fun AdminUserDirectoryCard(
     isBusinessAccount: Boolean = false,
     isSelf: Boolean,
     isPrimaryOwner: Boolean = false,
-    fileReportCount: Int = 0,
-    onLongPressControls: () -> Unit = {},
-    onOpenUserFileNotes: () -> Unit = {}
+    onLongPressControls: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val badges = buildList {
@@ -5924,49 +5980,24 @@ private fun AdminUserDirectoryCard(
                 }
 
                 if (!isSelf) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    IconButton(
+                        onClick = onLongPressControls,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("admin_user_controls_btn_${profile.userId}")
                     ) {
-                        OutlinedButton(
-                            onClick = onOpenUserFileNotes,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("admin_user_notes_${profile.userId}")
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Folder,
-                                contentDescription = "Open notes for ${profile.displayName}",
-                                tint = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (fileReportCount > 0) "Notes ($fileReportCount)" else "Notes",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (fileReportCount > 0) ModAmber else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = onLongPressControls,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("admin_user_controls_btn_${profile.userId}")
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = "Open admin controls for ${profile.displayName}",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Open admin controls for ${profile.displayName}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -6010,7 +6041,7 @@ private fun AdminUserStaffControlsDialog(
     staffPerkGrants: List<PerkGrant>,
     fileReportCount: Int,
     onDismiss: () -> Unit,
-    onOpenCurrentSessions: () -> Unit,
+    onOpenCurrentSessions: (() -> Unit)?,
     onOpenOwnerInvisibleDms: (() -> Unit)?,
     onOpenUserFileNotes: () -> Unit,
     onEdit: () -> Unit,

@@ -39,20 +39,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AdminUserHistoryBundle
 import com.example.data.AlertSeverity
 import com.example.data.AppPerkType
 import com.example.data.BusinessApprovalAction
 import com.example.data.ChatRoom
+import com.example.data.DirectMessage
+import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.RestrictableFeature
 import com.example.data.StaffCapabilities
 import com.example.data.StaffRole
 import com.example.data.StaffTier
 import com.example.data.UserActivityLimitPeek
+import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
 import com.example.data.UserProfile
+import com.example.media.LivePttSessionManager
 import com.example.ui.screens.EditUserAdminDialog
 import com.example.ui.screens.SendOrEditAlertDialog
 import com.example.ui.screens.SendUserToRoomDialog
@@ -188,7 +193,11 @@ class StaffUserQuickController(
     val onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit,
     val onForceDisconnectUserSessions: (targetUserId: String, targetName: String, reason: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
     val onLoadAdminUserHistory: suspend (targetUserId: String) -> Result<AdminUserHistoryBundle> = { Result.failure(IllegalStateException("Not configured")) },
-    val onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) }
+    val onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) },
+    val onLoadUserCurrentSessions: suspend (targetUserId: String) -> Result<UserCurrentSessionsSnapshot> = { Result.failure(IllegalStateException("Not configured")) },
+    val onStartInvisiblePttListenIn: (threadId: String, title: String) -> Unit = { _, _ -> },
+    val onLoadUserDirectThreadsInvisible: suspend (targetUserId: String) -> Result<List<DirectThread>> = { Result.failure(IllegalStateException("Not configured")) },
+    val onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) }
 ) {
     val isAdmin: Boolean
         get() = staffCapabilitiesProvider().isAdmin
@@ -225,6 +234,9 @@ class StaffUserQuickController(
     internal var activityPeekTarget by mutableStateOf<StaffUserQuickSnapshot?>(null)
     internal var activityPeekData by mutableStateOf<UserActivityLimitPeek?>(null)
     internal var isLoadingActivityPeek by mutableStateOf(false)
+    internal var sessionsInspectTarget by mutableStateOf<UserProfile?>(null)
+    internal var invisibleDmListTarget by mutableStateOf<UserProfile?>(null)
+    internal var invisibleDmHistorySelection by mutableStateOf<Pair<UserProfile, DirectThread>?>(null)
 
     fun resolveSnapshot(
         targetUserId: String,
@@ -303,6 +315,32 @@ class StaffUserQuickController(
         if (checkOwnerProtection(snapshot, "Attempted to force-disconnect App Owner's sessions")) return
         if (!isAdmin && snapshot.tier == StaffTier.ADMIN) return
         forceDisconnectTarget = snapshot
+    }
+
+    /**
+     * Admin-only (never Support Staff): opens live PTT, Voice, and Video sessions snapshot
+     * with invisible PTT listen-in capability.
+     */
+    fun openUserCurrentSessions(snapshot: StaffUserQuickSnapshot) {
+        if (!isAdmin) return
+        val existing = allUsersProvider().firstOrNull { it.userId == snapshot.userId }
+        sessionsInspectTarget = existing ?: UserProfile(
+            userId = snapshot.userId,
+            displayName = snapshot.displayName
+        )
+    }
+
+    /**
+     * Admin-only (never Support Staff): opens read-only invisible DM thread list for [snapshot].
+     */
+    fun openInvisibleUserDms(snapshot: StaffUserQuickSnapshot) {
+        if (!isAdmin) return
+        val existing = allUsersProvider().firstOrNull { it.userId == snapshot.userId }
+        invisibleDmHistorySelection = null
+        invisibleDmListTarget = existing ?: UserProfile(
+            userId = snapshot.userId,
+            displayName = snapshot.displayName
+        )
     }
 
     /**
@@ -593,7 +631,11 @@ fun rememberStaffUserQuickController(
     onReportOwnerTamperAttempt: (ownerUserId: String, attemptedAction: String) -> Unit,
     onForceDisconnectUserSessions: (targetUserId: String, targetName: String, reason: String, onDone: () -> Unit) -> Unit = { _, _, _, onDone -> onDone() },
     onLoadAdminUserHistory: suspend (targetUserId: String) -> Result<AdminUserHistoryBundle> = { Result.failure(IllegalStateException("Not configured")) },
-    onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) }
+    onLoadActivityLimitPeek: suspend (targetUserId: String) -> Result<UserActivityLimitPeek> = { Result.failure(IllegalStateException("Not configured")) },
+    onLoadUserCurrentSessions: suspend (targetUserId: String) -> Result<UserCurrentSessionsSnapshot> = { Result.failure(IllegalStateException("Not configured")) },
+    onStartInvisiblePttListenIn: (threadId: String, title: String) -> Unit = { _, _ -> },
+    onLoadUserDirectThreadsInvisible: suspend (targetUserId: String) -> Result<List<DirectThread>> = { Result.failure(IllegalStateException("Not configured")) },
+    onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) }
 ): StaffUserQuickController {
     val scope = rememberCoroutineScope()
     val latestCaps = remember { mutableStateOf(staffCapabilities) }.also { it.value = staffCapabilities }
@@ -642,7 +684,11 @@ fun rememberStaffUserQuickController(
             onReportOwnerTamperAttempt = onReportOwnerTamperAttempt,
             onForceDisconnectUserSessions = onForceDisconnectUserSessions,
             onLoadAdminUserHistory = onLoadAdminUserHistory,
-            onLoadActivityLimitPeek = onLoadActivityLimitPeek
+            onLoadActivityLimitPeek = onLoadActivityLimitPeek,
+            onLoadUserCurrentSessions = onLoadUserCurrentSessions,
+            onStartInvisiblePttListenIn = onStartInvisiblePttListenIn,
+            onLoadUserDirectThreadsInvisible = onLoadUserDirectThreadsInvisible,
+            onLoadDirectThreadMessagesInvisible = onLoadDirectThreadMessagesInvisible
         )
     }
 }
@@ -1142,5 +1188,54 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                 controller.activityPeekData = null
             }
         )
+    }
+
+    // 15. Admin-Only (not Support Staff): Live Sessions & Invisible PTT Listen-In
+    controller.sessionsInspectTarget?.let { targetUser ->
+        if (controller.isAdmin) {
+            val freshTarget = controller.allUsersProvider().firstOrNull { it.userId == targetUser.userId } ?: targetUser
+            val ownerMonitorState by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
+            UserCurrentSessionsDialog(
+                targetUser = freshTarget,
+                canListenInPtt = controller.isAdmin,
+                activeOwnerMonitorThreadId = ownerMonitorState?.threadId,
+                onLoadSessions = controller.onLoadUserCurrentSessions,
+                onListenInPtt = { threadId, title ->
+                    controller.onStartInvisiblePttListenIn(threadId, title)
+                },
+                onStopListenIn = { LivePttSessionManager.stopOwnerInvisiblePttListenIn() },
+                onDismiss = { controller.sessionsInspectTarget = null }
+            )
+        }
+    }
+
+    // 16. Admin-Only (not Support Staff): Invisible Read-Only User DM List & History
+    controller.invisibleDmListTarget?.let { targetUser ->
+        if (controller.isAdmin && controller.invisibleDmHistorySelection == null) {
+            val freshTarget = controller.allUsersProvider().firstOrNull { it.userId == targetUser.userId } ?: targetUser
+            OwnerInvisibleDmListDialog(
+                targetUser = freshTarget,
+                onLoadThreads = controller.onLoadUserDirectThreadsInvisible,
+                onSelectThread = { thread ->
+                    controller.invisibleDmHistorySelection = freshTarget to thread
+                },
+                onDismiss = { controller.invisibleDmListTarget = null }
+            )
+        }
+    }
+
+    controller.invisibleDmHistorySelection?.let { (targetUser, thread) ->
+        if (controller.isAdmin) {
+            OwnerInvisibleDmHistoryDialog(
+                targetUser = targetUser,
+                thread = thread,
+                onLoadMessages = controller.onLoadDirectThreadMessagesInvisible,
+                onBackToThreads = { controller.invisibleDmHistorySelection = null },
+                onDismiss = {
+                    controller.invisibleDmHistorySelection = null
+                    controller.invisibleDmListTarget = null
+                }
+            )
+        }
     }
 }

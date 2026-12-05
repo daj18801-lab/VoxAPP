@@ -54,8 +54,8 @@ val BusinessNameGoldLight = Color(0xFFB8860B)
 
 // Text Colors (Dark)
 val TextPrimaryDark = Color(0xFFF2F7FF)
-val TextSecondaryDark = Color(0xFF9DB6DC)
-val TextMutedDark = Color(0xFF6E88B0)
+val TextSecondaryDark = Color(0xFFAEC5E8)
+val TextMutedDark = Color(0xFF97B1D6)
 
 // Light Palette Aliases (Blue & White)
 val StudioPaper = IceWhite
