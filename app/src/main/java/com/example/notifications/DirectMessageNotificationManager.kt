@@ -344,6 +344,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_DISMISSED_BROADCASTS_PREFIX = "dismissed_app_broadcasts_"
     private const val KEY_DISMISSED_NON_URGENT_ALERTS_PREFIX = "dismissed_non_urgent_alerts_"
     private const val KEY_NOTIFIED_OWNER_PROTECTION_PREFIX = "notified_owner_protection_"
+    private const val KEY_SEEN_BELL_NOTIF_IDS_PREFIX = "seen_bell_notif_ids_"
     private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
     private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
     private const val KEY_LOCK_SCREEN_BG_PRESET = "lock_screen_bg_preset"
@@ -789,6 +790,30 @@ object DirectMessageNotificationPrefs {
             .apply()
     }
 
+    fun getSeenBellNotificationIds(context: Context, uid: String): Set<String> {
+        if (uid.isBlank()) return emptySet()
+        return prefs(context)
+            .getStringSet("${KEY_SEEN_BELL_NOTIF_IDS_PREFIX}$uid", emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun hasSeenBellNotification(context: Context, uid: String, notifId: String): Boolean {
+        if (uid.isBlank() || notifId.isBlank()) return false
+        return notifId in getSeenBellNotificationIds(context, uid)
+    }
+
+    fun markBellNotificationsSeen(context: Context, uid: String, notifIds: Collection<String>) {
+        if (uid.isBlank() || notifIds.isEmpty()) return
+        val cleanIds = notifIds.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        val existing = getSeenBellNotificationIds(context, uid)
+        val updated = (existing + cleanIds).toList().takeLast(250).toSet()
+        prefs(context).edit()
+            .putStringSet("${KEY_SEEN_BELL_NOTIF_IDS_PREFIX}$uid", updated)
+            .apply()
+    }
+
     fun getLastNotifiedKey(context: Context, uid: String, threadId: String): String =
         prefs(context).getString("${KEY_LAST_NOTIFIED_PREFIX}${uid}_$threadId", "").orEmpty()
 
@@ -915,7 +940,60 @@ object DirectMessageNotificationHelper {
         _unreadPostActivityCount.value = 0
     }
 
-    fun clearPostActivities() {
+    fun markBellNotificationsSeen(
+        context: Context,
+        userId: String,
+        ids: Collection<String>
+    ) {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (userId.isNotBlank() && cleanIds.isNotEmpty()) {
+            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, cleanIds)
+        }
+        val seenAll = if (userId.isNotBlank()) {
+            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId)
+        } else {
+            cleanIds
+        }
+        _unreadPostActivityCount.value = _recentPostActivities.value
+            .count { it.id !in seenAll }
+            .coerceAtMost(99)
+    }
+
+    fun dismissSeenBellNotifications(
+        context: Context,
+        userId: String,
+        ids: Collection<String>
+    ) {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (userId.isNotBlank() && cleanIds.isNotEmpty()) {
+            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, cleanIds)
+        }
+        val seenAll = if (userId.isNotBlank()) {
+            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId) + cleanIds
+        } else {
+            cleanIds
+        }
+        val remaining = _recentPostActivities.value.filterNot { it.id in seenAll }
+        _recentPostActivities.value = remaining
+        _unreadPostActivityCount.value = remaining.size.coerceAtMost(99)
+    }
+
+    fun pruneSeenBellNotifications(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId)
+        if (seenAll.isEmpty()) return
+        val remaining = _recentPostActivities.value.filterNot { it.id in seenAll }
+        _recentPostActivities.value = remaining
+        _unreadPostActivityCount.value = _unreadPostActivityCount.value.coerceAtMost(remaining.size)
+    }
+
+    fun clearPostActivities(context: Context? = null, userId: String = "") {
+        if (context != null && userId.isNotBlank()) {
+            val currentIds = _recentPostActivities.value.map { it.id }
+            if (currentIds.isNotEmpty()) {
+                DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, currentIds)
+            }
+        }
         _recentPostActivities.value = emptyList()
         _unreadPostActivityCount.value = 0
     }
@@ -1363,8 +1441,10 @@ object DirectMessageNotificationHelper {
 
         val safeTitle = title.ifBlank { "App Owner Protection Alert" }
         val safeBody = message.ifBlank { "A staff member attempted to edit or remove your App Owner account." }
+        val eventId = "owner_prot_$alertId"
+        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, ownerUserId, eventId)) return
         val event = PostActivityNotificationEvent(
-            id = "owner_prot_$alertId",
+            id = eventId,
             postId = "",
             actorId = "system_security",
             actorName = "Security",
@@ -1399,6 +1479,7 @@ object DirectMessageNotificationHelper {
 
         val safeTitle = title.ifBlank { "Staff Requested Admin Review" }
         val safeBody = message.ifBlank { "A Support Staff member requested Admin assistance on an open report." }
+        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, adminUserId, dedupeKey)) return
         val event = PostActivityNotificationEvent(
             id = dedupeKey,
             postId = "",
@@ -1987,6 +2068,7 @@ object DirectMessageNotificationHelper {
         val enabled = DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context)
         _postActivityEnabled.value = enabled
         if (!enabled) return
+        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, currentUserId, event.id)) return
 
         // Record in recent activity feed for the Chat tab Notification Bell panel (deduplicated by id)
         val existing = _recentPostActivities.value
@@ -3020,7 +3102,7 @@ class DirectMessageNotificationMonitor(
                                 context = appContext,
                                 currentUserId = uid,
                                 event = PostActivityNotificationEvent(
-                                    id = "post_like_${pid}_${likerUid}_${nowMs / 1000L}",
+                                    id = "post_like_${pid}_${likerUid}",
                                     postId = pid,
                                     actorId = likerUid,
                                     actorName = actorName,
@@ -3052,7 +3134,7 @@ class DirectMessageNotificationMonitor(
                                     context = appContext,
                                     currentUserId = uid,
                                     event = PostActivityNotificationEvent(
-                                        id = "post_react_${pid}_${emoji}_${reactorUid}_${nowMs / 1000L}",
+                                        id = "post_react_${pid}_${emoji}_${reactorUid}",
                                         postId = pid,
                                         actorId = reactorUid,
                                         actorName = actorName,
@@ -3159,7 +3241,7 @@ class DirectMessageNotificationMonitor(
                                 context = appContext,
                                 currentUserId = uid,
                                 event = PostActivityNotificationEvent(
-                                    id = "reel_like_${rid}_${likerUid}_${nowMs / 1000L}",
+                                    id = "reel_like_${rid}_${likerUid}",
                                     postId = rid,
                                     actorId = likerUid,
                                     actorName = actorName,

@@ -19,6 +19,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -199,7 +200,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var isDictationReady = false
     private var dictationReadyAtMs = 0L
     private val markedReadDmKeys = mutableSetOf<String>()
-    private val localSentOverridesByThreadId = mutableMapOf<String, LockScreenRecentDm>()
+    private val localSentOverridesByThreadId = java.util.concurrent.ConcurrentHashMap<String, LockScreenRecentDm>()
     private var dictationLastEndedCleanly = true
     private var dictationRetriedBusy = false
     private var volumeDownDictationPressedAtMs = 0L
@@ -995,16 +996,24 @@ class LockScreenPttActivity : ComponentActivity() {
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
+            runCatching { setShowWhenLocked(true) }
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            runCatching { window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED) }
         }
-        enableEdgeToEdge()
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            )
+        }
+        runCatching { LivePttSessionManager.setLockScreenOpen(this, true) }
 
-        showRecentDm = DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
-        refreshLockScreenBackgroundPrefs()
-        DirectMessageNotificationHelper.ensureRecentDmLoaded(this)
+        showRecentDm = runCatching {
+            DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
+        }.getOrDefault(true)
+        runCatching { refreshLockScreenBackgroundPrefs() }
+        runCatching { DirectMessageNotificationHelper.ensureRecentDmLoaded(this) }
         DirectMessageNotificationHelper.recentDmForLockScreen.value?.let { cached ->
             if (recentDms.isEmpty()) {
                 recentDms = listOf(cached)
@@ -1012,7 +1021,7 @@ class LockScreenPttActivity : ComponentActivity() {
             }
         }
         refreshRecentDmFromFirestoreIfNeeded()
-        LivePttSessionManager.syncAudioPrefs(this)
+        runCatching { LivePttSessionManager.syncAudioPrefs(this) }
         warmUpSpeechRecognizers()
 
         // Ensure voice-to-text messages sent through the main lock-screen PTT button also appear
@@ -1149,7 +1158,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         }
                         refreshRecentDmFromFirestoreIfNeeded(preferIncomingThreadId = incomingThreadId)
                     },
-                    currentUserId = Firebase.auth.currentUser?.uid.orEmpty(),
+                    currentUserId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty(),
                     reactionsByThreadId = reactionsByThreadId,
                     messageHistoryByThreadId = messageHistoryByThreadId,
                     isReactingToDm = isReactingToDm,
@@ -1229,25 +1238,33 @@ class LockScreenPttActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        LivePttSessionManager.setLockScreenOpen(this, true)
+        runCatching { LivePttSessionManager.setLockScreenOpen(this, true) }
         val isManualOrPreview = isPreviewLaunch || intent?.getBooleanExtra(EXTRA_MANUAL_LAUNCH, false) == true
-        com.example.notifications.PresenceCoordinator.onScreenOrLockscreenOpened(
-            context = this,
-            openedExplicitly = isManualOrPreview
-        )
-        refreshLockScreenBackgroundPrefs()
+        runCatching {
+            com.example.notifications.PresenceCoordinator.onScreenOrLockscreenOpened(
+                context = this,
+                openedExplicitly = isManualOrPreview
+            )
+        }
+        runCatching { refreshLockScreenBackgroundPrefs() }
         refreshPhoneVolumePercent()
         warmUpSpeechRecognizers()
     }
 
     private fun warmUpSpeechRecognizers() {
-        LivePttSessionManager.warmUpPttSpeechRecognizer(this)
+        if (isFinishing || isDestroyed) return
+        runCatching { LivePttSessionManager.warmUpPttSpeechRecognizer(this) }
         val hasMic = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic && !isDictating && SpeechRecognizer.isRecognitionAvailable(this)) {
-            runCatching { ensureSpeechRecognizer() }
+        if (hasMic && !isDictating) {
+            val available = runCatching {
+                SpeechRecognizer.isRecognitionAvailable(applicationContext)
+            }.getOrDefault(false)
+            if (available) {
+                runCatching { ensureSpeechRecognizer() }
+            }
         }
     }
 
@@ -1263,16 +1280,19 @@ class LockScreenPttActivity : ComponentActivity() {
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
+            runCatching { setShowWhenLocked(true) }
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            runCatching { window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED) }
         }
-        showRecentDm = DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
-        refreshLockScreenBackgroundPrefs()
-        DirectMessageNotificationHelper.ensureRecentDmLoaded(this)
+        runCatching { LivePttSessionManager.setLockScreenOpen(this, true) }
+        showRecentDm = runCatching {
+            DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
+        }.getOrDefault(true)
+        runCatching { refreshLockScreenBackgroundPrefs() }
+        runCatching { DirectMessageNotificationHelper.ensureRecentDmLoaded(this) }
         refreshRecentDmFromFirestoreIfNeeded()
-        LivePttSessionManager.syncAudioPrefs(this)
+        runCatching { LivePttSessionManager.syncAudioPrefs(this) }
         warmUpSpeechRecognizers()
     }
 
@@ -1289,7 +1309,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     .get()
                     .await()
                 val eligibleThreads = snap.documents
-                    .mapNotNull { it.toObject(DirectThread::class.java) }
+                    .mapNotNull { doc -> runCatching { doc.toObject(DirectThread::class.java) }.getOrNull() }
                     .filter { thread ->
                         thread.id.isNotBlank() &&
                             !thread.hasAnyBlock() &&
@@ -1420,6 +1440,8 @@ class LockScreenPttActivity : ComponentActivity() {
 
                 if (mappedDms.isNotEmpty() || localSentOverridesByThreadId.isNotEmpty()) {
                     launch(Dispatchers.Main.immediate) {
+                        if (isFinishing || isDestroyed) return@launch
+                        runCatching {
                         val mergeNowMs = System.currentTimeMillis()
                         // Prune stale local sent overrides older than 60s
                         val iter = localSentOverridesByThreadId.entries.iterator()
@@ -1536,6 +1558,9 @@ class LockScreenPttActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed to merge recent DMs on lock screen", err)
+                        }
                     }
                 }
             }
@@ -1650,7 +1675,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     .get()
                     .await()
                 val ordered = snap.documents
-                    .mapNotNull { it.toObject(DirectMessage::class.java) }
+                    .mapNotNull { doc -> runCatching { doc.toObject(DirectMessage::class.java) }.getOrNull() }
                     .filter { msg ->
                         msg.id.isNotBlank() && !msg.isHiddenFor(uid) && !msg.isSystemNotice()
                     }
@@ -1674,24 +1699,29 @@ class LockScreenPttActivity : ComponentActivity() {
                     .take(30)
                 val latestMap = ordered.firstOrNull()?.reactionsByUserId.orEmpty()
                 launch(Dispatchers.Main.immediate) {
-                    reactionsByThreadId = reactionsByThreadId + (threadId to latestMap)
-                    if (historyItems.isNotEmpty()) {
-                        val localSent = localSentOverridesByThreadId[threadId]
-                        val newestServerTs = historyItems.firstOrNull()?.timestampMillis ?: 0L
-                        val mergedHistory = if (localSent != null && localSent.timestampMillis > newestServerTs + 2_000L) {
-                            val localItem = LockScreenDmMessageItem(
-                                id = "local_${localSent.timestampMillis}",
-                                senderId = localSent.senderId,
-                                senderName = "You",
-                                messageText = localSent.messageText,
-                                timestampMillis = localSent.timestampMillis,
-                                reactionsByUserId = emptyMap()
-                            )
-                            (listOf(localItem) + historyItems).take(30)
-                        } else {
-                            historyItems
+                    if (isFinishing || isDestroyed) return@launch
+                    runCatching {
+                        reactionsByThreadId = reactionsByThreadId + (threadId to latestMap)
+                        if (historyItems.isNotEmpty()) {
+                            val localSent = localSentOverridesByThreadId[threadId]
+                            val newestServerTs = historyItems.firstOrNull()?.timestampMillis ?: 0L
+                            val mergedHistory = if (localSent != null && localSent.timestampMillis > newestServerTs + 2_000L) {
+                                val localItem = LockScreenDmMessageItem(
+                                    id = "local_${localSent.timestampMillis}",
+                                    senderId = localSent.senderId,
+                                    senderName = "You",
+                                    messageText = localSent.messageText,
+                                    timestampMillis = localSent.timestampMillis,
+                                    reactionsByUserId = emptyMap()
+                                )
+                                (listOf(localItem) + historyItems).take(30)
+                            } else {
+                                historyItems
+                            }
+                            messageHistoryByThreadId = messageHistoryByThreadId + (threadId to mergedHistory)
                         }
-                        messageHistoryByThreadId = messageHistoryByThreadId + (threadId to mergedHistory)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed to apply reaction/history update on lock screen", err)
                     }
                 }
             }
@@ -2044,7 +2074,7 @@ class LockScreenPttActivity : ComponentActivity() {
         } else {
             destroySpeechRecognizer()
         }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext)
         dictationLastEndedCleanly = true
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
@@ -2318,11 +2348,30 @@ class LockScreenPttActivity : ComponentActivity() {
             }
         }
 
+        private tailrec fun Context.findActivityOrNull(): android.app.Activity? = when (this) {
+            is android.app.Activity -> this
+            is android.content.ContextWrapper -> baseContext.findActivityOrNull()
+            else -> null
+        }
+
         fun createPreviewIntent(context: Context): Intent =
             Intent(context, LockScreenPttActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (context.findActivityOrNull() == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 putExtra(EXTRA_PREVIEW_MODE, true)
                 putExtra(EXTRA_MANUAL_LAUNCH, true)
             }
+
+        fun launchPreview(context: Context): Boolean =
+            runCatching {
+                val targetContext = context.findActivityOrNull() ?: context.applicationContext
+                targetContext.startActivity(createPreviewIntent(targetContext))
+                true
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to launch LockScreenPttActivity preview", err)
+            }.getOrDefault(false)
     }
 }
 
@@ -2581,7 +2630,19 @@ private fun LockScreenPttContent(
         } else {
             runCatching {
                 val bytes = Base64.decode(lockScreenBgPhotoBase64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                if (bytes.isEmpty()) return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                if (maxDim <= 0) return@runCatching null
+                var sampleSize = 1
+                while (maxDim / sampleSize > 1440) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
             }.getOrNull()
         }
     }

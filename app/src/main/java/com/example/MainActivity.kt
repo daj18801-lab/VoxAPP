@@ -245,6 +245,7 @@ import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
 import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.ThemedInAppNotificationDialog
+import com.example.ui.components.MistakeUndoBanner
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
@@ -3006,7 +3007,9 @@ private fun AuthenticatedVoxStageApp(
             )
         },
         onUpdateUserFeatureRestrictions = mainViewModel::updateUserFeatureRestrictions,
-        onToggleMessagingDisabled = mainViewModel::setUserMessagingDisabled,
+        onToggleMessagingDisabled = { uid, name, disabled ->
+            mainViewModel.setUserMessagingDisabled(uid, name, disabled)
+        },
         onSendDirectAlert = mainViewModel::sendDirectAlert,
         onSendUserToRoom = mainViewModel::sendUserToRoom,
         onSendUserToSupportChat = mainViewModel::sendUserToSupportChat,
@@ -3049,8 +3052,13 @@ private fun AuthenticatedVoxStageApp(
             )
         },
         onLoadUserDirectThreadsInvisible = mainViewModel::loadUserDirectThreadsInvisible,
-        onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible
+        onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible,
+        blockedUserIds = userProfile?.blockedUserIds.orEmpty(),
+        onBlockUser = { uid, name -> mainViewModel.blockContact(uid, name) },
+        onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) }
     )
+
+    val pendingMainUndoAction by mainViewModel.pendingUndoAction.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
@@ -4636,10 +4644,26 @@ private fun AuthenticatedVoxStageApp(
                                         onSaveAdminCustomIdentity = mainViewModel::setAdminCustomIdentity,
                                         businessHelpThreads = businessHelpThreads,
                                         onEnterBusinessHelpDm = { thread, invisible ->
-                                            navigateForward(dmRoute(thread.id, invisible))
+                                            val cleanId = thread.id.trim()
+                                            if (cleanId.isNotBlank()) {
+                                                com.example.data.DirectChatFastCache.putThread(currentUserId, thread)
+                                                navigateForward(dmRoute(cleanId, invisible))
+                                            }
                                         },
                                         onEnterReportedGroupDmById = { threadId, invisible ->
-                                            navigateForward(dmRoute(threadId, invisible))
+                                            val cleanId = threadId.trim()
+                                            if (cleanId.isNotBlank()) {
+                                                val liveMatch = businessHelpThreads.firstOrNull { it.id == cleanId }
+                                                if (liveMatch != null) {
+                                                    com.example.data.DirectChatFastCache.putThread(currentUserId, liveMatch)
+                                                } else if (
+                                                    com.example.data.DirectChatFastCache.getThread(currentUserId, cleanId)
+                                                        ?.hasStaffAccessOpen() == false
+                                                ) {
+                                                    com.example.data.DirectChatFastCache.removeThread(currentUserId, cleanId)
+                                                }
+                                                navigateForward(dmRoute(cleanId, invisible))
+                                            }
                                         },
                                         onEndBusinessHelp = mainViewModel::endBusinessStaffHelp,
                                         onLoadUserProfileForRestrictions = mainViewModel::fetchUserProfileOnce,
@@ -4741,7 +4765,8 @@ private fun AuthenticatedVoxStageApp(
                                                         context = context,
                                                         repository = VoxStageRepository(db),
                                                         currentUserId = currentUserId,
-                                                        threadId = threadId
+                                                        threadId = threadId,
+                                                        initialInvisibleOwnerMode = initialInvisible
                                                     )
                                                 }
                                             }
@@ -6450,6 +6475,16 @@ private fun AuthenticatedVoxStageApp(
                 }
 
                 StaffUserQuickControlsDialogHost(controller = staffUserQuickController)
+
+                MistakeUndoBanner(
+                    action = pendingMainUndoAction,
+                    onUndo = { mainViewModel.triggerUndoAction() },
+                    onDismiss = { mainViewModel.dismissUndoAction() },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 62.dp)
+                )
 
                 TopSnackbarOverlay(
                     hostState = snackbarHostState,

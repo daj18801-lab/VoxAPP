@@ -256,6 +256,7 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserReportsDialog
 import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.EnableVolumeDownPttInDialog
+import com.example.ui.components.MistakeUndoBanner
 import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserListLongPressMenuDialog
 import com.example.ui.components.encodeBitmapToBase64Jpeg
@@ -342,6 +343,7 @@ fun DirectChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val threadState by viewModel.threadState.collectAsStateWithLifecycle()
+    val hasServerVerifiedThreadSnapshot by viewModel.hasServerVerifiedThreadSnapshot.collectAsStateWithLifecycle()
     val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
     val isInvisibleOwnerMode by viewModel.isInvisibleOwnerMode.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
@@ -377,6 +379,7 @@ fun DirectChatScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val pendingUndoAction by viewModel.pendingUndoAction.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     var composerText by remember { mutableStateOf("") }
@@ -422,6 +425,22 @@ fun DirectChatScreen(
     var editingOwnMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var deletingVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var reportTargetMessage by remember { mutableStateOf<DirectMessage?>(null) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.restoredDraftEvents.collect { restored ->
+            if (composerText.isBlank()) {
+                composerText = restored
+            }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.quickEditMessageIdEvents.collect { msgId ->
+            val currentMessages = (viewModel.messagesState.value as? UiState.Success)?.data.orEmpty()
+            currentMessages.firstOrNull { it.id == msgId }?.let { target ->
+                editingOwnMessage = target
+            }
+        }
+    }
     val globalReadReceiptsEnabled = remember(context) {
         DirectMessageNotificationPrefs.isReadReceiptsEnabled(context)
     }
@@ -469,6 +488,7 @@ fun DirectChatScreen(
     val livePttTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
     val lastPttTranscriptFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val pttVttTargetThreadId by LivePttSessionManager.vttTargetThreadId.collectAsStateWithLifecycle()
+    val isVoiceToTextOnlyTransmitting by LivePttSessionManager.isVoiceToTextOnlyTransmitting.collectAsStateWithLifecycle()
     val isVttFinalizing by LivePttSessionManager.isVttFinalizing.collectAsStateWithLifecycle()
     val isSpeechRecognizerReady by LivePttSessionManager.isSpeechRecognizerReady.collectAsStateWithLifecycle()
     val speechRmsLevel by LivePttSessionManager.speechRmsLevel.collectAsStateWithLifecycle()
@@ -1285,9 +1305,28 @@ fun DirectChatScreen(
         }
     }
 
+    var sawStaffAccessOpen by remember(viewModel.threadId) { mutableStateOf(false) }
+    LaunchedEffect(thread?.id, thread?.staffHelpRequested, thread?.reportStaffAccessOpen) {
+        if (thread?.hasStaffAccessOpen() == true) {
+            sawStaffAccessOpen = true
+        }
+    }
+
     var closedForResolvedHelp by remember(viewModel.threadId) { mutableStateOf(false) }
-    LaunchedEffect(thread?.id, thread?.staffHelpRequested, thread?.reportStaffAccessOpen, isStaffModMonitor) {
-        if (isStaffModMonitor && thread != null && !thread.hasStaffAccessOpen() && !closedForResolvedHelp) {
+    LaunchedEffect(
+        thread?.id,
+        thread?.staffHelpRequested,
+        thread?.reportStaffAccessOpen,
+        isStaffModMonitor,
+        hasServerVerifiedThreadSnapshot,
+        sawStaffAccessOpen
+    ) {
+        if (isStaffModMonitor &&
+            thread != null &&
+            !thread.hasStaffAccessOpen() &&
+            (hasServerVerifiedThreadSnapshot || sawStaffAccessOpen) &&
+            !closedForResolvedHelp
+        ) {
             closedForResolvedHelp = true
             Toast.makeText(
                 context,
@@ -1784,6 +1823,105 @@ fun DirectChatScreen(
         snackbarHostState = snackbarHostState
     )
 
+    val canUseVolumeDownDmVtt = thread != null &&
+        isVolumeDownPttEnabled &&
+        !isMutualPttActive &&
+        !isThisThreadLivePttConnected &&
+        !isThisThreadLivePttConnecting &&
+        !isInCall &&
+        !isAnyAppVoiceCallActive &&
+        !isVoxOfficial &&
+        !amIKicked &&
+        !isBlockedForComposer &&
+        !isGroupLockedOut &&
+        !amIMutedInGroup &&
+        !isMessagingDisabledByStaff &&
+        !subMsgDisabled &&
+        !subMicDisabled &&
+        !(isGroupDisabledByStaff && !isAppStaff) &&
+        !((isCompanyOwnerMonitor || isStaffModMonitor) && isInvisibleOwnerMode) &&
+        !(!myStaffTier.isAdmin() && userProfile.disableMic)
+    val latestCanUseVolumeDownDmVtt by rememberUpdatedState(canUseVolumeDownDmVtt)
+    val latestOtherNameForVtt by rememberUpdatedState(otherName)
+    val latestMyEffectiveNameForVtt by rememberUpdatedState(myEffectiveName)
+    val latestLaunchOneTapVtt by rememberUpdatedState(::launchOneTapVoiceToText)
+
+    DisposableEffect(viewModel.threadId) {
+        val targetId = "dm_volume_vtt_${viewModel.threadId}"
+        var vttPressDownAtMs = 0L
+        var stoppedVttOnDown = false
+        LivePttSessionManager.registerForegroundPttTarget(
+            LivePttSessionManager.ForegroundPttTarget(
+                id = targetId,
+                canTransmit = {
+                    latestCanUseVolumeDownDmVtt &&
+                        !LivePttSessionManager.hasActiveLivePttSession()
+                },
+                onSetTransmitting = { pressed ->
+                    if (pressed) {
+                        if (LivePttSessionManager.isTransmitting.value &&
+                            LivePttSessionManager.isVoiceToTextOnlyTransmitting.value
+                        ) {
+                            stoppedVttOnDown = true
+                            LivePttSessionManager.setTransmitting(
+                                context = context,
+                                transmitting = false,
+                                threadId = viewModel.threadId,
+                                peerName = latestOtherNameForVtt,
+                                myUserId = viewModel.currentUserId,
+                                myDisplayName = latestMyEffectiveNameForVtt,
+                                forceVoiceToTextOnly = true,
+                                keepListeningIfNotReady = false
+                            )
+                        } else {
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic) {
+                                stoppedVttOnDown = false
+                                vttPressDownAtMs = android.os.SystemClock.elapsedRealtime()
+                                LivePttSessionManager.setTransmitting(
+                                    context = context,
+                                    transmitting = true,
+                                    threadId = viewModel.threadId,
+                                    peerName = latestOtherNameForVtt,
+                                    myUserId = viewModel.currentUserId,
+                                    myDisplayName = latestMyEffectiveNameForVtt,
+                                    forceVoiceToTextOnly = true
+                                )
+                            } else {
+                                stoppedVttOnDown = true
+                                latestLaunchOneTapVtt()
+                            }
+                        }
+                    } else {
+                        if (stoppedVttOnDown) {
+                            stoppedVttOnDown = false
+                        } else if (LivePttSessionManager.isVoiceToTextOnlyTransmitting.value) {
+                            val heldMs = android.os.SystemClock.elapsedRealtime() - vttPressDownAtMs
+                            if (heldMs >= 400L) {
+                                LivePttSessionManager.setTransmitting(
+                                    context = context,
+                                    transmitting = false,
+                                    threadId = viewModel.threadId,
+                                    peerName = latestOtherNameForVtt,
+                                    myUserId = viewModel.currentUserId,
+                                    myDisplayName = latestMyEffectiveNameForVtt,
+                                    forceVoiceToTextOnly = true,
+                                    keepListeningIfNotReady = true
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        )
+        onDispose {
+            LivePttSessionManager.clearForegroundPttTarget(targetId)
+        }
+    }
+
     fun toggleDmPtt() {
         val next = !isMyPttEnabled
         if (next && isPttDisabledByStaff) {
@@ -2126,6 +2264,7 @@ fun DirectChatScreen(
                     isThisThreadLivePttConnected = isThisThreadLivePttConnected,
                     isThisThreadLivePttConnecting = isThisThreadLivePttConnecting,
                     isThisThreadTransmitting = isThisThreadTransmitting,
+                    isVoiceToTextOnlyTransmitting = isVoiceToTextOnlyTransmitting,
                     isThisThreadVttFinalizing = isThisThreadVttFinalizing,
                     thisThreadRemoteSpeaker = thisThreadRemoteSpeaker,
                     isFloatingPttEnabled = isFloatingPttEnabled,
@@ -2359,6 +2498,17 @@ fun DirectChatScreen(
             },
             onReportUser = { uid, name -> reportTargetUser = uid to name },
             onClose = { showUserListDrawer = false }
+        )
+
+        MistakeUndoBanner(
+            action = pendingUndoAction,
+            onUndo = { viewModel.triggerUndoAction() },
+            onSecondary = { viewModel.triggerUndoSecondaryAction() },
+            onDismiss = { viewModel.dismissUndoAction() },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 62.dp)
         )
 
         TopSnackbarOverlay(
@@ -3058,12 +3208,13 @@ private fun DmChatPttSyncEffects(
         isMyPttVttOn,
         isGlobalPttVttEnabled,
         isAnyThreadVttActive,
+        isVolumeDownPttEnabled,
         isInCall
     ) {
         if (thread != null &&
             !isInCall &&
             !LivePttSessionManager.hasActiveLivePttSession(excludeThreadId = thread.id) &&
-            (isVttOnlyPttMode || isMyPttVttOn || isGlobalPttVttEnabled || isAnyThreadVttActive)
+            (isVttOnlyPttMode || isMyPttVttOn || isGlobalPttVttEnabled || isAnyThreadVttActive || isVolumeDownPttEnabled)
         ) {
             LivePttSessionManager.warmUpPttSpeechRecognizer(context)
         }
@@ -6457,6 +6608,7 @@ private fun DmChatBottomBar(
     isThisThreadLivePttConnected: Boolean,
     isThisThreadLivePttConnecting: Boolean,
     isThisThreadTransmitting: Boolean,
+    isVoiceToTextOnlyTransmitting: Boolean,
     isThisThreadVttFinalizing: Boolean,
     thisThreadRemoteSpeaker: String?,
     isFloatingPttEnabled: Boolean,
@@ -6909,6 +7061,7 @@ private fun DmChatBottomBar(
                     isThisThreadLivePttConnected = isThisThreadLivePttConnected,
                     isThisThreadLivePttConnecting = isThisThreadLivePttConnecting,
                     isThisThreadTransmitting = isThisThreadTransmitting,
+                    isVoiceToTextOnlyTransmitting = isVoiceToTextOnlyTransmitting,
                     isThisThreadVttFinalizing = isThisThreadVttFinalizing,
                     thisThreadRemoteSpeaker = thisThreadRemoteSpeaker,
                     isFloatingPttEnabled = isFloatingPttEnabled,
@@ -6926,6 +7079,105 @@ private fun DmChatBottomBar(
                     onRequestMicPermissionFor = onRequestMicPermissionFor,
                     onLaunchSystemVoiceToTextPrompt = onLaunchSystemVoiceToTextPrompt
                 )
+
+                val showStandaloneHardwareVttBar = thread != null &&
+                    !isMyPttEnabled &&
+                    !isMyPttVttOn &&
+                    ((isThisThreadTransmitting && isVoiceToTextOnlyTransmitting) || isThisThreadVttFinalizing)
+                if (showStandaloneHardwareVttBar) {
+                    val vttBarContext = LocalContext.current
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SnapBlue.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("dm_volume_vtt_live_transcript_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size((10 + (speechRmsLevel * 8f).toInt()).dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSpeechRecognizerReady) LiveCoral else SnapBlue
+                                    )
+                            )
+                            Text(
+                                text = when {
+                                    livePttTranscript.isNotBlank() ->
+                                        "Voice-to-Text: \"$livePttTranscript\""
+                                    isThisThreadVttFinalizing ->
+                                        "Sending Voice-to-Text message…"
+                                    !isSpeechRecognizerReady ->
+                                        "Starting microphone for Voice-to-Text…"
+                                    else ->
+                                        "Listening… speak now (auto-sends when you pause)"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = SnapBlue,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isThisThreadTransmitting && isVoiceToTextOnlyTransmitting) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SafetyEmerald,
+                                    onClick = {
+                                        LivePttSessionManager.setTransmitting(
+                                            context = vttBarContext,
+                                            transmitting = false,
+                                            threadId = thread!!.id,
+                                            peerName = otherName,
+                                            myUserId = viewModel.currentUserId,
+                                            myDisplayName = myEffectiveName,
+                                            forceVoiceToTextOnly = true,
+                                            keepListeningIfNotReady = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("dm_volume_vtt_send_now_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Send voice-to-text now",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Send",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { LivePttSessionManager.cancelPttSpeechCapture() },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("dm_volume_vtt_cancel_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Cancel voice-to-text",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (isEncodingSnap || draftSnapBase64.isNotBlank()) {
                     val draftBmp = rememberBase64ImageBitmap(draftSnapBase64)
@@ -7483,6 +7735,7 @@ private fun DmBottomPttControlsSection(
     isThisThreadLivePttConnected: Boolean,
     isThisThreadLivePttConnecting: Boolean,
     isThisThreadTransmitting: Boolean,
+    isVoiceToTextOnlyTransmitting: Boolean,
     isThisThreadVttFinalizing: Boolean,
     thisThreadRemoteSpeaker: String?,
     isFloatingPttEnabled: Boolean,
@@ -7762,7 +8015,7 @@ private fun DmBottomPttControlsSection(
                     (isMutualPttActive || isThisThreadLivePttConnected || isThisThreadLivePttConnecting || isInCall)
                 val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
                 val showLiveVttTranscript = (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
-                    (livePttTranscript.isNotBlank() || isVttOnlyPttMode || isThisThreadVttFinalizing)
+                    (livePttTranscript.isNotBlank() || isVttOnlyPttMode || isVoiceToTextOnlyTransmitting || isThisThreadVttFinalizing)
                 val showBottomPttSection =
                     blockedByGroupAdminTalking || showBottomBigPttButton || showLiveVttTranscript || isMyPttVttOn
                 if (showBottomPttSection) {
@@ -7825,7 +8078,7 @@ private fun DmBottomPttControlsSection(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (isThisThreadTransmitting && isVttOnlyPttMode) {
+                                    if (isThisThreadTransmitting && (isVttOnlyPttMode || isVoiceToTextOnlyTransmitting)) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = SafetyEmerald,

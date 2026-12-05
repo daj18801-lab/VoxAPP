@@ -63,6 +63,11 @@ object DirectChatFastCache {
         return threadsByKey[key(uid, threadId)]
     }
 
+    fun removeThread(uid: String, threadId: String) {
+        if (uid.isBlank() || threadId.isBlank()) return
+        threadsByKey.remove(key(uid, threadId))
+    }
+
     fun putMessages(uid: String, threadId: String, messages: List<DirectMessage>) {
         if (uid.isBlank() || threadId.isBlank()) return
         val k = key(uid, threadId)
@@ -5181,7 +5186,8 @@ class VoxStageRepository(
         flaggedByAutoMod: Boolean = false,
         displayedSenderTier: StaffTier = senderTier,
         audioBase64: String = "",
-        audioDurationSec: Long = 0L
+        audioDurationSec: Long = 0L,
+        onMessageCreated: (ChatMessage) -> Unit = {}
     ): Result<Unit> {
         var path = "rooms/$roomId/messages"
         return try {
@@ -5229,6 +5235,21 @@ class VoxStageRepository(
             if (hasAudio && cleanAudio.length <= 360_000) {
                 com.example.media.UsageQuotaManager.recordPttSeconds(safeDuration.coerceAtLeast(1L))
             }
+            onMessageCreated(
+                ChatMessage(
+                    id = docRef.id,
+                    roomId = roomId,
+                    senderId = uid,
+                    senderName = senderName.trim().ifBlank { "Member" }.take(40),
+                    senderRole = senderRole.name,
+                    senderTier = displayedSenderTier.name,
+                    text = cleanText,
+                    messageType = messageType.name,
+                    flaggedByAutoMod = flaggedByAutoMod,
+                    audioBase64 = if (hasAudio && cleanAudio.length <= 360_000) cleanAudio else "",
+                    audioDurationSec = if (hasAudio && cleanAudio.length <= 360_000) safeDuration else 0L
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -6519,19 +6540,28 @@ class VoxStageRepository(
         }
     }
 
-    fun observeDirectThread(threadId: String): Flow<DirectThread?> = flow {
+    data class ObservedDirectThread(
+        val thread: DirectThread?,
+        val isFromCache: Boolean
+    )
+
+    fun observeDirectThreadWithMeta(threadId: String): Flow<ObservedDirectThread> = flow {
         val uid = requireUserId()
         val path = "directThreads/$threadId"
         emitAll(
             db.collection("directThreads").document(threadId)
                 .snapshots()
                 .map { snap ->
-                    if (snap.exists()) {
+                    val thread = if (snap.exists()) {
                         snap.toObject(
                             DirectThread::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )?.also { DirectChatFastCache.putThread(uid, it) }
                     } else null
+                    ObservedDirectThread(
+                        thread = thread,
+                        isFromCache = snap.metadata.isFromCache
+                    )
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -6542,6 +6572,9 @@ class VoxStageRepository(
                 }
         )
     }
+
+    fun observeDirectThread(threadId: String): Flow<DirectThread?> =
+        observeDirectThreadWithMeta(threadId).map { it.thread }
 
     fun observeDirectMessages(
         threadId: String,
@@ -6642,7 +6675,8 @@ class VoxStageRepository(
         audioDurationSec: Long = 0L,
         messageType: String = DirectMessage.TYPE_TEXT,
         hideSenderName: Boolean = false,
-        displayedSenderTier: StaffTier = senderTier
+        displayedSenderTier: StaffTier = senderTier,
+        onMessageIdCreated: (String) -> Unit = {}
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -6768,6 +6802,7 @@ class VoxStageRepository(
                 )
             }
             batch.commit().await()
+            onMessageIdCreated(msgRef.id)
             if (cleanAudio.isNotEmpty()) {
                 com.example.media.UsageQuotaManager.recordPttSeconds(safeAudioDuration.coerceAtLeast(1L))
             }
@@ -7330,7 +7365,8 @@ class VoxStageRepository(
         imageBase64: String,
         backgroundStyleId: String,
         friendsOnly: Boolean = myProfile.storyFriendsOnly,
-        preparedVideo: com.example.media.PreparedReelVideo? = null
+        preparedVideo: com.example.media.PreparedReelVideo? = null,
+        onStoryCreated: (ProfilePost) -> Unit = {}
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -7422,6 +7458,19 @@ class VoxStageRepository(
                     ).await()
                 }
             }
+            onStoryCreated(
+                ProfilePost(
+                    id = docRef.id,
+                    authorId = uid,
+                    authorName = safeName,
+                    authorHandle = safeHandle,
+                    authorColorHex = safeColor,
+                    authorPhotoBase64 = safeAvatarPhoto,
+                    authorTier = myTier.name,
+                    text = encodedText,
+                    imageBase64 = effectiveImage
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -7437,7 +7486,8 @@ class VoxStageRepository(
         text: String,
         imageBase64: String,
         locked: Boolean = false,
-        boostToTop: Boolean = false
+        boostToTop: Boolean = false,
+        onPostCreated: (ProfilePost) -> Unit = {}
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -7569,6 +7619,19 @@ class VoxStageRepository(
                     ).await()
                 }
             }
+            onPostCreated(
+                ProfilePost(
+                    id = docRef.id,
+                    authorId = uid,
+                    authorName = safeName,
+                    authorHandle = safeHandle,
+                    authorColorHex = safeColor,
+                    authorPhotoBase64 = safeAvatarPhoto,
+                    authorTier = myTier.name,
+                    text = cleanText,
+                    imageBase64 = cleanImage
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

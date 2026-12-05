@@ -373,6 +373,14 @@ class PrivateCallForegroundService : Service() {
                 this,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasMicPermission) {
+                Log.w(TAG, "Skipping microphone foreground service without RECORD_AUDIO on API 34+")
+                isRunning = false
+                isPttMode = false
+                isPttModeFlow.value = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPermission) {
@@ -387,6 +395,9 @@ class PrivateCallForegroundService : Service() {
             activeThreadId = currentThreadId
         } catch (err: Exception) {
             Log.w(TAG, "Unable to enter microphone foreground service", err)
+            isRunning = false
+            isPttMode = false
+            isPttModeFlow.value = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -2352,9 +2363,51 @@ class PrivateCallForegroundService : Service() {
             }
         }
 
+        private fun hasMicrophonePermission(appContext: Context): Boolean =
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+
+        private fun canStartForegroundNow(appContext: Context): Boolean {
+            if (isRunning) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                !hasMicrophonePermission(appContext)
+            ) {
+                return false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val isForegroundSurface =
+                    VoxStageNotificationState.isAppInForeground || VoxStageNotificationState.isLockScreenOpen
+                if (!isForegroundSurface) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private fun dispatchServiceIntent(appContext: Context, intent: Intent) {
+            if (isRunning) {
+                runCatching { appContext.startService(intent) }
+                    .onFailure {
+                        if (canStartForegroundNow(appContext)) {
+                            ContextCompat.startForegroundService(appContext, intent)
+                        }
+                    }
+            } else if (canStartForegroundNow(appContext)) {
+                ContextCompat.startForegroundService(appContext, intent)
+            } else {
+                Log.w(TAG, "Deferred microphone FGS start (missing RECORD_AUDIO or not in foreground)")
+            }
+        }
+
         fun start(context: Context, threadId: String, peerName: String) {
             try {
                 val appContext = context.applicationContext
+                if (!canStartForegroundNow(appContext)) {
+                    Log.w(TAG, "Skipping call foreground service start (ineligible state or missing mic permission)")
+                    return
+                }
                 ensureCallChannel(appContext)
                 val intent = Intent(appContext, PrivateCallForegroundService::class.java).apply {
                     action = ACTION_START_CALL
@@ -2363,7 +2416,7 @@ class PrivateCallForegroundService : Service() {
                     putExtra(EXTRA_IS_PTT_MODE, false)
                     putExtra(EXTRA_SHOW_FLOATING_OVERLAY, false)
                 }
-                ContextCompat.startForegroundService(appContext, intent)
+                dispatchServiceIntent(appContext, intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to start PrivateCallForegroundService", err)
             }
@@ -2378,6 +2431,10 @@ class PrivateCallForegroundService : Service() {
         ) {
             try {
                 val appContext = context.applicationContext
+                if (!canStartForegroundNow(appContext)) {
+                    Log.w(TAG, "Skipping PTT foreground service start (ineligible state or missing mic permission)")
+                    return
+                }
                 ensureCallChannel(appContext)
                 val intent = Intent(appContext, PrivateCallForegroundService::class.java).apply {
                     action = ACTION_START_PTT
@@ -2387,7 +2444,7 @@ class PrivateCallForegroundService : Service() {
                     putExtra(EXTRA_PTT_TRANSMITTING, isTransmitting)
                     putExtra(EXTRA_SHOW_FLOATING_OVERLAY, showFloatingOverlay)
                 }
-                ContextCompat.startForegroundService(appContext, intent)
+                dispatchServiceIntent(appContext, intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to start Live PTT foreground service", err)
             }

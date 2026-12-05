@@ -3147,7 +3147,13 @@ fun ProfileScreen(
                                             ) {
                                                 OutlinedButton(
                                                     onClick = {
-                                                        context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
+                                                        if (!LockScreenPttActivity.launchPreview(context)) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Unable to open Lock Screen right now.",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
                                                     },
                                                     shape = RoundedCornerShape(12.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -3419,7 +3425,13 @@ fun ProfileScreen(
 
                                                     OutlinedButton(
                                                         onClick = {
-                                                            context.startActivity(LockScreenPttActivity.createPreviewIntent(context))
+                                                            if (!LockScreenPttActivity.launchPreview(context)) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "Unable to preview Lock Screen right now.",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
                                                         },
                                                         shape = RoundedCornerShape(12.dp),
                                                         modifier = Modifier

@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -405,6 +406,7 @@ fun AdminUserStaffControlsSheetDialog(
         isGloballyBanned,
         isCurrentlySuspended,
         profile.disableMessaging,
+        quickSnapshot?.isBlockedByViewer,
         fileReportCount
     ) {
         buildList {
@@ -413,6 +415,7 @@ fun AdminUserStaffControlsSheetDialog(
             if (isGloballyBanned) add("BANNED" to LiveCoral)
             if (isCurrentlySuspended) add("SUSPENDED ${profile.remainingSuspensionLabel(nowMillis)}" to ModAmber)
             if (profile.disableMessaging) add("NO MSG" to LiveCoral)
+            if (quickSnapshot?.isBlockedByViewer == true) add("BLOCKED" to LiveCoral)
             if (fileReportCount > 0) add("$fileReportCount ${if (fileReportCount == 1) "REPORT" else "REPORTS"}" to ModAmber)
         }
     }
@@ -525,6 +528,27 @@ fun AdminUserStaffControlsSheetDialog(
                 onClick = onAlert
             )
         )
+        if (staffQuickActions != null && quickSnapshot != null && profile.userId != staffQuickActions.currentUserIdProvider()) {
+            val isBlocked = quickSnapshot.isBlockedByViewer
+            add(
+                AdminControlActionItem(
+                    label = if (isBlocked) "Unblock User" else "Block User",
+                    subtitle = if (isBlocked) {
+                        "Restore messaging & visibility for this user"
+                    } else {
+                        "Instantly block user & stop incoming messages"
+                    },
+                    icon = Icons.Rounded.Block,
+                    tint = if (isBlocked) SafetyEmerald else LiveCoral,
+                    isDestructive = !isBlocked,
+                    testTag = "admin_menu_block_user",
+                    onClick = {
+                        onDismiss()
+                        staffQuickActions.toggleBlockUser(quickSnapshot)
+                    }
+                )
+            )
+        }
         if (!isPrimaryOwner && staffQuickActions != null && quickSnapshot != null) {
             add(
                 AdminControlActionItem(

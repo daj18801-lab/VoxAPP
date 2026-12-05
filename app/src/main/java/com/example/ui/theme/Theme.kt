@@ -629,11 +629,13 @@ fun VoxStageTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !effectiveDark && !forceDarkStatusBarBackground
-                controller.isAppearanceLightNavigationBars = !effectiveDark
+            runCatching {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !effectiveDark && !forceDarkStatusBarBackground
+                    controller.isAppearanceLightNavigationBars = !effectiveDark
+                }
             }
         }
     }

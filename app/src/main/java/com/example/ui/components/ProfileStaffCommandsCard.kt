@@ -119,6 +119,7 @@ fun ProfileStaffCommandsCard(
         snapshot.isCurrentlySuspended ||
         snapshot.isGloballyBanned ||
         snapshot.isMessagingDisabled ||
+        snapshot.isBlockedByViewer ||
         snapshot.fileReportCount > 0 ||
         snapshot.activeUnlimitedPasses.isNotEmpty() ||
         snapshot.isBusinessAccount
@@ -400,6 +401,18 @@ fun ProfileStaffCommandsCard(
                     when (selectedTab) {
                         ProfileCommandTab.MODERATION -> {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StaffCommandActionRow(
+                                    icon = Icons.Rounded.Block,
+                                    tint = if (snapshot.isBlockedByViewer) SafetyEmerald else LiveCoral,
+                                    title = if (snapshot.isBlockedByViewer) "Unblock User" else "Block User",
+                                    subtitle = if (snapshot.isBlockedByViewer) {
+                                        "Restore messaging & visibility for ${snapshot.displayName}"
+                                    } else {
+                                        "Instantly block ${snapshot.displayName} & stop incoming messages"
+                                    },
+                                    testTag = "profile_cmd_block_user",
+                                    onClick = { controller.toggleBlockUser(snapshot) }
+                                )
                                 StaffCommandActionRow(
                                     icon = Icons.Rounded.TimerOff,
                                     tint = ModAmber,
@@ -806,6 +819,9 @@ fun ProfileStaffCommandsPopupDialog(
                             if (snapshot.isMessagingDisabled) {
                                 StaffStatusChip(label = "DMs Disabled", tint = ModAmber)
                             }
+                            if (snapshot.isBlockedByViewer) {
+                                StaffStatusChip(label = "Blocked", tint = LiveCoral)
+                            }
                             if (snapshot.fileReportCount > 0) {
                                 StaffStatusChip(
                                     label = "${snapshot.fileReportCount} Report${if (snapshot.fileReportCount == 1) "" else "s"}",
@@ -889,6 +905,18 @@ fun ProfileStaffCommandsPopupDialog(
                                 subtitle = "Restrict or lift PTT, DM, Rooms, Video & Posting",
                                 testTag = "profile_cmd_features_timers",
                                 onClick = { runCommand { controller.openFeatureRestrictions(snapshot) } }
+                            )
+                            StaffCommandActionRow(
+                                icon = Icons.Rounded.Block,
+                                tint = if (snapshot.isBlockedByViewer) SafetyEmerald else LiveCoral,
+                                title = if (snapshot.isBlockedByViewer) "Unblock User" else "Block User",
+                                subtitle = if (snapshot.isBlockedByViewer) {
+                                    "Restore messaging & visibility for ${snapshot.displayName}"
+                                } else {
+                                    "Instantly block ${snapshot.displayName} & stop incoming messages"
+                                },
+                                testTag = "profile_popup_cmd_block_user",
+                                onClick = { runCommand { controller.toggleBlockUser(snapshot) } }
                             )
                             if (isAdmin) {
                                 StaffCommandActionRow(

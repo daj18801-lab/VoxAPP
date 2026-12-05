@@ -333,6 +333,27 @@ fun UserListLongPressMenuDialog(
                 )
             )
         }
+        if (staffQuickActions != null && staffSnapshot != null && staffQuickActions.isStaff && targetUserId != staffQuickActions.currentUserIdProvider()) {
+            val isBlocked = staffSnapshot.isBlockedByViewer
+            add(
+                AdminControlActionItem(
+                    label = if (isBlocked) "Unblock User" else "Block User",
+                    subtitle = if (isBlocked) {
+                        "Restore messaging & hide block"
+                    } else {
+                        "Instantly block user & hide messages"
+                    },
+                    icon = Icons.Rounded.Block,
+                    tint = if (isBlocked) SafetyEmerald else LiveCoral,
+                    isDestructive = !isBlocked,
+                    testTag = "user_list_popup_staff_block_user",
+                    onClick = {
+                        staffQuickActions.toggleBlockUser(staffSnapshot)
+                        onDismiss()
+                    }
+                )
+            )
+        }
     }
 
     val hasModControls = roomModActionItems.isNotEmpty()
@@ -351,6 +372,7 @@ fun UserListLongPressMenuDialog(
             if (staffSnapshot?.isGloballyBanned == true) add("BANNED" to LiveCoral)
             if (staffSnapshot?.isCurrentlySuspended == true) add("SUSPENDED" to ModAmber)
             if (staffSnapshot?.isMessagingDisabled == true) add("NO MSG" to LiveCoral)
+            if (staffSnapshot?.isBlockedByViewer == true) add("BLOCKED" to LiveCoral)
             if (openReportCount > 0) add("$openReportCount OPEN ${if (openReportCount == 1) "REPORT" else "REPORTS"}" to LiveCoral)
         }
     }

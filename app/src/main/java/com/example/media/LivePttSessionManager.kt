@@ -1161,7 +1161,7 @@ object LivePttSessionManager {
     private fun ensureLockScreenStandbyIfEnabled(context: Context) {
         val appContext = context.applicationContext
         if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
-        if (Firebase.auth.currentUser == null) return
+        if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
         if (_isAllPttPausedForVoiceCall.value) return
         val hasMic = ContextCompat.checkSelfPermission(
             appContext,
@@ -1317,7 +1317,7 @@ object LivePttSessionManager {
         val warmAction = Runnable {
             if (pttSpeechCapturing || _isVttFinalizing.value) return@Runnable
             if (pttSpeechRecognizer != null && pttSpeechLastEndedCleanly) return@Runnable
-            val defaultAvailable = SpeechRecognizer.isRecognitionAvailable(appCtx)
+            val defaultAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(appCtx) }.getOrDefault(false)
             val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(appCtx) }.getOrDefault(false)
             if (!defaultAvailable && !onDeviceAvailable) return@Runnable
@@ -1341,7 +1341,7 @@ object LivePttSessionManager {
 
     fun isInlineSpeechRecognitionAvailable(context: Context): Boolean {
         val ctx = context.applicationContext
-        val defaultAvailable = SpeechRecognizer.isRecognitionAvailable(ctx)
+        val defaultAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(ctx) }.getOrDefault(false)
         val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)
         return defaultAvailable || onDeviceAvailable
@@ -2693,7 +2693,7 @@ object LivePttSessionManager {
 
     private fun resolveRateLimitUserId(appContext: Context): String {
         val prefs = appContext.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
-        return Firebase.auth.currentUser?.uid
+        return runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             ?: cachedMyUserId.takeIf { it.isNotBlank() }
             ?: prefs.getString(KEY_LAST_USER_ID, "").orEmpty().ifBlank { "local" }
     }
@@ -3171,19 +3171,29 @@ object LivePttSessionManager {
     }
 
     fun onAppBackgrounded(context: Context) {
+        if (_isLockScreenOpen.value) {
+            // LockScreenPttActivity is currently covering MainActivity; do not treat the app as
+            // backgrounded or attempt a new microphone FGS start from MainActivity.onStop().
+            if (PrivateCallForegroundService.isPttMode) {
+                PrivateCallForegroundService.refreshOverlayVisibility(context.applicationContext)
+            }
+            return
+        }
         _isAppInBackground.value = true
         val tid = _activeThreadId.value
         val peer = _activePeerName.value
         val hasLive = _isConnected.value || _isConnecting.value
         if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value || _isVolumeDownPttEnabled.value)) {
-            PrivateCallForegroundService.startPtt(
-                context = context,
-                threadId = tid,
-                peerName = peer,
-                isTransmitting = _isTransmitting.value,
-                showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
-            )
-        } else {
+            if (PrivateCallForegroundService.isRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                PrivateCallForegroundService.startPtt(
+                    context = context,
+                    threadId = tid,
+                    peerName = peer,
+                    isTransmitting = _isTransmitting.value,
+                    showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
+                )
+            }
+        } else if (PrivateCallForegroundService.isRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             ensureLockScreenStandbyIfEnabled(context)
         }
     }

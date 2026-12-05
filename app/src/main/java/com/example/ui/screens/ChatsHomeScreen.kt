@@ -425,6 +425,10 @@ fun ChatsHomeScreen(
     }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var showPostActivityNotifSheet by remember { mutableStateOf(false) }
+    var bellSheetDisplayedItems by remember {
+        mutableStateOf<List<com.example.notifications.PostActivityNotificationEvent>>(emptyList())
+    }
+    var bellSheetSeenIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showWelcomeGuide by remember(currentUserId) {
         mutableStateOf(!isSubAccount && !com.example.ui.components.VoxQuickStartPrefs.hasSeenWelcomeTour(context, currentUserId))
     }
@@ -443,6 +447,41 @@ fun ChatsHomeScreen(
     LaunchedEffect(Unit) {
         StoryViewTracker.load(context)
         com.example.notifications.DirectMessageNotificationHelper.loadPostActivityEnabledState(context)
+    }
+    LaunchedEffect(currentUserId) {
+        com.example.notifications.DirectMessageNotificationHelper.pruneSeenBellNotifications(context, currentUserId)
+    }
+    LaunchedEffect(showPostActivityNotifSheet, recentPostActivities) {
+        if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
+            val existingIds = bellSheetDisplayedItems.map { it.id }.toSet()
+            val newlyArrived = recentPostActivities.filter { it.id !in existingIds }
+            if (newlyArrived.isNotEmpty()) {
+                bellSheetDisplayedItems = (newlyArrived + bellSheetDisplayedItems).take(40)
+            }
+            val newIds = recentPostActivities.map { it.id }.filter { it.isNotBlank() }.toSet()
+            val addedIds = newIds - bellSheetSeenIds
+            if (addedIds.isNotEmpty()) {
+                bellSheetSeenIds = bellSheetSeenIds + addedIds
+                com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
+                    context = context,
+                    userId = currentUserId,
+                    ids = addedIds
+                )
+            }
+        }
+    }
+    fun closeBellSheetAndRemoveSeen() {
+        val seenIds = bellSheetSeenIds + bellSheetDisplayedItems.map { it.id }
+        if (seenIds.isNotEmpty()) {
+            com.example.notifications.DirectMessageNotificationHelper.dismissSeenBellNotifications(
+                context = context,
+                userId = currentUserId,
+                ids = seenIds
+            )
+        }
+        bellSheetDisplayedItems = emptyList()
+        bellSheetSeenIds = emptySet()
+        showPostActivityNotifSheet = false
     }
     val postNotifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -530,7 +569,7 @@ fun ChatsHomeScreen(
             }
             showQuickCreateSheet -> showQuickCreateSheet = false
             showNewChatSheet -> showNewChatSheet = false
-            showPostActivityNotifSheet -> showPostActivityNotifSheet = false
+            showPostActivityNotifSheet -> closeBellSheetAndRemoveSeen()
             longPressedThread != null -> longPressedThread = null
             addUserTargetThread != null -> addUserTargetThread = null
             removeUserTargetThread != null -> removeUserTargetThread = null
@@ -841,7 +880,15 @@ fun ChatsHomeScreen(
                                     tag = "chats_post_activity_notif_toggle",
                                     compact = isNarrowPane,
                                     onClick = {
-                                        com.example.notifications.DirectMessageNotificationHelper.markPostActivitiesRead()
+                                        val snapshot = recentPostActivities
+                                        val ids = snapshot.map { it.id }.filter { it.isNotBlank() }.toSet()
+                                        bellSheetDisplayedItems = snapshot
+                                        bellSheetSeenIds = ids
+                                        com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
+                                            context = context,
+                                            userId = currentUserId,
+                                            ids = ids
+                                        )
                                         showPostActivityNotifSheet = true
                                     }
                                 )
@@ -2800,7 +2847,7 @@ fun ChatsHomeScreen(
 
     if (showPostActivityNotifSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showPostActivityNotifSheet = false }
+            onDismissRequest = { closeBellSheetAndRemoveSeen() }
         ) {
             Column(
                 modifier = Modifier
@@ -2826,10 +2873,21 @@ fun ChatsHomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (recentPostActivities.isNotEmpty()) {
+                    if (bellSheetDisplayedItems.isNotEmpty()) {
                         TextButton(
                             onClick = {
-                                com.example.notifications.DirectMessageNotificationHelper.clearPostActivities()
+                                val ids = bellSheetSeenIds + bellSheetDisplayedItems.map { it.id }
+                                com.example.notifications.DirectMessageNotificationHelper.dismissSeenBellNotifications(
+                                    context = context,
+                                    userId = currentUserId,
+                                    ids = ids
+                                )
+                                com.example.notifications.DirectMessageNotificationHelper.clearPostActivities(
+                                    context = context,
+                                    userId = currentUserId
+                                )
+                                bellSheetDisplayedItems = emptyList()
+                                bellSheetSeenIds = emptySet()
                             },
                             modifier = Modifier.testTag("chats_post_activity_clear_button")
                         ) {
@@ -2891,9 +2949,9 @@ fun ChatsHomeScreen(
                     }
                 }
 
-                if (recentPostActivities.isEmpty()) {
+                if (bellSheetDisplayedItems.isEmpty()) {
                     Text(
-                        text = "No recent likes, story likes, or comments yet. When someone likes or comments on your posts, stories, or pictures, it will appear right here.",
+                        text = "No new notifications. Seen bell notifications are marked as read and won't be shown again.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
@@ -2906,8 +2964,8 @@ fun ChatsHomeScreen(
                             .testTag("chats_post_activity_list"),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(recentPostActivities.size, key = { recentPostActivities[it].id }) { idx ->
-                            val item = recentPostActivities[idx]
+                        items(bellSheetDisplayedItems.size, key = { bellSheetDisplayedItems[it].id }) { idx ->
+                            val item = bellSheetDisplayedItems[idx]
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -2915,7 +2973,7 @@ fun ChatsHomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showPostActivityNotifSheet = false
+                                        closeBellSheetAndRemoveSeen()
                                         onOpenPostActivityNotification(item)
                                     }
                             ) {

@@ -953,6 +953,49 @@ fun UserProfileScreen(
                                                     }
                                                 }
                                             }
+
+                                            // Direct 1-tap Block / Unblock button for Staff & Admins
+                                            val quickStaffController = com.example.ui.components.LocalStaffUserQuickActions.current
+                                            if (staffCapabilities.isStaff && quickStaffController != null) {
+                                                val isBlocked = viewerProfile?.blockedUserIds?.contains(user.userId) == true
+                                                val blockSnapshot = remember(user.userId, user.displayName, tier, isBlocked) {
+                                                    quickStaffController.resolveSnapshot(
+                                                        targetUserId = user.userId,
+                                                        fallbackName = user.displayName,
+                                                        fallbackTier = tier
+                                                    ).copy(isBlockedByViewer = isBlocked)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { quickStaffController.toggleBlockUser(blockSnapshot) },
+                                                    shape = compactShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    border = BorderStroke(
+                                                        1.25.dp,
+                                                        if (isBlocked) SafetyEmerald else LiveCoral
+                                                    ),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = (if (isBlocked) SafetyEmerald else LiveCoral).copy(alpha = 0.08f),
+                                                        contentColor = if (isBlocked) SafetyEmerald else LiveCoral
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("user_profile_staff_block_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Block,
+                                                        contentDescription = if (isBlocked) "Unblock user" else "Block user",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = if (isBlocked) "Blocked · Tap to Unblock" else "Block User",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
                                         }
                                     }

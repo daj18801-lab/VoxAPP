@@ -86,7 +86,8 @@ data class StaffUserQuickSnapshot(
     val pttSuspendedUntilMillis: Long = 0L,
     val isPttSuspended: Boolean = false,
     val suspensionReason: String = "",
-    val activeUnlimitedPasses: Map<String, Long> = emptyMap()
+    val activeUnlimitedPasses: Map<String, Long> = emptyMap(),
+    val isBlockedByViewer: Boolean = false
 )
 
 /**
@@ -197,7 +198,10 @@ class StaffUserQuickController(
     val onLoadUserCurrentSessions: suspend (targetUserId: String) -> Result<UserCurrentSessionsSnapshot> = { Result.failure(IllegalStateException("Not configured")) },
     val onStartInvisiblePttListenIn: (threadId: String, title: String) -> Unit = { _, _ -> },
     val onLoadUserDirectThreadsInvisible: suspend (targetUserId: String) -> Result<List<DirectThread>> = { Result.failure(IllegalStateException("Not configured")) },
-    val onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) }
+    val onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) },
+    val blockedUserIdsProvider: () -> List<String> = { emptyList() },
+    val onBlockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
+    val onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> }
 ) {
     val isAdmin: Boolean
         get() = staffCapabilitiesProvider().isAdmin
@@ -285,7 +289,8 @@ class StaffUserQuickController(
             pttSuspendedUntilMillis = pttSuspUntil,
             isPttSuspended = isPttSusp,
             suspensionReason = profile?.suspensionReason.orEmpty(),
-            activeUnlimitedPasses = activePasses
+            activeUnlimitedPasses = activePasses,
+            isBlockedByViewer = blockedUserIdsProvider().contains(targetUserId)
         )
     }
 
@@ -470,6 +475,15 @@ class StaffUserQuickController(
         onToggleMessagingDisabled(snapshot.userId, snapshot.displayName, !snapshot.isMessagingDisabled)
     }
 
+    fun toggleBlockUser(snapshot: StaffUserQuickSnapshot) {
+        if (snapshot.userId.isBlank() || snapshot.userId == currentUserIdProvider()) return
+        if (snapshot.isBlockedByViewer) {
+            onUnblockUser(snapshot.userId, snapshot.displayName)
+        } else {
+            onBlockUser(snapshot.userId, snapshot.displayName)
+        }
+    }
+
     fun openSendAlert(snapshot: StaffUserQuickSnapshot) {
         if (!isAdmin) return
         if (checkOwnerProtection(snapshot, "Attempted to send a moderation alert to App Owner")) return
@@ -635,7 +649,10 @@ fun rememberStaffUserQuickController(
     onLoadUserCurrentSessions: suspend (targetUserId: String) -> Result<UserCurrentSessionsSnapshot> = { Result.failure(IllegalStateException("Not configured")) },
     onStartInvisiblePttListenIn: (threadId: String, title: String) -> Unit = { _, _ -> },
     onLoadUserDirectThreadsInvisible: suspend (targetUserId: String) -> Result<List<DirectThread>> = { Result.failure(IllegalStateException("Not configured")) },
-    onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) }
+    onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) },
+    blockedUserIds: List<String> = emptyList(),
+    onBlockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
+    onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> }
 ): StaffUserQuickController {
     val scope = rememberCoroutineScope()
     val latestCaps = remember { mutableStateOf(staffCapabilities) }.also { it.value = staffCapabilities }
@@ -647,6 +664,7 @@ fun rememberStaffUserQuickController(
     val latestModFiles = remember { mutableStateOf(moderationFiles) }.also { it.value = moderationFiles }
     val latestRooms = remember { mutableStateOf(liveRooms) }.also { it.value = liveRooms }
     val latestBusinessIds = remember { mutableStateOf(businessUserIds) }.also { it.value = businessUserIds }
+    val latestBlockedUserIds = remember { mutableStateOf(blockedUserIds) }.also { it.value = blockedUserIds }
 
     return remember(scope) {
         StaffUserQuickController(
@@ -688,7 +706,10 @@ fun rememberStaffUserQuickController(
             onLoadUserCurrentSessions = onLoadUserCurrentSessions,
             onStartInvisiblePttListenIn = onStartInvisiblePttListenIn,
             onLoadUserDirectThreadsInvisible = onLoadUserDirectThreadsInvisible,
-            onLoadDirectThreadMessagesInvisible = onLoadDirectThreadMessagesInvisible
+            onLoadDirectThreadMessagesInvisible = onLoadDirectThreadMessagesInvisible,
+            blockedUserIdsProvider = { latestBlockedUserIds.value },
+            onBlockUser = onBlockUser,
+            onUnblockUser = onUnblockUser
         )
     }
 }

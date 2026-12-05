@@ -1162,7 +1162,9 @@ fun UserModerationActionSheet(
     onSendToRoom: (() -> Unit)? = null,
     onRedactMessage: () -> Unit,
     onReport: () -> Unit,
+    isTargetBlocked: Boolean = false,
     onBlockUser: () -> Unit,
+    onUnblockUser: (() -> Unit)? = null,
     onForceReleaseMic: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -1206,6 +1208,22 @@ fun UserModerationActionSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(4.dp))
+
+        if (staffCapabilities.isStaff && !isSelf) {
+            SheetActionRow(
+                icon = Icons.Rounded.Block,
+                label = if (isTargetBlocked) "Unblock User" else "Quick Block User",
+                tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
+                onClick = {
+                    if (isTargetBlocked && onUnblockUser != null) {
+                        onUnblockUser()
+                    } else {
+                        onBlockUser()
+                    }
+                    onDismiss()
+                }
+            )
+        }
 
         if (selectedMessage != null && isMod && !selectedMessage.deletedByMod) {
             SheetActionRow(
@@ -1394,9 +1412,16 @@ fun UserModerationActionSheet(
             )
             SheetActionRow(
                 icon = Icons.Rounded.Block,
-                label = "Block User (Hide Their Messages)",
-                tint = LiveCoral,
-                onClick = { onBlockUser(); onDismiss() }
+                label = if (isTargetBlocked) "Unblock User" else "Block User (Hide Their Messages)",
+                tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
+                onClick = {
+                    if (isTargetBlocked && onUnblockUser != null) {
+                        onUnblockUser()
+                    } else {
+                        onBlockUser()
+                    }
+                    onDismiss()
+                }
             )
         }
     }

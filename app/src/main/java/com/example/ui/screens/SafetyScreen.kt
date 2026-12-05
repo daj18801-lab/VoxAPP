@@ -3559,7 +3559,9 @@ fun SafetyScreen(
                     item(key = "staff_safety_alerts_section") {
                         AdminNotificationsCard(
                             notifications = staffSafetyAlerts,
-                            onMarkRead = onMarkAdminNotificationRead
+                            onMarkRead = onMarkAdminNotificationRead,
+                            onOpenDmThread = onEnterReportedGroupDmById,
+                            onResolveDmHelp = onResolveDmHelpNotification
                         )
                     }
                 }
@@ -4211,7 +4213,7 @@ fun SafetyScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .heightIn(min = 38.dp)
                                         .testTag("enter_business_help_dm_${bizThread.id}")
                                 ) {
                                     Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -4228,7 +4230,7 @@ fun SafetyScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .heightIn(min = 38.dp)
                                         .testTag("enter_group_help_invisible_${bizThread.id}")
                                 ) {
                                     Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -4240,7 +4242,7 @@ fun SafetyScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .heightIn(min = 38.dp)
                                         .testTag("end_business_help_dm_${bizThread.id}")
                                 ) {
                                     Text("Resolve", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false)

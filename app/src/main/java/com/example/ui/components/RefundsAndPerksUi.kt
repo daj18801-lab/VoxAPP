@@ -352,10 +352,13 @@ fun AdminNotificationsCard(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val targetThreadId = notif.referenceId.trim()
                                         Button(
                                             onClick = {
                                                 if (!notif.read) onMarkRead(notif.id)
-                                                onOpenDmThread?.invoke(notif.referenceId, false)
+                                                if (targetThreadId.isNotBlank()) {
+                                                    onOpenDmThread?.invoke(targetThreadId, false)
+                                                }
                                             },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = SafetyEmerald,
@@ -364,7 +367,7 @@ fun AdminNotificationsCard(
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(36.dp)
+                                                .heightIn(min = 38.dp)
                                                 .testTag("admin_notif_join_dm_${notif.id}")
                                         ) {
                                             Icon(
@@ -384,12 +387,14 @@ fun AdminNotificationsCard(
                                         OutlinedButton(
                                             onClick = {
                                                 if (!notif.read) onMarkRead(notif.id)
-                                                onOpenDmThread?.invoke(notif.referenceId, true)
+                                                if (targetThreadId.isNotBlank()) {
+                                                    onOpenDmThread?.invoke(targetThreadId, true)
+                                                }
                                             },
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(36.dp)
+                                                .heightIn(min = 38.dp)
                                                 .testTag("admin_notif_join_dm_invisible_${notif.id}")
                                         ) {
                                             Icon(
