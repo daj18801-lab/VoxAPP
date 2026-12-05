@@ -1812,7 +1812,8 @@ fun SafetyScreen(
                                 notifications = adminNotifications,
                                 onMarkRead = onMarkAdminNotificationRead,
                                 collapsible = true,
-                                initiallyExpanded = adminNotifications.any { !it.read }
+                                initiallyExpanded = adminNotifications.any { !it.read },
+                                onOpenDmThread = onEnterReportedGroupDmById
                             )
                         }
                         item(key = "admin_alerts_users_scrollable_card") {
@@ -4023,10 +4024,12 @@ fun SafetyScreen(
                 items(businessHelpThreads, key = { "biz_help_${it.id}" }) { bizThread ->
                     val isReported = bizThread.reportStaffAccessOpen
                     val isHelp = bizThread.staffHelpRequested
+                    val isAdminEscalated = bizThread.isAdminEscalationRequested()
                     val isBiz = bizThread.isCompanyThread()
                     val isPrivateYouthSafetyDm = !bizThread.isGroup && isReported
+                    val isPrivateHelpDm = !bizThread.isGroup && isHelp && !isReported
                     val cardAccent = when {
-                        isPrivateYouthSafetyDm || bizThread.groupDisabled -> LiveCoral
+                        isPrivateYouthSafetyDm || isAdminEscalated || bizThread.groupDisabled -> LiveCoral
                         isReported -> ModAmber
                         else -> SafetyEmerald
                     }
@@ -4047,7 +4050,7 @@ fun SafetyScreen(
                             ) {
                                 Text(
                                     text = when {
-                                        isPrivateYouthSafetyDm ->
+                                        !bizThread.isGroup ->
                                             "Private DM: ${bizThread.userAName.ifBlank { "User A" }} & ${bizThread.userBName.ifBlank { "User B" }}"
                                         bizThread.groupName.isNotBlank() -> bizThread.groupName
                                         isBiz -> "Business Group DM"
@@ -4071,13 +4074,25 @@ fun SafetyScreen(
                                             )
                                         }
                                     }
-                                    if (isHelp) {
+                                    if (isAdminEscalated) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = LiveCoral.copy(alpha = 0.22f)
+                                        ) {
+                                            Text(
+                                                text = "ADMIN REQUESTED",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = LiveCoral,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    } else if (isHelp) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = SafetyEmerald.copy(alpha = 0.2f)
                                         ) {
                                             Text(
-                                                text = "HELP",
+                                                text = if (isPrivateHelpDm) "DM HELP" else "HELP",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = SafetyEmerald,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -4128,10 +4143,13 @@ fun SafetyScreen(
                             }
                             if (bizThread.staffHelpReason.isBlank() && bizThread.lastReportSummary.isBlank()) {
                                 Text(
-                                    text = if (isPrivateYouthSafetyDm) {
-                                        "Youth Safety monitoring open. Enter visibly or invisibly to monitor this private DM."
-                                    } else {
-                                        "Staff access is open for this Group DM. Enter visibly or invisibly to edit, mute, remove, ban, or disable the group."
+                                    text = when {
+                                        isPrivateYouthSafetyDm ->
+                                            "Youth Safety monitoring open. Enter visibly or invisibly to monitor this private DM."
+                                        isPrivateHelpDm ->
+                                            "User requested Staff/Admin help in this private DM. Tap Visible or Invisible to join."
+                                        else ->
+                                            "Staff access is open for this Group DM. Enter visibly or invisibly to assist or moderate."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface

@@ -47,8 +47,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
@@ -339,7 +339,7 @@ internal fun LockScreenConnectPttIconButton(
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Filled.Radio,
+                    imageVector = Icons.Rounded.RecordVoiceOver,
                     contentDescription = description,
                     tint = tintColor,
                     modifier = Modifier.size(20.dp)
@@ -608,9 +608,9 @@ internal fun CleanStudioGlassLockScreenStage(
                                     } else {
                                         Icon(
                                             imageVector = when {
-                                                state.voiceReplyModeActive -> Icons.Filled.RecordVoiceOver
+                                                state.voiceReplyModeActive -> Icons.Rounded.RecordVoiceOver
                                                 !state.remoteSpeakingName.isNullOrBlank() -> Icons.AutoMirrored.Filled.VolumeUp
-                                                else -> Icons.Filled.Radio
+                                                else -> Icons.Rounded.RecordVoiceOver
                                             },
                                             contentDescription = null,
                                             tint = if (isActiveAction) Color.White else state.ringColor,
@@ -651,7 +651,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Radio,
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
                                             contentDescription = "Connect PTT Live",
                                             tint = Color(0xFFA7F3D0),
                                             modifier = Modifier.size(15.dp)
@@ -1055,7 +1055,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Radio,
+                                            imageVector = Icons.Rounded.RecordVoiceOver,
                                             contentDescription = "Connect PTT Live",
                                             tint = Color(0xFF6EE7B7),
                                             modifier = Modifier.size(13.dp)

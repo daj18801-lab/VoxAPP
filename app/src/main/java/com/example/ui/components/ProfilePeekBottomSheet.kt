@@ -26,24 +26,31 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,7 +64,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,6 +168,8 @@ fun ProfilePeekBottomSheet(
     isViewerStaff: Boolean = false,
     friendship: Friendship?,
     activeStories: List<ProfilePost>,
+    recentPosts: List<ProfilePost> = emptyList(),
+    onLoadRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
     showMessageButton: Boolean = true,
     onWatchStory: (UserStoryGroup) -> Unit,
     onAddFriend: ((DirectoryEntry) -> Unit)? = null,
@@ -192,11 +203,43 @@ fun ProfilePeekBottomSheet(
         viewerIsStaff = isViewerStaff,
         nowMillis = nowMillis
     ) ?: PresenceStatus.OFFLINE
-    val idleLastSeen = directoryEntry?.idleLastSeenText(
+    val lastSeenLabel = directoryEntry?.lastSeenText(
         viewerIsStaff = isViewerStaff,
         nowMillis = nowMillis
     )
     val isDnd = directoryEntry?.doNotDisturb == true
+
+    val initialUserPosts = remember(targetUserId, recentPosts) {
+        recentPosts
+            .filter { it.authorId == targetUserId && !it.isStory() }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .take(3)
+    }
+    var loadedUserPosts by remember(targetUserId) { mutableStateOf(initialUserPosts) }
+    var isLoadingRecentPosts by remember(targetUserId) { mutableStateOf(false) }
+
+    LaunchedEffect(targetUserId, initialUserPosts) {
+        if (initialUserPosts.isNotEmpty() && loadedUserPosts.isEmpty()) {
+            loadedUserPosts = initialUserPosts
+        }
+    }
+    LaunchedEffect(targetUserId, onLoadRecentPosts) {
+        if (onLoadRecentPosts != null && targetUserId.isNotBlank()) {
+            isLoadingRecentPosts = loadedUserPosts.isEmpty()
+            val fetched = runCatching { onLoadRecentPosts(targetUserId) }
+                .getOrNull()
+                .orEmpty()
+                .filter { it.authorId == targetUserId && !it.isStory() }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .take(3)
+            if (fetched.isNotEmpty()) {
+                loadedUserPosts = fetched
+            } else if (initialUserPosts.isEmpty()) {
+                loadedUserPosts = emptyList()
+            }
+            isLoadingRecentPosts = false
+        }
+    }
 
     val friendAccepted = friendship?.isAccepted() == true
     val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
@@ -249,6 +292,7 @@ fun ProfilePeekBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 22.dp),
@@ -333,9 +377,9 @@ fun ProfilePeekBottomSheet(
                         )
                         StaffTierBadge(tier = resolvedTier)
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (resolvedHandle.isNotBlank()) {
                             Text(
@@ -353,11 +397,12 @@ fun ProfilePeekBottomSheet(
                         }
                         Text(
                             text = when {
+                                isDnd && !lastSeenLabel.isNullOrBlank() -> "Do Not Disturb · $lastSeenLabel"
                                 isDnd -> "Do Not Disturb"
-                                presenceStatus == PresenceStatus.IDLE && !idleLastSeen.isNullOrBlank() ->
-                                    "${presenceStatus.label} · $idleLastSeen"
-                                isViewerStaff && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !idleLastSeen.isNullOrBlank() ->
-                                    "Online (Appearing Idle · $idleLastSeen)"
+                                isViewerStaff && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !lastSeenLabel.isNullOrBlank() ->
+                                    "Online (Appearing ${directoryEntry.appearanceStatusEnum().label} · $lastSeenLabel)"
+                                presenceStatus != PresenceStatus.ONLINE && !lastSeenLabel.isNullOrBlank() ->
+                                    "${presenceStatus.label} · $lastSeenLabel"
                                 else -> presenceStatus.label
                             },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -367,7 +412,7 @@ fun ProfilePeekBottomSheet(
                                 presenceStatus == PresenceStatus.IDLE -> ModAmber
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("profile_peek_presence_label")
                         )
@@ -492,6 +537,240 @@ fun ProfilePeekBottomSheet(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Recent Post Quick Preview Card
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Article,
+                            contentDescription = null,
+                            tint = SnapBlue,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Recent Post",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (loadedUserPosts.size > 1 && onOpenFullProfile != null) {
+                        Text(
+                            text = "See all →",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = SnapBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenFullProfile()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("profile_peek_recent_posts_see_all")
+                        )
+                    }
+                }
+
+                when {
+                    isLoadingRecentPosts && loadedUserPosts.isEmpty() -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Loading recent post…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    loadedUserPosts.isNotEmpty() -> {
+                        val latestPost = loadedUserPosts.first()
+                        val postDisplayText = remember(latestPost.text) { latestPost.postDisplayText() }
+                        val postBgColor = remember(latestPost.text) { parsePostStyleColorOrNull(latestPost.postBackgroundColorHex()) }
+                        val postTextColor = remember(latestPost.text) { parsePostStyleColorOrNull(latestPost.postTextColorHex()) }
+                        val postThumbBitmap = rememberBase64ImageBitmap(latestPost.imageBase64)
+                        val totalEngagementReactions = remember(latestPost.likedByUserIds, latestPost.reactionsByEmoji) {
+                            latestPost.likedByUserIds.size + latestPost.reactionsByEmoji.values.sumOf { it.size }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = postBgColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (postBgColor != null) {
+                                    postBgColor.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = onOpenFullProfile != null) {
+                                    onDismiss()
+                                    onOpenFullProfile?.invoke()
+                                }
+                                .testTag("profile_peek_recent_post_card")
+                        ) {
+                            val primaryCardTextColor = if (postBgColor != null) {
+                                postTextColor ?: contrastTextColorForBg(postBgColor)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                            val secondaryCardTextColor = if (postBgColor != null) {
+                                primaryCardTextColor.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (latestPost.sharedFromAuthorName.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Repeat,
+                                                contentDescription = null,
+                                                tint = secondaryCardTextColor,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "Shared from ${latestPost.sharedFromAuthorName}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = secondaryCardTextColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = when {
+                                            postDisplayText.isNotBlank() -> postDisplayText
+                                            postThumbBitmap != null -> "Shared a photo post"
+                                            else -> "Recent update"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (postBgColor != null) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = primaryCardTextColor,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = formatPostDateTime(latestPost.createdAt),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = secondaryCardTextColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (totalEngagementReactions > 0) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = null,
+                                                    tint = secondaryCardTextColor,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "$totalEngagementReactions",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = secondaryCardTextColor
+                                                )
+                                            }
+                                        }
+                                        if (latestPost.commentCount > 0L) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                                    contentDescription = null,
+                                                    tint = secondaryCardTextColor,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "${latestPost.commentCount}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = secondaryCardTextColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (postThumbBitmap != null) {
+                                    Image(
+                                        bitmap = postThumbBitmap,
+                                        contentDescription = "Recent post photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .testTag("profile_peek_recent_post_thumb")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_peek_no_recent_posts")
+                        ) {
+                            Text(
+                                text = "No recent posts yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
                         }
                     }
                 }

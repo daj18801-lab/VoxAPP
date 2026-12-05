@@ -258,6 +258,7 @@ fun ProfileScreen(
     onUpgradeToProPlay: () -> Unit = {},
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit = {},
+    onCancelOwnMembership: (reason: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
     onBoostMyProfile: (onInsufficientPoints: () -> Unit) -> Unit = {},
     onSelectOrBuyPttTheme: (PttThemeStyle, onInsufficientPoints: () -> Unit) -> Unit = { _, _ -> },
     onSelectOrBuyPttChirp: (PttChirpStyle, onInsufficientPoints: () -> Unit) -> Unit = { _, _ -> },
@@ -2781,7 +2782,8 @@ fun ProfileScreen(
                                         isRoomsTabHidden = isRoomsTabHidden,
                                         onUpgradeToProPlay = onUpgradeToProPlay,
                                         onUpgradeToVipProPlay = onUpgradeToVipProPlay,
-                                        onActivateProWithPoints = onActivateProWithPoints
+                                        onActivateProWithPoints = onActivateProWithPoints,
+                                        onCancelOwnMembership = onCancelOwnMembership
                                     )
                                 }
                                 item(key = "vip_pro_username_color_card") {
@@ -4845,7 +4847,8 @@ private fun ProMembershipCard(
     isRoomsTabHidden: Boolean = true,
     onUpgradeToProPlay: () -> Unit,
     onUpgradeToVipProPlay: () -> Unit = {},
-    onActivateProWithPoints: () -> Unit
+    onActivateProWithPoints: () -> Unit,
+    onCancelOwnMembership: (reason: String, onCompleted: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val globalVipUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
     val isGlobalVipEventActive = globalVipUntilMs > System.currentTimeMillis()
@@ -5139,6 +5142,139 @@ private fun ProMembershipCard(
                             accentColor = ModAmber
                         )
                     }
+                }
+            }
+
+            // Easy Self-Cancel & Refund Card (Active paid members; 1x/month limit, frequent cancels alert Admins)
+            if (isProSubscriber && !staffCapabilities.isStaff && userProfile != null) {
+                var showCancelMembershipDialog by remember { mutableStateOf(false) }
+                var cancelReasonDraft by remember { mutableStateOf("") }
+                val canceledThisMonth = userProfile.hasCanceledMembershipThisMonth()
+                val cooldownDaysLeft = userProfile.daysUntilNextMembershipCancelAllowed()
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LiveCoral.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manage_cancel_membership_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Active ${ownBaseTier.label} Membership",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (userProfile.proLifetime) "Lifetime" else "${daysLeft}d left",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = proBlue
+                            )
+                        }
+                        Text(
+                            text = if (canceledThisMonth) {
+                                "Self-cancel & refund limit reached for this month ($cooldownDaysLeft day(s) remaining). Trying again notifies Admins for review."
+                            } else {
+                                "Need to cancel? Canceling refunds your membership and immediately removes membership perks. Limited to 1 time per month."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                cancelReasonDraft = ""
+                                showCancelMembershipDialog = true
+                            },
+                            enabled = canClick,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("cancel_own_membership_button")
+                        ) {
+                            Text(
+                                text = if (canceledThisMonth) {
+                                    "Cancel Membership (1/mo Limit Active)"
+                                } else {
+                                    "Cancel Membership & Request Refund"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = LiveCoral,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (showCancelMembershipDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCancelMembershipDialog = false },
+                        title = {
+                            Text(
+                                text = "Cancel ${ownBaseTier.label} Membership?",
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = if (canceledThisMonth) {
+                                        "You have already self-canceled and refunded a membership this month ($cooldownDaysLeft day(s) remaining). Submitting another request will notify Admins for review."
+                                    } else {
+                                        "Canceling will issue a refund and immediately end your ${ownBaseTier.label} membership benefits. You can only self-cancel once per month; frequent cancellations notify Admins for action."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = cancelReasonDraft,
+                                    onValueChange = { cancelReasonDraft = it.take(240) },
+                                    label = { Text("Reason (Optional)") },
+                                    placeholder = { Text("e.g., Changed my mind or signed up by mistake") },
+                                    minLines = 2,
+                                    maxLines = 3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("cancel_membership_reason_input")
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val reason = cancelReasonDraft
+                                    showCancelMembershipDialog = false
+                                    onCancelOwnMembership(reason) {}
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("confirm_cancel_own_membership_button")
+                            ) {
+                                Text(
+                                    text = if (canceledThisMonth) "Submit Anyway" else "Cancel & Refund",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCancelMembershipDialog = false }) {
+                                Text("Keep Membership")
+                            }
+                        }
+                    )
                 }
             }
 

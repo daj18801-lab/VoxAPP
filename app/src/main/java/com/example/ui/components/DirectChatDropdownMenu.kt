@@ -87,12 +87,14 @@ fun DirectChatExpandableMenuCard(
     canManageGroupDm: Boolean,
     groupManageLabel: String,
     isAppStaff: Boolean,
+    isSupportOnly: Boolean = false,
     isGroupAdminOrAppAdmin: Boolean,
     staffHelpRequested: Boolean,
     canKickOtherPaidMember: Boolean,
     canBlockContact: Boolean,
     hasFriendCustomization: Boolean = false,
     onOpenFriendCustomization: (() -> Unit)? = null,
+    onRequestAdminInDm: (() -> Unit)? = null,
     onToggleFloatingPtt: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleLockScreenPtt: (Boolean) -> Unit,
@@ -427,20 +429,39 @@ fun DirectChatExpandableMenuCard(
                                 )
                             }
 
-                            if (isGroup && !isGroupLockedOut) {
+                            if (isSupportOnly && onRequestAdminInDm != null) {
+                                DmRowDivider()
+                                DmDropdownActionRow(
+                                    icon = Icons.Rounded.AdminPanelSettings,
+                                    iconTint = LiveCoral,
+                                    title = "Request Admin to DM",
+                                    subtitle = "Notify App Admins right away to join this DM",
+                                    badgeText = "ADMIN",
+                                    badgeColor = LiveCoral,
+                                    testTag = "dm_menu_request_admin_button",
+                                    onClick = onRequestAdminInDm
+                                )
+                            }
+
+                            if (!isAppStaff && !isGroupLockedOut) {
                                 DmRowDivider()
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.SupportAgent,
                                     iconTint = if (staffHelpRequested) SafetyEmerald else ModAmber,
-                                    title = if (staffHelpRequested) "End Staff Help" else "Request Staff Help",
+                                    title = if (staffHelpRequested) "End Staff & Admin Help" else "Request Staff & Admin Help",
                                     subtitle = if (staffHelpRequested) {
-                                        "Close active VOX Staff monitoring access"
+                                        "Close active Staff/Admin access for this DM"
                                     } else {
-                                        "Invite VOX Staff to assist in this group"
+                                        "Notify VOX Staff & Admins to join and help"
                                     },
+                                    badgeText = if (staffHelpRequested) "ACTIVE" else "HELP",
+                                    badgeColor = if (staffHelpRequested) SafetyEmerald else ModAmber,
                                     testTag = "dm_request_group_staff_help_button",
                                     onClick = onToggleGroupStaffHelp
                                 )
+                            }
+
+                            if (isGroup && !isGroupLockedOut) {
                                 DmRowDivider()
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.Flag,

@@ -2507,11 +2507,21 @@ class DirectChatViewModel(
         }
     }
 
-    fun requestBusinessStaffHelp(reason: String, onRequested: () -> Unit = {}) {
+    fun requestBusinessStaffHelp(
+        reason: String,
+        requesterName: String = "Member",
+        threadLabel: String = "",
+        onRequested: () -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repository.requestBusinessStaffHelp(threadId, reason)
+            repository.requestBusinessStaffHelp(
+                threadId = threadId,
+                reason = reason,
+                requesterName = requesterName,
+                threadLabel = threadLabel.ifBlank { currentPeerTitle() }
+            )
                 .onSuccess {
-                    _snackbarEvents.tryEmit("Requested VOX Staff Help — Support Staff or App Admin can now enter this Group DM.")
+                    _snackbarEvents.tryEmit("Help requested — VOX Staff & Admins have been notified and can now join this DM.")
                     onRequested()
                 }
                 .onFailure { err ->
@@ -2520,11 +2530,34 @@ class DirectChatViewModel(
         }
     }
 
+    fun requestAdminInDm(
+        staffName: String,
+        reason: String,
+        threadLabel: String = "",
+        onRequested: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.requestAdminInDm(
+                threadId = threadId,
+                staffName = staffName,
+                reason = reason,
+                threadLabel = threadLabel.ifBlank { currentPeerTitle() }
+            )
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Admin requested — App Admins have been notified and can join this DM now.")
+                    onRequested()
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not request an Admin")
+                }
+        }
+    }
+
     fun endBusinessStaffHelp(actorName: String, onEnded: () -> Unit = {}) {
         viewModelScope.launch {
             repository.endBusinessStaffHelp(threadId, actorName)
                 .onSuccess {
-                    _snackbarEvents.tryEmit("VOX Staff help session ended. Group DM privacy restored.")
+                    _snackbarEvents.tryEmit("VOX Staff help session ended. DM privacy restored.")
                     onEnded()
                 }
                 .onFailure { err ->

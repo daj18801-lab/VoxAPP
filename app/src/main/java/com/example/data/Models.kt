@@ -406,6 +406,31 @@ fun formatLastSeenMinutesAgo(
     return "last seen $minutes $unit ago"
 }
 
+fun formatLastSeenAgo(
+    sinceMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    val diffMs = (nowMillis - sinceMillis).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    return when {
+        minutes < 1L -> "last seen just now"
+        minutes < 60L -> {
+            val unit = if (minutes == 1L) "minute" else "minutes"
+            "last seen $minutes $unit ago"
+        }
+        minutes < 60L * 24L -> {
+            val hours = minutes / 60L
+            val unit = if (hours == 1L) "hour" else "hours"
+            "last seen $hours $unit ago"
+        }
+        else -> {
+            val days = minutes / (60L * 24L)
+            val unit = if (days == 1L) "day" else "days"
+            "last seen $days $unit ago"
+        }
+    }
+}
+
 enum class ProTier(
     val label: String,
     val priceCents: Long,
@@ -602,6 +627,8 @@ data class UserProfile(
     val proExpiresAtMillis: Long = 0L,
     val proLifetime: Boolean = false,
     val proTier: String = ProTier.FREE.name,
+    val lastMembershipCancelAtMillis: Long = 0L,
+    val membershipCancelTimestamps: List<Long> = emptyList(),
     val profileViewersUnlockedUntilMillis: Long = 0L,
     val priorityChirpOptIn: Boolean = false,
     val profileBoostedUntilMillis: Long = 0L,
@@ -965,6 +992,24 @@ data class UserProfile(
         }
     }
 
+    fun hasCanceledMembershipThisMonth(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val lastMs = maxOf(lastMembershipCancelAtMillis, membershipCancelTimestamps.maxOrNull() ?: 0L)
+        return lastMs > 0L && (nowMs - lastMs) < MEMBERSHIP_CANCEL_COOLDOWN_MS
+    }
+
+    fun daysUntilNextMembershipCancelAllowed(nowMs: Long = System.currentTimeMillis()): Int {
+        val lastMs = maxOf(lastMembershipCancelAtMillis, membershipCancelTimestamps.maxOrNull() ?: 0L)
+        if (lastMs <= 0L) return 0
+        val remainingMs = (lastMs + MEMBERSHIP_CANCEL_COOLDOWN_MS - nowMs).coerceAtLeast(0L)
+        if (remainingMs <= 0L) return 0
+        return ((remainingMs + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(1)
+    }
+
+    fun recentMembershipCancelCount(
+        windowMs: Long = MEMBERSHIP_FREQUENT_CANCEL_WINDOW_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = membershipCancelTimestamps.count { nowMs - it <= windowMs }
+
     companion object {
         const val MAX_PICTURES_PER_WINDOW = 10
         const val PICTURE_UPLOAD_WINDOW_MS = 10L * 60L * 1000L
@@ -972,6 +1017,9 @@ data class UserProfile(
         const val PRO_PTT_MAX_SECONDS = 60
         const val PRO_PRICE_CENTS = 799L
         const val PRO_DURATION_MILLIS = 30L * 24L * 60L * 60L * 1000L
+        const val MEMBERSHIP_CANCEL_COOLDOWN_MS = 30L * 24L * 60L * 60L * 1000L
+        const val MEMBERSHIP_FREQUENT_CANCEL_WINDOW_MS = 90L * 24L * 60L * 60L * 1000L
+        const val MEMBERSHIP_FREQUENT_CANCEL_ALERT_THRESHOLD = 2
         const val PRO_REDEEM_POINTS = 10L
         const val PRO_GIFT_POINTS = 15L
         const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 3
@@ -1606,6 +1654,47 @@ data class DirectoryEntry(
         return formatLastSeenMinutesAgo(sinceMs, nowMillis)
     }
 
+    /** Epoch millis representing when this user was last seen (for Idle or Offline status). */
+    fun effectiveLastSeenMillis(
+        viewerIsStaff: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        val displayed = displayedStatusFor(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)
+        val hidingForStaff = viewerIsStaff && isHidingTrueOnlineStatus(nowMillis)
+        if (displayed == PresenceStatus.ONLINE && !hidingForStaff) return null
+        val candidate = when {
+            displayed == PresenceStatus.IDLE || (hidingForStaff && appearanceStatusEnum() == PresenceStatus.IDLE) -> {
+                idleSinceMillis.takeIf { it > 0L }
+                    ?: lastActiveAt?.toDate()?.time
+                    ?: updatedAt?.toDate()?.time
+                    ?: 0L
+            }
+            isCurrentlyOnline(nowMillis) -> {
+                idleSinceMillis.takeIf { it > 0L }
+                    ?: lastActiveAt?.toDate()?.time
+                    ?: updatedAt?.toDate()?.time
+                    ?: 0L
+            }
+            else -> {
+                lastActiveAt?.toDate()?.time
+                    ?: updatedAt?.toDate()?.time
+                    ?: idleSinceMillis.takeIf { it > 0L }
+                    ?: 0L
+            }
+        }
+        return candidate.takeIf { it > 0L }
+    }
+
+    /** Formatted "last seen x time" label when Offline, Idle, or hiding online status. */
+    fun lastSeenText(
+        viewerIsStaff: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String? {
+        val sinceMs = effectiveLastSeenMillis(viewerIsStaff = viewerIsStaff, nowMillis = nowMillis)
+            ?: return null
+        return formatLastSeenAgo(sinceMs, nowMillis)
+    }
+
     companion object {
         const val ONLINE_STALE_WINDOW_MS = 20L * 60L * 1000L
         const val AUTO_IDLE_SCREEN_OFF_MS = 15L * 60L * 1000L
@@ -1811,7 +1900,9 @@ data class DirectThread(
     fun isGroupSupport(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupportIds.contains(uid)
     fun isGroupSupervisor(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupervisorIds.contains(uid)
     fun isCompanyThread(): Boolean = isGroup && companyOwnerId.isNotBlank()
-    fun hasStaffAccessOpen(): Boolean = (isGroup && staffHelpRequested) || reportStaffAccessOpen
+    fun hasStaffAccessOpen(): Boolean = staffHelpRequested || reportStaffAccessOpen
+    fun isAdminEscalationRequested(): Boolean =
+        staffHelpRequested && staffHelpReason.startsWith("[ADMIN REQUESTED", ignoreCase = true)
     fun canModerateGroup(uid: String): Boolean = isGroupAdmin(uid) || isGroupSupport(uid) || isGroupSupervisor(uid)
     fun canManageWorkOrders(uid: String, isAppAdmin: Boolean = false): Boolean =
         isGroup && uid.isNotBlank() && (isGroupAdmin(uid) || isGroupSupervisor(uid) || (companyOwnerId == uid) || isAppAdmin)
@@ -2994,10 +3085,10 @@ data class AdminUserHistoryBundle(
 )
 
 enum class RefundType(val label: String, val revokesMembership: Boolean) {
-    VOX_PRO("VOX Pro Membership", true),
+    VOX_PRO("VOX / VIP Pro Membership", true),
     CREATOR_SUBSCRIPTION("Creator Subscription", true),
     PAID_DM("Paid DM Access Pass", true),
-    POINTS_TRANSACTION("Points / In-App Purchase", false);
+    POINTS_TRANSACTION("Points / In-App Purchase", true);
 
     companion object {
         fun fromRaw(raw: String?): RefundType =
@@ -3156,9 +3247,11 @@ enum class AdminNotificationType(val label: String) {
     ADULT_TO_MINOR_DM("Youth Safety: 18+ DM to Under-18"),
     BOUNCE_EVASION_DEVICE_SUSPENSION("Bounce Evasion: 5-Day Device Suspension"),
     OWNER_PROTECTION_ALERT("App Owner Protection Alert"),
-    STAFF_ADMIN_ESCALATION("Staff Requested Admin for Report"),
+    STAFF_ADMIN_ESCALATION("Staff Requested Admin"),
     STAFF_BAN_REQUEST("Staff Ban Request (Approval Needed)"),
-    STAFF_DELETED_SUPPORT_TICKET("Staff Deleted Support Ticket");
+    STAFF_DELETED_SUPPORT_TICKET("Staff Deleted Support Ticket"),
+    DM_HELP_REQUEST("User Requested Help in DM"),
+    MEMBERSHIP_FREQUENT_CANCEL("Frequent Membership Cancellation Alert");
 
     companion object {
         fun fromRaw(raw: String?): AdminNotificationType =

@@ -184,6 +184,7 @@ fun UserListLongPressMenuDialog(
     targetPhotoBase64: String,
     targetTier: StaffTier,
     targetRoleSubtitle: String,
+    lastSeenLabel: String? = null,
     isTargetRoomLeader: Boolean,
     currentUserId: String,
     friendship: Friendship?,
@@ -295,9 +296,13 @@ fun UserListLongPressMenuDialog(
                             )
                             StaffTierBadge(tier = targetTier)
                         }
-                        if (targetRoleSubtitle.isNotBlank()) {
+                        if (targetRoleSubtitle.isNotBlank() || !lastSeenLabel.isNullOrBlank()) {
+                            val combinedSubtitle = listOfNotNull(
+                                targetRoleSubtitle.takeIf { it.isNotBlank() },
+                                lastSeenLabel?.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
                             Text(
-                                text = targetRoleSubtitle,
+                                text = combinedSubtitle,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

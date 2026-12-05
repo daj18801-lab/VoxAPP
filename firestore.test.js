@@ -8985,4 +8985,387 @@ test("Users can update autoIdle and idleSinceMillis on their own userDirectory e
   );
 });
 
+test("1:1 DM help requests notify Staff & Admins, open Support/Admin access, and Support can request Admin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_outsider_999").firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL, email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const ts = pastDate(5000);
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      staffTier: "SUPPORT",
+      assignedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID));
+    await db.collection("users").doc(SUPPORT_UID).set(validProfilePayload(SUPPORT_UID, { displayName: "SupportSam" }));
+    await db.collection("directThreads").doc(threadId).set({
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#6C63FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#00C4B4",
+      userBTier: "USER",
+      isGroup: false,
+      participantIds: [ALICE_UID, BOB_UID],
+      lastMessageText: "Hey",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [BOB_UID],
+      staffHelpRequested: false,
+      staffHelpRequestedAtMillis: 0,
+      staffHelpReason: "",
+      staffHelpJoinedIds: [],
+      reportStaffAccessOpen: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("directThreads").doc(threadId).collection("messages").doc("m1").set({
+      threadId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderColorHex: "#6C63FF",
+      senderTier: "USER",
+      participantIds: [ALICE_UID, BOB_UID],
+      text: "Private message before help",
+      messageType: "TEXT",
+      createdAt: ts,
+    });
+  });
+
+  // Before help is requested, Support CANNOT read a private 1:1 DM
+  await assertFails(supportDb.collection("directThreads").doc(threadId).get());
+  await assertFails(supportDb.collection("directThreads").doc(threadId).collection("messages").doc("m1").get());
+
+  // Outsider CANNOT create a DM_HELP_REQUEST alert for a DM they are not in
+  await assertFails(
+    charlieDb.collection("adminNotifications").doc("fake_help_1").set({
+      type: "DM_HELP_REQUEST",
+      title: "Fake Help",
+      message: "Trying to spoof help request",
+      createdById: "charlie_outsider_999",
+      createdByName: "Charlie",
+      targetUserId: "charlie_outsider_999",
+      targetName: "Charlie",
+      referenceId: threadId,
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Alice (participant) requests Staff & Admin help in the 1:1 DM
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      staffHelpRequested: true,
+      staffHelpRequestedAtMillis: Date.now(),
+      staffHelpReason: "Need help in this DM",
+      staffHelpJoinedIds: [],
+      lastMessageText: "Requested VOX Staff Help: Need help in this DM",
+      lastMessageSenderId: ALICE_UID,
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("adminNotifications").doc("dm_help_notif_1").set({
+      type: "DM_HELP_REQUEST",
+      title: "DM Help Requested: Alice",
+      message: "Alice requested Staff/Admin help in Bob. Reason: Need help in this DM",
+      createdById: ALICE_UID,
+      createdByName: "Alice",
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      referenceId: threadId,
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Once requested, Support CAN read the 1:1 DM, read messages, join, send a message, and request an Admin!
+  await assertSucceeds(supportDb.collection("directThreads").doc(threadId).get());
+  await assertSucceeds(supportDb.collection("directThreads").doc(threadId).collection("messages").doc("m1").get());
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(threadId).update({
+      staffHelpJoinedIds: [SUPPORT_UID],
+      lastMessageText: "SupportSam (VOX Staff) entered this private DM to monitor",
+      lastMessageSenderId: SUPPORT_UID,
+      updatedAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(threadId).collection("messages").doc("m_support").set({
+      threadId,
+      senderId: SUPPORT_UID,
+      senderName: "SupportSam",
+      senderTier: "SUPPORT",
+      participantIds: [ALICE_UID, BOB_UID],
+      text: "Hello, VOX Support is here to help.",
+      messageType: "TEXT",
+      createdAt: pastDate(1000),
+    })
+  );
+  // Support requests an Admin in the DM
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(threadId).update({
+      staffHelpRequested: true,
+      staffHelpRequestedAtMillis: Date.now(),
+      staffHelpReason: "[ADMIN REQUESTED by SupportSam] Escalating for Admin review",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("adminNotifications").doc("support_req_admin_dm_1").set({
+      type: "STAFF_ADMIN_ESCALATION",
+      title: "Support Requested Admin in DM (Bob)",
+      message: "SupportSam (Support) requested an Admin to join DM (Bob).",
+      createdById: SUPPORT_UID,
+      createdByName: "SupportSam",
+      targetUserId: "",
+      targetName: "Bob",
+      referenceId: threadId,
+      countValue: 1,
+      read: false,
+      createdAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Admin can read notifications and read/join the DM
+  await assertSucceeds(adminDb.collection("adminNotifications").doc("dm_help_notif_1").get());
+  await assertSucceeds(adminDb.collection("adminNotifications").doc("support_req_admin_dm_1").get());
+  await assertSucceeds(adminDb.collection("directThreads").doc(threadId).get());
+});
+
+test("Membership self-cancel revokes VIP Pro, enforces 1x/month cooldown, allows frequent-cancel Admin alerts, and Admin refund revokes membership", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const ts = pastDate(10000);
+  const nowMs = Date.now();
+  const futureExp = nowMs + 25 * 24 * 60 * 60 * 1000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(
+      validProfilePayload(ALICE_UID, {
+        proMember: true,
+        proTier: "VIP_PRO",
+        proExpiresAtMillis: futureExp,
+        proLifetime: false,
+        customNameColorHex: "#F43F5E",
+        pointsBalance: 5,
+        lastMembershipCancelAtMillis: 0,
+        membershipCancelTimestamps: [],
+      })
+    );
+    await db.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      avatarColorHex: "#6C63FF",
+      staffTier: "USER",
+      proMember: true,
+      proTier: "VIP_PRO",
+      proExpiresAtMillis: futureExp,
+      proLifetime: false,
+      customNameColorHex: "#F43F5E",
+      online: true,
+      updatedAt: ts,
+    });
+    await db.collection("pointTransactions").doc("tx_vip_alice").set({
+      type: "VIP_PRO_MEMBERSHIP",
+      buyerId: ALICE_UID,
+      buyerName: "Alice",
+      creatorId: "",
+      creatorName: "",
+      postId: "",
+      pointsDelta: 0,
+      grossCents: 1599,
+      creatorShareCents: 0,
+      platformShareCents: 1599,
+      refunded: false,
+      createdAt: ts,
+    });
+    await db.collection("users").doc(BOB_UID).set(
+      validProfilePayload(BOB_UID, {
+        proMember: true,
+        proTier: "PRO",
+        proExpiresAtMillis: futureExp,
+        proLifetime: false,
+        pointsBalance: 0,
+      })
+    );
+    await db.collection("userDirectory").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      handle: "bob_vox",
+      avatarColorHex: "#00C4B4",
+      staffTier: "USER",
+      proMember: true,
+      proTier: "PRO",
+      proExpiresAtMillis: futureExp,
+      proLifetime: false,
+      online: true,
+      updatedAt: ts,
+    });
+  });
+
+  // Malicious self-cancel claiming +10 pts on VIP_PRO (cash-only tier) MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      pointsBalance: 15,
+      lastMembershipCancelAtMillis: nowMs,
+      membershipCancelTimestamps: [nowMs],
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Valid self-cancel by Alice (revoking VIP Pro + clearing customNameColorHex + marking tx + writing refundReport) succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      lastMembershipCancelAtMillis: nowMs,
+      membershipCancelTimestamps: [nowMs],
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("pointTransactions").doc("tx_vip_alice").update({
+      refunded: true,
+      refundedAtMillis: nowMs,
+      refundedById: ALICE_UID,
+      refundedByName: "Alice",
+      refundReason: "Changed my mind",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("refundReports").doc("self_cancel_alice_1").set({
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      refundType: "VOX_PRO",
+      itemLabel: "VIP Pro (Self-Cancel)",
+      amountCents: 1599,
+      transactionId: "tx_vip_alice",
+      subscriptionId: "",
+      membershipRevoked: true,
+      reason: "Changed my mind",
+      issuedById: ALICE_UID,
+      issuedByName: "Alice",
+      issuedByTier: "USER",
+      reportedToAdmins: true,
+      acknowledgedByAdmin: false,
+      acknowledgedByAdminName: "",
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // If Alice re-subscribes in the same month, a SECOND self-cancel within 30 days is DENIED by Firestore rules
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      proMember: true,
+      proTier: "PRO",
+      proExpiresAtMillis: futureExp,
+    });
+  });
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      lastMembershipCancelAtMillis: Date.now(),
+      membershipCancelTimestamps: [nowMs, Date.now()],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Frequent-cancel Admin alert created by Alice for herself succeeds; spoofing Bob fails
+  await assertSucceeds(
+    aliceDb.collection("adminNotifications").doc("freq_cancel_alice_1").set({
+      type: "MEMBERSHIP_FREQUENT_CANCEL",
+      title: "Repeat Membership Cancel Attempt: Alice",
+      message: "Alice tried to cancel & refund their membership again within the same month.",
+      createdById: ALICE_UID,
+      createdByName: "Alice",
+      targetUserId: ALICE_UID,
+      targetName: "Alice",
+      referenceId: ALICE_UID,
+      countValue: 2,
+      read: false,
+      createdAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("adminNotifications").doc("freq_cancel_spoof_bob").set({
+      type: "MEMBERSHIP_FREQUENT_CANCEL",
+      title: "Spoof",
+      message: "Spoofed alert for Bob",
+      createdById: ALICE_UID,
+      createdByName: "Alice",
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      referenceId: BOB_UID,
+      countValue: 2,
+      read: false,
+      createdAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Admin refund revokes Bob's active membership on both users and userDirectory
+  await assertSucceeds(
+    adminDb.collection("users").doc(BOB_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("userDirectory").doc(BOB_UID).update({
+      proMember: false,
+      proTier: "FREE",
+      proExpiresAtMillis: 0,
+      proLifetime: false,
+      customNameColorHex: "",
+      updatedAt: pastDate(800),
+    })
+  );
+});
+
+
 

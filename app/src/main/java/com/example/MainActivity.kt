@@ -1572,7 +1572,9 @@ private fun AuthenticatedVoxStageApp(
                     it.id.isNotBlank() &&
                     it.typeEnum() in setOf(
                         com.example.data.AdminNotificationType.STAFF_ADMIN_ESCALATION,
-                        com.example.data.AdminNotificationType.STAFF_BAN_REQUEST
+                        com.example.data.AdminNotificationType.STAFF_BAN_REQUEST,
+                        com.example.data.AdminNotificationType.DM_HELP_REQUEST,
+                        com.example.data.AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
                     )
             }
             .forEach { notif ->
@@ -1582,6 +1584,28 @@ private fun AuthenticatedVoxStageApp(
                     notifDocId = notif.id,
                     title = notif.title,
                     message = notif.message
+                )
+            }
+    }
+    LaunchedEffect(businessHelpThreads, staffCapabilities.isStaff, currentUserId) {
+        if (!staffCapabilities.isStaff || currentUserId.isBlank()) return@LaunchedEffect
+        businessHelpThreads
+            .filter { it.staffHelpRequested && it.id.isNotBlank() && it.lastMessageSenderId != currentUserId }
+            .forEach { helpThread ->
+                val isAdminReq = helpThread.isAdminEscalationRequested()
+                if (isAdminReq && !staffCapabilities.isAdmin) return@forEach
+                val chatLabel = if (helpThread.isGroup) {
+                    helpThread.groupName.ifBlank { "Group DM" }
+                } else {
+                    "${helpThread.userAName.ifBlank { "User" }} & ${helpThread.userBName.ifBlank { "User" }}"
+                }
+                val notifKey = "dm_help_${helpThread.id}_${helpThread.staffHelpRequestedAtMillis}"
+                DirectMessageNotificationHelper.showAdminEscalationNotification(
+                    context = context,
+                    adminUserId = currentUserId,
+                    notifDocId = notifKey,
+                    title = if (isAdminReq) "Admin Requested in DM ($chatLabel)" else "DM Help Requested ($chatLabel)",
+                    message = helpThread.staffHelpReason.ifBlank { "Tap Safety Center to join this DM and assist." }
                 )
             }
     }
@@ -1610,9 +1634,9 @@ private fun AuthenticatedVoxStageApp(
     }
     val safetyBadgeCount = when {
         staffCapabilities.isAdmin ->
-            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionRequestsCount + pendingSuspensionAppealsCount + unreadAdminNotificationsCount + pendingFlaggedDevicesCount + pendingDeletedAccountFilesCount + unreadAlerts.size
+            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionRequestsCount + pendingSuspensionAppealsCount + unreadAdminNotificationsCount + pendingFlaggedDevicesCount + pendingDeletedAccountFilesCount + businessHelpThreads.size + unreadAlerts.size
         staffCapabilities.isStaff ->
-            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionAppealsCount + unreadStaffSafetyAlertsCount + pendingFlaggedDevicesCount + unreadAlerts.size
+            openSafetyReportsCount + activeInvestigationsCount + pendingSuspensionAppealsCount + unreadStaffSafetyAlertsCount + pendingFlaggedDevicesCount + businessHelpThreads.size + unreadAlerts.size
         else ->
             unreadAlerts.size + if (myModerationFile?.hasUnacknowledgedWarning() == true) 1 else 0
     }
@@ -4136,6 +4160,12 @@ private fun AuthenticatedVoxStageApp(
                                         onActivateProWithPoints = {
                                             mainViewModel.activateProMembership(paidWithPoints = true)
                                         },
+                                        onCancelOwnMembership = { reason, onDone ->
+                                            mainViewModel.cancelOwnMembershipAndRefund(
+                                                reason = reason,
+                                                onCompleted = onDone
+                                            )
+                                        },
                                         onBoostMyProfile = mainViewModel::boostMyProfile,
                                         onSelectOrBuyPttTheme = mainViewModel::purchaseOrSelectPttTheme,
                                         onSelectOrBuyPttChirp = mainViewModel::purchaseOrSelectPttChirp,
@@ -4493,6 +4523,8 @@ private fun AuthenticatedVoxStageApp(
                                             },
                                             initialInvisibleOwnerMode = initialInvisible,
                                             activeStories = activeStories,
+                                            recentPosts = (recentPostsState as? UiState.Success)?.data.orEmpty(),
+                                            onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
                                             onReactToStory = mainViewModel::togglePostReaction,
                                             onLikeStory = mainViewModel::toggleLikePost,
                                             onDeleteStory = mainViewModel::deleteProfilePost,
@@ -4567,6 +4599,8 @@ private fun AuthenticatedVoxStageApp(
                                             },
                                             onOpenUserProfile = ::openUserProfile,
                                             activeStories = activeStories,
+                                            recentPosts = (recentPostsState as? UiState.Success)?.data.orEmpty(),
+                                            onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
                                             onReactToStory = mainViewModel::togglePostReaction,
                                             onLikeStory = mainViewModel::toggleLikePost,
                                             onDeleteStory = mainViewModel::deleteProfilePost,

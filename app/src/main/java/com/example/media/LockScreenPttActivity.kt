@@ -86,8 +86,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Subtitles
@@ -2834,9 +2834,9 @@ private fun LockScreenPttContent(
                 } else {
                     Icon(
                         imageVector = when {
-                            voiceReplyModeActive -> Icons.Filled.RecordVoiceOver
+                            voiceReplyModeActive -> Icons.Rounded.RecordVoiceOver
                             !remoteSpeakingName.isNullOrBlank() -> Icons.AutoMirrored.Filled.VolumeUp
-                            else -> Icons.Filled.Radio
+                            else -> Icons.Rounded.RecordVoiceOver
                         },
                         contentDescription = null,
                         tint = if (isActiveAction) liveColor else ringColor,
@@ -2876,7 +2876,7 @@ private fun LockScreenPttContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Radio,
+                        imageVector = Icons.Rounded.RecordVoiceOver,
                         contentDescription = "Connect PTT Live",
                         tint = Color(0xFF6EE7B7),
                         modifier = Modifier.size(15.dp)

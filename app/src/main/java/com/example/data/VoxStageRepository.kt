@@ -7127,6 +7127,27 @@ class VoxStageRepository(
         )
     }
 
+    suspend fun fetchRecentPostsByUser(
+        targetUserId: String,
+        limit: Int = 3
+    ): List<ProfilePost> {
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isBlank() || auth.currentUser == null) return emptyList()
+        return runCatching {
+            db.collection("profilePosts")
+                .whereEqualTo("authorId", cleanTarget)
+                .get()
+                .await()
+                .toObjects(
+                    ProfilePost::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                .filterNot { it.isStory() }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .take(limit.coerceIn(1, 10))
+        }.getOrDefault(emptyList())
+    }
+
     fun observeRecentProfilePosts(): Flow<List<ProfilePost>> = flow {
         val uid = requireUserId()
         val path = "profilePosts"
@@ -10939,6 +10960,208 @@ class VoxStageRepository(
             batch.set(txRef, txData)
             batch.commit().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelOwnMembershipAndRefund(
+        userName: String,
+        reason: String = ""
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            val profile = userSnap.toObject(UserProfile::class.java)
+                ?: return Result.failure(IllegalStateException("User profile not found."))
+            val nowMs = System.currentTimeMillis()
+            val hasActivePaidMembership = profile.proLifetime ||
+                (profile.proMember && profile.proExpiresAtMillis > nowMs)
+            if (!hasActivePaidMembership) {
+                return Result.failure(IllegalStateException("You do not have an active membership to cancel."))
+            }
+
+            val safeUserName = userName.trim().ifBlank { profile.displayName.ifBlank { "Member" } }.take(40)
+            val cleanReason = reason.trim().ifBlank { "User self-canceled membership and requested refund" }.take(300)
+            val existingTimestamps = profile.membershipCancelTimestamps
+                .filter { it > 0L }
+                .sorted()
+            val lastCancelMs = maxOf(profile.lastMembershipCancelAtMillis, existingTimestamps.maxOrNull() ?: 0L)
+
+            // Enforce 1 self-cancel + refund per 30 days (1 month); alert Admins on repeat attempt
+            if (lastCancelMs > 0L && (nowMs - lastCancelMs) < UserProfile.MEMBERSHIP_CANCEL_COOLDOWN_MS) {
+                val daysRemaining = profile.daysUntilNextMembershipCancelAllowed(nowMs)
+                val recentCount = existingTimestamps.count {
+                    nowMs - it <= UserProfile.MEMBERSHIP_FREQUENT_CANCEL_WINDOW_MS
+                } + 1
+                runCatching {
+                    db.collection("adminNotifications").document().set(
+                        mapOf(
+                            "type" to AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL.name,
+                            "title" to "Repeat Membership Cancel Attempt: $safeUserName".take(120),
+                            "message" to "$safeUserName tried to cancel & refund their membership again within the same month (${existingTimestamps.size} prior cancel(s), $daysRemaining day(s) left in cooldown). Review for possible refund abuse.".take(500),
+                            "createdById" to uid,
+                            "createdByName" to safeUserName,
+                            "targetUserId" to uid,
+                            "targetName" to safeUserName,
+                            "referenceId" to uid,
+                            "countValue" to recentCount.coerceAtMost(100_000),
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.failure(
+                    IllegalStateException(
+                        "You can only cancel and refund a membership once per month ($daysRemaining day(s) remaining). Admins have been notified for review."
+                    )
+                )
+            }
+
+            val activeTier = ProTier.fromRaw(profile.proTier).let {
+                if (it == ProTier.FREE) ProTier.PRO else it
+            }
+
+            // Look up latest unrefunded membership transaction for this user
+            val latestMembershipTx = runCatching {
+                db.collection("pointTransactions")
+                    .whereEqualTo("buyerId", uid)
+                    .get()
+                    .await()
+                    .toObjects(PointTransaction::class.java)
+                    .filter {
+                        !it.refunded && it.type in setOf(
+                            PointTransactionType.PRO_MEMBERSHIP.name,
+                            PointTransactionType.VIP_PRO_MEMBERSHIP.name,
+                            PointTransactionType.BUSINESS_MEMBERSHIP.name,
+                            "ELITE_PRO_MEMBERSHIP"
+                        )
+                    }
+                    .maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+            }.getOrNull()
+
+            val paidWithPoints = latestMembershipTx != null && latestMembershipTx.pointsDelta < 0L
+            val refundPoints = if (paidWithPoints) {
+                (-latestMembershipTx!!.pointsDelta).coerceIn(1L, UserProfile.PRO_REDEEM_POINTS)
+            } else {
+                0L
+            }
+            val refundCents = when {
+                paidWithPoints -> 0L
+                latestMembershipTx != null && latestMembershipTx.grossCents > 0L -> latestMembershipTx.grossCents
+                else -> activeTier.priceCents
+            }
+
+            val updatedTimestamps = (existingTimestamps + nowMs).takeLast(24)
+            val recent90dCount = updatedTimestamps.count {
+                nowMs - it <= UserProfile.MEMBERSHIP_FREQUENT_CANCEL_WINDOW_MS
+            }
+            val isFrequentCanceler = recent90dCount >= UserProfile.MEMBERSHIP_FREQUENT_CANCEL_ALERT_THRESHOLD ||
+                updatedTimestamps.size >= UserProfile.MEMBERSHIP_FREQUENT_CANCEL_ALERT_THRESHOLD
+
+            val dirRef = db.collection("userDirectory").document(uid)
+            val dirExists = runCatching { dirRef.get().await().exists() }.getOrDefault(false)
+            val reportRef = db.collection("refundReports").document()
+
+            val userUpdates = mutableMapOf<String, Any>(
+                "proMember" to false,
+                "proTier" to ProTier.FREE.name,
+                "proExpiresAtMillis" to 0L,
+                "proLifetime" to false,
+                "customNameColorHex" to "",
+                "lastMembershipCancelAtMillis" to nowMs,
+                "membershipCancelTimestamps" to updatedTimestamps,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (refundPoints > 0L) {
+                userUpdates["pointsBalance"] = FieldValue.increment(refundPoints)
+            }
+
+            val batch = db.batch()
+            batch.update(userRef, userUpdates)
+            if (dirExists) {
+                batch.update(
+                    dirRef,
+                    mapOf(
+                        "proMember" to false,
+                        "proTier" to ProTier.FREE.name,
+                        "proExpiresAtMillis" to 0L,
+                        "proLifetime" to false,
+                        "customNameColorHex" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            if (latestMembershipTx != null && latestMembershipTx.id.isNotBlank()) {
+                val txRef = db.collection("pointTransactions").document(latestMembershipTx.id)
+                batch.update(
+                    txRef,
+                    mapOf(
+                        "refunded" to true,
+                        "refundedAtMillis" to nowMs,
+                        "refundedById" to uid,
+                        "refundedByName" to safeUserName,
+                        "refundReason" to cleanReason
+                    )
+                )
+            }
+            batch.set(
+                reportRef,
+                mapOf(
+                    "targetUserId" to uid,
+                    "targetName" to safeUserName,
+                    "refundType" to RefundType.VOX_PRO.name,
+                    "itemLabel" to "${activeTier.label} (Self-Cancel)".take(100),
+                    "amountCents" to refundCents,
+                    "transactionId" to (latestMembershipTx?.id.orEmpty().take(128)),
+                    "subscriptionId" to "",
+                    "membershipRevoked" to true,
+                    "reason" to cleanReason,
+                    "issuedById" to uid,
+                    "issuedByName" to safeUserName,
+                    "issuedByTier" to StaffTier.USER.name,
+                    "reportedToAdmins" to true,
+                    "acknowledgedByAdmin" to false,
+                    "acknowledgedByAdminName" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (isFrequentCanceler) {
+                val notifRef = db.collection("adminNotifications").document()
+                batch.set(
+                    notifRef,
+                    mapOf(
+                        "type" to AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL.name,
+                        "title" to "Frequent Membership Cancellations: $safeUserName".take(120),
+                        "message" to "$safeUserName has self-canceled and refunded their membership ${updatedTimestamps.size} time(s) ($recent90dCount in the last 90 days). Latest: ${activeTier.label}. Review for action.".take(500),
+                        "createdById" to uid,
+                        "createdByName" to safeUserName,
+                        "targetUserId" to uid,
+                        "targetName" to safeUserName,
+                        "referenceId" to reportRef.id,
+                        "countValue" to updatedTimestamps.size.coerceAtMost(100_000),
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+
+            val refundSummary = if (refundPoints > 0L) {
+                "+$refundPoints pts refunded"
+            } else {
+                "${formatUsdCents(refundCents)} refunded"
+            }
+            Result.success("${activeTier.label} canceled ($refundSummary). Your membership benefits have ended.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -14763,36 +14986,50 @@ class VoxStageRepository(
             var membershipRevoked = false
             var resolvedSubId = subscriptionId.trim().take(260)
 
-            // 1. Auto-unsubscribe / revoke refunded membership
-            when (refundType) {
-                RefundType.VOX_PRO -> {
-                    val userRef = db.collection("users").document(targetUserId)
-                    if (userRef.get().await().exists()) {
+            // 1. Auto-unsubscribe / revoke refunded membership (Admin/Support refunds always revoke active VOX/VIP membership)
+            val revokeUserMembership: suspend () -> Boolean = {
+                var revoked = false
+                val userRef = db.collection("users").document(targetUserId)
+                val targetSnap = userRef.get().await()
+                if (targetSnap.exists()) {
+                    val hasActiveMembership = targetSnap.getBoolean("proMember") == true ||
+                        targetSnap.getBoolean("proLifetime") == true ||
+                        ((targetSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L) > nowMs
+                    if (refundType == RefundType.VOX_PRO || hasActiveMembership) {
                         userRef.update(
                             mapOf(
                                 "proMember" to false,
                                 "proTier" to ProTier.FREE.name,
                                 "proExpiresAtMillis" to 0L,
                                 "proLifetime" to false,
+                                "customNameColorHex" to "",
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
-                        membershipRevoked = true
-                    }
-                    runCatching {
-                        val dirRef = db.collection("userDirectory").document(targetUserId)
-                        if (dirRef.get().await().exists()) {
-                            dirRef.update(
-                                mapOf(
-                                    "proMember" to false,
-                                    "proTier" to ProTier.FREE.name,
-                                    "proExpiresAtMillis" to 0L,
-                                    "proLifetime" to false,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
+                        revoked = true
+                        runCatching {
+                            val dirRef = db.collection("userDirectory").document(targetUserId)
+                            if (dirRef.get().await().exists()) {
+                                dirRef.update(
+                                    mapOf(
+                                        "proMember" to false,
+                                        "proTier" to ProTier.FREE.name,
+                                        "proExpiresAtMillis" to 0L,
+                                        "proLifetime" to false,
+                                        "customNameColorHex" to "",
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
                         }
                     }
+                }
+                revoked
+            }
+
+            when (refundType) {
+                RefundType.VOX_PRO -> {
+                    membershipRevoked = revokeUserMembership()
                 }
                 RefundType.CREATOR_SUBSCRIPTION -> {
                     if (resolvedSubId.isNotBlank()) {
@@ -14829,6 +15066,7 @@ class VoxStageRepository(
                             }
                         }
                     }
+                    if (revokeUserMembership()) membershipRevoked = true
                 }
                 RefundType.PAID_DM -> {
                     val targetPassId = dmPassId.trim().take(260)
@@ -14861,9 +15099,10 @@ class VoxStageRepository(
                             }
                         }
                     }
+                    if (revokeUserMembership()) membershipRevoked = true
                 }
                 RefundType.POINTS_TRANSACTION -> {
-                    membershipRevoked = false
+                    membershipRevoked = revokeUserMembership()
                 }
             }
 
@@ -16704,12 +16943,16 @@ class VoxStageRepository(
 
     suspend fun requestBusinessStaffHelp(
         threadId: String,
-        reason: String
+        reason: String,
+        requesterName: String = "Member",
+        threadLabel: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/$threadId"
-        val cleanReason = reason.trim().ifBlank { "Group member requested live VOX Admin or Support assistance." }.take(240)
+        val safeRequester = requesterName.trim().ifBlank { "Member" }.take(40)
+        val safeThreadLabel = threadLabel.trim().ifBlank { "DM" }.take(40)
+        val cleanReason = reason.trim().ifBlank { "$safeRequester requested live VOX Staff or Admin assistance." }.take(240)
         return try {
             db.collection("directThreads").document(threadId).update(
                 mapOf(
@@ -16719,6 +16962,71 @@ class VoxStageRepository(
                     "staffHelpJoinedIds" to emptyList<String>(),
                     "lastMessageText" to "Requested VOX Staff Help: ${cleanReason.take(120)}",
                     "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            runCatching {
+                db.collection("adminNotifications").document().set(
+                    mapOf(
+                        "type" to AdminNotificationType.DM_HELP_REQUEST.name,
+                        "title" to "DM Help Requested: $safeRequester".take(120),
+                        "message" to "$safeRequester requested Staff/Admin help in $safeThreadLabel. Reason: $cleanReason".take(500),
+                        "createdById" to uid,
+                        "createdByName" to safeRequester,
+                        "targetUserId" to uid,
+                        "targetName" to safeRequester,
+                        "referenceId" to threadId.take(260),
+                        "countValue" to 1,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestAdminInDm(
+        threadId: String,
+        staffName: String,
+        reason: String,
+        threadLabel: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/$threadId"
+        val cleanStaff = staffName.trim().ifBlank { "Support" }.take(40)
+        val safeThreadLabel = threadLabel.trim().ifBlank { "DM" }.take(40)
+        val rawReason = reason.trim().ifBlank { "Admin assistance requested in this DM." }
+        val prefixedReason = "[ADMIN REQUESTED by $cleanStaff] $rawReason".take(240)
+        return try {
+            db.collection("directThreads").document(threadId).update(
+                mapOf(
+                    "staffHelpRequested" to true,
+                    "staffHelpRequestedAtMillis" to System.currentTimeMillis(),
+                    "staffHelpReason" to prefixedReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            db.collection("adminNotifications").document().set(
+                mapOf(
+                    "type" to AdminNotificationType.STAFF_ADMIN_ESCALATION.name,
+                    "title" to "Support Requested Admin in DM ($safeThreadLabel)".take(120),
+                    "message" to "$cleanStaff (Support) requested an Admin to join DM ($safeThreadLabel). Note: $rawReason".take(500),
+                    "createdById" to uid,
+                    "createdByName" to cleanStaff,
+                    "targetUserId" to "",
+                    "targetName" to safeThreadLabel,
+                    "referenceId" to threadId.take(260),
+                    "countValue" to 1,
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -16804,7 +17112,7 @@ class VoxStageRepository(
             .snapshots()
             .map { snap ->
                 snap.toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .filter { it.isGroup && it.staffHelpRequested }
+                    .filter { it.staffHelpRequested }
             }
             .catch { error ->
                 if (auth.currentUser?.uid == uid) {

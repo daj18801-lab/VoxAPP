@@ -2516,6 +2516,24 @@ class MainViewModel(
         return repository.fetchProfilePostById(postId).getOrNull()
     }
 
+    suspend fun fetchRecentPostsForUser(
+        targetUserId: String,
+        limit: Int = 3
+    ): List<ProfilePost> {
+        if (targetUserId.isBlank()) return emptyList()
+        val fetched = repository.fetchRecentPostsByUser(targetUserId, limit = limit)
+        if (fetched.isNotEmpty()) return fetched
+        val cachedPool = if (targetUserId == currentUserId) {
+            (myPostsState.value as? UiState.Success)?.data.orEmpty()
+        } else {
+            (recentPostsState.value as? UiState.Success)?.data.orEmpty()
+        }
+        return cachedPool
+            .filter { it.authorId == targetUserId && !it.isStory() }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .take(limit)
+    }
+
     fun updateUserFeatureRestrictions(
         targetUserId: String,
         targetName: String,
@@ -3458,6 +3476,27 @@ class MainViewModel(
         }
     }
 
+    fun cancelOwnMembershipAndRefund(
+        reason: String = "",
+        onCompleted: () -> Unit = {}
+    ) {
+        if (_isProcessingWallet.value) return
+        viewModelScope.launch {
+            _isProcessingWallet.value = true
+            repository.cancelOwnMembershipAndRefund(
+                userName = effectiveMyProfile().displayName,
+                reason = reason
+            ).onSuccess { msg ->
+                _isProcessingWallet.value = false
+                _snackbarEvents.tryEmit(msg)
+                onCompleted()
+            }.onFailure { err ->
+                _isProcessingWallet.value = false
+                _snackbarEvents.tryEmit(err.message ?: "Could not cancel membership")
+            }
+        }
+    }
+
     // --- REELS ---
 
     fun uploadReel(
@@ -4365,7 +4404,7 @@ class MainViewModel(
                 issuerName = effectiveMyProfile().displayName,
                 issuerTier = caps.tier
             ).onSuccess {
-                val revokedSuffix = if (refundType.revokesMembership) " Membership unsubscribed." else ""
+                val revokedSuffix = " Active membership removed."
                 val reportSuffix = if (caps.tier == StaffTier.SUPPORT) " Record sent to App Admins." else ""
                 _snackbarEvents.tryEmit(
                     "Refund issued (${formatUsdCents(amountCents)}) for $targetName.$revokedSuffix$reportSuffix"

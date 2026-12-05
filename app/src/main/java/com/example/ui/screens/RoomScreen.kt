@@ -218,6 +218,8 @@ fun RoomScreen(
     onOpenUserProfile: (String) -> Unit = {},
     onSendUserToRoom: (targetUserId: String, targetName: String, targetRoom: ChatRoom, fromRoomId: String, reason: String) -> Unit = { _, _, _, _, _ -> },
     activeStories: List<ProfilePost> = emptyList(),
+    recentPosts: List<ProfilePost> = emptyList(),
+    onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
     onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onLikeStory: ((ProfilePost) -> Unit)? = null,
     onDeleteStory: (ProfilePost) -> Unit = {},
@@ -1600,6 +1602,7 @@ fun RoomScreen(
             targetPhotoBase64 = targetDirEntry?.photoBase64.orEmpty(),
             targetTier = targetTier,
             targetRoleSubtitle = roleSubtitle,
+            lastSeenLabel = targetDirEntry?.lastSeenText(viewerIsStaff = staffCapabilities.isStaff),
             isTargetRoomLeader = targetIsHost || targetIsCoAdmin,
             currentUserId = viewModel.currentUserId,
             friendship = targetFriendship,
@@ -1874,6 +1877,8 @@ fun RoomScreen(
             isViewerStaff = staffCapabilities.isStaff,
             friendship = peekFriendship,
             activeStories = activeStories,
+            recentPosts = recentPosts,
+            onLoadRecentPosts = onLoadUserRecentPosts,
             showMessageButton = peekUid != viewModel.currentUserId,
             onWatchStory = { group ->
                 profilePeekUserId = null

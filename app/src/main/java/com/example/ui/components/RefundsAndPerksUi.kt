@@ -100,7 +100,8 @@ fun AdminNotificationsCard(
     onMarkRead: (String) -> Unit,
     modifier: Modifier = Modifier,
     collapsible: Boolean = false,
-    initiallyExpanded: Boolean = true
+    initiallyExpanded: Boolean = true,
+    onOpenDmThread: ((threadId: String, invisible: Boolean) -> Unit)? = null
 ) {
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
@@ -231,8 +232,15 @@ fun AdminNotificationsCard(
                             notifType == AdminNotificationType.BOUNCE_EVASION_DEVICE_SUSPENSION ||
                             notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION ||
                             notifType == AdminNotificationType.STAFF_BAN_REQUEST ||
-                            notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET
+                            notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET ||
+                            notifType == AdminNotificationType.DM_HELP_REQUEST ||
+                            notifType == AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
                         val accent = if (isUrgentAlert) LiveCoral else ModAmber
+                        val canJoinDmFromNotif = onOpenDmThread != null &&
+                            notif.referenceId.isNotBlank() &&
+                            (notifType == AdminNotificationType.DM_HELP_REQUEST ||
+                                (notifType == AdminNotificationType.STAFF_ADMIN_ESCALATION &&
+                                    notif.title.contains("DM", ignoreCase = true)))
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -281,25 +289,58 @@ fun AdminNotificationsCard(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (!notif.read) {
+                                if (canJoinDmFromNotif || !notif.read) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        TextButton(
-                                            onClick = { onMarkRead(notif.id) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier
-                                                .height(30.dp)
-                                                .testTag("mark_admin_notif_read_${notif.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MarkEmailRead,
-                                                contentDescription = "Mark Read",
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Mark Read", fontSize = 11.sp)
+                                        if (canJoinDmFromNotif) {
+                                            Button(
+                                                onClick = {
+                                                    if (!notif.read) onMarkRead(notif.id)
+                                                    onOpenDmThread?.invoke(notif.referenceId, false)
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = SafetyEmerald,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .testTag("admin_notif_join_dm_${notif.id}")
+                                            ) {
+                                                Text("Join DM", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (!notif.read) onMarkRead(notif.id)
+                                                    onOpenDmThread?.invoke(notif.referenceId, true)
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .testTag("admin_notif_join_dm_invisible_${notif.id}")
+                                            ) {
+                                                Text("Invisible", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        if (!notif.read) {
+                                            TextButton(
+                                                onClick = { onMarkRead(notif.id) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .testTag("mark_admin_notif_read_${notif.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MarkEmailRead,
+                                                    contentDescription = "Mark Read",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Mark Read", fontSize = 11.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -421,7 +462,22 @@ fun RefundsManagementSection(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                StaffTierBadge(tier = report.issuedByTierEnum())
+                                if (report.issuedByTierEnum() == StaffTier.USER) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = ModAmber.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = "SELF-CANCEL",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = ModAmber,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else {
+                                    StaffTierBadge(tier = report.issuedByTierEnum())
+                                }
                             }
                             Text(
                                 text = "${report.itemLabel} · Issued by ${report.issuedByName}",
@@ -848,7 +904,7 @@ fun IssueRefundDialog(
                 ) {
                     Text(
                         text = buildString {
-                            append("Refunding a membership immediately unsubscribes the user.")
+                            append("Issuing a refund immediately revokes the user's active membership.")
                             if (isSupportOnly) {
                                 append(" A refund report will automatically be sent to App Admins for record keeping.")
                             }
@@ -882,7 +938,13 @@ fun IssueRefundDialog(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selectedUser = entry },
+                                    .clickable {
+                                        selectedUser = entry
+                                        if (selectedType == RefundType.VOX_PRO) {
+                                            val tier = com.example.data.ProTier.fromRaw(entry.proTier)
+                                            amountDollarsInput = if (tier == com.example.data.ProTier.VIP_PRO) "15.99" else "7.99"
+                                        }
+                                    },
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
@@ -901,10 +963,11 @@ fun IssueRefundDialog(
                                     if (entryTier.isStaff()) {
                                         StaffTierBadge(tier = entryTier)
                                     } else if (entry.proMember || entry.proLifetime) {
+                                        val isVip = com.example.data.ProTier.fromRaw(entry.proTier) == com.example.data.ProTier.VIP_PRO
                                         Text(
-                                            text = "PRO",
+                                            text = if (isVip) "VIP PRO" else "PRO",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = VoiceCyan,
+                                            color = if (isVip) MaterialTheme.colorScheme.secondary else VoiceCyan,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
