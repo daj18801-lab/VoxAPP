@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.CardMembership
@@ -410,7 +411,7 @@ fun ProfilePostCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = post.authorId)
                     }
                     Text(
                         text = if (tier == StaffTier.ADMIN) {
@@ -579,35 +580,115 @@ fun ProfilePostCard(
 
             // Expandable Emoji Picker Strip for Post Reactions
             if (showReactionPicker && onToggleReaction != null) {
+                var showAllPostEmojis by remember(post.id, showReactionPicker) { mutableStateOf(false) }
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = if (showAllPostEmojis) RoundedCornerShape(18.dp) else RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.testTag("post_reaction_picker_${post.id}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
-                            val reacted = post.hasReacted(emoji, currentUserId)
+                    if (showAllPostEmojis) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "React (${ProfilePost.ALLOWED_REACTIONS.size})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                IconButton(
+                                    onClick = { showAllPostEmojis = false },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Collapse emojis",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 190.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
+                                    val reacted = post.hasReacted(emoji, currentUserId)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (reacted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                showReactionPicker = false
+                                                onToggleReaction(emoji)
+                                            }
+                                            .testTag("post_react_pick_${post.id}_$emoji")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = emoji,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfilePost.QUICK_REACTIONS.forEach { emoji ->
+                                val reacted = post.hasReacted(emoji, currentUserId)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (reacted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            showReactionPicker = false
+                                            onToggleReaction(emoji)
+                                        }
+                                        .testTag("post_react_pick_${post.id}_$emoji")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = emoji,
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = CircleShape,
-                                color = if (reacted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(34.dp)
                                     .clip(CircleShape)
-                                    .clickable {
-                                        showReactionPicker = false
-                                        onToggleReaction(emoji)
-                                    }
-                                    .testTag("post_react_pick_${post.id}_$emoji")
+                                    .clickable { showAllPostEmojis = true }
+                                    .testTag("post_react_more_${post.id}")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = emoji,
-                                        style = MaterialTheme.typography.titleMedium
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "More reaction emojis",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }

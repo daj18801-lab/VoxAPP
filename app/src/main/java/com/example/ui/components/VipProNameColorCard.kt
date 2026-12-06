@@ -109,16 +109,20 @@ fun VipProUsernameColorCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val tempColorLabel = userProfile?.tempNameColorRemainingLabel().orEmpty()
+                    val isTempColorUnlock = canCustomize && !staffTier.isStaff() &&
+                        userProfile?.effectiveProTier(staffTier) != com.example.data.ProTier.VIP_PRO &&
+                        tempColorLabel.isNotBlank()
                     Text(
-                        text = "VIP Pro Username Color",
+                        text = if (isTempColorUnlock) "Custom Username Color (7-Day Perk)" else "VIP Pro Username Color",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (canCustomize) {
-                            "Choose your custom username color across rooms, DMs, and user lists."
-                        } else {
-                            "Upgrade to VIP Pro to customize your username color across VOX."
+                        text = when {
+                            isTempColorUnlock -> "Unlocked for $tempColorLabel via Minute Pack! Choose your custom username color across rooms, DMs, and user lists."
+                            canCustomize -> "Choose your custom username color across rooms, DMs, and user lists."
+                            else -> "Upgrade to VIP Pro or unlock a 500-Minute Pack in the Store to customize your username color."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

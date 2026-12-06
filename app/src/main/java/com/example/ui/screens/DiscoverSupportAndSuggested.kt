@@ -214,6 +214,7 @@ internal data class SuggestedFriend(
     val mutualNames: List<String>
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SuggestedFriendCard(
     suggestion: SuggestedFriend,
@@ -224,6 +225,7 @@ internal fun SuggestedFriendCard(
 ) {
     val entry = suggestion.entry
     val tier = entry.tierEnum()
+    val giftController = com.example.ui.components.LocalMinutePackGiftController.current
     val mutualCount = suggestion.mutualNames.size
     val previewNames = suggestion.mutualNames.take(2).joinToString(", ")
     val extraCount = (mutualCount - 2).coerceAtLeast(0)
@@ -242,7 +244,18 @@ internal fun SuggestedFriendCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClickProfile)
+            .combinedClickable(
+                onClick = onClickProfile,
+                onLongClick = {
+                    giftController?.onOpenGiftForUser(
+                        com.example.ui.components.MinutePackGiftTarget(
+                            userId = entry.userId,
+                            displayName = entry.effectiveDisplayName(),
+                            handle = entry.handle
+                        )
+                    )
+                }
+            )
             .testTag("discover_suggested_card_${entry.userId}")
     ) {
         Column(
@@ -251,7 +264,7 @@ internal fun SuggestedFriendCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SpeakingAvatarCircle(
-                    displayName = entry.displayName,
+                    displayName = entry.effectiveDisplayName(),
                     colorHex = entry.avatarColorHex,
                     speakingLevel = 0f,
                     micActive = false,
@@ -273,14 +286,14 @@ internal fun SuggestedFriendCard(
                             modifier = Modifier.testTag("discover_suggested_presence_${entry.userId}")
                         )
                         Text(
-                            text = entry.displayName,
+                            text = entry.effectiveDisplayName(),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = entry.userId)
                     }
                     if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
                         Text(
@@ -443,7 +456,7 @@ internal fun SupportStaffMemberCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = entry.userId)
                     }
                     val nowPresenceMs = com.example.ui.components.rememberPresenceClockMillis()
                     val idleLastSeen = entry.idleLastSeenText(

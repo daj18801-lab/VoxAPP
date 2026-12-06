@@ -19,6 +19,7 @@ import com.android.billingclient.api.acknowledgePurchase
 import com.android.billingclient.api.consumePurchase
 import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
+import com.example.data.MinutePackType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +54,14 @@ sealed interface PlayBillingEvent {
         val points: Long,
         val productId: String,
         val orderId: String
+    ) : PlayBillingEvent
+
+    data class MinutePackVerifiedAndConsumed(
+        val pack: MinutePackType,
+        val productId: String,
+        val orderId: String,
+        val recipientUserId: String? = null,
+        val recipientDisplayName: String? = null
     ) : PlayBillingEvent
 
     data class ProSubscriptionVerified(
@@ -104,13 +113,21 @@ class PlayBillingManager(
     }
 
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled PlayBillingManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private val _connectionState = MutableStateFlow(PlayBillingConnectionState.DISCONNECTED)
     val connectionState: StateFlow<PlayBillingConnectionState> = _connectionState.asStateFlow()
 
     private val _productDetailsByPoints = MutableStateFlow<Map<Long, ProductDetails>>(emptyMap())
     val productDetailsByPoints: StateFlow<Map<Long, ProductDetails>> = _productDetailsByPoints.asStateFlow()
+
+    private val _productDetailsByMinutePack = MutableStateFlow<Map<MinutePackType, ProductDetails>>(emptyMap())
+    val productDetailsByMinutePack: StateFlow<Map<MinutePackType, ProductDetails>> = _productDetailsByMinutePack.asStateFlow()
+
+    private var pendingMinutePackGiftTarget: Pair<String, String>? = null
 
     private val _proSubscriptionDetails = MutableStateFlow<ProductDetails?>(null)
     val proSubscriptionDetails: StateFlow<ProductDetails?> = _proSubscriptionDetails.asStateFlow()
@@ -180,9 +197,10 @@ class PlayBillingManager(
 
     private suspend fun queryCatalogProducts() {
         if (!billingClient.isReady) return
-        val productList = POINTS_CATALOG.map { sku ->
+        val inAppIds = POINTS_CATALOG.map { it.productId } + MinutePackType.entries.map { it.playProductId }
+        val productList = inAppIds.map { skuId ->
             QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(sku.productId)
+                .setProductId(skuId)
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build()
         }
@@ -197,9 +215,16 @@ class PlayBillingManager(
                     if (pts != null) put(pts, details)
                 }
             }
+            val minutePackMap = buildMap<MinutePackType, ProductDetails> {
+                result.productDetailsList.orEmpty().forEach { details ->
+                    val pack = MinutePackType.fromProductId(details.productId)
+                    if (pack != null) put(pack, details)
+                }
+            }
             _productDetailsByPoints.value = detailsMap
-            if (detailsMap.isEmpty()) {
-                _statusBanner.value = "Connected to Google Play. Create in-app product IDs (voxstage_points_2..50 & voxstage_pro_monthly) in Google Play Console to activate checkout."
+            _productDetailsByMinutePack.value = minutePackMap
+            if (detailsMap.isEmpty() && minutePackMap.isEmpty()) {
+                _statusBanner.value = "Connected to Google Play. Create in-app product IDs (voxstage_points_2..50, minute packs & voxstage_pro_monthly) in Google Play Console to activate checkout."
             } else {
                 _statusBanner.value = null
             }
@@ -315,6 +340,60 @@ class PlayBillingManager(
         val details = _productDetailsByPoints.value[points]
         val playPrice = details?.oneTimePurchaseOfferDetails?.formattedPrice
         return playPrice ?: skuForPoints(points)?.fallbackPriceLabel ?: "\$$points.00"
+    }
+
+    fun formattedPriceForMinutePack(pack: MinutePackType): String {
+        val details = _productDetailsByMinutePack.value[pack]
+        return details?.oneTimePurchaseOfferDetails?.formattedPrice ?: pack.priceLabel
+    }
+
+    fun launchMinutePackPurchase(
+        activity: Activity,
+        pack: MinutePackType,
+        recipientUserId: String? = null,
+        recipientDisplayName: String? = null
+    ) {
+        if (!billingClient.isReady) {
+            startConnection()
+            _events.tryEmit(
+                PlayBillingEvent.Message(
+                    "Connecting to Google Play Store… You can also unlock ${pack.title} using ${pack.pointsCost} VOX Points."
+                )
+            )
+            return
+        }
+        val details = _productDetailsByMinutePack.value[pack]
+        if (details == null) {
+            scope.launch { queryCatalogProducts() }
+            _events.tryEmit(
+                PlayBillingEvent.Message(
+                    "Google Play item '${pack.playProductId}' (${pack.priceLabel}) is not live in Play Console yet. You can unlock it right now with ${pack.pointsCost} VOX Points!"
+                )
+            )
+            return
+        }
+        pendingMinutePackGiftTarget = if (!recipientUserId.isNullOrBlank()) {
+            recipientUserId to (recipientDisplayName?.ifBlank { "Member" } ?: "Member")
+        } else {
+            null
+        }
+        val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+            .setProductDetails(details)
+            .build()
+        val flowParams = BillingFlowParams.newBuilder()
+            .setProductDetailsParamsList(listOf(productParams))
+            .build()
+        _isPurchaseInFlight.value = true
+        val launchResult = billingClient.launchBillingFlow(activity, flowParams)
+        if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
+            pendingMinutePackGiftTarget = null
+            _isPurchaseInFlight.value = false
+            _events.tryEmit(
+                PlayBillingEvent.Message(
+                    "Could not open Google Play checkout: ${launchResult.debugMessage.ifBlank { "Error ${launchResult.responseCode}" }}"
+                )
+            )
+        }
     }
 
     /**
@@ -440,6 +519,36 @@ class PlayBillingManager(
                             orderId = orderId
                         )
                     )
+                    return
+                }
+
+                val minutePack = MinutePackType.fromProductId(productId)
+                if (minutePack != null) {
+                    val consumeParams = ConsumeParams.newBuilder()
+                        .setPurchaseToken(token)
+                        .build()
+                    val consumeResult = billingClient.consumePurchase(consumeParams)
+                    if (consumeResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                        val orderId = purchase.orderId.orEmpty().ifBlank { token.take(36) }
+                        val giftTarget = pendingMinutePackGiftTarget
+                        pendingMinutePackGiftTarget = null
+                        _events.tryEmit(
+                            PlayBillingEvent.MinutePackVerifiedAndConsumed(
+                                pack = minutePack,
+                                productId = productId,
+                                orderId = orderId,
+                                recipientUserId = giftTarget?.first,
+                                recipientDisplayName = giftTarget?.second
+                            )
+                        )
+                    } else {
+                        processedTokens.remove(token)
+                        _events.tryEmit(
+                            PlayBillingEvent.Message(
+                                "Google Play could not finalize your minute pack (${consumeResult.billingResult.debugMessage}). Please retry."
+                            )
+                        )
+                    }
                     return
                 }
 

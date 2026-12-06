@@ -118,6 +118,7 @@ import com.example.data.UserProfile
 import com.example.data.UserSex
 import com.example.media.PreparedReelVideo
 import com.example.media.StoryViewTracker
+import com.example.notifications.FriendCustomizationPrefs
 import com.example.ui.components.DiscoveryPhotoGridRow
 import com.example.ui.components.DiscoveryPhotoPostDialog
 import com.example.ui.components.DiscoveryPhotoPreviewDialog
@@ -133,6 +134,8 @@ import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
+import com.example.ui.components.LocalMinutePackGiftController
+import com.example.ui.components.MinutePackGiftTarget
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
@@ -150,7 +153,11 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
 @Composable
 fun DiscoverUsersScreen(
     currentUserId: String,
@@ -496,7 +503,7 @@ fun DiscoverUsersScreen(
         acceptedFriends.forEach { friend ->
             val friendId = friend.otherUserId(currentUserId)
             val friendEntry = directoryByUid[friendId] ?: return@forEach
-            val friendName = friendEntry.displayName.ifBlank { friend.otherName(currentUserId) }
+            val friendName = friendEntry.effectiveDisplayName().ifBlank { friend.otherName(currentUserId) }
             friendEntry.acceptedFriendIds.forEach { fofId ->
                 if (fofId.isNotBlank() &&
                     fofId != currentUserId &&
@@ -518,13 +525,14 @@ fun DiscoverUsersScreen(
             .filter { suggestion ->
                 val entry = suggestion.entry
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
                     (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
                     suggestion.mutualNames.any { it.contains(q, ignoreCase = true) }
             }
             .sortedWith(
                 compareByDescending<SuggestedFriend> { it.mutualNames.size }
-                    .thenBy { it.entry.displayName.lowercase() }
+                    .thenBy { it.entry.effectiveDisplayName().lowercase() }
             )
     }
 
@@ -534,6 +542,7 @@ fun DiscoverUsersScreen(
             .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
             .filter { entry ->
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
                     (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
@@ -543,7 +552,7 @@ fun DiscoverUsersScreen(
                     .thenByDescending {
                         it.displayedStatusFor(viewerIsStaff = staffCapabilities.isStaff, nowMillis = nowMillis) == PresenceStatus.ONLINE
                     }
-                    .thenBy { it.displayName.lowercase() }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
             )
     }
 
@@ -1477,7 +1486,7 @@ fun DiscoverUsersScreen(
                                 onMessageUser = {
                                     onMessageUser(
                                         suggestion.entry.userId,
-                                        suggestion.entry.displayName,
+                                        suggestion.entry.effectiveDisplayName(),
                                         suggestion.entry.avatarColorHex,
                                         suggestion.entry.tierEnum()
                                     )
@@ -1499,79 +1508,143 @@ fun DiscoverUsersScreen(
                         }
                         items(incomingRequests, key = { "disc_in_${it.id}" }) { req ->
                             val otherId = req.otherUserId(currentUserId)
-                            val name = req.otherName(currentUserId)
-                            val handle = req.otherHandle(currentUserId)
-                            val color = req.otherColorHex(currentUserId)
-                            val tier = req.otherTier(currentUserId)
-                            val photo = directoryByUid[otherId]?.photoBase64.orEmpty()
+                            val entry = directoryByUid[otherId]
+                            val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
+                                ?: req.otherName(currentUserId).ifBlank { "Member" }
+                            val name = FriendCustomizationPrefs.resolveDisplayName(context, otherId, liveName)
+                            val handle = entry?.handle?.ifBlank { null } ?: req.otherHandle(currentUserId)
+                            val color = entry?.avatarColorHex?.ifBlank { null } ?: req.otherColorHex(currentUserId)
+                            val tier = entry?.tierEnum() ?: req.otherTier(currentUserId)
+                            val photo = entry?.photoBase64.orEmpty()
 
+                            val giftController = LocalMinutePackGiftController.current
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenUserProfile(otherId) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SpeakingAvatarCircle(
-                                        displayName = name,
-                                        colorHex = color,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 46.dp,
-                                        photoBase64 = photo,
-                                        userId = otherId
+                                    .combinedClickable(
+                                        onClick = { onOpenUserProfile(otherId) },
+                                        onLongClick = {
+                                            if (otherId != currentUserId) {
+                                                giftController?.onOpenGiftForUser(
+                                                    MinutePackGiftTarget(otherId, name, handle)
+                                                )
+                                            }
+                                        }
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val presenceStatus = entry?.displayedStatusFor(
                                         viewerIsStaff = staffCapabilities.isStaff,
                                         nowMillis = nowMillis
                                     ) ?: PresenceStatus.OFFLINE
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PresenceStatusDot(
-                                                status = presenceStatus,
-                                                modifier = Modifier.testTag("discover_request_presence_$otherId")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(44.dp)) {
+                                            SpeakingAvatarCircle(
+                                                displayName = name,
+                                                colorHex = color,
+                                                speakingLevel = 0f,
+                                                micActive = false,
+                                                size = 44.dp,
+                                                photoBase64 = photo,
+                                                userId = otherId
                                             )
-                                            Text(
-                                                text = name,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = usernameColor(tier, userId = otherId),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            StaffTierBadge(tier = tier)
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surface)
+                                                    .padding(1.5.dp)
+                                            ) {
+                                                PresenceStatusDot(
+                                                    status = presenceStatus,
+                                                    size = 8.dp,
+                                                    modifier = Modifier.testTag("discover_request_presence_$otherId")
+                                                )
+                                            }
                                         }
-                                        Text(
-                                            text = if (tier == StaffTier.ADMIN) {
-                                                "Wants to be friends"
-                                            } else {
-                                                "@$handle wants to be friends"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp
+                                                    ),
+                                                    color = usernameColor(
+                                                        tier,
+                                                        isPro = entry?.isProActive() == true,
+                                                        userId = otherId
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                StaffTierBadge(tier = tier, userId = otherId)
+                                            }
+                                            Text(
+                                                text = if (tier == StaffTier.ADMIN) {
+                                                    "Wants to be friends"
+                                                } else {
+                                                    "@$handle wants to be friends"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    Button(
-                                        onClick = { onAcceptFriendRequest(req) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Accept", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(
-                                        onClick = { onRemoveOrDeclineFriendship(req) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Decline", tint = LiveCoral)
+                                        OutlinedButton(
+                                            onClick = { onRemoveOrDeclineFriendship(req) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Decline",
+                                                tint = LiveCoral,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                "Decline",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = LiveCoral
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Button(
+                                            onClick = { onAcceptFriendRequest(req) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Text("Accept", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                        }
                                     }
                                 }
                             }
@@ -1605,89 +1678,148 @@ fun DiscoverUsersScreen(
                     } else {
                         items(acceptedFriends, key = { "disc_fr_${it.id}" }) { friend ->
                             val otherId = friend.otherUserId(currentUserId)
-                            val name = friend.otherName(currentUserId)
-                            val handle = friend.otherHandle(currentUserId)
-                            val color = friend.otherColorHex(currentUserId)
-                            val tier = friend.otherTier(currentUserId)
-                            val photo = directoryByUid[otherId]?.photoBase64.orEmpty()
+                            val entry = directoryByUid[otherId]
+                            val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
+                                ?: friend.otherName(currentUserId).ifBlank { "Member" }
+                            val name = FriendCustomizationPrefs.resolveDisplayName(context, otherId, liveName)
+                            val handle = entry?.handle?.ifBlank { null } ?: friend.otherHandle(currentUserId)
+                            val color = entry?.avatarColorHex?.ifBlank { null } ?: friend.otherColorHex(currentUserId)
+                            val tier = entry?.tierEnum() ?: friend.otherTier(currentUserId)
+                            val photo = entry?.photoBase64.orEmpty()
 
+                            val giftController = LocalMinutePackGiftController.current
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenUserProfile(otherId) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SpeakingAvatarCircle(
-                                        displayName = name,
-                                        colorHex = color,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 48.dp,
-                                        photoBase64 = photo,
-                                        userId = otherId
+                                    .combinedClickable(
+                                        onClick = { onOpenUserProfile(otherId) },
+                                        onLongClick = {
+                                            if (otherId != currentUserId) {
+                                                giftController?.onOpenGiftForUser(
+                                                    MinutePackGiftTarget(otherId, name, handle)
+                                                )
+                                            }
+                                        }
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val presenceStatus = entry?.displayedStatusFor(
                                         viewerIsStaff = staffCapabilities.isStaff,
                                         nowMillis = nowMillis
                                     ) ?: PresenceStatus.OFFLINE
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PresenceStatusDot(
-                                                status = presenceStatus,
-                                                modifier = Modifier.testTag("discover_friend_presence_$otherId")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(44.dp)) {
+                                            SpeakingAvatarCircle(
+                                                displayName = name,
+                                                colorHex = color,
+                                                speakingLevel = 0f,
+                                                micActive = false,
+                                                size = 44.dp,
+                                                photoBase64 = photo,
+                                                userId = otherId
                                             )
-                                            Text(
-                                                text = name,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = usernameColor(tier, userId = otherId),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            StaffTierBadge(tier = tier)
-                                        }
-                                        Text(
-                                            text = if (tier == StaffTier.ADMIN) {
-                                                presenceStatus.label
-                                            } else {
-                                                "@$handle · ${presenceStatus.label}"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = when (presenceStatus) {
-                                                PresenceStatus.ONLINE -> PresenceOnlineGreen
-                                                PresenceStatus.IDLE -> ModAmber
-                                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surface)
+                                                    .padding(1.5.dp)
+                                            ) {
+                                                PresenceStatusDot(
+                                                    status = presenceStatus,
+                                                    size = 8.dp,
+                                                    modifier = Modifier.testTag("discover_friend_presence_$otherId")
+                                                )
                                             }
-                                        )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp
+                                                    ),
+                                                    color = usernameColor(
+                                                        tier,
+                                                        isPro = entry?.isProActive() == true,
+                                                        userId = otherId
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                StaffTierBadge(tier = tier, userId = otherId)
+                                            }
+                                            Text(
+                                                text = if (tier == StaffTier.ADMIN) {
+                                                    presenceStatus.label
+                                                } else {
+                                                    "@$handle · ${presenceStatus.label}"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = when (presenceStatus) {
+                                                    PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                                    PresenceStatus.IDLE -> ModAmber
+                                                    PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    Button(
-                                        onClick = { onMessageUser(otherId, name, color, tier) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Chat", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(
-                                        onClick = { onRemoveOrDeclineFriendship(friend) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonRemove,
-                                            contentDescription = "Remove friend",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        OutlinedButton(
+                                            onClick = { onRemoveOrDeclineFriendship(friend) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonRemove,
+                                                contentDescription = "Remove friend",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Remove",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Button(
+                                            onClick = { onMessageUser(otherId, name, color, tier) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Chat", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                        }
                                     }
                                 }
                             }
@@ -1704,66 +1836,117 @@ fun DiscoverUsersScreen(
                         }
                         items(outgoingRequests, key = { "disc_out_${it.id}" }) { req ->
                             val otherId = req.otherUserId(currentUserId)
-                            val name = req.otherName(currentUserId)
-                            val handle = req.otherHandle(currentUserId)
-                            val color = req.otherColorHex(currentUserId)
-                            val tier = req.otherTier(currentUserId)
-                            val photo = directoryByUid[otherId]?.photoBase64.orEmpty()
+                            val entry = directoryByUid[otherId]
+                            val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
+                                ?: req.otherName(currentUserId).ifBlank { "Member" }
+                            val name = FriendCustomizationPrefs.resolveDisplayName(context, otherId, liveName)
+                            val handle = entry?.handle?.ifBlank { null } ?: req.otherHandle(currentUserId)
+                            val color = entry?.avatarColorHex?.ifBlank { null } ?: req.otherColorHex(currentUserId)
+                            val tier = entry?.tierEnum() ?: req.otherTier(currentUserId)
+                            val photo = entry?.photoBase64.orEmpty()
 
+                            val giftController = LocalMinutePackGiftController.current
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenUserProfile(otherId) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SpeakingAvatarCircle(
-                                        displayName = name,
-                                        colorHex = color,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 42.dp,
-                                        photoBase64 = photo,
-                                        userId = otherId
+                                    .combinedClickable(
+                                        onClick = { onOpenUserProfile(otherId) },
+                                        onLongClick = {
+                                            if (otherId != currentUserId) {
+                                                giftController?.onOpenGiftForUser(
+                                                    MinutePackGiftTarget(otherId, name, handle)
+                                                )
+                                            }
+                                        }
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val presenceStatus = entry?.displayedStatusFor(
                                         viewerIsStaff = staffCapabilities.isStaff,
                                         nowMillis = nowMillis
                                     ) ?: PresenceStatus.OFFLINE
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PresenceStatusDot(
-                                                status = presenceStatus,
-                                                modifier = Modifier.testTag("discover_outgoing_presence_$otherId")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(42.dp)) {
+                                            SpeakingAvatarCircle(
+                                                displayName = name,
+                                                colorHex = color,
+                                                speakingLevel = 0f,
+                                                micActive = false,
+                                                size = 42.dp,
+                                                photoBase64 = photo,
+                                                userId = otherId
                                             )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surface)
+                                                    .padding(1.5.dp)
+                                            ) {
+                                                PresenceStatusDot(
+                                                    status = presenceStatus,
+                                                    size = 8.dp,
+                                                    modifier = Modifier.testTag("discover_outgoing_presence_$otherId")
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp
+                                                    ),
+                                                    color = usernameColor(
+                                                        tier,
+                                                        isPro = entry?.isProActive() == true,
+                                                        userId = otherId
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                StaffTierBadge(tier = tier, userId = otherId)
+                                            }
                                             Text(
-                                                text = name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = usernameColor(tier, userId = otherId),
+                                                text = if (tier == StaffTier.ADMIN) "Pending" else "@$handle · Pending",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Text(
-                                            text = if (tier == StaffTier.ADMIN) "Pending" else "@$handle · Pending",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
-                                    OutlinedButton(
-                                        onClick = { onRemoveOrDeclineFriendship(req) },
-                                        shape = RoundedCornerShape(999.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
                                     ) {
-                                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                                        OutlinedButton(
+                                            onClick = { onRemoveOrDeclineFriendship(req) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+                                            modifier = Modifier.heightIn(min = 34.dp)
+                                        ) {
+                                            Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
@@ -2219,6 +2402,7 @@ fun DiscoverUsersScreen(
                                 3 -> Color(0xFFB45309) // Bronze
                                 else -> MaterialTheme.colorScheme.primary
                             }
+                            val giftController = LocalMinutePackGiftController.current
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -2228,7 +2412,20 @@ fun DiscoverUsersScreen(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenUserProfile(entry.userId) }
+                                    .combinedClickable(
+                                        onClick = { onOpenUserProfile(entry.userId) },
+                                        onLongClick = {
+                                            if (entry.userId != currentUserId) {
+                                                giftController?.onOpenGiftForUser(
+                                                    MinutePackGiftTarget(
+                                                        userId = entry.userId,
+                                                        displayName = entry.effectiveDisplayName(),
+                                                        handle = entry.handle
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
                                     .testTag("discover_top10_card_$rank")
                             ) {
                                 Row(
@@ -2251,7 +2448,7 @@ fun DiscoverUsersScreen(
                                     }
 
                                     SpeakingAvatarCircle(
-                                        displayName = entry.displayName,
+                                        displayName = entry.effectiveDisplayName(),
                                         colorHex = entry.avatarColorHex,
                                         speakingLevel = 0f,
                                         micActive = false,
@@ -2270,14 +2467,14 @@ fun DiscoverUsersScreen(
                                                 modifier = Modifier.testTag("discover_top10_presence_${entry.userId}")
                                             )
                                             Text(
-                                                text = entry.displayName,
+                                                text = entry.effectiveDisplayName(),
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            StaffTierBadge(tier = tier)
+                                            StaffTierBadge(tier = tier, userId = entry.userId)
                                         }
                                         val handleLine = buildList {
                                             if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
@@ -2959,6 +3156,7 @@ fun DiscoverUsersScreen(
 private fun Color.contrastingForeground(): Color =
     if (luminance() > 0.5f) Color(0xFF0F172A) else Color.White
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DiscoverUserCard(
     entry: DirectoryEntry,
@@ -2974,6 +3172,7 @@ private fun DiscoverUserCard(
 ) {
     val tier = entry.tierEnum()
     val isPromoted = entry.isProfileBoosted()
+    val giftController = LocalMinutePackGiftController.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -2988,7 +3187,20 @@ private fun DiscoverUserCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClickProfile)
+            .combinedClickable(
+                onClick = onClickProfile,
+                onLongClick = {
+                    if (entry.userId != currentUserId) {
+                        giftController?.onOpenGiftForUser(
+                            MinutePackGiftTarget(
+                                userId = entry.userId,
+                                displayName = entry.effectiveDisplayName(),
+                                handle = entry.handle
+                            )
+                        )
+                    }
+                }
+            )
             .testTag("discover_user_card_${entry.userId}")
     ) {
         Column(
@@ -3001,7 +3213,7 @@ private fun DiscoverUserCard(
             ) {
                 Box(modifier = Modifier.size(42.dp)) {
                     SpeakingAvatarCircle(
-                        displayName = entry.displayName,
+                        displayName = entry.effectiveDisplayName(),
                         colorHex = entry.avatarColorHex,
                         speakingLevel = 0f,
                         micActive = false,
@@ -3033,7 +3245,7 @@ private fun DiscoverUserCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            text = entry.displayName,
+                            text = entry.effectiveDisplayName(),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
@@ -3059,7 +3271,7 @@ private fun DiscoverUserCard(
                                 )
                             }
                         }
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = entry.userId)
                     }
 
                     val demoParts = buildList {

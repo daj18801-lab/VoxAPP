@@ -30,7 +30,10 @@ import kotlinx.coroutines.sync.withLock
 object PrivateVoiceCallSessionManager {
 
     private const val TAG = "PrivateVoiceCallSession"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled PrivateVoiceCallSessionManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     @Volatile
     private var manager: LiveKitRoomManager? = null

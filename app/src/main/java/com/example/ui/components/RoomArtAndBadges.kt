@@ -116,6 +116,12 @@ val LocalSpotlightFrameByUserId = compositionLocalOf<Map<String, String>> { empt
 val LocalCustomNameColors = compositionLocalOf<Map<String, String>> { emptyMap() }
 
 /**
+ * App-wide CompositionLocal containing user IDs that currently have an active VIP badge
+ * (either via VIP Pro membership or via a 7-day Minute Pack VIP Badge perk).
+ */
+val LocalVipBadgeUserIds = compositionLocalOf<Set<String>> { emptySet() }
+
+/**
  * Legacy CompositionLocal retained for source compatibility; always empty since Business accounts were removed.
  */
 val LocalBusinessUserIds = compositionLocalOf<Set<String>> { emptySet() }
@@ -292,11 +298,34 @@ fun VipProfileBadge(
 }
 
 @Composable
+fun VipInlineBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("vip_inline_badge"),
+        shape = RoundedCornerShape(6.dp),
+        color = ModAmber.copy(alpha = 0.20f),
+        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f))
+    ) {
+        Text(
+            text = "VIP",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = ModAmber,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 fun StaffTierBadge(
     tier: StaffTier,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    userId: String? = null
 ) {
-    if (tier == StaffTier.USER) return
+    if (tier == StaffTier.USER) {
+        if (!userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current) {
+            VipInlineBadge(modifier = modifier)
+        }
+        return
+    }
     val tint = usernameColor(tier)
     Surface(
         modifier = modifier,

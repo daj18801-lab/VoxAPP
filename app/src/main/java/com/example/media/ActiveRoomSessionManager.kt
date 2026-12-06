@@ -30,7 +30,10 @@ data class ActiveRoomSession(
  */
 object ActiveRoomSessionManager {
     private const val TAG = "ActiveRoomSession"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled ActiveRoomSessionManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private val _activeSession = MutableStateFlow<ActiveRoomSession?>(null)
     val activeSession: StateFlow<ActiveRoomSession?> = _activeSession.asStateFlow()

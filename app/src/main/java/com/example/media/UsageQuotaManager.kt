@@ -54,7 +54,9 @@ data class UsageQuotaSnapshot(
     val videoMonthSec: Long = 0L,
     val unlimitedPttUntilMs: Long = 0L,
     val unlimitedVoiceUntilMs: Long = 0L,
-    val unlimitedVideoUntilMs: Long = 0L
+    val unlimitedVideoUntilMs: Long = 0L,
+    val bonusPttSec: Long = 0L,
+    val bonusVoiceSec: Long = 0L
 ) {
     val isUnlimitedStaff: Boolean
         get() = staffTier.isStaff()
@@ -67,6 +69,9 @@ data class UsageQuotaSnapshot(
 
     val hasUnlimitedVideoPass: Boolean
         get() = unlimitedVideoUntilMs > System.currentTimeMillis()
+
+    val bonusPttMin: Int get() = ((bonusPttSec.coerceAtLeast(0L) + 59L) / 60L).toInt()
+    val bonusVoiceMin: Int get() = ((bonusVoiceSec.coerceAtLeast(0L) + 59L) / 60L).toInt()
 
     fun pttPassLabel(nowMs: Long = System.currentTimeMillis()): String? =
         UserProfile.formatUnlimitedPassRemaining(unlimitedPttUntilMs, nowMs)
@@ -101,9 +106,9 @@ data class UsageQuotaSnapshot(
     val videoDayUsedMin: Int get() = (videoDaySec / 60L).toInt()
     val videoMonthUsedMin: Int get() = (videoMonthSec / 60L).toInt()
 
-    fun pttRemainingMin(): Int? = pttMonthlyLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) }
-    fun voiceDayRemainingMin(): Int? = voiceDailyLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) }
-    fun voiceMonthRemainingMin(): Int? = voiceMonthlyLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) }
+    fun pttRemainingMin(): Int? = pttMonthlyLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) + bonusPttMin }
+    fun voiceDayRemainingMin(): Int? = voiceDailyLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) + bonusVoiceMin }
+    fun voiceMonthRemainingMin(): Int? = voiceMonthlyLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) + bonusVoiceMin }
     fun videoDayRemainingMin(): Int? = videoDailyLimitMin?.let { (it - videoDayUsedMin).coerceAtLeast(0) }
     fun videoMonthRemainingMin(): Int? = videoMonthlyLimitMin?.let { (it - videoMonthUsedMin).coerceAtLeast(0) }
 }
@@ -129,7 +134,10 @@ object UsageQuotaManager {
     private const val KEY_VIDEO_DAY = "videoDaySec"
     private const val KEY_VIDEO_MONTH = "videoMonthSec"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled UsageQuotaManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private val _snapshot = MutableStateFlow(
         UsageQuotaSnapshot(
@@ -179,7 +187,64 @@ object UsageQuotaManager {
         return String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
     }
 
-    fun dismissLimitPopup() {
+    private const val PREFS_LIMIT_POPUP_SUPPRESS = "vox_limit_popup_suppress"
+    const val SUPPRESS_DURATION_MS = 24L * 60L * 60L * 1000L
+
+    private var hasDirtyBonusMinutes: Boolean = false
+    private val inMemorySuppressUntil = ConcurrentHashMap<String, Long>()
+
+    fun suppressBucketKey(limitType: UsageLimitType): String = when (limitType) {
+        UsageLimitType.PTT_MONTHLY -> "PTT"
+        UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> "VOICE"
+        UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> "VIDEO"
+        UsageLimitType.STORIES_WEEKLY -> "STORIES"
+        UsageLimitType.CUSTOM_THEME -> "THEME"
+    }
+
+    fun isSuppressedUntil(untilMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        untilMs > nowMs
+
+    fun isPopupSuppressedFor(
+        limitType: UsageLimitType,
+        context: Context? = cachedAppContext,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val key = suppressBucketKey(limitType)
+        val memUntil = inMemorySuppressUntil[key] ?: 0L
+        if (isSuppressedUntil(memUntil, nowMs)) return true
+        val ctx = context?.applicationContext ?: cachedAppContext ?: return false
+        val prefs = ctx.getSharedPreferences(PREFS_LIMIT_POPUP_SUPPRESS, Context.MODE_PRIVATE)
+        val storedUntil = prefs.getLong(key, 0L)
+        if (isSuppressedUntil(storedUntil, nowMs)) {
+            inMemorySuppressUntil[key] = storedUntil
+            return true
+        }
+        return false
+    }
+
+    fun suppressPopupFor24Hours(
+        limitType: UsageLimitType,
+        context: Context? = cachedAppContext,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = suppressBucketKey(limitType)
+        val untilMs = nowMs + SUPPRESS_DURATION_MS
+        inMemorySuppressUntil[key] = untilMs
+        val ctx = context?.applicationContext ?: cachedAppContext ?: return
+        ctx.getSharedPreferences(PREFS_LIMIT_POPUP_SUPPRESS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(key, untilMs)
+            .apply()
+    }
+
+    fun dismissLimitPopup(
+        suppress24h: Boolean = false,
+        context: Context? = cachedAppContext
+    ) {
+        val active = _activeLimitPopup.value
+        if (suppress24h && active != null) {
+            suppressPopupFor24Hours(active.limitType, context)
+        }
         _activeLimitPopup.value = null
     }
 
@@ -219,6 +284,11 @@ object UsageQuotaManager {
         if (userId.isNotBlank() && profile != null) {
             hasSyncedRemoteForUserId = userId
         }
+        val remoteBonusPtt = (profile?.bonusPttSeconds ?: 0L).coerceAtLeast(0L)
+        val remoteBonusVoice = (profile?.bonusVoiceSeconds ?: 0L).coerceAtLeast(0L)
+        val mergedBonusPtt = if (sameUser && hasDirtyBonusMinutes) minOf(prev.bonusPttSec, remoteBonusPtt) else remoteBonusPtt
+        val mergedBonusVoice = if (sameUser && hasDirtyBonusMinutes) minOf(prev.bonusVoiceSec, remoteBonusVoice) else remoteBonusVoice
+
         _snapshot.value = UsageQuotaSnapshot(
             userId = userId,
             proTier = effTier,
@@ -232,7 +302,9 @@ object UsageQuotaManager {
             videoMonthSec = maxOf(remoteVideoMonth, localVideoMonth),
             unlimitedPttUntilMs = profile?.unlimitedPttUntilMillis() ?: 0L,
             unlimitedVoiceUntilMs = profile?.unlimitedVoiceUntilMillis() ?: 0L,
-            unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L
+            unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L,
+            bonusPttSec = mergedBonusPtt,
+            bonusVoiceSec = mergedBonusVoice
         )
     }
 
@@ -267,6 +339,7 @@ object UsageQuotaManager {
         if (snap.isUnlimitedStaff) return true to null
         val limitMin = snap.pttMonthlyLimitMin ?: return true to null
         if (snap.pttMonthSec >= limitMin * 60L) {
+            if (snap.bonusPttSec > 0L) return true to null
             if (triggerPrompt) {
                 recordAndPromptLimitHit(
                     limitType = UsageLimitType.PTT_MONTHLY,
@@ -275,7 +348,7 @@ object UsageQuotaManager {
                     customLimit = limitMin.toLong()
                 )
             }
-            return false to "Free PTT Live limit reached ($limitMin min/month). Upgrade to VOX Pro (\$7.99/mo) for unlimited PTT Live!"
+            return false to "PTT Live limit reached ($limitMin min/month). Buy a PTT Minutes pack or upgrade to VOX Pro!"
         }
         return true to null
     }
@@ -285,6 +358,7 @@ object UsageQuotaManager {
         if (snap.isUnlimitedStaff) return true to null
         val dayLimit = snap.voiceDailyLimitMin
         if (dayLimit != null && snap.voiceDaySec >= dayLimit * 60L) {
+            if (snap.bonusVoiceSec > 0L) return true to null
             if (triggerPrompt) {
                 recordAndPromptLimitHit(
                     limitType = UsageLimitType.VOICE_DAILY,
@@ -294,14 +368,15 @@ object UsageQuotaManager {
                 )
             }
             val upgradeHint = if (snap.proTier == ProTier.FREE) {
-                "Upgrade to VOX Pro (\$7.99/mo) for 60 min/day (600 min/month) or VIP Pro (\$15.99/mo) for unlimited voice calls!"
+                "Buy Voice Call minutes or upgrade to VOX Pro (\$7.99/mo) / VIP Pro (\$15.99/mo)!"
             } else {
-                "Upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
+                "Buy Voice Call minutes or upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
             }
             return false to "${snap.proTier.label} daily voice call limit reached ($dayLimit min/day). $upgradeHint"
         }
         val monthLimit = snap.voiceMonthlyLimitMin
         if (monthLimit != null && snap.voiceMonthSec >= monthLimit * 60L) {
+            if (snap.bonusVoiceSec > 0L) return true to null
             if (triggerPrompt) {
                 recordAndPromptLimitHit(
                     limitType = UsageLimitType.VOICE_MONTHLY,
@@ -311,9 +386,9 @@ object UsageQuotaManager {
                 )
             }
             val upgradeHint = if (snap.proTier == ProTier.FREE) {
-                "Upgrade to VOX Pro (\$7.99/mo) for 600 min/month or VIP Pro (\$15.99/mo) for unlimited voice calls!"
+                "Buy Voice Call minutes or upgrade to VOX Pro (\$7.99/mo) / VIP Pro (\$15.99/mo)!"
             } else {
-                "Upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
+                "Buy Voice Call minutes or upgrade to VIP Pro (\$15.99/mo) for unlimited voice calls!"
             }
             return false to "${snap.proTier.label} monthly voice call limit reached ($monthLimit min/month). $upgradeHint"
         }
@@ -376,7 +451,7 @@ object UsageQuotaManager {
             customUsed = customUsed,
             customLimit = customLimit
         )
-        if (showPopup) {
+        if (showPopup && !isPopupSuppressedFor(limitType, context)) {
             _activeLimitPopup.value = prompt
         }
 
@@ -686,9 +761,39 @@ object UsageQuotaManager {
             return
         }
 
-        val nextPttMonth = if (pttActive) snap.pttMonthSec + TICK_SECONDS else snap.pttMonthSec
-        val nextVoiceDay = if (voiceActive) snap.voiceDaySec + TICK_SECONDS else snap.voiceDaySec
-        val nextVoiceMonth = if (voiceActive) snap.voiceMonthSec + TICK_SECONDS else snap.voiceMonthSec
+        val pttOverTierCap = snap.pttMonthlyLimitMin?.let { snap.pttMonthSec >= it * 60L } ?: false
+        val voiceOverTierCap = (snap.voiceDailyLimitMin?.let { snap.voiceDaySec >= it * 60L } ?: false) ||
+            (snap.voiceMonthlyLimitMin?.let { snap.voiceMonthSec >= it * 60L } ?: false)
+
+        var nextBonusPtt = snap.bonusPttSec
+        var nextBonusVoice = snap.bonusVoiceSec
+        val nextPttMonth = if (pttActive) {
+            if (!snap.isUnlimitedStaff && pttOverTierCap && nextBonusPtt > 0L) {
+                nextBonusPtt = (nextBonusPtt - TICK_SECONDS).coerceAtLeast(0L)
+                hasDirtyBonusMinutes = true
+                snap.pttMonthSec
+            } else {
+                snap.pttMonthSec + TICK_SECONDS
+            }
+        } else {
+            snap.pttMonthSec
+        }
+        val nextVoiceDay: Long
+        val nextVoiceMonth: Long
+        if (voiceActive) {
+            if (!snap.isUnlimitedStaff && voiceOverTierCap && nextBonusVoice > 0L) {
+                nextBonusVoice = (nextBonusVoice - TICK_SECONDS).coerceAtLeast(0L)
+                hasDirtyBonusMinutes = true
+                nextVoiceDay = snap.voiceDaySec
+                nextVoiceMonth = snap.voiceMonthSec
+            } else {
+                nextVoiceDay = snap.voiceDaySec + TICK_SECONDS
+                nextVoiceMonth = snap.voiceMonthSec + TICK_SECONDS
+            }
+        } else {
+            nextVoiceDay = snap.voiceDaySec
+            nextVoiceMonth = snap.voiceMonthSec
+        }
         val nextVideoDay = if (videoActive) snap.videoDaySec + TICK_SECONDS else snap.videoDaySec
         val nextVideoMonth = if (videoActive) snap.videoMonthSec + TICK_SECONDS else snap.videoMonthSec
 
@@ -697,7 +802,9 @@ object UsageQuotaManager {
             voiceDaySec = nextVoiceDay,
             voiceMonthSec = nextVoiceMonth,
             videoDaySec = nextVideoDay,
-            videoMonthSec = nextVideoMonth
+            videoMonthSec = nextVideoMonth,
+            bonusPttSec = nextBonusPtt,
+            bonusVoiceSec = nextBonusVoice
         )
         _snapshot.value = updated
         hasDirtyUsage = true
@@ -805,12 +912,16 @@ object UsageQuotaManager {
                     KEY_VIDEO_DAY to mergedVideoDay,
                     KEY_VIDEO_MONTH to mergedVideoMonth
                 )
-                userRef.update(
-                    mapOf(
-                        "usageQuota" to payload,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updateMap = mutableMapOf<String, Any>(
+                    "usageQuota" to payload,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (hasDirtyBonusMinutes) {
+                    updateMap["bonusPttSeconds"] = localSnap.bonusPttSec.coerceAtLeast(0L)
+                    updateMap["bonusVoiceSeconds"] = localSnap.bonusVoiceSec.coerceAtLeast(0L)
+                    hasDirtyBonusMinutes = false
+                }
+                userRef.update(updateMap).await()
             }.onFailure { err ->
                 hasDirtyUsage = true
                 Log.w(TAG, "Failed to persist usageQuota: ${err.message}")

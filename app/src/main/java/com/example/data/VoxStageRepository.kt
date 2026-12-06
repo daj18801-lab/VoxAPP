@@ -918,13 +918,14 @@ class VoxStageRepository(
         displayName: String,
         emailPrefix: String,
         staffTier: StaffTier = StaffTier.USER
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
             val docRef = db.collection("users").document(uid)
             val snapshot = docRef.get().await()
+            val isNewlyCreatedUser = !snapshot.exists()
             val resolvedName: String
             val resolvedHandle: String
             val resolvedBio: String
@@ -1032,7 +1033,7 @@ class VoxStageRepository(
                 proLifetime = resolvedProLifetime,
                 priorityChirpOptIn = resolvedPriorityChirpOptIn
             )
-            Result.success(Unit)
+            Result.success(isNewlyCreatedUser)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1123,6 +1124,9 @@ class VoxStageRepository(
                 effectiveAutoIdle -> existingIdleSince
                 else -> 0L
             }
+            val existingCustomNameColor = existing.getString("customNameColorHex").orEmpty()
+            val existingTempNameColor = (existing.get("tempNameColorUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val existingTempVipBadge = (existing.get("tempVipBadgeUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
                 "displayName" to safeName,
@@ -1135,6 +1139,9 @@ class VoxStageRepository(
                 "proExpiresAtMillis" to effectiveProExpiry,
                 "proLifetime" to effectiveProLifetime,
                 "proTier" to effectiveProTier.name,
+                "customNameColorHex" to existingCustomNameColor,
+                "tempNameColorUntilMillis" to existingTempNameColor,
+                "tempVipBadgeUntilMillis" to existingTempVipBadge,
                 "priorityChirpOptIn" to effectivePriorityChirpOptIn,
                 "profileBoostedUntilMillis" to effectiveProfileBoost,
                 "spotlightFrameUntilMillis" to effectiveSpotlightUntil,
@@ -8174,6 +8181,9 @@ class VoxStageRepository(
                 if (current.contains(uid)) {
                     current.remove(uid)
                 } else {
+                    if (!nextMap.containsKey(emoji) && nextMap.size >= 8) {
+                        throw IllegalStateException("This post already has 8 different reaction emojis. Tap an existing reaction instead.")
+                    }
                     if (current.size < 500) current.add(uid)
                 }
                 if (current.isEmpty()) {
@@ -12229,6 +12239,174 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun purchaseOrGiftMinutePack(
+        pack: MinutePackType,
+        buyerName: String,
+        staffTier: StaffTier = StaffTier.USER,
+        recipientUserId: String? = null,
+        recipientName: String? = null,
+        playOrderId: String = "",
+        playProductId: String = ""
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanRecipientUid = recipientUserId?.trim().orEmpty()
+        val isGift = cleanRecipientUid.isNotBlank() && cleanRecipientUid != uid
+        val targetUid = if (isGift) cleanRecipientUid else uid
+        val path = "users/$targetUid"
+        return try {
+            val isPlayPurchase = playOrderId.isNotBlank()
+            val isStaffFree = !isPlayPurchase && staffTier.isStaff()
+            val senderRef = db.collection("users").document(uid)
+            val senderSnap = senderRef.get().await()
+            val senderPoints = (senderSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
+            if (!isPlayPurchase && !isStaffFree) {
+                require(senderPoints >= pack.pointsCost) {
+                    "You need ${pack.pointsCost} VOX Points (${pack.priceLabel}) for ${pack.title}."
+                }
+            }
+
+            val safeBuyerName = buyerName.trim().ifBlank { "Member" }.take(40)
+            val targetDirRef = db.collection("userDirectory").document(targetUid)
+            val targetDirSnap = targetDirRef.get().await()
+            val targetDirEntry = targetDirSnap.toObject(DirectoryEntry::class.java)
+            val safeTargetName = if (isGift) {
+                recipientName.orEmpty().trim()
+                    .ifBlank { targetDirEntry?.effectiveDisplayName().orEmpty() }
+                    .ifBlank { "Member" }
+                    .take(40)
+            } else {
+                safeBuyerName
+            }
+
+            val nowMs = System.currentTimeMillis()
+            val baseColorUntil = if (isGift) {
+                maxOf(nowMs, targetDirEntry?.tempNameColorUntilMillis ?: 0L)
+            } else {
+                val curColor = (senderSnap.get("tempNameColorUntilMillis") as? Number)?.toLong() ?: 0L
+                maxOf(nowMs, curColor)
+            }
+            val baseVipUntil = if (isGift) {
+                maxOf(nowMs, targetDirEntry?.tempVipBadgeUntilMillis ?: 0L)
+            } else {
+                val curVip = (senderSnap.get("tempVipBadgeUntilMillis") as? Number)?.toLong() ?: 0L
+                maxOf(nowMs, curVip)
+            }
+            val nextColorUntil = if (pack.includesCustomNameColorWeek) {
+                baseColorUntil + MinutePackType.BONUS_PERK_DURATION_MS
+            } else null
+            val nextVipUntil = if (pack.includesVipBadgeWeek) {
+                baseVipUntil + MinutePackType.BONUS_PERK_DURATION_MS
+            } else null
+
+            val batch = db.batch()
+            val targetUserRef = db.collection("users").document(targetUid)
+
+            if (!isGift) {
+                val selfUpdates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (isPlayPurchase) {
+                    selfUpdates["totalSpentCents"] = FieldValue.increment(pack.priceCents)
+                } else if (!isStaffFree) {
+                    selfUpdates["pointsBalance"] = FieldValue.increment(-pack.pointsCost)
+                }
+                if (pack.bonusPttSeconds > 0L) {
+                    selfUpdates["bonusPttSeconds"] = FieldValue.increment(pack.bonusPttSeconds)
+                }
+                if (pack.bonusVoiceSeconds > 0L) {
+                    selfUpdates["bonusVoiceSeconds"] = FieldValue.increment(pack.bonusVoiceSeconds)
+                }
+                if (nextColorUntil != null) {
+                    selfUpdates["tempNameColorUntilMillis"] = nextColorUntil
+                }
+                if (nextVipUntil != null) {
+                    selfUpdates["tempVipBadgeUntilMillis"] = nextVipUntil
+                }
+                batch.update(senderRef, selfUpdates)
+            } else {
+                // Gift: charge buyer (unless staff free) and credit recipient atomically
+                if (isPlayPurchase) {
+                    batch.update(
+                        senderRef,
+                        mapOf(
+                            "totalSpentCents" to FieldValue.increment(pack.priceCents),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else if (!isStaffFree) {
+                    batch.update(
+                        senderRef,
+                        mapOf(
+                            "pointsBalance" to FieldValue.increment(-pack.pointsCost),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                val recipientUpdates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (pack.bonusPttSeconds > 0L) {
+                    recipientUpdates["bonusPttSeconds"] = FieldValue.increment(pack.bonusPttSeconds)
+                }
+                if (pack.bonusVoiceSeconds > 0L) {
+                    recipientUpdates["bonusVoiceSeconds"] = FieldValue.increment(pack.bonusVoiceSeconds)
+                }
+                if (nextColorUntil != null) {
+                    recipientUpdates["tempNameColorUntilMillis"] = nextColorUntil
+                }
+                if (nextVipUntil != null) {
+                    recipientUpdates["tempVipBadgeUntilMillis"] = nextVipUntil
+                }
+                batch.update(targetUserRef, recipientUpdates)
+            }
+
+            if (targetDirSnap.exists() && (nextColorUntil != null || nextVipUntil != null)) {
+                val dirUpdates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (nextColorUntil != null) dirUpdates["tempNameColorUntilMillis"] = nextColorUntil
+                if (nextVipUntil != null) dirUpdates["tempVipBadgeUntilMillis"] = nextVipUntil
+                batch.update(targetDirRef, dirUpdates)
+            }
+
+            val txPointsDelta = when {
+                isPlayPurchase -> 0L
+                isStaffFree -> 0L
+                else -> -pack.pointsCost
+            }
+            val txGrossCents = if (isStaffFree) 0L else pack.priceCents
+            val txRef = db.collection("pointTransactions").document()
+            val txData = mutableMapOf<String, Any>(
+                "type" to pack.transactionType(isGift).name,
+                "buyerId" to uid,
+                "buyerName" to safeBuyerName,
+                "creatorId" to if (isGift) targetUid else "",
+                "creatorName" to if (isGift) safeTargetName else "",
+                "postId" to pack.name,
+                "pointsDelta" to txPointsDelta,
+                "grossCents" to txGrossCents,
+                "creatorShareCents" to 0L,
+                "platformShareCents" to txGrossCents,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (playOrderId.isNotBlank()) {
+                txData["playOrderId"] = playOrderId.take(128)
+            }
+            if (playProductId.isNotBlank()) {
+                txData["playProductId"] = playProductId.take(128)
+            }
+            batch.set(txRef, txData)
+            batch.commit().await()
+            Result.success(safeTargetName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- DAILY LOGIN STREAK (+0.5 PT FOR FREE USERS AFTER 7-DAY STREAK) ---
 
     data class DailyLoginStreakOutcome(
@@ -14981,6 +15159,8 @@ class VoxStageRepository(
                         "proLifetime" to (profile?.proLifetime == true),
                         "proTier" to effectiveTier.name,
                         "customNameColorHex" to cleanColor,
+                        "tempNameColorUntilMillis" to (profile?.tempNameColorUntilMillis ?: 0L),
+                        "tempVipBadgeUntilMillis" to (profile?.tempVipBadgeUntilMillis ?: 0L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -15604,6 +15784,51 @@ class VoxStageRepository(
                     userUpdates["profileBoostedUntilMillis"] = untilMs
                     dirUpdates["profileBoostedUntilMillis"] = untilMs
                     resolvedDetail = "Top of Discovery (24h)"
+                }
+                AppPerkType.PTT_MINUTES_PACK -> {
+                    val pack = MinutePackType.fromRaw(detailValue) ?: MinutePackType.PTT_100
+                    userUpdates["bonusPttSeconds"] = FieldValue.increment(pack.bonusPttSeconds)
+                    if (pack.bonusVoiceSeconds > 0L) {
+                        userUpdates["bonusVoiceSeconds"] = FieldValue.increment(pack.bonusVoiceSeconds)
+                    }
+                    if (pack.includesCustomNameColorWeek) {
+                        val nextColor = maxOf(nowMs, userProfile.tempNameColorUntilMillis) + MinutePackType.BONUS_PERK_DURATION_MS
+                        userUpdates["tempNameColorUntilMillis"] = nextColor
+                        dirUpdates["tempNameColorUntilMillis"] = nextColor
+                    }
+                    if (pack.includesVipBadgeWeek) {
+                        val nextVip = maxOf(nowMs, userProfile.tempVipBadgeUntilMillis) + MinutePackType.BONUS_PERK_DURATION_MS
+                        userUpdates["tempVipBadgeUntilMillis"] = nextVip
+                        dirUpdates["tempVipBadgeUntilMillis"] = nextVip
+                    }
+                    resolvedPerkLabel = pack.title
+                    resolvedDetail = pack.perkSummary.take(120)
+                }
+                AppPerkType.VOICE_MINUTES_PACK -> {
+                    val pack = MinutePackType.fromRaw(detailValue) ?: MinutePackType.VOICE_100
+                    userUpdates["bonusVoiceSeconds"] = FieldValue.increment(pack.bonusVoiceSeconds)
+                    if (pack.bonusPttSeconds > 0L) {
+                        userUpdates["bonusPttSeconds"] = FieldValue.increment(pack.bonusPttSeconds)
+                    }
+                    if (pack.includesCustomNameColorWeek) {
+                        val nextColor = maxOf(nowMs, userProfile.tempNameColorUntilMillis) + MinutePackType.BONUS_PERK_DURATION_MS
+                        userUpdates["tempNameColorUntilMillis"] = nextColor
+                        dirUpdates["tempNameColorUntilMillis"] = nextColor
+                    }
+                    resolvedPerkLabel = pack.title
+                    resolvedDetail = pack.perkSummary.take(120)
+                }
+                AppPerkType.TEMP_NAME_COLOR_7D -> {
+                    val nextColor = maxOf(nowMs, userProfile.tempNameColorUntilMillis) + MinutePackType.BONUS_PERK_DURATION_MS
+                    userUpdates["tempNameColorUntilMillis"] = nextColor
+                    dirUpdates["tempNameColorUntilMillis"] = nextColor
+                    resolvedDetail = "Custom Name Color unlocked for 7 days"
+                }
+                AppPerkType.TEMP_VIP_BADGE_7D -> {
+                    val nextVip = maxOf(nowMs, userProfile.tempVipBadgeUntilMillis) + MinutePackType.BONUS_PERK_DURATION_MS
+                    userUpdates["tempVipBadgeUntilMillis"] = nextVip
+                    dirUpdates["tempVipBadgeUntilMillis"] = nextVip
+                    resolvedDetail = "VIP Badge displayed next to name for 7 days"
                 }
                 AppPerkType.POST_BOOST_24H,
                 AppPerkType.REEL_BOOST_24H,

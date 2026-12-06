@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -108,7 +109,20 @@ import com.example.ui.theme.VoiceCyan
 fun EnableVolumeDownPttInDialog() {
     val view = LocalView.current
     val context = LocalContext.current
-    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    val dialogWindow = remember(view) {
+        var parent = view.parent
+        var resolved: android.view.Window? = null
+        var depth = 0
+        while (parent != null && depth < 6) {
+            if (parent is DialogWindowProvider) {
+                resolved = parent.window
+                break
+            }
+            parent = (parent as? android.view.View)?.parent
+            depth++
+        }
+        resolved
+    }
     DisposableEffect(dialogWindow, context) {
         if (dialogWindow == null) {
             return@DisposableEffect onDispose {}
@@ -441,7 +455,7 @@ fun UserListLongPressMenuDialog(
                                     .weight(1f, fill = false)
                                     .openReportUsernameBorder(targetUserId)
                             )
-                            StaffTierBadge(tier = targetTier)
+                            StaffTierBadge(tier = targetTier, userId = targetUserId)
                         }
                         if (targetRoleSubtitle.isNotBlank() || !lastSeenLabel.isNullOrBlank()) {
                             val combinedSubtitle = listOfNotNull(
@@ -532,6 +546,26 @@ fun UserListLongPressMenuDialog(
                             onPrivateMessage()
                         }
                     )
+                    val giftController = LocalMinutePackGiftController.current
+                    if (giftController != null && targetUserId.isNotBlank() && targetUserId != currentUserId) {
+                        UserListPopupCompactTile(
+                            icon = Icons.Rounded.CardGiftcard,
+                            label = "Gift",
+                            tint = ModAmber,
+                            enabled = true,
+                            testTag = "user_list_popup_gift_user",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onDismiss()
+                                giftController.onOpenGiftForUser(
+                                    MinutePackGiftTarget(
+                                        userId = targetUserId,
+                                        displayName = targetDisplayName
+                                    )
+                                )
+                            }
+                        )
+                    }
                     UserListPopupCompactTile(
                         icon = Icons.Rounded.Person,
                         label = "Profile",

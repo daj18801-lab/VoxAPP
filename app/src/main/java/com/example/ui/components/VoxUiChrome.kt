@@ -98,6 +98,26 @@ object VoxQuickStartPrefs {
         }
     }
 
+    fun hasCompletedQuickPermissionsSetup(context: Context, userId: String): Boolean {
+        if (userId.isBlank()) return true
+        return runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("quick_permissions_setup_done_$userId", false)
+        }.getOrDefault(false)
+    }
+
+    fun markQuickPermissionsSetupCompleted(context: Context, userId: String) {
+        if (userId.isBlank()) return
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("quick_permissions_setup_done_$userId", true)
+                .apply()
+        }
+    }
+
     fun isQuickStartCardDismissed(context: Context, userId: String): Boolean {
         if (userId.isBlank()) return true
         return runCatching {

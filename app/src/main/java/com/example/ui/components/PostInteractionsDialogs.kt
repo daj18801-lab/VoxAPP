@@ -23,10 +23,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -145,6 +149,35 @@ fun PostCommentsDialog(
         onDismissRequest = handleDialogDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        EnableVolumeDownPttInDialog()
+        val commentVttTargetKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}post_comment_${post.id}"
+        RegisterVolumeDownVttWindowTarget(
+            targetKey = commentVttTargetKey,
+            enabled = !isSending && editingCommentTarget == null,
+            onTranscriptReady = { spoken ->
+                val combined = if (draftText.isBlank()) {
+                    spoken.trim()
+                } else {
+                    "${draftText.trim()} ${spoken.trim()}"
+                }.take(500).trim()
+                if (combined.isNotEmpty() && !isSending) {
+                    isSending = true
+                    val currentReply = replyingToComment
+                    val onSentDone: () -> Unit = {
+                        draftText = ""
+                        replyingToComment = null
+                        isSending = false
+                    }
+                    if (currentReply != null && onReplyComment != null) {
+                        onReplyComment(combined, currentReply, onSentDone)
+                    } else if (currentReply != null) {
+                        onAddComment("@${currentReply.authorName} $combined", onSentDone)
+                    } else {
+                        onAddComment(combined, onSentDone)
+                    }
+                }
+            }
+        )
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -567,38 +600,118 @@ fun PostCommentsDialog(
                                     }
 
                                     if (isPickerExpanded && onToggleCommentReaction != null) {
+                                        var showAllCommentEmojis by remember(comment.id, isPickerExpanded) { mutableStateOf(false) }
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Surface(
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = if (showAllCommentEmojis) RoundedCornerShape(16.dp) else RoundedCornerShape(999.dp),
                                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                             modifier = Modifier
                                                 .padding(start = 42.dp)
                                                 .testTag("comment_reaction_picker_${comment.id}")
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
-                                                    val isMine = myReaction == emoji
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (isMine) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(999.dp))
-                                                            .clickable {
-                                                                onToggleCommentReaction(comment.id, emoji)
-                                                                reactionPickerCommentId = null
-                                                            }
-                                                            .testTag("comment_picker_${comment.id}_$emoji")
+                                            if (showAllCommentEmojis) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Text(
-                                                            text = emoji,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            text = "React (${ProfilePost.ALLOWED_REACTIONS.size})",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.primary
                                                         )
+                                                        IconButton(
+                                                            onClick = { showAllCommentEmojis = false },
+                                                            modifier = Modifier.size(28.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Close,
+                                                                contentDescription = "Collapse emojis",
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    FlowRow(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(max = 170.dp)
+                                                            .verticalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
+                                                            val isMine = myReaction == emoji
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = if (isMine) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                                modifier = Modifier
+                                                                    .size(34.dp)
+                                                                    .clip(CircleShape)
+                                                                    .clickable {
+                                                                        onToggleCommentReaction(comment.id, emoji)
+                                                                        reactionPickerCommentId = null
+                                                                    }
+                                                                    .testTag("comment_picker_${comment.id}_$emoji")
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Text(
+                                                                        text = emoji,
+                                                                        style = MaterialTheme.typography.titleMedium
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    ProfilePost.QUICK_REACTIONS.forEach { emoji ->
+                                                        val isMine = myReaction == emoji
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = if (isMine) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .clickable {
+                                                                    onToggleCommentReaction(comment.id, emoji)
+                                                                    reactionPickerCommentId = null
+                                                                }
+                                                                .testTag("comment_picker_${comment.id}_$emoji")
+                                                        ) {
+                                                            Text(
+                                                                text = emoji,
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                                                        modifier = Modifier
+                                                            .size(30.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { showAllCommentEmojis = true }
+                                                            .testTag("comment_picker_more_${comment.id}")
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Add,
+                                                                contentDescription = "More reaction emojis",
+                                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -674,7 +787,12 @@ fun PostCommentsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                InlineVolumeDownVttListeningBar(
+                    targetKey = commentVttTargetKey,
+                    destinationLabel = replyingToComment?.let { "reply to ${it.authorName}" } ?: "comment",
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

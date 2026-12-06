@@ -14,11 +14,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Handles inline Quick Reply actions submitted directly from a background Private Message
@@ -49,12 +51,16 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
 
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Suppressed quick reply coroutine error", throwable)
+            runCatching { pendingResult.finish() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
             try {
+                withTimeoutOrNull(8_000L) {
                 val uid = Firebase.auth.currentUser?.uid
                 if (uid.isNullOrBlank()) {
-                    pendingResult.finish()
-                    return@launch
+                    return@withTimeoutOrNull
                 }
                 val databaseId = appContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
@@ -63,8 +69,7 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 val thread = threadSnap.toObject(DirectThread::class.java)
                 if (thread == null || thread.voxOfficial || !thread.participantIds.contains(uid) || thread.isUserKicked(uid) || thread.hasAnyBlock()) {
                     DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
-                    pendingResult.finish()
-                    return@launch
+                    return@withTimeoutOrNull
                 }
 
                 val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
@@ -126,10 +131,11 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
 
                 // Clear the top-bar notification cleanly once the reply is sent and message is marked read
                 DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
-            } catch (err: Exception) {
+                }
+            } catch (err: Throwable) {
                 Log.w(TAG, "Failed to send inline quick reply for thread $threadId", err)
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -141,47 +147,53 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
             DirectMessageNotificationHelper.clearRecentDm(appContext)
         }
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Suppressed dismiss coroutine error", throwable)
+            runCatching { pendingResult.finish() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
             try {
-                val uid = Firebase.auth.currentUser?.uid
-                if (uid.isNullOrBlank()) return@launch
-                val databaseId = appContext.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                val threadRef = db.collection("directThreads").document(threadId)
-                val thread = threadRef.get().await().toObject(DirectThread::class.java) ?: return@launch
-                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
-                DirectMessageNotificationPrefs.markPopupMessageDismissed(appContext, uid, threadId, msgKey)
+                withTimeoutOrNull(8_000L) {
+                    val uid = Firebase.auth.currentUser?.uid
+                    if (uid.isNullOrBlank()) return@withTimeoutOrNull
+                    val databaseId = appContext.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    val threadRef = db.collection("directThreads").document(threadId)
+                    val thread = threadRef.get().await().toObject(DirectThread::class.java) ?: return@withTimeoutOrNull
+                    val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
+                    DirectMessageNotificationPrefs.markPopupMessageDismissed(appContext, uid, threadId, msgKey)
 
-                if (!thread.participantIds.contains(uid)) return@launch
-                val needsClearUnread = thread.unreadByUserIds.contains(uid)
-                val allowReceipt = DirectMessageNotificationPrefs.isReadReceiptsEnabled(appContext) &&
-                    thread.isReadReceiptsEnabledFor(uid)
-                val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
-                val myLastReadMs = thread.lastReadMillisFor(uid)
-                val needsReceiptBump = allowReceipt &&
-                    thread.lastMessageSenderId.isNotBlank() &&
-                    thread.lastMessageSenderId != uid &&
-                    (needsClearUnread || myLastReadMs < threadUpdatedMs)
-                val needsAckChirp = thread.hasActivePriorityChirpFor(uid)
-                if (!needsClearUnread && !needsReceiptBump && !needsAckChirp) return@launch
+                    if (!thread.participantIds.contains(uid)) return@withTimeoutOrNull
+                    val needsClearUnread = thread.unreadByUserIds.contains(uid)
+                    val allowReceipt = DirectMessageNotificationPrefs.isReadReceiptsEnabled(appContext) &&
+                        thread.isReadReceiptsEnabledFor(uid)
+                    val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                    val myLastReadMs = thread.lastReadMillisFor(uid)
+                    val needsReceiptBump = allowReceipt &&
+                        thread.lastMessageSenderId.isNotBlank() &&
+                        thread.lastMessageSenderId != uid &&
+                        (needsClearUnread || myLastReadMs < threadUpdatedMs)
+                    val needsAckChirp = thread.hasActivePriorityChirpFor(uid)
+                    if (!needsClearUnread && !needsReceiptBump && !needsAckChirp) return@withTimeoutOrNull
 
-                val updates = mutableMapOf<String, Any>(
-                    "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid }
-                )
-                if (allowReceipt && !thread.hasAnyBlock()) {
-                    val updatedMap = thread.readTimestampsByUserId.toMutableMap()
-                    updatedMap[uid] = maxOf(System.currentTimeMillis(), threadUpdatedMs + 1L)
-                    updates["readTimestampsByUserId"] = updatedMap
+                    val updates = mutableMapOf<String, Any>(
+                        "unreadByUserIds" to thread.unreadByUserIds.filter { it != uid }
+                    )
+                    if (allowReceipt && !thread.hasAnyBlock()) {
+                        val updatedMap = thread.readTimestampsByUserId.toMutableMap()
+                        updatedMap[uid] = maxOf(System.currentTimeMillis(), threadUpdatedMs + 1L)
+                        updates["readTimestampsByUserId"] = updatedMap
+                    }
+                    if (needsAckChirp) {
+                        updates["lastPriorityChirpAcknowledgedBy"] =
+                            (thread.lastPriorityChirpAcknowledgedBy + uid).distinct().take(20)
+                    }
+                    threadRef.update(updates).await()
                 }
-                if (needsAckChirp) {
-                    updates["lastPriorityChirpAcknowledgedBy"] =
-                        (thread.lastPriorityChirpAcknowledgedBy + uid).distinct().take(20)
-                }
-                threadRef.update(updates).await()
-            } catch (err: Exception) {
+            } catch (err: Throwable) {
                 Log.w(TAG, "Failed to dismiss & mark read for thread $threadId", err)
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

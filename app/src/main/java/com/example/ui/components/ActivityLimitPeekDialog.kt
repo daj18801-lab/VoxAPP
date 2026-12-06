@@ -133,7 +133,7 @@ fun ActivityLimitPeekDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            StaffTierBadge(tier = snapshot.tier)
+                            StaffTierBadge(tier = snapshot.tier, userId = snapshot.userId)
                         }
                         Text(
                             text = buildString {
@@ -293,7 +293,17 @@ fun ActivityLimitPeekDialog(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (peek.activeUnlimitedPasses.isNotEmpty()) {
+                                val bonusPttMin = peek.profile?.bonusPttMinutesRemaining() ?: 0L
+                                val bonusVoiceMin = peek.profile?.bonusVoiceMinutesRemaining() ?: 0L
+                                val tempColorRem = peek.profile?.tempNameColorRemainingLabel().orEmpty()
+                                val tempVipRem = peek.profile?.tempVipBadgeRemainingLabel().orEmpty()
+                                if (
+                                    peek.activeUnlimitedPasses.isNotEmpty() ||
+                                    bonusPttMin > 0L ||
+                                    bonusVoiceMin > 0L ||
+                                    tempColorRem.isNotBlank() ||
+                                    tempVipRem.isNotBlank()
+                                ) {
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -309,6 +319,66 @@ fun ActivityLimitPeekDialog(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     color = SafetyEmerald,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (bonusPttMin > 0L) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = VoiceCyan.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "+${bonusPttMin}m Bonus PTT",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = VoiceCyan,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (bonusVoiceMin > 0L) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = SafetyEmerald.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "+${bonusVoiceMin}m Bonus Voice",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SafetyEmerald,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (tempColorRem.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = ModAmber.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "7d Name Color ($tempColorRem)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ModAmber,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (tempVipRem.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = ModAmber.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "7d VIP Badge ($tempVipRem)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ModAmber,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                 )
                                             }

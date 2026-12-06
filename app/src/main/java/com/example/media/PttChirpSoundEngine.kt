@@ -18,7 +18,10 @@ import kotlin.random.Random
  */
 object PttChirpSoundEngine {
     private const val SAMPLE_RATE = 22050
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("PttChirpSoundEngine", "Suppressed unhandled PttChirpSoundEngine coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private data class ToneSegment(
         val startFreqHz: Double,

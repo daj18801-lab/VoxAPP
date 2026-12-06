@@ -335,6 +335,9 @@ class MainViewModel(
     private val _isUploadingReel = MutableStateFlow(false)
     val isUploadingReel: StateFlow<Boolean> = _isUploadingReel.asStateFlow()
 
+    private val _isNewAccountSession = MutableStateFlow(false)
+    val isNewAccountSession: StateFlow<Boolean> = _isNewAccountSession.asStateFlow()
+
     val followerCountsByUserId: StateFlow<Map<String, Int>> = repository.observeAllUserFollows()
         .map { follows ->
             follows.filter { it.followingId.isNotBlank() }.groupingBy { it.followingId }.eachCount()
@@ -871,7 +874,10 @@ class MainViewModel(
                 displayName = safeName,
                 emailPrefix = emailPrefix,
                 staffTier = staffCapabilities.value.tier
-            ).onSuccess {
+            ).onSuccess { createdNewProfile ->
+                if (createdNewProfile) {
+                    _isNewAccountSession.value = true
+                }
                 repository.updateOnlinePresence(true)
                 repository.ensureOfficialVoxChatRoomExists()
                 repository.ensureMyReferralCode()
@@ -3843,6 +3849,88 @@ class MainViewModel(
             }.onFailure { err ->
                 _isProcessingWallet.value = false
                 _snackbarEvents.tryEmit(err.message ?: "Could not gift VOX Pro Pass")
+            }
+        }
+    }
+
+    fun purchaseMinutePack(
+        pack: com.example.data.MinutePackType,
+        playOrderId: String = "",
+        playProductId: String = "",
+        onInsufficientPoints: () -> Unit = {},
+        onPurchased: () -> Unit = {}
+    ) {
+        if (_isProcessingWallet.value) return
+        val caps = staffCapabilities.value
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        if (playOrderId.isBlank() && !caps.isStaff && profile.pointsBalance < pack.pointsCost) {
+            _snackbarEvents.tryEmit("You need ${pack.pointsCost} VOX Points (${pack.priceLabel}) for ${pack.title}.")
+            onInsufficientPoints()
+            return
+        }
+        viewModelScope.launch {
+            _isProcessingWallet.value = true
+            repository.purchaseOrGiftMinutePack(
+                pack = pack,
+                buyerName = profile.displayName,
+                staffTier = caps.tier,
+                playOrderId = playOrderId,
+                playProductId = playProductId
+            ).onSuccess {
+                _isProcessingWallet.value = false
+                val costSuffix = when {
+                    playOrderId.isNotBlank() -> "(Google Play ${pack.priceLabel})"
+                    caps.isStaff -> "(Free Staff Perk)"
+                    else -> "(-${pack.pointsCost} pts)"
+                }
+                _snackbarEvents.tryEmit("Unlocked ${pack.title}! ${pack.perkSummary} $costSuffix")
+                onPurchased()
+            }.onFailure { err ->
+                _isProcessingWallet.value = false
+                _snackbarEvents.tryEmit(err.message ?: "Could not unlock ${pack.title}")
+            }
+        }
+    }
+
+    fun giftMinutePackToUser(
+        targetUserId: String,
+        targetName: String,
+        pack: com.example.data.MinutePackType,
+        playOrderId: String = "",
+        playProductId: String = "",
+        onInsufficientPoints: () -> Unit = {},
+        onGifted: () -> Unit = {}
+    ) {
+        if (_isProcessingWallet.value) return
+        val caps = staffCapabilities.value
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        if (playOrderId.isBlank() && !caps.isStaff && profile.pointsBalance < pack.pointsCost) {
+            _snackbarEvents.tryEmit("You need ${pack.pointsCost} VOX Points (${pack.priceLabel}) to gift ${pack.title}.")
+            onInsufficientPoints()
+            return
+        }
+        viewModelScope.launch {
+            _isProcessingWallet.value = true
+            repository.purchaseOrGiftMinutePack(
+                pack = pack,
+                buyerName = profile.displayName,
+                staffTier = caps.tier,
+                recipientUserId = targetUserId,
+                recipientName = targetName,
+                playOrderId = playOrderId,
+                playProductId = playProductId
+            ).onSuccess { giftedName ->
+                _isProcessingWallet.value = false
+                val costSuffix = when {
+                    playOrderId.isNotBlank() -> "(Google Play ${pack.priceLabel})"
+                    caps.isStaff -> "(Free Staff Gift)"
+                    else -> "(-${pack.pointsCost} pts)"
+                }
+                _snackbarEvents.tryEmit("Gifted ${pack.title} to $giftedName! $costSuffix")
+                onGifted()
+            }.onFailure { err ->
+                _isProcessingWallet.value = false
+                _snackbarEvents.tryEmit(err.message ?: "Could not gift ${pack.title}")
             }
         }
     }

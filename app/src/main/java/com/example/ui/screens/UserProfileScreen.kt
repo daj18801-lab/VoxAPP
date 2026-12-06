@@ -954,6 +954,47 @@ fun UserProfileScreen(
                                                 }
                                             }
 
+                                            // 1-tap Gift PTT / Voice Minutes button on full profile
+                                            val minuteGiftController = com.example.ui.components.LocalMinutePackGiftController.current
+                                            if (minuteGiftController != null && user.userId != viewModel.currentUserId) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        minuteGiftController.onOpenGiftForUser(
+                                                            com.example.ui.components.MinutePackGiftTarget(
+                                                                userId = user.userId,
+                                                                displayName = user.displayName,
+                                                                handle = user.handle
+                                                            )
+                                                        )
+                                                    },
+                                                    enabled = !isProcessingWallet,
+                                                    shape = compactShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                    border = BorderStroke(1.25.dp, ModAmber),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = ModAmber.copy(alpha = 0.08f),
+                                                        contentColor = ModAmber
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("user_profile_gift_minutes_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CardGiftcard,
+                                                        contentDescription = "Gift PTT or Voice Minutes",
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Gift PTT / Voice Minutes",
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
                                             // Direct 1-tap Block / Unblock button for Staff & Admins
                                             val quickStaffController = com.example.ui.components.LocalStaffUserQuickActions.current
                                             if (staffCapabilities.isStaff && quickStaffController != null) {

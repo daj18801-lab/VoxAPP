@@ -172,11 +172,13 @@ import com.example.notifications.DirectMessageSyncWorker
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.MinutePackType
 import com.example.ui.components.DailyLoginStreakCard
 import com.example.ui.components.DeleteAccountConfirmDialog
 import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.GiftedProPassStoreCard
 import com.example.ui.components.InviteFriendReferralCard
+import com.example.ui.components.MinutePacksStoreCard
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.ProMemberBadge
@@ -259,6 +261,9 @@ fun ProfileScreen(
     onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onDeletePost: (ProfilePost) -> Unit,
     onBuyPoints: (Long) -> Unit,
+    onBuyMinutePackPoints: (MinutePackType, onInsufficientPoints: () -> Unit) -> Unit = { _, _ -> },
+    onBuyMinutePackPlay: (MinutePackType) -> Unit = {},
+    onOpenGiftMinutePack: (MinutePackType) -> Unit = {},
     onUpgradeToProPlay: () -> Unit = {},
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit = {},
@@ -2835,9 +2840,9 @@ fun ProfileScreen(
                                 }
                                 item(key = "wallet_shop_sub_tabs") {
                                     val walletSections = listOf(
-                                        Triple(0, "Buy Points", Icons.Rounded.AccountBalanceWallet),
+                                        Triple(0, "Minutes & Points", Icons.Rounded.AccountBalanceWallet),
                                         Triple(1, "Boost & Frames", Icons.Rounded.ShoppingBag),
-                                        Triple(2, "Gift Pro", Icons.Rounded.CardGiftcard),
+                                        Triple(2, "Gift Perks", Icons.Rounded.CardGiftcard),
                                         Triple(3, "Activity", Icons.Rounded.History)
                                     )
                                     Surface(
@@ -2921,6 +2926,21 @@ fun ProfileScreen(
                                 }
                                 when (walletShopSubTab) {
                                     0 -> {
+                                        item(key = "minute_packs_store_card") {
+                                            MinutePacksStoreCard(
+                                                userProfile = userProfile,
+                                                isStaffFreePerks = staffCapabilities.isStaff,
+                                                isProcessingWallet = isProcessingWallet,
+                                                playBillingManager = playBillingManager,
+                                                onBuyWithPoints = { pack ->
+                                                    onBuyMinutePackPoints(pack) {
+                                                        showNeedPointsForBoostDialog = true
+                                                    }
+                                                },
+                                                onBuyWithPlay = onBuyMinutePackPlay,
+                                                onOpenGiftPack = onOpenGiftMinutePack
+                                            )
+                                        }
                                         item(key = "points_wallet_card") {
                                             PointsWalletSettingsCard(
                                                 currentUserId = currentUserId,
@@ -2992,6 +3012,48 @@ fun ProfileScreen(
                                                     )
                                                 }
                                             )
+                                        }
+                                        item(key = "gift_minute_packs_banner") {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = ModAmber.copy(alpha = 0.10f),
+                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("store_gift_minute_packs_card")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Gift PTT or Voice Call Minutes",
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = "Send 100, 200, or 500 PTT/Voice minutes (+ 7-day Custom Name Color & VIP Badge bundles) to any member. You can also long-press any username anywhere in VOX!",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Button(
+                                                        onClick = { onOpenGiftMinutePack(MinutePackType.PTT_100) },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = ModAmber,
+                                                            contentColor = Color.Black
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("store_gift_minute_packs_button")
+                                                    ) {
+                                                        Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Gift Minutes to a Member", fontWeight = FontWeight.ExtraBold)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     else -> {
@@ -5715,6 +5777,58 @@ private fun WalletShopSummaryHeaderCard(
                 }
             }
 
+            val bonusPttMin = userProfile?.bonusPttMinutesRemaining() ?: 0L
+            val bonusVoiceMin = userProfile?.bonusVoiceMinutesRemaining() ?: 0L
+            if (bonusPttMin > 0L || bonusVoiceMin > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = com.example.ui.theme.VoiceCyan.copy(alpha = 0.14f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "Bonus PTT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$bonusPttMin min",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = com.example.ui.theme.VoiceCyan
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SafetyEmerald.copy(alpha = 0.14f),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "Bonus Voice",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$bonusVoiceMin min",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = SafetyEmerald
+                            )
+                        }
+                    }
+                }
+            }
+
             if (isAdmin) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -6058,6 +6172,30 @@ private fun PointsWalletSettingsCard(
                             } else {
                                 "Gifted 1-Month VOX Pro Pass to ${tx.creatorName.ifBlank { "friend" }} (${tx.pointsDelta} pts)"
                             }
+                        PointTransactionType.BUY_PTT_MINUTES -> {
+                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
+                            "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
+                        }
+                        PointTransactionType.BUY_VOICE_MINUTES -> {
+                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
+                            "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
+                        }
+                        PointTransactionType.GIFT_PTT_MINUTES -> {
+                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
+                            if (isCreatorCredit) {
+                                "${tx.buyerName} gifted you $packTitle!"
+                            } else {
+                                "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
+                            }
+                        }
+                        PointTransactionType.GIFT_VOICE_MINUTES -> {
+                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
+                            if (isCreatorCredit) {
+                                "${tx.buyerName} gifted you $packTitle!"
+                            } else {
+                                "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),

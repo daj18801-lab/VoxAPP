@@ -11,7 +11,10 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -2485,10 +2488,33 @@ class DirectMessageNotificationMonitor(
     private val seenReelLikesByReelId = mutableMapOf<String, Set<String>>()
     private val seenReelCommentCountByReelId = mutableMapOf<String, Long>()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastForceRebindElapsedMs: Long = 0L
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching(block).onFailure { err -> Log.w(TAG, "DirectMessageNotificationMonitor main task failed", err) }
+        } else {
+            mainHandler.post {
+                runCatching(block).onFailure { err -> Log.w(TAG, "DirectMessageNotificationMonitor posted task failed", err) }
+            }
+        }
+    }
+
+    private fun stripHeavyDirectoryFields(entry: DirectoryEntry): DirectoryEntry {
+        return entry.copy(
+            photoBase64 = "",
+            bio = "",
+            acceptedFriendIds = emptyList()
+        )
+    }
+
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        val uid = firebaseAuth.currentUser?.uid
-        if (uid != activeUserId) {
-            rebindForUser(uid)
+        val uid = runCatching { firebaseAuth.currentUser?.uid }.getOrNull()
+        runOnMain {
+            if (uid != activeUserId) {
+                rebindForUser(uid)
+            }
         }
     }
 
@@ -2497,26 +2523,27 @@ class DirectMessageNotificationMonitor(
         DirectMessageNotificationHelper.loadPostActivityEnabledState(appContext)
         try {
             Firebase.auth.addAuthStateListener(authStateListener)
-            rebindForUser(Firebase.auth.currentUser?.uid)
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            runOnMain { rebindForUser(uid) }
         } catch (err: Exception) {
             Log.w(TAG, "Failed to start DirectMessageNotificationMonitor", err)
         }
     }
 
     private fun rebindForUser(uid: String?) {
-        threadsRegistration?.remove()
+        runCatching { threadsRegistration?.remove() }
         threadsRegistration = null
-        friendshipsRegistration?.remove()
+        runCatching { friendshipsRegistration?.remove() }
         friendshipsRegistration = null
-        roomTransferRegistration?.remove()
+        runCatching { roomTransferRegistration?.remove() }
         roomTransferRegistration = null
-        directoryRegistration?.remove()
+        runCatching { directoryRegistration?.remove() }
         directoryRegistration = null
-        myPostsRegistration?.remove()
+        runCatching { myPostsRegistration?.remove() }
         myPostsRegistration = null
-        myReelsRegistration?.remove()
+        runCatching { myReelsRegistration?.remove() }
         myReelsRegistration = null
-        userBlocksRegistration?.remove()
+        runCatching { userBlocksRegistration?.remove() }
         userBlocksRegistration = null
         activeUserId = uid
         initialSnapshotProcessed = false
@@ -2555,14 +2582,18 @@ class DirectMessageNotificationMonitor(
                 .whereArrayContains("userIds", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    val blockedSet = mutableSetOf<String>()
-                    snapshot.documents.forEach { doc ->
-                        val blockerId = doc.getString("blockerId").orEmpty()
-                        val blockedId = doc.getString("blockedId").orEmpty()
-                        if (blockerId == uid && blockedId.isNotBlank()) blockedSet += blockedId
-                        if (blockedId == uid && blockerId.isNotBlank()) blockedSet += blockerId
+                    runCatching {
+                        val blockedSet = mutableSetOf<String>()
+                        snapshot.documents.forEach { doc ->
+                            val blockerId = doc.getString("blockerId").orEmpty()
+                            val blockedId = doc.getString("blockedId").orEmpty()
+                            if (blockerId == uid && blockedId.isNotBlank()) blockedSet += blockedId
+                            if (blockedId == uid && blockerId.isNotBlank()) blockedSet += blockerId
+                        }
+                        mutuallyBlockedUserIds = blockedSet
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in userBlocks listener", err)
                     }
-                    mutuallyBlockedUserIds = blockedSet
                 }
             threadsRegistration = db.collection("directThreads")
                 .whereArrayContains("participantIds", uid)
@@ -2573,6 +2604,7 @@ class DirectMessageNotificationMonitor(
                         }
                         return@addSnapshotListener
                     }
+                    runCatching {
 
                     val wasBaselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
 
@@ -2582,7 +2614,8 @@ class DirectMessageNotificationMonitor(
                         var newestIncomingThread: DirectThread? = null
                         var newestIncomingMs = 0L
                         snapshot.documents.forEach { doc ->
-                            val thread = doc.toObject(DirectThread::class.java) ?: return@forEach
+                            val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
+                                ?: return@forEach
                             seenVideoBroadcastersByThreadId[thread.id] = thread.videoBroadcasterIds.toSet()
                             seenPttEnabledByThreadId[thread.id] = thread.pttEnabledUserIds.toSet()
                             if (thread.isIncomingVoiceCallRingingFor(uid)) {
@@ -2726,7 +2759,7 @@ class DirectMessageNotificationMonitor(
                         if (!wasBaselineSeeded) {
                             DirectMessageNotificationPrefs.markBaselineSeeded(appContext, uid)
                         }
-                        return@addSnapshotListener
+                        return@runCatching
                     }
 
                     for (change in snapshot.documentChanges) {
@@ -2742,7 +2775,8 @@ class DirectMessageNotificationMonitor(
                         if (change.type == DocumentChange.Type.ADDED ||
                             change.type == DocumentChange.Type.MODIFIED
                         ) {
-                            val thread = change.document.toObject(DirectThread::class.java)
+                            val thread = runCatching { change.document.toObject(DirectThread::class.java) }.getOrNull()
+                                ?: continue
                             if (thread.id == LivePttSessionManager.activeThreadId.value) {
                                 LivePttSessionManager.setThreadGroupAdminState(
                                     threadId = thread.id,
@@ -2907,14 +2941,18 @@ class DirectMessageNotificationMonitor(
                             }
                         }
                     }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in directThreads listener", err)
+                    }
                 }
 
             friendshipsRegistration = db.collection("friendships")
                 .whereArrayContains("userIds", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    val allFriendships = snapshot.documents
-                        .mapNotNull { it.toObject(Friendship::class.java) }
+                    runCatching {
+                        val allFriendships = snapshot.documents
+                            .mapNotNull { runCatching { it.toObject(Friendship::class.java) }.getOrNull() }
                     val prevAcceptedFriends = acceptedFriendIds
                     val updatedFriends = allFriendships
                         .filter { it.isAccepted() }
@@ -2969,6 +3007,9 @@ class DirectMessageNotificationMonitor(
                             }
                         }
                     }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in friendships listener", err)
+                    }
                 }
 
             // Watch incoming Room Invites & Support DM Invites (roomTransfers/{uid}):
@@ -2977,8 +3018,9 @@ class DirectMessageNotificationMonitor(
                 .document(uid)
                 .addSnapshotListener { doc, error ->
                     if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
-                    val transfer = doc.toObject(RoomTransfer::class.java) ?: return@addSnapshotListener
-                    if (transfer.consumed) return@addSnapshotListener
+                    runCatching {
+                        val transfer = doc.toObject(RoomTransfer::class.java) ?: return@runCatching
+                        if (transfer.consumed) return@runCatching
                     val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
                     val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
                     val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
@@ -3015,35 +3057,43 @@ class DirectMessageNotificationMonitor(
                             )
                         )
                     }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in roomTransfer listener", err)
+                    }
                 }
 
             directoryRegistration = db.collection("userDirectory")
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    val nowMs = System.currentTimeMillis()
-                    if (!directoryInitialized) {
-                        directoryInitialized = true
-                        snapshot.documents.forEach { doc ->
-                            val entry = doc.toObject(DirectoryEntry::class.java) ?: return@forEach
-                            val entryId = entry.userId.ifBlank { doc.id }
-                            latestDirectoryEntries[entryId] = entry
-                            if (entry.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMs) == PresenceStatus.ONLINE) {
-                                lastOnlineSeenAtMs[entryId] = nowMs
+                    runCatching {
+                        val nowMs = System.currentTimeMillis()
+                        if (!directoryInitialized) {
+                            directoryInitialized = true
+                            snapshot.documents.forEach { doc ->
+                                val rawEntry = runCatching { doc.toObject(DirectoryEntry::class.java) }.getOrNull()
+                                    ?: return@forEach
+                                val entry = stripHeavyDirectoryFields(rawEntry)
+                                val entryId = entry.userId.ifBlank { doc.id }
+                                latestDirectoryEntries[entryId] = entry
+                                if (entry.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMs) == PresenceStatus.ONLINE) {
+                                    lastOnlineSeenAtMs[entryId] = nowMs
+                                }
                             }
+                            return@runCatching
                         }
-                        return@addSnapshotListener
-                    }
 
-                    for (change in snapshot.documentChanges) {
-                        val doc = change.document
-                        val entry = doc.toObject(DirectoryEntry::class.java)
-                        val entryId = entry.userId.ifBlank { doc.id }
-                        if (change.type == DocumentChange.Type.REMOVED) {
-                            latestDirectoryEntries.remove(entryId)
-                            lastOnlineSeenAtMs.remove(entryId)
-                            continue
-                        }
-                        latestDirectoryEntries[entryId] = entry
+                        for (change in snapshot.documentChanges) {
+                            val doc = change.document
+                            val rawEntry = runCatching { doc.toObject(DirectoryEntry::class.java) }.getOrNull()
+                                ?: continue
+                            val entry = stripHeavyDirectoryFields(rawEntry)
+                            val entryId = entry.userId.ifBlank { doc.id }
+                            if (change.type == DocumentChange.Type.REMOVED) {
+                                latestDirectoryEntries.remove(entryId)
+                                lastOnlineSeenAtMs.remove(entryId)
+                                continue
+                            }
+                            latestDirectoryEntries[entryId] = entry
                         val isNowOnline = entry.displayedStatusFor(
                             viewerIsStaff = false,
                             nowMillis = nowMs
@@ -3067,6 +3117,9 @@ class DirectMessageNotificationMonitor(
                         } else {
                             lastOnlineSeenAtMs.remove(entryId)
                         }
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in userDirectory listener", err)
                     }
                 }
 
@@ -3075,22 +3128,25 @@ class DirectMessageNotificationMonitor(
                 .whereEqualTo("authorId", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!myPostsInitialized) {
-                        myPostsInitialized = true
-                        snapshot.documents.forEach { doc ->
-                            val post = doc.toObject(ProfilePost::class.java) ?: return@forEach
-                            val pid = post.id.ifBlank { doc.id }
-                            seenPostLikesByPostId[pid] = post.likedByUserIds.toSet()
-                            seenPostReactionsByPostId[pid] = post.reactionsByEmoji.mapValues { it.value.toSet() }
-                            seenPostCommentCountByPostId[pid] = post.commentCount
+                    runCatching {
+                        if (!myPostsInitialized) {
+                            myPostsInitialized = true
+                            snapshot.documents.forEach { doc ->
+                                val post = runCatching { doc.toObject(ProfilePost::class.java) }.getOrNull()
+                                    ?: return@forEach
+                                val pid = post.id.ifBlank { doc.id }
+                                seenPostLikesByPostId[pid] = post.likedByUserIds.toSet()
+                                seenPostReactionsByPostId[pid] = post.reactionsByEmoji.mapValues { it.value.toSet() }
+                                seenPostCommentCountByPostId[pid] = post.commentCount
+                            }
+                            return@runCatching
                         }
-                        return@addSnapshotListener
-                    }
 
-                    for (change in snapshot.documentChanges) {
-                        val doc = change.document
-                        val post = doc.toObject(ProfilePost::class.java)
-                        val pid = post.id.ifBlank { doc.id }
+                        for (change in snapshot.documentChanges) {
+                            val doc = change.document
+                            val post = runCatching { doc.toObject(ProfilePost::class.java) }.getOrNull()
+                                ?: continue
+                            val pid = post.id.ifBlank { doc.id }
                         if (change.type == DocumentChange.Type.REMOVED) {
                             seenPostLikesByPostId.remove(pid)
                             seenPostReactionsByPostId.remove(pid)
@@ -3191,15 +3247,17 @@ class DirectMessageNotificationMonitor(
                                 .collection("comments")
                                 .get()
                                 .addOnSuccessListener { commentSnap ->
-                                    val latestPair = commentSnap.documents
-                                        .mapNotNull { cDoc ->
-                                            val parsed = cDoc.toObject(PostComment::class.java) ?: return@mapNotNull null
-                                            cDoc.id to parsed
-                                        }
-                                        .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
-                                        ?: return@addOnSuccessListener
+                                    runCatching {
+                                        val latestPair = commentSnap.documents
+                                            .mapNotNull { cDoc ->
+                                                val parsed = runCatching { cDoc.toObject(PostComment::class.java) }.getOrNull()
+                                                    ?: return@mapNotNull null
+                                                cDoc.id to parsed
+                                            }
+                                            .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
+                                            ?: return@runCatching
                                     val (commentDocId, latest) = latestPair
-                                    if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
+                                    if (latest.authorId.isBlank() || latest.authorId == uid) return@runCatching
                                     val commenterName = latest.authorName.trim().ifBlank {
                                         latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
                                     }.ifBlank { "Someone" }
@@ -3222,8 +3280,14 @@ class DirectMessageNotificationMonitor(
                                             timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
                                         )
                                     )
+                                    }.onFailure { err ->
+                                        Log.w(TAG, "Ignored error processing post comment notification", err)
+                                    }
                                 }
                         }
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in profilePosts listener", err)
                     }
                 }
 
@@ -3232,21 +3296,24 @@ class DirectMessageNotificationMonitor(
                 .whereEqualTo("authorId", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!myReelsInitialized) {
-                        myReelsInitialized = true
-                        snapshot.documents.forEach { doc ->
-                            val reel = doc.toObject(Reel::class.java) ?: return@forEach
-                            val rid = reel.id.ifBlank { doc.id }
-                            seenReelLikesByReelId[rid] = reel.likedByUserIds.toSet()
-                            seenReelCommentCountByReelId[rid] = reel.commentCount
+                    runCatching {
+                        if (!myReelsInitialized) {
+                            myReelsInitialized = true
+                            snapshot.documents.forEach { doc ->
+                                val reel = runCatching { doc.toObject(Reel::class.java) }.getOrNull()
+                                    ?: return@forEach
+                                val rid = reel.id.ifBlank { doc.id }
+                                seenReelLikesByReelId[rid] = reel.likedByUserIds.toSet()
+                                seenReelCommentCountByReelId[rid] = reel.commentCount
+                            }
+                            return@runCatching
                         }
-                        return@addSnapshotListener
-                    }
 
-                    for (change in snapshot.documentChanges) {
-                        val doc = change.document
-                        val reel = doc.toObject(Reel::class.java)
-                        val rid = reel.id.ifBlank { doc.id }
+                        for (change in snapshot.documentChanges) {
+                            val doc = change.document
+                            val reel = runCatching { doc.toObject(Reel::class.java) }.getOrNull()
+                                ?: continue
+                            val rid = reel.id.ifBlank { doc.id }
                         if (change.type == DocumentChange.Type.REMOVED) {
                             seenReelLikesByReelId.remove(rid)
                             seenReelCommentCountByReelId.remove(rid)
@@ -3290,37 +3357,45 @@ class DirectMessageNotificationMonitor(
                                 .collection("comments")
                                 .get()
                                 .addOnSuccessListener { commentSnap ->
-                                    val latestPair = commentSnap.documents
-                                        .mapNotNull { cDoc ->
-                                            val parsed = cDoc.toObject(ReelComment::class.java) ?: return@mapNotNull null
-                                            cDoc.id to parsed
-                                        }
-                                        .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
-                                        ?: return@addOnSuccessListener
-                                    val (commentDocId, latest) = latestPair
-                                    if (latest.authorId.isBlank() || latest.authorId == uid) return@addOnSuccessListener
-                                    val commenterName = latest.authorName.trim().ifBlank {
-                                        latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
-                                    }.ifBlank { "Someone" }
-                                    val commentPreview = latest.text.trim().take(120)
-                                    val resolvedCommentId = latest.id.ifBlank { commentDocId.ifBlank { nowMs.toString() } }
-                                    DirectMessageNotificationHelper.notifyPostActivity(
-                                        context = appContext,
-                                        currentUserId = uid,
-                                        event = PostActivityNotificationEvent(
-                                            id = "reel_comment_${rid}_$resolvedCommentId",
-                                            postId = rid,
-                                            actorId = latest.authorId,
-                                            actorName = commenterName,
-                                            title = "$commenterName commented on your video",
-                                            body = if (commentPreview.isNotBlank()) "\"$commentPreview\"" else "Tap to view comment",
-                                            badgeEmoji = "💬",
-                                            isPicture = true,
-                                            timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
+                                    runCatching {
+                                        val latestPair = commentSnap.documents
+                                            .mapNotNull { cDoc ->
+                                                val parsed = runCatching { cDoc.toObject(ReelComment::class.java) }.getOrNull()
+                                                    ?: return@mapNotNull null
+                                                cDoc.id to parsed
+                                            }
+                                            .maxByOrNull { (_, c) -> c.createdAt?.toDate()?.time ?: nowMs }
+                                            ?: return@runCatching
+                                        val (commentDocId, latest) = latestPair
+                                        if (latest.authorId.isBlank() || latest.authorId == uid) return@runCatching
+                                        val commenterName = latest.authorName.trim().ifBlank {
+                                            latestDirectoryEntries[latest.authorId]?.effectiveDisplayName().orEmpty()
+                                        }.ifBlank { "Someone" }
+                                        val commentPreview = latest.text.trim().take(120)
+                                        val resolvedCommentId = latest.id.ifBlank { commentDocId.ifBlank { nowMs.toString() } }
+                                        DirectMessageNotificationHelper.notifyPostActivity(
+                                            context = appContext,
+                                            currentUserId = uid,
+                                            event = PostActivityNotificationEvent(
+                                                id = "reel_comment_${rid}_$resolvedCommentId",
+                                                postId = rid,
+                                                actorId = latest.authorId,
+                                                actorName = commenterName,
+                                                title = "$commenterName commented on your video",
+                                                body = if (commentPreview.isNotBlank()) "\"$commentPreview\"" else "Tap to view comment",
+                                                badgeEmoji = "💬",
+                                                isPicture = true,
+                                                timestampMillis = latest.createdAt?.toDate()?.time ?: nowMs
+                                            )
                                         )
-                                    )
+                                    }.onFailure { err ->
+                                        Log.w(TAG, "Ignored error processing reel comment notification", err)
+                                    }
                                 }
                         }
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in reels listener", err)
                     }
                 }
         } catch (err: Exception) {
@@ -3334,19 +3409,23 @@ class DirectMessageNotificationMonitor(
      * listeners so stalled sockets never silently drop notifications.
      */
     fun ensureBoundAndHealthy(forceRebind: Boolean = false) {
-        try {
-            val uid = Firebase.auth.currentUser?.uid
+        runOnMain {
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             if (uid.isNullOrBlank()) {
                 if (activeUserId != null) {
                     rebindForUser(null)
                 }
-                return
+                return@runOnMain
             }
-            if (forceRebind || activeUserId != uid || threadsRegistration == null) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val allowForcedRebind = forceRebind &&
+                (nowElapsed - lastForceRebindElapsedMs >= FORCE_REBIND_COOLDOWN_MS)
+            if (allowForcedRebind || activeUserId != uid || threadsRegistration == null) {
+                if (allowForcedRebind) {
+                    lastForceRebindElapsedMs = nowElapsed
+                }
                 rebindForUser(uid)
             }
-        } catch (err: Exception) {
-            Log.w(TAG, "Unable to verify DM notification monitor health", err)
         }
     }
 
@@ -3364,30 +3443,35 @@ class DirectMessageNotificationMonitor(
                 .whereArrayContains("participantIds", uid)
                 .get()
                 .addOnSuccessListener { snapshot ->
-                    val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
-                    if (!baselineSeeded) return@addOnSuccessListener
-                    val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(appContext)
-                    for (doc in snapshot.documents) {
-                        val thread = doc.toObject(DirectThread::class.java) ?: continue
-                        if (thread.hasAnyBlock() || thread.isUserKicked(uid)) continue
-                        if (thread.isIncomingVoiceCallRingingFor(uid)) {
-                            DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
-                                context = appContext,
-                                thread = thread,
-                                currentUserId = uid
-                            )
+                    runCatching {
+                        val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
+                        if (!baselineSeeded) return@runCatching
+                        val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(appContext)
+                        for (doc in snapshot.documents) {
+                            val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
+                                ?: continue
+                            if (thread.hasAnyBlock() || thread.isUserKicked(uid)) continue
+                            if (thread.isIncomingVoiceCallRingingFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
+                            if (dmNotifsEnabled &&
+                                thread.isUnreadFor(uid) &&
+                                thread.lastMessageSenderId.isNotBlank() &&
+                                thread.lastMessageSenderId != uid
+                            ) {
+                                DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
                         }
-                        if (dmNotifsEnabled &&
-                            thread.isUnreadFor(uid) &&
-                            thread.lastMessageSenderId.isNotBlank() &&
-                            thread.lastMessageSenderId != uid
-                        ) {
-                            DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
-                                context = appContext,
-                                thread = thread,
-                                currentUserId = uid
-                            )
-                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in checkMissedNotificationsNow", err)
                     }
                 }
                 .addOnFailureListener { err ->
@@ -3400,6 +3484,7 @@ class DirectMessageNotificationMonitor(
         private const val TAG = "DMNotificationMonitor"
         private const val RECENT_ARRIVAL_WINDOW_MS = 45_000L
         private const val FRIEND_ONLINE_STALE_MS = 3 * 60 * 1000L
+        private const val FORCE_REBIND_COOLDOWN_MS = 15_000L
     }
 }
 

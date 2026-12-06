@@ -622,34 +622,6 @@ fun DirectChatScreen(
         }
     }
 
-    val speechFallbackLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        when (result.resultCode) {
-            Activity.RESULT_OK -> {
-                val spoken = result.data
-                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (spoken.isNotBlank()) {
-                    val activeThread = (threadState as? UiState.Success)?.data
-                    viewModel.sendMessage(
-                        senderName = myEffectiveName,
-                        senderTier = myStaffTier,
-                        text = "🎙️ $spoken".take(490),
-                        hideSenderName = activeThread != null &&
-                            activeThread.isGroup &&
-                            !activeThread.anonymousModeDisabled &&
-                            hideMyNameInGroup,
-                        displayedSenderTier = myDisplayedStaffTier
-                    )
-                }
-            }
-            else -> Unit
-        }
-    }
-
     DisposableEffect(
         viewModel.threadId,
         myEffectiveName,
@@ -678,44 +650,6 @@ fun DirectChatScreen(
         }
         onDispose {
             LivePttSessionManager.onDeliverVttMessage = null
-        }
-    }
-
-    LaunchedEffect(viewModel.threadId) {
-        LivePttSessionManager.speechFallbackRequests.collect { requestedThreadId ->
-            if (requestedThreadId == viewModel.threadId) {
-                // Brief pause so any inline SpeechRecognizer releases the audio mic cleanly
-                delay(150L)
-                val langTag = java.util.Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                    )
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Voice-to-Text message")
-                }
-                runCatching { speechFallbackLauncher.launch(intent) }.onFailure {
-                    snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
-                }
-            }
-        }
-    }
-
-    fun launchOneTapVoiceToText() {
-        val langTag = java.util.Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Voice-to-Text reply")
-        }
-        runCatching { speechFallbackLauncher.launch(intent) }.onFailure {
-            scope.launch {
-                snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
-            }
         }
     }
 
@@ -865,33 +799,43 @@ fun DirectChatScreen(
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        val langTag = java.util.Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+        val activeThread = (threadState as? UiState.Success)?.data
+        val targetThreadId = activeThread?.id?.ifBlank { viewModel.threadId } ?: viewModel.threadId
+        val targetPeerName = activeThread?.displayTitle(viewModel.currentUserId) ?: "Private Chat"
+        if (LivePttSessionManager.isTransmitting.value &&
+            LivePttSessionManager.isVoiceToTextOnlyTransmitting.value
+        ) {
+            LivePttSessionManager.setTransmitting(
+                context = context,
+                transmitting = false,
+                threadId = targetThreadId,
+                peerName = targetPeerName,
+                myUserId = viewModel.currentUserId,
+                myDisplayName = myEffectiveName,
+                forceVoiceToTextOnly = true,
+                keepListeningIfNotReady = false
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Voice-to-Text message")
+            return
         }
-        runCatching { speechFallbackLauncher.launch(intent) }.onFailure {
-            val activeThread = (threadState as? UiState.Success)?.data
-            if (activeThread != null && LivePttSessionManager.isInlineSpeechRecognitionAvailable(context)) {
-                LivePttSessionManager.setTransmitting(
-                    context = context,
-                    transmitting = true,
-                    threadId = activeThread.id,
-                    peerName = activeThread.displayTitle(viewModel.currentUserId),
-                    myUserId = viewModel.currentUserId,
-                    myDisplayName = myEffectiveName,
-                    forceVoiceToTextOnly = true
-                )
-            } else {
-                scope.launch {
-                    snackbarHostState.showTopMessage("Speech recognition is not available on this device.")
-                }
+        if (LivePttSessionManager.isInlineSpeechRecognitionAvailable(context)) {
+            LivePttSessionManager.setTransmitting(
+                context = context,
+                transmitting = true,
+                threadId = targetThreadId,
+                peerName = targetPeerName,
+                myUserId = viewModel.currentUserId,
+                myDisplayName = myEffectiveName,
+                forceVoiceToTextOnly = true
+            )
+        } else {
+            scope.launch {
+                snackbarHostState.showTopMessage("On-device voice-to-text is not available on this device.")
             }
         }
+    }
+
+    fun launchOneTapVoiceToText() {
+        launchSystemVoiceToTextPrompt()
     }
 
     var pendingVideoAutoConnectVoice by remember { mutableStateOf(false) }
@@ -1850,7 +1794,10 @@ fun DirectChatScreen(
     val latestCanUseVolumeDownDmVtt by rememberUpdatedState(canUseVolumeDownDmVtt)
     val latestOtherNameForVtt by rememberUpdatedState(otherName)
     val latestMyEffectiveNameForVtt by rememberUpdatedState(myEffectiveName)
-    val latestLaunchOneTapVtt by rememberUpdatedState(::launchOneTapVoiceToText)
+    val latestRequestMicForVtt by rememberUpdatedState {
+        pendingMicAction = "PTT_VTT"
+        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     DisposableEffect(viewModel.threadId) {
         val targetId = "dm_volume_vtt_${viewModel.threadId}"
@@ -1860,8 +1807,10 @@ fun DirectChatScreen(
             LivePttSessionManager.ForegroundPttTarget(
                 id = targetId,
                 canTransmit = {
+                    val pinnedVttTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
                     latestCanUseVolumeDownDmVtt &&
-                        !LivePttSessionManager.hasActiveLivePttSession()
+                        !LivePttSessionManager.hasActiveLivePttSession() &&
+                        (pinnedVttTid.isNullOrBlank() || pinnedVttTid == viewModel.threadId)
                 },
                 onSetTransmitting = { pressed ->
                     if (pressed) {
@@ -1898,7 +1847,7 @@ fun DirectChatScreen(
                                 )
                             } else {
                                 stoppedVttOnDown = true
-                                latestLaunchOneTapVtt()
+                                latestRequestMicForVtt()
                             }
                         }
                     } else {
@@ -3182,9 +3131,10 @@ private fun DmChatPttSyncEffects(
                 myUserId = viewModel.currentUserId,
                 myDisplayName = myEffectiveName
             )
-        } else if ((isMyPttEnabled || isMyPttVttOn) &&
+        } else if ((isMyPttEnabled || isMyPttVttOn || isVolumeDownPttEnabled) &&
             (isLockScreenPttEnabled || isVolumeDownPttEnabled) &&
             canMyAccountUsePtt &&
+            !isVoxOfficial &&
             !isInCall &&
             !LivePttSessionManager.hasActiveLivePttSession(excludeThreadId = currentThread.id)
         ) {
@@ -3195,7 +3145,7 @@ private fun DmChatPttSyncEffects(
                 myUserId = viewModel.currentUserId,
                 myDisplayName = myEffectiveName,
                 hasOtherLiveListener = hasOtherLiveListener,
-                senderSelfVttOn = isMyPttVttOn
+                senderSelfVttOn = isMyPttVttOn || !isMyPttEnabled
             )
         } else if (LivePttSessionManager.activeThreadId.value == currentThread.id &&
             LivePttSessionManager.isListenOnlyMode.value &&
@@ -7083,6 +7033,7 @@ private fun DmChatBottomBar(
                 )
 
                 val showStandaloneHardwareVttBar = thread != null &&
+                    !isVolumeDownPttEnabled &&
                     !isMyPttEnabled &&
                     !isMyPttVttOn &&
                     ((isThisThreadTransmitting && isVoiceToTextOnlyTransmitting) || isThisThreadVttFinalizing)
@@ -8016,7 +7967,8 @@ private fun DmBottomPttControlsSection(
                     !isVttOnlyPttMode &&
                     (isMutualPttActive || isThisThreadLivePttConnected || isThisThreadLivePttConnecting || isInCall)
                 val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
-                val showLiveVttTranscript = (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
+                val showLiveVttTranscript = !isVolumeDownPttEnabled &&
+                    (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
                     (livePttTranscript.isNotBlank() || isVttOnlyPttMode || isVoiceToTextOnlyTransmitting || isThisThreadVttFinalizing)
                 val showBottomPttSection =
                     blockedByGroupAdminTalking || showBottomBigPttButton || showLiveVttTranscript || isMyPttVttOn
@@ -9893,7 +9845,10 @@ private fun DmQuickEmojiPickerDialog(
                 }
 
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -9955,25 +9910,59 @@ private fun DmMessageOptionsDialog(
     val isPinnedTarget = pinnedMessageId.isNotBlank() && pinnedMessageId == targetMsg.id
     val myTargetReaction = targetMsg.myReaction(currentUserId)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Message Options",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "${targetMsg.senderName}: \"$previewText\"",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        EnableVolumeDownPttInDialog()
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .widthIn(max = 264.dp)
+                .testTag("dm_message_options_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${targetMsg.senderName}: \"$previewText\"",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 2.dp, end = 4.dp)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("dm_message_options_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close message options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
 
+                var showAllOptionsEmojis by remember(targetMsg.id) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -9988,7 +9977,7 @@ private fun DmMessageOptionsDialog(
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .clickable {
                                     onToggleReaction(emoji)
@@ -9997,7 +9986,58 @@ private fun DmMessageOptionsDialog(
                                 .testTag("dm_options_react_emoji_$idx")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 18.sp)
+                                Text(text = emoji, fontSize = 15.sp)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (showAllOptionsEmojis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable { showAllOptionsEmojis = !showAllOptionsEmojis }
+                            .testTag("dm_options_react_more_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (showAllOptionsEmojis) Icons.Rounded.Close else Icons.Rounded.Add,
+                                contentDescription = if (showAllOptionsEmojis) "Hide more emojis" else "More reaction emojis",
+                                tint = if (showAllOptionsEmojis) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                if (showAllOptionsEmojis) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 140.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("dm_options_all_emojis_grid"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
+                            val isSelected = myTargetReaction == emoji
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onToggleReaction(emoji)
+                                        onDismiss()
+                                    }
+                                    .testTag("dm_options_all_emoji_$idx")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = emoji, fontSize = 15.sp)
+                                }
                             }
                         }
                     }
@@ -10005,7 +10045,7 @@ private fun DmMessageOptionsDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Button(
                         onClick = {
@@ -10016,8 +10056,8 @@ private fun DmMessageOptionsDialog(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -10026,12 +10066,13 @@ private fun DmMessageOptionsDialog(
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = "Copy message",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Copy",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
                         )
                     }
                     Button(
@@ -10043,8 +10084,8 @@ private fun DmMessageOptionsDialog(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -10053,12 +10094,13 @@ private fun DmMessageOptionsDialog(
                         Icon(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = "Share message",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Share",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
                         )
                     }
                 }
@@ -10069,57 +10111,66 @@ private fun DmMessageOptionsDialog(
                             targetMsg.senderId == currentUserId &&
                             targetMsg.senderTierEnum() != StaffTier.ADMIN)
                     if (canEditOrDeleteVoxMsg) {
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onEditVox()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_vox_edit_message_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Edit Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onDeleteVox()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_vox_delete_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Delete Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onEditVox()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_vox_edit_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onDeleteVox()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_vox_delete_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Delete",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     } else if (myStaffTier == StaffTier.SUPPORT && targetMsg.senderTierEnum() == StaffTier.ADMIN) {
                         Text(
@@ -10129,186 +10180,208 @@ private fun DmMessageOptionsDialog(
                         )
                     }
                 } else {
-                    if (!amIKicked && !isBlockedThread) {
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onPinToggle(isPinnedTarget)
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.primary
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_pin_message_button")
+                    val canPin = !amIKicked && !isBlockedThread
+                    val canEditOwnText = isOwnMessage && targetMsg.messageType == DirectMessage.TYPE_TEXT
+                    if (canPin || canEditOwnText) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = if (isPinnedTarget) "Unpin message" else "Pin message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isPinnedTarget) "Unpin Message" else "Pin Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
+                            if (canPin) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onPinToggle(isPinnedTarget)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("dm_pin_message_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = if (isPinnedTarget) "Unpin message" else "Pin message",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isPinnedTarget) "Unpin" else "Pin",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (canEditOwnText) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onEditOwn()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("dm_edit_own_message_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit message",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Edit",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    if (isOwnMessage) {
-                        if (targetMsg.messageType == DirectMessage.TYPE_TEXT) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isOwnMessage) {
                             Button(
                                 onClick = {
                                     onDismiss()
-                                    onEditOwn()
+                                    onDeleteOwn()
                                 },
+                                enabled = !isPinnedTarget,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.primary
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .height(48.dp)
-                                    .testTag("dm_edit_own_message_button")
+                                    .testTag("dm_delete_own_message_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Edit message",
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = if (isPinnedTarget) "Unpin message before deleting" else "Delete own message",
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "Edit Message",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    text = if (isPinnedTarget) "Unpin 1st" else "Delete",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onDeleteOwn()
-                            },
-                            enabled = !isPinnedTarget,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_delete_own_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = if (isPinnedTarget) "Unpin message before deleting" else "Delete own message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isPinnedTarget) "Unpin Message to Delete" else "Delete My Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onReport()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_report_own_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = "Report message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Report Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onDeleteForMe()
-                            },
-                            enabled = !isPinnedTarget,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_delete_message_for_me_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = if (isPinnedTarget) "Unpin message before deleting" else "Delete message on your end",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isPinnedTarget) "Unpin Message to Delete" else "Delete (For Me)",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onReport()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("dm_report_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = "Report message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Report Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onReport()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_report_own_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Report message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Report",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onDeleteForMe()
+                                },
+                                enabled = !isPinnedTarget,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_delete_message_for_me_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = if (isPinnedTarget) "Unpin message before deleting" else "Delete message on your end",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isPinnedTarget) "Unpin 1st" else "Hide",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onReport()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_report_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Report message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Report",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
         }
-    )
+    }
 }
 
 /**
@@ -10624,10 +10697,12 @@ private fun SnapChatMessageBlock(
                             )
                         }
                     } else {
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = message.senderId)
                     }
-                } else if (!isMe && !isHiddenForViewer) {
-                    StaffTierBadge(tier = tier)
+                } else if (!isHiddenForViewer) {
+                    if (!isMe || tier == StaffTier.USER) {
+                        StaffTierBadge(tier = tier, userId = message.senderId)
+                    }
                 }
                 Text(
                     text = formatTimestampShort(message.createdAt),
@@ -11290,7 +11365,7 @@ private fun DmEmojiReactStrip(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "React",
+                            text = "React (${DirectMessage.ALLOWED_REACTIONS.size})",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -11307,8 +11382,11 @@ private fun DmEmojiReactStrip(
                         }
                     }
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->

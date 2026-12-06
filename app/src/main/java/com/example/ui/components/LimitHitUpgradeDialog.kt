@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,9 +26,11 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,9 +51,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.MinutePackType
 import com.example.data.ProTier
 import com.example.data.UsageLimitType
 import com.example.media.UsageLimitHitPrompt
@@ -58,15 +66,20 @@ import com.example.ui.theme.VoiceCyan
 
 /**
  * Instant-conversion popup shown the exact moment a Free or VOX Pro user hits a usage or feature
- * limit. Explains what cap was reached and gives a direct one-tap Upgrade CTA.
+ * limit. Offers one-tap PTT / Voice Call Minute Packs (when applicable), membership upgrade CTAs,
+ * and a "Don't show again for 24 hours" suppression checkbox.
  */
 @Composable
 fun LimitHitUpgradeDialog(
     prompt: UsageLimitHitPrompt,
-    onDismiss: () -> Unit,
+    onDismiss: (suppress24h: Boolean) -> Unit,
     onUpgradeTier: (ProTier) -> Unit,
-    onComparePlans: () -> Unit
+    onComparePlans: () -> Unit,
+    onBuyMinutePack: ((MinutePackType) -> Unit)? = null,
+    onOpenStore: (() -> Unit)? = null
 ) {
+    var dontShowFor24Hours by remember(prompt.limitType) { mutableStateOf(false) }
+
     val recommended = prompt.recommendedTier
     val accentColor = when (recommended) {
         ProTier.VIP_PRO -> ModAmber
@@ -80,9 +93,19 @@ fun LimitHitUpgradeDialog(
         UsageLimitType.STORIES_WEEKLY -> Icons.Rounded.AutoStories
         UsageLimitType.CUSTOM_THEME -> Icons.Rounded.Palette
     }
+    val quickMinutePacks: List<MinutePackType> = when (prompt.limitType) {
+        UsageLimitType.PTT_MONTHLY -> MinutePackType.pttPacks()
+        UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> MinutePackType.voicePacks()
+        else -> emptyList()
+    }
+    val minutePackSectionTitle = when (prompt.limitType) {
+        UsageLimitType.PTT_MONTHLY -> "Buy More PTT Minutes"
+        UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> "Buy More Voice Call Minutes"
+        else -> ""
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { onDismiss(dontShowFor24Hours) },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -172,7 +195,7 @@ fun LimitHitUpgradeDialog(
                             )
                         }
                         IconButton(
-                            onClick = onDismiss,
+                            onClick = { onDismiss(dontShowFor24Hours) },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("limit_hit_close_icon")
@@ -189,13 +212,112 @@ fun LimitHitUpgradeDialog(
                 // Body
                 Column(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         text = prompt.explanation,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    // Quick PTT / Voice Minute Packs section
+                    if (quickMinutePacks.isNotEmpty() && onBuyMinutePack != null) {
+                        val packAccent = if (prompt.limitType == UsageLimitType.PTT_MONTHLY) VoiceCyan else SafetyEmerald
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = packAccent.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, packAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("limit_hit_minute_packs_section")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = minutePackSectionTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                quickMinutePacks.forEach { pack ->
+                                    val isBundle = pack == MinutePackType.PTT_500_VIP || pack == MinutePackType.VOICE_500_COLOR
+                                    val rowAccent = if (isBundle) ModAmber else packAccent
+                                    Surface(
+                                        onClick = { onBuyMinutePack(pack) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            if (isBundle) 1.5.dp else 1.dp,
+                                            rowAccent.copy(alpha = if (isBundle) 0.6f else 0.35f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("limit_hit_buy_pack_${pack.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pack.title,
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = pack.perkSummary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = rowAccent
+                                            ) {
+                                                Text(
+                                                    text = pack.priceLabel,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = Color.Black,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (onOpenStore != null) {
+                                    OutlinedButton(
+                                        onClick = onOpenStore,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("limit_hit_open_store_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ShoppingBag,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Open In-App Store",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Recommended upgrade card
                     Surface(
@@ -215,8 +337,8 @@ fun LimitHitUpgradeDialog(
                             ) {
                                 Text(
                                     text = when (recommended) {
-                                        ProTier.PRO -> "Unlock VOX Pro"
-                                        ProTier.VIP_PRO -> "Unlock VIP Pro"
+                                        ProTier.PRO -> "Or Upgrade to VOX Pro"
+                                        ProTier.VIP_PRO -> "Or Upgrade to VIP Pro"
                                         else -> "VIP Pro Allowance"
                                     },
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
@@ -306,8 +428,31 @@ fun LimitHitUpgradeDialog(
                             }
                         }
 
+                        // Don't show again for 24 hours checkbox row
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { dontShowFor24Hours = !dontShowFor24Hours }
+                                .padding(horizontal = 4.dp)
+                                .testTag("limit_hit_suppress_24h_checkbox")
+                        ) {
+                            Checkbox(
+                                checked = dontShowFor24Hours,
+                                onCheckedChange = { dontShowFor24Hours = it }
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Don't show this popup again for 24 hours",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         TextButton(
-                            onClick = onDismiss,
+                            onClick = { onDismiss(dontShowFor24Hours) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)

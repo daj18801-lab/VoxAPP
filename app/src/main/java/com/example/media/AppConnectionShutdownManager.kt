@@ -42,7 +42,10 @@ object AppConnectionShutdownManager {
     private const val TASK_REMOVED_CLOUD_TIMEOUT_MS = 1_800L
     private const val LOGIN_CLEAR_CLOUD_TIMEOUT_MS = 8_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled AppConnectionShutdownManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val lastShutdownElapsedMs = AtomicLong(0L)
 
     @Volatile

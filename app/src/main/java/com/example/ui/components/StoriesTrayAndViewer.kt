@@ -22,6 +22,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,8 +41,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Reply
@@ -1581,10 +1585,93 @@ fun FullScreenStoryViewerDialog(
                     }
                 }
 
-                val quickEmojis = remember { ProfilePost.ALLOWED_REACTIONS }
+                var showAllStoryEmojis by remember(currentStory.id) { mutableStateOf(false) }
+                if (showAllStoryEmojis) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Black.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_react_all_picker")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "React (${ProfilePost.ALLOWED_REACTIONS.size})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                IconButton(
+                                    onClick = { showAllStoryEmojis = false },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Collapse emojis",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 175.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                ProfilePost.ALLOWED_REACTIONS.forEach { emoji ->
+                                    val count = currentStory.reactionsByEmoji[emoji]?.size ?: 0
+                                    val reacted = currentStory.hasReacted(emoji, currentUserId)
+                                    Surface(
+                                        onClick = {
+                                            onReactToStory(currentStory, emoji)
+                                            storyFeedbackBanner = if (reacted) "Removed $emoji" else "Reacted $emoji"
+                                            showAllStoryEmojis = false
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (reacted) LiveCoral.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (reacted) Color.White else Color.White.copy(alpha = 0.22f)
+                                        ),
+                                        modifier = Modifier.testTag("story_react_all_$emoji")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(text = emoji, fontSize = 15.sp)
+                                            if (count > 0) {
+                                                Text(
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                val quickEmojis = remember { ProfilePost.QUICK_REACTIONS }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     quickEmojis.forEach { emoji ->
                         val count = currentStory.reactionsByEmoji[emoji]?.size ?: 0
@@ -1603,7 +1690,7 @@ fun FullScreenStoryViewerDialog(
                             modifier = Modifier.testTag("story_react_$emoji")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
@@ -1616,6 +1703,24 @@ fun FullScreenStoryViewerDialog(
                                     )
                                 }
                             }
+                        }
+                    }
+                    Surface(
+                        onClick = { showAllStoryEmojis = !showAllStoryEmojis },
+                        shape = CircleShape,
+                        color = if (showAllStoryEmojis) LiveCoral.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("story_react_more_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (showAllStoryEmojis) Icons.Rounded.Close else Icons.Rounded.Add,
+                                contentDescription = if (showAllStoryEmojis) "Close more emojis" else "More reaction emojis",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

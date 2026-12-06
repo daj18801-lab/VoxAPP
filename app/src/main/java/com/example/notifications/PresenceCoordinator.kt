@@ -15,6 +15,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +45,10 @@ object PresenceCoordinator {
     private const val HEARTBEAT_INTERVAL_MS = 90_000L
     private const val MIN_UNCHANGED_WRITE_INTERVAL_MS = 60_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled PresenceCoordinator coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     @Volatile
     private var receiverRegistered = false
@@ -62,14 +67,18 @@ object PresenceCoordinator {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val appContext = context?.applicationContext ?: return
-            when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> onScreenTurnedOff(appContext)
-                Intent.ACTION_SCREEN_ON,
-                Intent.ACTION_USER_PRESENT -> onScreenOrLockscreenOpened(
-                    context = appContext,
-                    openedExplicitly = false
-                )
+            runCatching {
+                val appContext = context?.applicationContext ?: return
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> onScreenTurnedOff(appContext)
+                    Intent.ACTION_SCREEN_ON,
+                    Intent.ACTION_USER_PRESENT -> onScreenOrLockscreenOpened(
+                        context = appContext,
+                        openedExplicitly = false
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Ignored error in PresenceCoordinator screenReceiver", err)
             }
         }
     }
@@ -279,11 +288,17 @@ object PresenceCoordinator {
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(HEARTBEAT_INTERVAL_MS)
-                val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
-                if (uid.isBlank() || DirectMessageNotificationPrefs.isAppClosedByUser(appContext)) {
-                    break
+                try {
+                    val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+                    if (uid.isBlank() || DirectMessageNotificationPrefs.isAppClosedByUser(appContext)) {
+                        break
+                    }
+                    evaluateAndSyncNow(appContext, forceWrite = false)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    Log.w(TAG, "Presence heartbeat tick failed", err)
                 }
-                evaluateAndSyncNow(appContext, forceWrite = false)
             }
         }
     }

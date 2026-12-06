@@ -2985,17 +2985,38 @@ test("Free members can post at most 2 Discovery photos per week; paid members un
   });
   await assertSucceeds(batch2.commit());
 
-  // 3rd Discovery photo within 7 days is DENIED for free member!
+  const batch3 = aliceDb.batch();
+  batch3.set(aliceDb.collection("profilePosts").doc("disc_pic_3"), {
+    authorId: ALICE_UID,
+    authorName: "Alice",
+    authorHandle: "alice_vox",
+    authorColorHex: "#1877F2",
+    authorPhotoBase64: "",
+    authorTier: "USER",
+    text: "Third discovery pic",
+    imageBase64: "ZmFrZV9pbWFnZV8z",
+    likedByUserIds: [],
+    createdAt: pastDate(2500),
+    updatedAt: pastDate(2500),
+  });
+  batch3.update(aliceDb.collection("users").doc(ALICE_UID), {
+    pictureUploadTimestamps: [nowMs - 4000, nowMs - 3000, nowMs - 2500],
+    discoveryPhotoTimestamps: [nowMs - 4000, nowMs - 3000, nowMs - 2500],
+    updatedAt: pastDate(2500),
+  });
+  await assertSucceeds(batch3.commit());
+
+  // 4th Discovery photo within 7 days is DENIED for free member!
   await assertFails(
-    aliceDb.collection("profilePosts").doc("disc_pic_3").set({
+    aliceDb.collection("profilePosts").doc("disc_pic_4").set({
       authorId: ALICE_UID,
       authorName: "Alice",
       authorHandle: "alice_vox",
       authorColorHex: "#1877F2",
       authorPhotoBase64: "",
       authorTier: "USER",
-      text: "Third discovery pic should fail",
-      imageBase64: "ZmFrZV9pbWFnZV8z",
+      text: "Fourth discovery pic should fail",
+      imageBase64: "ZmFrZV9pbWFnZV80",
       likedByUserIds: [],
       createdAt: pastDate(2000),
       updatedAt: pastDate(2000),
@@ -3126,9 +3147,20 @@ test("DM participants can toggle their own emoji reaction and send screenshot no
       reactionsByUserId: { [BOB_UID]: "❤️" },
     })
   );
-  await assertFails(
+  // Expanded 90-emoji picker (e.g., 💀, ❤️‍🔥) succeeds; empty or oversized spam string fails
+  await assertSucceeds(
     bobDb.collection("directThreads").doc(threadId).collection("messages").doc("dm_react_1").update({
       reactionsByUserId: { [BOB_UID]: "💀", [ALICE_UID]: "👍" },
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("dm_react_1").update({
+      reactionsByUserId: { [BOB_UID]: "", [ALICE_UID]: "👍" },
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("dm_react_1").update({
+      reactionsByUserId: { [BOB_UID]: "OVERSIZED_INVALID_REACTION_STRING", [ALICE_UID]: "👍" },
     })
   );
   await assertFails(
@@ -3669,8 +3701,8 @@ test("38. Pro Membership ($7.99/mo), Creator Spendable Points, and Reels (Pro-on
     })
   );
 
-  // Pro user Alice CAN upload a valid 24-second Reel + video chunk
-  await assertSucceeds(
+  // Reels collection is deprecated & strictly read-only for all clients (even Pro users)
+  await assertFails(
     aliceDb.collection("reels").doc("reel_1").set({
       authorId: ALICE_UID,
       authorName: "Alice",
@@ -3689,88 +3721,14 @@ test("38. Pro Membership ($7.99/mo), Creator Spendable Points, and Reels (Pro-on
       updatedAt: pastDate(3600),
     })
   );
-  await assertSucceeds(
-    aliceDb.collection("reels").doc("reel_1").collection("chunks").doc("chunk_0").set({
-      reelId: "reel_1",
-      authorId: ALICE_UID,
-      chunkIndex: 0,
-      dataBase64: "QUFBQQ==",
-      createdAt: pastDate(3550),
-    })
-  );
+  await assertSucceeds(bobDb.collection("reels").doc("reel_1").get());
 
-  // Alice CANNOT boost without paying 5 points
-  await assertFails(
-    aliceDb.collection("reels").doc("reel_1").update({
-      boostedAtMillis: Date.now() - 1000,
-      boostedUntilMillis: Date.now() + 86400000,
-      updatedAt: pastDate(3400),
-    })
-  );
-
-  // Alice buys 5 points ($5) then boosts her Reel to top via atomic batch!
+  // Alice buys 5 points ($5) cleanly
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       pointsBalance: 5,
       totalSpentCents: 1299,
       updatedAt: pastDate(3300),
-    })
-  );
-  const boostBatch = aliceDb.batch();
-  boostBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
-    pointsBalance: 0,
-    updatedAt: pastDate(3200),
-  });
-  boostBatch.update(aliceDb.collection("reels").doc("reel_1"), {
-    boostedAtMillis: Date.now() - 1000,
-    boostedUntilMillis: Date.now() + 86400000,
-    updatedAt: pastDate(3200),
-  });
-  boostBatch.set(aliceDb.collection("pointTransactions").doc("tx_boost_reel_1"), {
-    type: "BOOST_REEL",
-    buyerId: ALICE_UID,
-    buyerName: "Alice",
-    creatorId: "",
-    creatorName: "",
-    postId: "reel_1",
-    pointsDelta: -5,
-    grossCents: 500,
-    creatorShareCents: 0,
-    platformShareCents: 500,
-    createdAt: pastDate(3200),
-  });
-  await assertSucceeds(boostBatch.commit());
-
-  // Bob CAN like, comment on, and share Alice's Reel
-  await assertSucceeds(
-    bobDb.collection("reels").doc("reel_1").update({
-      likedByUserIds: [BOB_UID],
-      updatedAt: pastDate(3000),
-    })
-  );
-  await assertSucceeds(
-    bobDb.collection("reels").doc("reel_1").collection("comments").doc("c1").set({
-      reelId: "reel_1",
-      authorId: BOB_UID,
-      authorName: "Bob",
-      authorHandle: "bob",
-      authorColorHex: "#10B981",
-      authorTier: "USER",
-      text: "Awesome reel!",
-      createdAt: pastDate(2900),
-      updatedAt: pastDate(2900),
-    })
-  );
-  await assertSucceeds(
-    bobDb.collection("reels").doc("reel_1").update({
-      commentCount: 1,
-      updatedAt: pastDate(2850),
-    })
-  );
-  await assertSucceeds(
-    bobDb.collection("reels").doc("reel_1").update({
-      shareCount: 1,
-      updatedAt: pastDate(2800),
     })
   );
 });
@@ -4237,8 +4195,8 @@ test("Profile views, 2-pt viewer unlock, Priority Break-In Chirps, 24h DM scroll
     })
   );
 
-  // Lifetime Pro Alice CAN upload a Reel even with proExpiresAtMillis == 0!
-  await assertSucceeds(
+  // Deprecated /reels collection remains strictly read-only even for Lifetime Pro users
+  await assertFails(
     aliceDb.collection("reels").doc("reel_lifetime_pro").set({
       authorId: ALICE_UID,
       authorName: "Alice",
@@ -8601,9 +8559,25 @@ test("ProfilePosts: 1-tap comment reactions, comment replies, and content safety
       reactionsByUserId: { [ALICE_UID]: "👍", charlie_999: "👍" },
     })
   );
-  await assertFails(
+  // Expanded 90-emoji picker (e.g., 💀) succeeds on comments; empty or oversized string fails
+  await assertSucceeds(
     charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
       reactionsByUserId: { [ALICE_UID]: "❤️", charlie_999: "💀" },
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "❤️" },
+    })
+  );
+  await assertFails(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "❤️", charlie_999: "" },
+    })
+  );
+  await assertFails(
+    charlieDb.collection("profilePosts").doc("post_social_1").collection("comments").doc("c_1").update({
+      reactionsByUserId: { [ALICE_UID]: "❤️", charlie_999: "OVERSIZED_COMMENT_REACTION_STRING" },
     })
   );
   await assertFails(
@@ -9494,6 +9468,285 @@ test("Admin DM help: non-participant Admin can send in requested 1:1 DM, mark al
     })
   );
 });
+
+test("Minute packs, gifting, 7-day temp VIP/name color perks, usage decrement, and pricing security invariants", async () => {
+  const created = pastDate(10000);
+  const nowMs = Date.now();
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("staffRoles").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      displayName: "Admin",
+      staffTier: "ADMIN",
+      canEnterInvisible: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("users").doc(ALICE_UID).set({
+      ...validProfilePayload(ALICE_UID),
+      pointsBalance: 25,
+      bonusPttSeconds: 0,
+      bonusVoiceSeconds: 0,
+      tempNameColorUntilMillis: 0,
+      tempVipBadgeUntilMillis: 0,
+    });
+    await db.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      avatarColorHex: "#6C63FF",
+      staffTier: "USER",
+      proMember: false,
+      proTier: "FREE",
+      tempNameColorUntilMillis: 0,
+      tempVipBadgeUntilMillis: 0,
+      updatedAt: created,
+    });
+    await db.collection("users").doc(BOB_UID).set({
+      ...validProfilePayload(BOB_UID),
+      pointsBalance: 0,
+      bonusPttSeconds: 0,
+      bonusVoiceSeconds: 0,
+      tempNameColorUntilMillis: 0,
+      tempVipBadgeUntilMillis: 0,
+    });
+    await db.collection("userDirectory").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      handle: "bob_vox",
+      avatarColorHex: "#00C4B4",
+      staffTier: "USER",
+      proMember: false,
+      proTier: "FREE",
+      tempNameColorUntilMillis: 0,
+      tempVipBadgeUntilMillis: 0,
+      updatedAt: created,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  // Alice CANNOT pay 3 points to claim a 500-minute ($10) pack or forge temp VIP
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      pointsBalance: 22,
+      bonusPttSeconds: 30000,
+      bonusVoiceSeconds: 6000,
+      tempNameColorUntilMillis: nowMs + sevenDaysMs,
+      tempVipBadgeUntilMillis: nowMs + sevenDaysMs,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Alice CANNOT claim an unbounded 10-year temp VIP duration even when paying 10 points
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      pointsBalance: 15,
+      bonusPttSeconds: 30000,
+      bonusVoiceSeconds: 6000,
+      tempVipBadgeUntilMillis: nowMs + 365 * 24 * 60 * 60 * 1000,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Alice purchases PTT_500_VIP ($10 / 10 pts) for herself atomically with userDirectory + pointTransactions
+  const selfBatch = aliceDb.batch();
+  selfBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    pointsBalance: 15,
+    bonusPttSeconds: 30000,
+    bonusVoiceSeconds: 6000,
+    tempNameColorUntilMillis: nowMs + sevenDaysMs,
+    tempVipBadgeUntilMillis: nowMs + sevenDaysMs,
+    updatedAt: pastDate(1200),
+  });
+  selfBatch.update(aliceDb.collection("userDirectory").doc(ALICE_UID), {
+    tempNameColorUntilMillis: nowMs + sevenDaysMs,
+    tempVipBadgeUntilMillis: nowMs + sevenDaysMs,
+    updatedAt: pastDate(1200),
+  });
+  selfBatch.set(aliceDb.collection("pointTransactions").doc("tx_self_ptt500"), {
+    type: "BUY_PTT_MINUTES",
+    buyerId: ALICE_UID,
+    buyerName: "Alice",
+    creatorId: "",
+    creatorName: "",
+    postId: "PTT_500_VIP",
+    pointsDelta: -10,
+    grossCents: 1000,
+    creatorShareCents: 0,
+    platformShareCents: 1000,
+    playProductId: "voxstage_ptt_minutes_500_vip",
+    createdAt: pastDate(1200),
+  });
+  await assertSucceeds(selfBatch.commit());
+
+  // Alice can now choose an allowed VIP Pro name color while tempNameColorUntilMillis is active, and clear it back to ""
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      customNameColorHex: "#00D4FF",
+      updatedAt: pastDate(1100),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      customNameColorHex: "",
+      updatedAt: pastDate(1050),
+    })
+  );
+
+  // Alice can decrement her own bonusPttSeconds as she uses PTT, but cannot increment it for free
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bonusPttSeconds: 29940,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bonusPttSeconds: 35000,
+      updatedAt: pastDate(950),
+    })
+  );
+
+  // Alice gifts PTT_500_VIP (10 pts) to Bob atomically (sender debit + recipient credit + directory + transaction)
+  const giftBatch = aliceDb.batch();
+  giftBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    pointsBalance: 5,
+    updatedAt: pastDate(900),
+  });
+  giftBatch.update(aliceDb.collection("users").doc(BOB_UID), {
+    bonusPttSeconds: 30000,
+    bonusVoiceSeconds: 6000,
+    tempNameColorUntilMillis: nowMs + sevenDaysMs,
+    tempVipBadgeUntilMillis: nowMs + sevenDaysMs,
+    updatedAt: pastDate(900),
+  });
+  giftBatch.update(aliceDb.collection("userDirectory").doc(BOB_UID), {
+    tempNameColorUntilMillis: nowMs + sevenDaysMs,
+    tempVipBadgeUntilMillis: nowMs + sevenDaysMs,
+    updatedAt: pastDate(900),
+  });
+  giftBatch.set(aliceDb.collection("pointTransactions").doc("tx_gift_bob_ptt500"), {
+    type: "GIFT_PTT_MINUTES",
+    buyerId: ALICE_UID,
+    buyerName: "Alice",
+    creatorId: BOB_UID,
+    creatorName: "Bob",
+    postId: "PTT_500_VIP",
+    pointsDelta: -10,
+    grossCents: 1000,
+    creatorShareCents: 0,
+    platformShareCents: 1000,
+    createdAt: pastDate(900),
+  });
+  await assertSucceeds(giftBatch.commit());
+
+  // Bob CANNOT gift himself free minutes on Alice's account without paying
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      bonusPttSeconds: 35940,
+      updatedAt: pastDate(850),
+    })
+  );
+
+  // Admin can grant TEMP_VIP_BADGE_7D perk record cleanly
+  await assertSucceeds(
+    adminDb.collection("perkGrants").doc("grant_vip_badge_1").set({
+      targetUserId: BOB_UID,
+      targetName: "Bob",
+      perkType: "TEMP_VIP_BADGE_7D",
+      perkLabel: "7-Day VIP Badge",
+      perkDetail: "VIP Badge displayed next to name for 7 days",
+      reason: "Community reward",
+      grantedById: ADMIN_UID,
+      grantedByName: "Admin",
+      grantedByTier: "ADMIN",
+      pointsAmount: 0,
+      selfUsage: false,
+      createdAtMillis: nowMs - 500,
+      createdAt: pastDate(800),
+    })
+  );
+});
+
+test("Lock-screen DM own-message edit and delete-for-everyone update thread preview cleanly; others cannot edit/delete", async () => {
+  const created = pastDate(10000);
+  const threadId = `${ALICE_UID}_${BOB_UID}`;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#6C63FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#00C4B4",
+      userBTier: "USER",
+      lastMessageText: "Original lock-screen message",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [BOB_UID],
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("directThreads").doc(threadId).collection("messages").doc("msg_alice_1").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Original lock-screen message",
+      messageType: "TEXT",
+      createdAt: pastDate(3000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Alice edits her own DM message & updates the thread preview
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_alice_1").update({
+      text: "Edited right on lock screen",
+      edited: true,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      lastMessageText: "Edited right on lock screen",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Bob CANNOT edit or delete Alice's fresh message
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_alice_1").update({
+      text: "Bob tampered",
+      edited: true,
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_alice_1").delete()
+  );
+
+  // Alice deletes her own message for everyone & updates thread preview to previous sender/snippet
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_alice_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      lastMessageText: "Message deleted",
+      lastMessageSenderId: ALICE_UID,
+      updatedAt: pastDate(1500),
+    })
+  );
+});
+
 
 
 

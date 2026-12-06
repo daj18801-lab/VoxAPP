@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +45,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.MinutePackType
+import com.example.data.PointTransaction
+import com.example.data.PointTransactionType
 import com.example.data.ProTier
 import com.example.data.StaffTier
 import com.example.data.UserProfile
@@ -440,3 +448,371 @@ fun AdminMembershipTallyBanner(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AdminMinutePacksBillingCard(
+    allTransactions: List<PointTransaction>,
+    allUsers: List<UserProfile>,
+    collapsible: Boolean = true,
+    expanded: Boolean = true,
+    onToggleExpanded: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val nowMs = System.currentTimeMillis()
+    val minutePackTxs = allTransactions.filter { it.typeEnum().isMinutePackTransaction() }
+    val pttTxs = minutePackTxs.filter {
+        it.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
+            it.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
+    }
+    val voiceTxs = minutePackTxs.filter {
+        it.typeEnum() == PointTransactionType.BUY_VOICE_MINUTES ||
+            it.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
+    }
+    val giftedTxs = minutePackTxs.filter {
+        it.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
+            it.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
+    }
+    val totalGrossCents = minutePackTxs.sumOf { it.grossCents.coerceAtLeast(0L) }
+    val pttGrossCents = pttTxs.sumOf { it.grossCents.coerceAtLeast(0L) }
+    val voiceGrossCents = voiceTxs.sumOf { it.grossCents.coerceAtLeast(0L) }
+
+    val usersWithBonusPtt = allUsers.count { it.bonusPttSeconds > 0L }
+    val totalBonusPttMin = allUsers.sumOf { it.bonusPttMinutesRemaining() }
+    val usersWithBonusVoice = allUsers.count { it.bonusVoiceSeconds > 0L }
+    val totalBonusVoiceMin = allUsers.sumOf { it.bonusVoiceMinutesRemaining() }
+    val active7dColorCount = allUsers.count { it.tempNameColorUntilMillis > nowMs }
+    val active7dVipBadgeCount = allUsers.count { it.tempVipBadgeUntilMillis > nowMs }
+
+    val isExpanded = !collapsible || expanded
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("admin_billing_minute_packs_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .then(
+                        if (collapsible) {
+                            Modifier.clickable(onClick = onToggleExpanded)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = null,
+                    tint = VoiceCyan,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PTT & Voice Minute Packs · Billing & Perks",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${minutePackTxs.size} orders (${giftedTxs.size} gifted) · ${formatMonthlyRevenueUsd(totalGrossCents)} total",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SafetyEmerald.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = formatMonthlyRevenueUsd(totalGrossCents),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = SafetyEmerald,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                if (collapsible) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse minute packs billing" else "Expand minute packs billing",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Revenue breakdown pills
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MinuteBillingStatBox(
+                            label = "PTT Packs",
+                            value = formatMonthlyRevenueUsd(pttGrossCents),
+                            sub = "${pttTxs.size} sold",
+                            accent = VoiceCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MinuteBillingStatBox(
+                            label = "Voice Packs",
+                            value = formatMonthlyRevenueUsd(voiceGrossCents),
+                            sub = "${voiceTxs.size} sold",
+                            accent = SafetyEmerald,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MinuteBillingStatBox(
+                            label = "Gifted",
+                            value = "${giftedTxs.size}",
+                            sub = "User-to-user",
+                            accent = ModAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Active bonus balances & 7-day perks across users
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Active Minute Pack Perks Across Users",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MinutePerkCountChip("Bonus PTT: ${totalBonusPttMin}m ($usersWithBonusPtt users)", VoiceCyan)
+                                MinutePerkCountChip("Bonus Voice: ${totalBonusVoiceMin}m ($usersWithBonusVoice users)", SafetyEmerald)
+                                MinutePerkCountChip("7d Name Color: $active7dColorCount active", ModAmber)
+                                MinutePerkCountChip("7d VIP Badge: $active7dVipBadgeCount active", ModAmber)
+                            }
+                        }
+                    }
+
+                    // Store catalog pricing & bundled perks reference
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "In-App Store Packs & Bundled Perks",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            MinutePackType.pttPacks().forEach { pack ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${pack.title} · ${pack.perkSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = pack.priceLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = VoiceCyan
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            MinutePackType.voicePacks().forEach { pack ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${pack.title} · ${pack.perkSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = pack.priceLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = SafetyEmerald
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Recent minute pack billing transactions
+                    if (minutePackTxs.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                text = "Recent Minute Pack Orders & Gifts",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            minutePackTxs.take(5).forEach { tx ->
+                                val isGift = tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
+                                    tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
+                                val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
+                                    tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                isGift -> Icons.Rounded.CardGiftcard
+                                                isPtt -> Icons.Rounded.Radio
+                                                else -> Icons.Rounded.PhoneInTalk
+                                            },
+                                            contentDescription = null,
+                                            tint = if (isGift) ModAmber else if (isPtt) VoiceCyan else SafetyEmerald,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: tx.typeEnum().label
+                                            Text(
+                                                text = packTitle,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val subtitle = buildString {
+                                                append("Buyer: ${tx.buyerName.ifBlank { tx.buyerId.take(10) }}")
+                                                if (isGift && tx.creatorName.isNotBlank()) {
+                                                    append(" → ${tx.creatorName}")
+                                                }
+                                            }
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = if (tx.grossCents > 0L) formatMonthlyRevenueUsd(tx.grossCents) else "Staff",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = SafetyEmerald
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinuteBillingStatBox(
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MinutePerkCountChip(
+    label: String,
+    accent: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = accent,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+

@@ -47,7 +47,10 @@ data class FloatingVideoSession(
  */
 object GlobalFloatingVideoManager {
     private const val TAG = "GlobalFloatingVideo"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled GlobalFloatingVideoManager coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private val _activeSession = MutableStateFlow<FloatingVideoSession?>(null)
     val activeSession: StateFlow<FloatingVideoSession?> = _activeSession.asStateFlow()

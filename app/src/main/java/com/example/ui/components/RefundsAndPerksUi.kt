@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,11 +82,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.AdminNotification
 import com.example.data.AdminNotificationType
 import com.example.data.AppPerkType
 import com.example.data.CreatorSubscription
 import com.example.data.DirectoryEntry
+import com.example.data.MinutePackType
 import com.example.data.PerkGrant
 import com.example.data.PointTransaction
 import com.example.data.PttChirpStyle
@@ -1289,9 +1294,15 @@ fun IssueRefundDialog(
     val filteredUsers = remember(directoryEntries, searchQuery) {
         val q = searchQuery.trim().lowercase()
         directoryEntries
-            .filter { q.isEmpty() || it.displayName.lowercase().contains(q) || it.handle.lowercase().contains(q) }
-            .take(25)
+            .filter { entry ->
+                q.isEmpty() ||
+                    entry.effectiveDisplayName().lowercase().contains(q) ||
+                    entry.displayName.lowercase().contains(q) ||
+                    entry.handle.lowercase().contains(q)
+            }
+            .sortedBy { it.effectiveDisplayName().lowercase() }
     }
+    val userListState = rememberLazyListState()
     val userSubs = remember(allCreatorSubscriptions, selectedUser) {
         val uid = selectedUser?.userId ?: return@remember emptyList()
         allCreatorSubscriptions.filter { it.subscriberId == uid && it.isCurrentlyActive() }
@@ -1301,257 +1312,405 @@ fun IssueRefundDialog(
         allTransactions.filter { it.buyerId == uid && !it.refunded && it.grossCents > 0L }.take(10)
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Issue Refund", fontWeight = FontWeight.Bold) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 340.dp)
+                .heightIn(max = 470.dp)
+                .testTag("issue_refund_dialog"),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ModAmber.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f))
+                // Compact header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CurrencyExchange,
+                        contentDescription = null,
+                        tint = ModAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Text(
-                        text = buildString {
-                            append("Issuing a refund immediately revokes the user's active membership.")
-                            if (isSupportOnly) {
-                                append(" A refund report will automatically be sent to App Admins for record keeping.")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
+                        text = "Issue Refund",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
-                // 1. User picker
-                Text("1. Select User", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                if (selectedUser == null) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search member name or @handle...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("refund_user_search_input")
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 150.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                // Compact scrollable form body
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ModAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f))
                     ) {
-                        filteredUsers.forEach { entry ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedUser = entry
-                                        if (selectedType == RefundType.VOX_PRO) {
-                                            val tier = com.example.data.ProTier.fromRaw(entry.proTier)
-                                            amountDollarsInput = if (tier == com.example.data.ProTier.VIP_PRO) "15.99" else "7.99"
-                                        }
-                                    },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text(
+                            text = buildString {
+                                append("Immediately revokes active membership.")
+                                if (isSupportOnly) {
+                                    append(" A refund report is sent to App Admins.")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    // 1. User picker
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "1. Select User",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (selectedUser == null) {
+                            Text(
+                                text = "${filteredUsers.size} users · scroll",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (selectedUser == null) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    text = "Search name or @handle...",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("refund_user_search_input")
+                        )
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(132.dp)
+                                .testTag("refund_user_list"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                        ) {
+                            if (filteredUsers.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    val entryTier = entry.tierEnum()
                                     Text(
-                                        text = entry.displayName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
+                                        text = "No matching users",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (entryTier.isStaff()) {
-                                        StaffTierBadge(tier = entryTier)
-                                    } else if (entry.proMember || entry.proLifetime) {
-                                        val isVip = com.example.data.ProTier.fromRaw(entry.proTier) == com.example.data.ProTier.VIP_PRO
-                                        Text(
-                                            text = if (isVip) "VIP PRO" else "PRO",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isVip) MaterialTheme.colorScheme.secondary else VoiceCyan,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = userListState,
+                                    contentPadding = PaddingValues(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    items(
+                                        items = filteredUsers,
+                                        key = { it.userId.ifBlank { it.id } }
+                                    ) { entry ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    selectedUser = entry
+                                                    if (selectedType == RefundType.VOX_PRO) {
+                                                        val tier = com.example.data.ProTier.fromRaw(entry.proTier)
+                                                        amountDollarsInput = if (tier == com.example.data.ProTier.VIP_PRO) "15.99" else "7.99"
+                                                    }
+                                                },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                val entryTier = entry.tierEnum()
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = entry.effectiveDisplayName(),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (entry.handle.isNotBlank()) {
+                                                        Text(
+                                                            text = "@${entry.handle}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (entryTier.isStaff()) {
+                                                    StaffTierBadge(tier = entryTier)
+                                                } else if (entry.proMember || entry.proLifetime) {
+                                                    val isVip = com.example.data.ProTier.fromRaw(entry.proTier) == com.example.data.ProTier.VIP_PRO
+                                                    Text(
+                                                        text = if (isVip) "VIP PRO" else "PRO",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isVip) MaterialTheme.colorScheme.secondary else VoiceCyan,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
                         ) {
-                            Text(
-                                text = "${selectedUser!!.displayName} (@${selectedUser!!.handle})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                selectedUser = null
-                                selectedSub = null
-                                selectedTx = null
-                            }) {
-                                Text("Change")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${selectedUser!!.effectiveDisplayName()} (@${selectedUser!!.handle})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedUser = null
+                                        selectedSub = null
+                                        selectedTx = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Change", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
-                }
 
-                // 2. Refund type
-                Text("2. Refund Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    RefundType.entries.forEach { type ->
-                        FilterChip(
-                            selected = selectedType == type,
-                            onClick = {
-                                selectedType = type
-                                selectedSub = null
-                                selectedTx = null
-                                amountDollarsInput = when (type) {
-                                    RefundType.VOX_PRO -> "7.99"
-                                    RefundType.CREATOR_SUBSCRIPTION -> "15.00"
-                                    RefundType.PAID_DM -> "5.00"
-                                    RefundType.POINTS_TRANSACTION -> "5.00"
-                                }
-                            },
-                            label = { Text(type.label) },
-                            modifier = Modifier.testTag("refund_type_${type.name}")
-                        )
-                    }
-                }
-
-                if (selectedType == RefundType.CREATOR_SUBSCRIPTION && userSubs.isNotEmpty()) {
+                    // 2. Refund type
                     Text(
-                        text = "Active Creator Subscriptions (tap to select):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    userSubs.forEach { sub ->
-                        val picked = selectedSub?.id == sub.id
-                        FilterChip(
-                            selected = picked,
-                            onClick = {
-                                selectedSub = sub
-                                amountDollarsInput = String.format("%.2f", sub.priceCents / 100.0)
-                            },
-                            label = { Text("${sub.creatorName} (${formatUsdCents(sub.priceCents)})") }
-                        )
-                    }
-                }
-
-                if (userTransactions.isNotEmpty()) {
-                    Text(
-                        text = "Optional: Link Recent Purchase",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "2. Refund Type",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        userTransactions.forEach { tx ->
+                        RefundType.entries.forEach { type ->
                             FilterChip(
-                                selected = selectedTx?.id == tx.id,
+                                selected = selectedType == type,
                                 onClick = {
-                                    selectedTx = if (selectedTx?.id == tx.id) null else tx
-                                    if (selectedTx != null) {
-                                        amountDollarsInput = String.format("%.2f", tx.grossCents / 100.0)
+                                    selectedType = type
+                                    selectedSub = null
+                                    selectedTx = null
+                                    amountDollarsInput = when (type) {
+                                        RefundType.VOX_PRO -> "7.99"
+                                        RefundType.CREATOR_SUBSCRIPTION -> "15.00"
+                                        RefundType.PAID_DM -> "5.00"
+                                        RefundType.POINTS_TRANSACTION -> "5.00"
                                     }
                                 },
-                                label = { Text("${tx.typeEnum().label} (${formatUsdCents(tx.grossCents)})") }
+                                label = { Text(type.label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("refund_type_${type.name}")
                             )
                         }
                     }
+
+                    if (selectedType == RefundType.CREATOR_SUBSCRIPTION && userSubs.isNotEmpty()) {
+                        Text(
+                            text = "Active Creator Subscriptions (tap to select):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        userSubs.forEach { sub ->
+                            val picked = selectedSub?.id == sub.id
+                            FilterChip(
+                                selected = picked,
+                                onClick = {
+                                    selectedSub = sub
+                                    amountDollarsInput = String.format("%.2f", sub.priceCents / 100.0)
+                                },
+                                label = {
+                                    Text(
+                                        "${sub.creatorName} (${formatUsdCents(sub.priceCents)})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (userTransactions.isNotEmpty()) {
+                        Text(
+                            text = "Optional: Link Recent Purchase",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            userTransactions.forEach { tx ->
+                                FilterChip(
+                                    selected = selectedTx?.id == tx.id,
+                                    onClick = {
+                                        selectedTx = if (selectedTx?.id == tx.id) null else tx
+                                        if (selectedTx != null) {
+                                            amountDollarsInput = String.format("%.2f", tx.grossCents / 100.0)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            "${tx.typeEnum().label} (${formatUsdCents(tx.grossCents)})",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = amountDollarsInput,
+                        onValueChange = { raw ->
+                            if (raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) amountDollarsInput = raw
+                        },
+                        label = { Text("Refund Amount (USD)", style = MaterialTheme.typography.labelSmall) },
+                        prefix = { Text("$", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("refund_amount_input")
+                    )
+
+                    OutlinedTextField(
+                        value = reasonInput,
+                        onValueChange = { reasonInput = it.take(300) },
+                        label = { Text("Refund Reason (required)", style = MaterialTheme.typography.labelSmall) },
+                        placeholder = {
+                            Text(
+                                "e.g., Accidental renewal or support request",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 3,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("refund_reason_input")
+                    )
                 }
 
-                OutlinedTextField(
-                    value = amountDollarsInput,
-                    onValueChange = { raw ->
-                        if (raw.matches(Regex("^\\d*\\.?\\d{0,2}$"))) amountDollarsInput = raw
-                    },
-                    label = { Text("Refund Amount (USD)") },
-                    prefix = { Text("$") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("refund_amount_input")
-                )
-
-                OutlinedTextField(
-                    value = reasonInput,
-                    onValueChange = { reasonInput = it.take(300) },
-                    label = { Text("Refund Reason (required)") },
-                    placeholder = { Text("e.g., Accidental renewal or billing support request") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("refund_reason_input")
-                )
-            }
-        },
-        confirmButton = {
-            val target = selectedUser
-            val cents = ((amountDollarsInput.toDoubleOrNull() ?: 0.0) * 100.0).toLong().coerceAtLeast(0L)
-            Button(
-                onClick = {
-                    val user = target ?: return@Button
-                    val label = when {
-                        selectedSub != null -> "Creator Sub: ${selectedSub!!.creatorName}"
-                        selectedTx != null -> selectedTx!!.typeEnum().label
-                        else -> selectedType.label
+                // Compact pinned footer buttons
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Cancel", style = MaterialTheme.typography.labelLarge)
                     }
-                    onConfirmRefund(
-                        user.userId,
-                        user.displayName,
-                        selectedType,
-                        label,
-                        cents,
-                        selectedTx?.id.orEmpty(),
-                        selectedSub?.id.orEmpty(),
-                        reasonInput.trim()
-                    )
-                },
-                enabled = target != null && reasonInput.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.White),
-                modifier = Modifier.testTag("confirm_issue_refund_button")
-            ) {
-                Text("Confirm Refund")
+                    Spacer(Modifier.width(6.dp))
+                    val target = selectedUser
+                    val cents = ((amountDollarsInput.toDoubleOrNull() ?: 0.0) * 100.0).toLong().coerceAtLeast(0L)
+                    Button(
+                        onClick = {
+                            val user = target ?: return@Button
+                            val label = when {
+                                selectedSub != null -> "Creator Sub: ${selectedSub!!.creatorName}"
+                                selectedTx != null -> selectedTx!!.typeEnum().label
+                                else -> selectedType.label
+                            }
+                            onConfirmRefund(
+                                user.userId,
+                                user.effectiveDisplayName(),
+                                selectedType,
+                                label,
+                                cents,
+                                selectedTx?.id.orEmpty(),
+                                selectedSub?.id.orEmpty(),
+                                reasonInput.trim()
+                            )
+                        },
+                        enabled = target != null && reasonInput.trim().isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("confirm_issue_refund_button")
+                    ) {
+                        Text("Confirm Refund", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1823,6 +1982,8 @@ private fun CompactPerkGrantConfirmDialog(
     var selectedSpotlightColor by remember { mutableStateOf(SpotlightFrameColor.ELECTRIC_CYAN) }
     var selectedPttTheme by remember { mutableStateOf(PttThemeStyle.NEON_MAGENTA) }
     var selectedPttChirp by remember { mutableStateOf(PttChirpStyle.ROGER_BEEP) }
+    var selectedPttPack by remember { mutableStateOf(MinutePackType.PTT_100) }
+    var selectedVoicePack by remember { mutableStateOf(MinutePackType.VOICE_100) }
     var pointsInput by remember { mutableStateOf("10") }
     var reasonInput by remember { mutableStateOf("") }
 
@@ -1837,6 +1998,8 @@ private fun CompactPerkGrantConfirmDialog(
         AppPerkType.SPOTLIGHT_FRAME_24H -> selectedSpotlightColor.primaryHex
         AppPerkType.PTT_THEME -> selectedPttTheme.id
         AppPerkType.PTT_CHIRP -> selectedPttChirp.id
+        AppPerkType.PTT_MINUTES_PACK -> selectedPttPack.name
+        AppPerkType.VOICE_MINUTES_PACK -> selectedVoicePack.name
         else -> ""
     }
     val pts = pointsInput.toLongOrNull()?.coerceIn(1L, 10_000L) ?: 5L
@@ -1967,6 +2130,62 @@ private fun CompactPerkGrantConfirmDialog(
                                 )
                             }
                         }
+                    }
+                    AppPerkType.PTT_MINUTES_PACK -> {
+                        Text("PTT Minute Pack", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            MinutePackType.pttPacks().forEach { pack ->
+                                FilterChip(
+                                    selected = selectedPttPack == pack,
+                                    onClick = { selectedPttPack = pack },
+                                    label = { Text("${pack.primaryMinutes}m (${pack.priceLabel})") }
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedPttPack.perkSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VoiceCyan
+                        )
+                    }
+                    AppPerkType.VOICE_MINUTES_PACK -> {
+                        Text("Voice Call Minute Pack", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            MinutePackType.voicePacks().forEach { pack ->
+                                FilterChip(
+                                    selected = selectedVoicePack == pack,
+                                    onClick = { selectedVoicePack = pack },
+                                    label = { Text("${pack.primaryMinutes}m (${pack.priceLabel})") }
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedVoicePack.perkSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SafetyEmerald
+                        )
+                    }
+                    AppPerkType.TEMP_NAME_COLOR_7D -> {
+                        Text(
+                            text = "Unlocks the custom username color picker for 7 days.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ModAmber
+                        )
+                    }
+                    AppPerkType.TEMP_VIP_BADGE_7D -> {
+                        Text(
+                            text = "Displays a gold VIP badge next to the user's name for 7 days.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ModAmber
+                        )
                     }
                     AppPerkType.BONUS_POINTS -> {
                         OutlinedTextField(

@@ -1300,6 +1300,33 @@ fun RoomScreen(
                             }
                         }
 
+                        val roomVttTargetKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}room_${activeRoom.id}"
+                        com.example.ui.components.RegisterVolumeDownVttWindowTarget(
+                            targetKey = roomVttTargetKey,
+                            enabled = !isMicActive && !isCurrentlyInvisible && !isPttActive,
+                            onTranscriptReady = { spoken ->
+                                val maxLen = ChatMessage.maxMessageLengthFor(staffCapabilities.tier)
+                                val combined = if (messageInput.isBlank()) {
+                                    spoken.trim()
+                                } else {
+                                    "${messageInput.trim()} ${spoken.trim()}"
+                                }.take(maxLen).trim()
+                                if (combined.isNotEmpty()) {
+                                    if (slowModeCountdown > 0) {
+                                        messageInput = combined
+                                    } else {
+                                        viewModel.sendChatMessage(combined, userProfile)
+                                        messageInput = ""
+                                    }
+                                }
+                            }
+                        )
+                        com.example.ui.components.InlineVolumeDownVttListeningBar(
+                            targetKey = roomVttTargetKey,
+                            destinationLabel = "room chat",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+
                         // Bottom Real-Time Chat Input + Voice/Video Stage Control Deck
                         RoomBottomDock(
                             room = activeRoom,
@@ -2235,28 +2262,61 @@ fun RoomScreen(
         val isOwnMessage = targetMsg.senderId == viewModel.currentUserId
         val isPinnedTarget = activeRoomNow?.pinnedMessageId == targetMsg.id
 
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { longPressMessageTarget = null },
-            title = {
-                Text(
-                    text = "Message Options",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "${targetMsg.senderName}: \"${shareableText.take(100)}\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            com.example.ui.components.EnableVolumeDownPttInDialog()
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .widthIn(max = 264.dp)
+                    .testTag("room_message_options_dialog")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${targetMsg.senderName}: \"${shareableText.take(100)}\"",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 2.dp, end = 4.dp)
+                        )
+                        IconButton(
+                            onClick = { longPressMessageTarget = null },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("room_message_options_close")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close message options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Button(
                             onClick = {
@@ -2268,8 +2328,8 @@ fun RoomScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = MaterialTheme.colorScheme.onSurface
                             ),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -2278,12 +2338,13 @@ fun RoomScreen(
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = "Copy message",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Copy",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         }
                         Button(
@@ -2301,8 +2362,8 @@ fun RoomScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = MaterialTheme.colorScheme.onSurface
                             ),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -2311,49 +2372,55 @@ fun RoomScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = "Share message",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Share",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            longPressMessageTarget = null
-                            if (isPinnedTarget) {
-                                viewModel.unpinMessage()
-                            } else {
-                                viewModel.pinMessage(targetMsg, userProfile.effectiveDisplayName())
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("room_pin_message_button")
+                    val canEditOwnRoomMsg = isOwnMessage && targetMsg.messageTypeEnum() == MessageType.TEXT && !targetMsg.deletedByMod
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = if (isPinnedTarget) "Unpin message" else "Pin message",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isPinnedTarget) "Unpin Message" else "Pin Message",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-
-                    if (isOwnMessage) {
-                        if (targetMsg.messageTypeEnum() == MessageType.TEXT && !targetMsg.deletedByMod) {
+                        Button(
+                            onClick = {
+                                longPressMessageTarget = null
+                                if (isPinnedTarget) {
+                                    viewModel.unpinMessage()
+                                } else {
+                                    viewModel.pinMessage(targetMsg, userProfile.effectiveDisplayName())
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("room_pin_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinnedTarget) "Unpin message" else "Pin message",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (isPinnedTarget) "Unpin" else "Pin",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+                        if (canEditOwnRoomMsg) {
                             Button(
                                 onClick = {
                                     longPressMessageTarget = null
@@ -2363,118 +2430,134 @@ fun RoomScreen(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                 ),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .height(48.dp)
                                     .testTag("room_edit_own_message_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
                                     contentDescription = "Edit my message",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "Edit Message",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        } else if (!isOwnMessage) {
+                            Button(
+                                onClick = {
+                                    longPressMessageTarget = null
+                                    val p = participants.firstOrNull { it.userId == targetMsg.senderId }
+                                    reportTarget = ActionTarget(
+                                        userId = targetMsg.senderId,
+                                        displayName = targetMsg.senderName,
+                                        tier = p?.staffTierEnum() ?: targetMsg.senderTierEnum(),
+                                        participant = p,
+                                        message = targetMsg
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("room_report_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Report message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Report",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
                                 )
                             }
                         }
-                        Button(
-                            onClick = {
-                                longPressMessageTarget = null
-                                viewModel.deleteOwnMessage(targetMsg)
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("room_delete_own_message_button")
+                    }
+
+                    if (isOwnMessage) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete my message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Delete My Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                longPressMessageTarget = null
-                                val p = participants.firstOrNull { it.userId == targetMsg.senderId }
-                                reportTarget = ActionTarget(
-                                    userId = targetMsg.senderId,
-                                    displayName = targetMsg.senderName,
-                                    tier = p?.staffTierEnum() ?: targetMsg.senderTierEnum(),
-                                    participant = p,
-                                    message = targetMsg
+                            Button(
+                                onClick = {
+                                    longPressMessageTarget = null
+                                    viewModel.deleteOwnMessage(targetMsg)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral.copy(alpha = 0.14f),
+                                    contentColor = LiveCoral
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("room_delete_own_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete my message",
+                                    modifier = Modifier.size(15.dp)
                                 )
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ModAmber.copy(alpha = 0.14f),
-                                contentColor = ModAmber
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("room_report_own_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = "Report message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Report Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Delete",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    longPressMessageTarget = null
+                                    val p = participants.firstOrNull { it.userId == targetMsg.senderId }
+                                    reportTarget = ActionTarget(
+                                        userId = targetMsg.senderId,
+                                        displayName = targetMsg.senderName,
+                                        tier = p?.staffTierEnum() ?: targetMsg.senderTierEnum(),
+                                        participant = p,
+                                        message = targetMsg
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ModAmber.copy(alpha = 0.14f),
+                                    contentColor = ModAmber
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("room_report_own_message_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Flag,
+                                    contentDescription = "Report message",
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Report",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
                         }
                     } else {
-                        Button(
-                            onClick = {
-                                longPressMessageTarget = null
-                                val p = participants.firstOrNull { it.userId == targetMsg.senderId }
-                                reportTarget = ActionTarget(
-                                    userId = targetMsg.senderId,
-                                    displayName = targetMsg.senderName,
-                                    tier = p?.staffTierEnum() ?: targetMsg.senderTierEnum(),
-                                    participant = p,
-                                    message = targetMsg
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LiveCoral.copy(alpha = 0.14f),
-                                contentColor = LiveCoral
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("room_report_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = "Report message",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Report Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-
                         if (room?.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier) == true) {
                             Button(
                                 onClick = {
@@ -2485,7 +2568,8 @@ fun RoomScreen(
                                     containerColor = ModAmber.copy(alpha = 0.16f),
                                     contentColor = ModAmber
                                 ),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -2494,12 +2578,13 @@ fun RoomScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Gavel,
                                     contentDescription = "Remove message as moderator",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Remove Message (Mod)",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    text = "Remove (Mod)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -2516,7 +2601,8 @@ fun RoomScreen(
                                     message = targetMsg
                                 )
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -2525,25 +2611,20 @@ fun RoomScreen(
                             Icon(
                                 imageVector = Icons.Rounded.ManageAccounts,
                                 contentDescription = "User profile and moderation options",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "User Options (${targetMsg.senderName})",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                text = "User (${targetMsg.senderName})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { longPressMessageTarget = null }) {
-                    Text("Close")
-                }
             }
-        )
+        }
     }
 
     editingMessageTarget?.let { editMsg ->
@@ -3318,9 +3399,7 @@ private fun StageSection(
                                                     .testTag("room_user_listener_speaker_${p.userId}")
                                             )
                                         }
-                                        if (tier != StaffTier.USER) {
-                                            StaffTierBadge(tier = tier)
-                                        }
+                                        StaffTierBadge(tier = tier, userId = p.userId)
                                     }
                                     if (!tier.isStaff() && p.roleEnum() != ParticipantRole.LISTENER) {
                                         RolePillBadge(role = p.roleEnum())
@@ -3905,7 +3984,7 @@ private fun ChatMessageBubble(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.openReportUsernameBorder(message.senderId)
                             )
-                            StaffTierBadge(tier = senderTier)
+                            StaffTierBadge(tier = senderTier, userId = message.senderId)
                             if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
                                 RolePillBadge(role = role)
                             }

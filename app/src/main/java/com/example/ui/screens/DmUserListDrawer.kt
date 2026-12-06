@@ -711,7 +711,7 @@ private fun DmUserListRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 3.dp)
                 ) {
-                    StaffTierBadge(tier = member.staffTier)
+                    StaffTierBadge(tier = member.staffTier, userId = member.uid)
                     val roleLabel = when {
                         member.staffTier.isStaff() -> null
                         member.isGroupAdmin -> "Group Admin"

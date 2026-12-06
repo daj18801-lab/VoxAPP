@@ -172,6 +172,7 @@ import com.example.ui.components.AdminConsoleCommandChrome
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
 import com.example.ui.components.AdminMembershipTallyBanner
+import com.example.ui.components.AdminMinutePacksBillingCard
 import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
@@ -2502,6 +2503,15 @@ fun SafetyScreen(
                                 }
                             )
                         }
+                        item(key = "admin_billing_minute_packs_section") {
+                            AdminMinutePacksBillingCard(
+                                allTransactions = allTransactions,
+                                allUsers = allUsers,
+                                collapsible = true,
+                                expanded = billingRevenueExpanded,
+                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded }
+                            )
+                        }
                         item(key = "admin_global_vip_pro_giveaway_perks_tab") {
                             GlobalVipProGiveawayAdminCard(
                                 appConfig = appConfig,
@@ -3735,6 +3745,16 @@ fun SafetyScreen(
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
                             )
                         }
+                    }
+                    item(key = "staff_minute_packs_perks_summary") {
+                        var staffMinutePacksExpanded by remember { mutableStateOf(false) }
+                        AdminMinutePacksBillingCard(
+                            allTransactions = allTransactions,
+                            allUsers = allUsers,
+                            collapsible = true,
+                            expanded = staffMinutePacksExpanded,
+                            onToggleExpanded = { staffMinutePacksExpanded = !staffMinutePacksExpanded }
+                        )
                     }
                     item(key = "staff_app_perks_section") {
                         AppPerkGrantsSection(

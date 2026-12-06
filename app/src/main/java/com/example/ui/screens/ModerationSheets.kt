@@ -1097,13 +1097,15 @@ private fun ParticipantRosterRow(
                 val showRolePill = !participant.invisible &&
                     !tier.isStaff() &&
                     participant.roleEnum() != ParticipantRole.LISTENER
-                if (tier.isStaff() || showRolePill || !statusLabel.isNullOrBlank()) {
+                val hasVipBadge = !tier.isStaff() &&
+                    participant.userId in com.example.ui.components.LocalVipBadgeUserIds.current
+                if (tier.isStaff() || hasVipBadge || showRolePill || !statusLabel.isNullOrBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(top = 3.dp)
                     ) {
-                        StaffTierBadge(tier = tier)
+                        StaffTierBadge(tier = tier, userId = participant.userId)
                         if (showRolePill) {
                             RolePillBadge(role = participant.roleEnum())
                         }

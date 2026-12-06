@@ -20,7 +20,11 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
@@ -127,6 +131,9 @@ class PrivateCallForegroundService : Service() {
     private var lastVolumeDownPulseMs: Long = 0L
     private var isBackgroundVolumeDownPttHeld: Boolean = false
     private var backgroundVolumeMediaSession: MediaSession? = null
+    private var bgVolumeAudioFocusRequest: AudioFocusRequest? = null
+    private var bgVolumeAudioFocusLegacyListener: AudioManager.OnAudioFocusChangeListener? = null
+    private var volumeSessionKeepAliveJob: Job? = null
     private var backgroundVolumeModeJob: Job? = null
     private var volumeModeGuardJob: Job? = null
     private val isBackgroundVolumeDownHeldFlow = MutableStateFlow(false)
@@ -140,91 +147,105 @@ class PrivateCallForegroundService : Service() {
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action ?: return
-            isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
-            syncOverlaysNow()
-            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
-                if (volumePttReceiverRegistered) {
-                    reassertBackgroundVolumeMediaSession()
+            runCatching {
+                val action = intent?.action ?: return
+                isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
+                syncOverlaysNow()
+                if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                    if (volumePttReceiverRegistered) {
+                        reassertBackgroundVolumeMediaSession()
+                    }
                 }
-            }
-            if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
-            if (action == Intent.ACTION_SCREEN_OFF) {
-                // User turned screen off again — re-arm lock screen PTT for this lock cycle
-                LockScreenPttActivity.dismissedUntilNextScreenOff = false
-            }
-            if (!isPttMode) return
-            if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@PrivateCallForegroundService)) return
-            if (action == Intent.ACTION_SCREEN_ON) {
+                if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
+                if (action == Intent.ACTION_SCREEN_OFF) {
+                    // User turned screen off again — re-arm lock screen PTT for this lock cycle
+                    LockScreenPttActivity.dismissedUntilNextScreenOff = false
+                }
+                if (!isPttMode) return
+                if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@PrivateCallForegroundService)) return
+                if (action == Intent.ACTION_SCREEN_ON) {
+                    if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
+                    val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+                    if (km != null && !km.isKeyguardLocked) return
+                }
                 if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
-                val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
-                if (km != null && !km.isKeyguardLocked) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastLockScreenLaunchMs < 1_500L) return
+                lastLockScreenLaunchMs = now
+                launchLockScreenPttActivity()
+            }.onFailure { err ->
+                Log.w(TAG, "Ignored error in screenOffReceiver", err)
             }
-            if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastLockScreenLaunchMs < 1_500L) return
-            lastLockScreenLaunchMs = now
-            launchLockScreenPttActivity()
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action
-        val threadId = intent?.getStringExtra(EXTRA_THREAD_ID).orEmpty().ifBlank { currentThreadId }
-        val peerName = intent?.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { currentPeerName }
+        if (intent == null) {
+            // Never restart a microphone FGS from the background with a null intent
+            cleanupAndStopForTimeoutOrReset()
+            return START_NOT_STICKY
+        }
+
+        val action = intent.action
+        val threadId = intent.getStringExtra(EXTRA_THREAD_ID).orEmpty().ifBlank { currentThreadId }
+        val peerName = intent.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { currentPeerName }
 
         when (action) {
             ACTION_END_CALL -> {
-                if (isPttMode) {
-                    LivePttSessionManager.endPttSessionAndDisableInThread(
-                        context = this,
-                        threadId = threadId.ifBlank { null },
-                        disconnectAllDmThreads = true,
-                        notifyDmUsers = true
-                    )
-                } else if (threadId.isNotBlank()) {
-                    _endCallEvents.tryEmit(threadId)
+                runCatching {
+                    if (isPttMode) {
+                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                            context = this,
+                            threadId = threadId.ifBlank { null },
+                            disconnectAllDmThreads = true,
+                            notifyDmUsers = true
+                        )
+                    } else if (threadId.isNotBlank()) {
+                        _endCallEvents.tryEmit(threadId)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal error while ending call/PTT from notification action", err)
                 }
-                removeCloseConfirmOverlay()
-                removeFloatingBannerOverlay()
-                removeFloatingOverlay()
-                stopOverlayPolicyObserver()
-                stopBackgroundVolumePttObserver()
-                unregisterScreenOffReceiver()
-                releaseKeepAwakeLocks()
-                stopForegroundCompat()
-                stopSelf()
+                cleanupAndStopForTimeoutOrReset()
                 return START_NOT_STICKY
             }
 
             ACTION_TOGGLE_PTT -> {
-                LivePttSessionManager.handleNotificationTalkLive(
-                    context = this,
-                    threadId = threadId,
-                    peerName = peerName
-                )
-                return START_STICKY
+                runCatching {
+                    LivePttSessionManager.handleNotificationTalkLive(
+                        context = this,
+                        threadId = threadId,
+                        peerName = peerName
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal error handling notification PTT toggle", err)
+                }
+                return START_NOT_STICKY
             }
 
             ACTION_HIDE_FLOATING_PTT -> {
-                overlayDismissedByUserForBackgroundCycle = false
-                removeCloseConfirmOverlay()
-                removeFloatingOverlay()
-                syncOverlaysNow()
-                return START_STICKY
+                runCatching {
+                    overlayDismissedByUserForBackgroundCycle = false
+                    removeCloseConfirmOverlay()
+                    removeFloatingOverlay()
+                    syncOverlaysNow()
+                }
+                return START_NOT_STICKY
             }
 
             ACTION_REFRESH_OVERLAY_VISIBILITY -> {
-                isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
-                syncOverlaysNow()
-                return START_STICKY
+                runCatching {
+                    isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
+                    syncOverlaysNow()
+                }
+                return START_NOT_STICKY
             }
 
             ACTION_REFRESH_WAKE_LOCK -> {
-                syncKeepAwakeLocks()
-                return START_STICKY
+                runCatching { syncKeepAwakeLocks() }
+                return START_NOT_STICKY
             }
         }
 
@@ -429,7 +450,29 @@ class PrivateCallForegroundService : Service() {
             removeFloatingOverlay()
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun cleanupAndStopForTimeoutOrReset() {
+        runCatching { removeCloseConfirmOverlay() }
+        runCatching { removeFloatingBannerOverlay() }
+        runCatching { removeFloatingOverlay() }
+        runCatching { stopOverlayPolicyObserver() }
+        runCatching { stopBackgroundVolumePttObserver() }
+        runCatching { unregisterScreenOffReceiver() }
+        runCatching { releaseKeepAwakeLocks() }
+        stopForegroundCompat()
+        runCatching { stopSelf() }
+    }
+
+    override fun onTimeout(startId: Int) {
+        Log.w(TAG, "PrivateCallForegroundService hit system FGS timeout (startId=$startId); stopping cleanly")
+        cleanupAndStopForTimeoutOrReset()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "PrivateCallForegroundService hit system FGS timeout (startId=$startId, type=$fgsType); stopping cleanly")
+        cleanupAndStopForTimeoutOrReset()
     }
 
     private fun syncKeepAwakeLocks() {
@@ -534,18 +577,22 @@ class PrivateCallForegroundService : Service() {
 
     private val volumeChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_VOLUME_CHANGED) return
-            if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
-            if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this@PrivateCallForegroundService)) return
+            runCatching {
+                if (intent?.action != ACTION_VOLUME_CHANGED) return
+                if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
+                if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this@PrivateCallForegroundService)) return
 
-            val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
-            if (!isMonitoredStream(stream)) return
+                val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                if (!isMonitoredStream(stream)) return
 
-            val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
-            val prevVol = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
-            if (newVol < 0) return
+                val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
+                val prevVol = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
+                if (newVol < 0) return
 
-            handleObservedStreamVolume(stream = stream, currentVol = newVol, prevVol = prevVol)
+                handleObservedStreamVolume(stream = stream, currentVol = newVol, prevVol = prevVol)
+            }.onFailure { err ->
+                Log.w(TAG, "Ignored error in volumeChangedReceiver", err)
+            }
         }
     }
 
@@ -614,6 +661,7 @@ class PrivateCallForegroundService : Service() {
                     }
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
+                reassertBackgroundVolumeMediaSession()
                 if (nowMs - lastVolumeDownPulseMs >= 30L || !isBackgroundVolumeDownPttHeld) {
                     lastVolumeDownPulseMs = nowMs
                     handleBackgroundVolumeDownPulse()
@@ -632,22 +680,25 @@ class PrivateCallForegroundService : Service() {
         if (stream == AudioManager.STREAM_RING || stream == AudioManager.STREAM_NOTIFICATION) {
             return currentVol
         }
-        val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            audioManager.getStreamMinVolume(stream)
-        } else {
-            0
-        }
-        val maxVol = audioManager.getStreamMaxVolume(stream)
-        if (currentVol <= minVol && maxVol > minVol) {
-            val bumpedVol = minVol + 1
-            if (!minBumpedOriginalVolumeByStream.containsKey(stream)) {
-                minBumpedOriginalVolumeByStream[stream] = currentVol
+        return runCatching {
+            val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching { audioManager.getStreamMinVolume(stream) }.getOrDefault(0)
+            } else {
+                0
             }
-            restoringUntilMsByStream[stream] = SystemClock.elapsedRealtime() + 600L
-            runCatching { audioManager.setStreamVolume(stream, bumpedVol, 0) }
-            return bumpedVol
-        }
-        return currentVol
+            val maxVol = audioManager.getStreamMaxVolume(stream)
+            if (currentVol <= minVol && maxVol > minVol) {
+                val bumpedVol = minVol + 1
+                if (!minBumpedOriginalVolumeByStream.containsKey(stream)) {
+                    minBumpedOriginalVolumeByStream[stream] = currentVol
+                }
+                restoringUntilMsByStream[stream] = SystemClock.elapsedRealtime() + 600L
+                runCatching { audioManager.setStreamVolume(stream, bumpedVol, 0) }
+                bumpedVol
+            } else {
+                currentVol
+            }
+        }.getOrDefault(currentVol)
     }
 
     private fun scanMonitoredStreamsForVolumeChange() {
@@ -717,7 +768,9 @@ class PrivateCallForegroundService : Service() {
                 LivePttSessionManager.activeThreadId,
                 currentThreadIdFlow
             ) { activeTid, serviceTid ->
-                !activeTid.isNullOrBlank() || serviceTid.isNotBlank()
+                !activeTid.isNullOrBlank() ||
+                    serviceTid.isNotBlank() ||
+                    LivePttSessionManager.getSavedLastThreadId(this@PrivateCallForegroundService).isNotBlank()
             }
             combine(
                 LivePttSessionManager.isAppInBackground,
@@ -742,7 +795,11 @@ class PrivateCallForegroundService : Service() {
             LivePttSessionManager.isAppInBackground.value &&
             DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
-            (!LivePttSessionManager.activeThreadId.value.isNullOrBlank() || currentThreadId.isNotBlank())
+            (
+                !LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
+                    currentThreadId.isNotBlank() ||
+                    LivePttSessionManager.getSavedLastThreadId(this).isNotBlank()
+                )
         if (!shouldArm) return
         if (!volumePttReceiverRegistered) {
             activateBackgroundVolumePttMonitor()
@@ -792,6 +849,8 @@ class PrivateCallForegroundService : Service() {
                 currentRoute != AudioOutputRoute.BLUETOOTH
             enforceNormalAudioModeNow(currentRoute)
 
+            requestBackgroundVolumeAudioFocus()
+            primeMediaSessionStackWithSilentAudioTrack()
             startBackgroundVolumeMediaSession()
             startBackgroundVolumeModeCoordinator()
             registerBackgroundAudioModeGuard()
@@ -809,7 +868,8 @@ class PrivateCallForegroundService : Service() {
             // for OEMs where VolumeProvider is bypassed.
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
-                    scanMonitoredStreamsForVolumeChange()
+                    runCatching { scanMonitoredStreamsForVolumeChange() }
+                        .onFailure { err -> Log.w(TAG, "Ignored error in volumeSettingsObserver", err) }
                 }
             }
             runCatching {
@@ -823,10 +883,12 @@ class PrivateCallForegroundService : Service() {
 
             // Start lightweight standby volume watcher so even on Android 12-16 OEMs or
             // Bluetooth/Earpiece routes where VolumeProvider AND VOLUME_CHANGED_ACTION are
-            // suppressed, any Volume Down press is caught and restored within <=40ms.
+            // suppressed, any Volume Down press is caught and restored within <=20ms.
             startVolumeStandbyWatchLoop()
 
-            // Re-assert MediaSession priority after audio routing settles.
+            // Re-assert MediaSession priority after audio routing settles, and keep it fresh
+            // periodically while screen is interactive so switching between background apps
+            // does not cause Android to drop VOX's hardware Volume Down override.
             volumeSessionReassertJob?.cancel()
             volumeSessionReassertJob = serviceScope.launch {
                 for (delayMs in longArrayOf(120L, 420L, 1_000L)) {
@@ -835,8 +897,116 @@ class PrivateCallForegroundService : Service() {
                     reassertBackgroundVolumeMediaSession()
                 }
             }
+            volumeSessionKeepAliveJob?.cancel()
+            volumeSessionKeepAliveJob = serviceScope.launch {
+                val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+                while (isActive && volumePttReceiverRegistered) {
+                    delay(12_000L)
+                    if (!volumePttReceiverRegistered) break
+                    if (!isBackgroundVolumeDownPttHeld && powerManager?.isInteractive != false) {
+                        reassertBackgroundVolumeMediaSession()
+                    }
+                }
+            }
         } catch (err: Exception) {
             Log.w(TAG, "Unable to activate background Volume Down PTT monitor", err)
+        }
+    }
+
+    private fun requestBackgroundVolumeAudioFocus() {
+        runCatching {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return@runCatching
+            val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+                if (focusChange == AudioManager.AUDIOFOCUS_GAIN && volumePttReceiverRegistered) {
+                    mainHandler.post { reassertBackgroundVolumeMediaSession() }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(listener, mainHandler)
+                    .build()
+                bgVolumeAudioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                bgVolumeAudioFocusLegacyListener = listener
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    listener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "requestBackgroundVolumeAudioFocus skipped: ${err.message}")
+        }
+    }
+
+    private fun abandonBackgroundVolumeAudioFocus() {
+        runCatching {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return@runCatching
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                bgVolumeAudioFocusRequest?.let { req ->
+                    audioManager.abandonAudioFocusRequest(req)
+                }
+                bgVolumeAudioFocusRequest = null
+            } else {
+                bgVolumeAudioFocusLegacyListener?.let { listener ->
+                    @Suppress("DEPRECATION")
+                    audioManager.abandonAudioFocus(listener)
+                }
+                bgVolumeAudioFocusLegacyListener = null
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "abandonBackgroundVolumeAudioFocus skipped: ${err.message}")
+        }
+    }
+
+    /**
+     * Plays a brief (~60ms) zero-amplitude PCM silent buffer on USAGE_MEDIA so Android 10-16's
+     * MediaSessionStack promotes VOX's active MediaSession to top hardware volume-key priority.
+     */
+    private fun primeMediaSessionStackWithSilentAudioTrack() {
+        serviceScope.launch(Dispatchers.Default) {
+            var track: AudioTrack? = null
+            runCatching {
+                val sampleRate = 8_000
+                val silentSamples = ShortArray((sampleRate * 60) / 1_000) // 60ms of pure digital silence
+                val byteCount = silentSamples.size * 2
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(byteCount)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val format = AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build()
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track?.write(silentSamples, 0, silentSamples.size)
+                track?.play()
+                delay(80L)
+            }.onFailure { err ->
+                Log.w(TAG, "Silent MediaSession prime skipped: ${err.message}")
+            }
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
         }
     }
 
@@ -890,21 +1060,34 @@ class PrivateCallForegroundService : Service() {
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, currentPeerName.ifBlank { "Walkie-Talkie" })
                     .build()
             )
-            val volumeProvider = object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
+            val volumeProvider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 100, 50) {
                 override fun onAdjustVolume(direction: Int) {
-                    // Keep centered so Android never clamps volume at 0 or 100.
-                    currentVolume = 50
+                    // Keep centered at 50 so Android never clamps volume at 0 or 100.
+                    if (currentVolume != 50) {
+                        currentVolume = 50
+                    }
                     mainHandler.post {
-                        handleMediaSessionVolumeAdjust(direction)
+                        runCatching { handleMediaSessionVolumeAdjust(direction) }
+                            .onFailure { err -> Log.w(TAG, "Ignored error in MediaSession VolumeProvider", err) }
                     }
                 }
 
                 override fun onSetVolumeTo(volume: Int) {
-                    val delta = volume - currentVolume
-                    currentVolume = 50
-                    if (delta != 0) {
-                        mainHandler.post {
-                            handleMediaSessionVolumeAdjust(if (delta < 0) -1 else 1)
+                    val delta = volume - 50
+                    if (currentVolume != 50) {
+                        currentVolume = 50
+                    }
+                    mainHandler.post {
+                        runCatching {
+                            handleMediaSessionVolumeAdjust(
+                                when {
+                                    delta < 0 -> -1
+                                    delta > 0 -> 1
+                                    else -> 0
+                                }
+                            )
+                        }.onFailure { err ->
+                            Log.w(TAG, "Ignored error in MediaSession onSetVolumeTo", err)
                         }
                     }
                 }
@@ -1042,6 +1225,10 @@ class PrivateCallForegroundService : Service() {
                 lastVolumeDownPulseMs = nowMs
                 handleBackgroundVolumeDownPulse()
             }
+            direction == 0 && isBackgroundVolumeDownPttHeld -> {
+                // Android sends ADJUST_SAME (0) on hardware Volume Down key release (ACTION_UP).
+                releaseBackgroundVolumeDownPttIfHeld()
+            }
             direction > 0 && !isBackgroundVolumeDownPttHeld -> {
                 // Keep hardware Volume Up functional when not holding Volume Down PTT.
                 val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return@runCatching
@@ -1067,7 +1254,7 @@ class PrivateCallForegroundService : Service() {
                     scanMonitoredStreamsForVolumeChange()
                 }
                 val screenInteractive = powerManager?.isInteractive != false
-                delay(if (screenInteractive) 40L else 250L)
+                delay(if (screenInteractive) 20L else 200L)
             }
         }
     }
@@ -1157,10 +1344,13 @@ class PrivateCallForegroundService : Service() {
         volumeStandbyWatchJob = null
         volumeSessionReassertJob?.cancel()
         volumeSessionReassertJob = null
+        volumeSessionKeepAliveJob?.cancel()
+        volumeSessionKeepAliveJob = null
         unregisterBackgroundAudioModeGuard()
         backgroundVolumeModeJob?.cancel()
         backgroundVolumeModeJob = null
         releaseBackgroundVolumeMediaSession()
+        abandonBackgroundVolumeAudioFocus()
         LivePttSessionManager.suppressInCommModeForBgVolumePtt = false
         postReleaseRestoreJob?.cancel()
         postReleaseRestoreJob = null
@@ -2378,8 +2568,7 @@ class PrivateCallForegroundService : Service() {
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
 
-        private fun canStartForegroundNow(appContext: Context): Boolean {
-            if (isRunning) return true
+        private fun canLaunchNewForegroundService(appContext: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
                 !hasMicrophonePermission(appContext)
             ) {
@@ -2395,16 +2584,31 @@ class PrivateCallForegroundService : Service() {
             return true
         }
 
+        private fun canStartForegroundNow(appContext: Context): Boolean {
+            if (isRunning) return true
+            return canLaunchNewForegroundService(appContext)
+        }
+
         private fun dispatchServiceIntent(appContext: Context, intent: Intent) {
             if (isRunning) {
                 runCatching { appContext.startService(intent) }
-                    .onFailure {
-                        if (canStartForegroundNow(appContext)) {
-                            ContextCompat.startForegroundService(appContext, intent)
+                    .onFailure { err ->
+                        Log.w(TAG, "startService failed while isRunning=true; clearing stale running state", err)
+                        isRunning = false
+                        if (canLaunchNewForegroundService(appContext)) {
+                            runCatching {
+                                ContextCompat.startForegroundService(appContext, intent)
+                            }.onFailure { fgsErr ->
+                                Log.w(TAG, "Fallback startForegroundService failed", fgsErr)
+                            }
                         }
                     }
-            } else if (canStartForegroundNow(appContext)) {
-                ContextCompat.startForegroundService(appContext, intent)
+            } else if (canLaunchNewForegroundService(appContext)) {
+                runCatching {
+                    ContextCompat.startForegroundService(appContext, intent)
+                }.onFailure { err ->
+                    Log.w(TAG, "startForegroundService failed", err)
+                }
             } else {
                 Log.w(TAG, "Deferred microphone FGS start (missing RECORD_AUDIO or not in foreground)")
             }
@@ -2469,6 +2673,7 @@ class PrivateCallForegroundService : Service() {
                 appContext.startService(intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to hide floating PTT overlay", err)
+                if (err is IllegalStateException) isRunning = false
             }
         }
 
@@ -2482,6 +2687,7 @@ class PrivateCallForegroundService : Service() {
                 appContext.startService(intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to refresh overlay visibility", err)
+                if (err is IllegalStateException) isRunning = false
             }
         }
 
@@ -2495,6 +2701,7 @@ class PrivateCallForegroundService : Service() {
                 appContext.startService(intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to refresh keep-awake lock", err)
+                if (err is IllegalStateException) isRunning = false
             }
         }
 

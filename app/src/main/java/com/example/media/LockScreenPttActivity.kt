@@ -72,11 +72,15 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -233,6 +237,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var messageHistoryByThreadId by mutableStateOf<Map<String, List<LockScreenDmMessageItem>>>(emptyMap())
     private var isReactingToDm by mutableStateOf(false)
+    private var isModifyingOwnMessage by mutableStateOf(false)
     private var pttSpamAlertDialog by mutableStateOf<LivePttSessionManager.PttSpamAlertEvent?>(null)
     private var pendingLockScreenPttConnect: Pair<String, String>? = null
     private var pendingLockScreenVoiceCall: Pair<String, String>? = null
@@ -903,12 +908,14 @@ class LockScreenPttActivity : ComponentActivity() {
     private fun applySentMessageToRecentDm(
         threadId: String,
         spokenText: String,
-        fallbackDm: LockScreenRecentDm? = null
+        fallbackDm: LockScreenRecentDm? = null,
+        messageId: String = ""
     ) {
         val cleanText = spokenText.trim().take(480)
         if (threadId.isBlank() || cleanText.isBlank()) return
         val uid = Firebase.auth.currentUser?.uid.orEmpty()
         val nowMs = System.currentTimeMillis()
+        val rawBody = cleanText.removePrefix("You: ").trim()
         val formattedText = if (cleanText.startsWith("You: ")) cleanText else "You: $cleanText"
 
         val existing = recentDms.firstOrNull { it.threadId == threadId }
@@ -937,16 +944,20 @@ class LockScreenPttActivity : ComponentActivity() {
 
         localSentOverridesByThreadId[threadId] = updatedDm
         val existingHistory = messageHistoryByThreadId[threadId].orEmpty()
+        val resolvedId = messageId.ifBlank { "local_${nowMs}" }
         val sentHistoryItem = LockScreenDmMessageItem(
-            id = "local_${nowMs}",
+            id = resolvedId,
             senderId = uid,
             senderName = "You",
             messageText = formattedText.take(500),
             timestampMillis = nowMs,
-            reactionsByUserId = emptyMap()
+            reactionsByUserId = emptyMap(),
+            rawText = rawBody,
+            messageType = DirectMessage.TYPE_TEXT,
+            isEdited = false
         )
         messageHistoryByThreadId = messageHistoryByThreadId + (
-            threadId to (listOf(sentHistoryItem) + existingHistory).take(30)
+            threadId to (listOf(sentHistoryItem) + existingHistory.filterNot { it.id == resolvedId }).take(30)
         )
         recentDms = listOf(updatedDm) + recentDms.filterNot { it.threadId == threadId }
         val lockedId = selectedDmThreadId ?: typingReplyTargetDm?.threadId
@@ -1176,6 +1187,19 @@ class LockScreenPttActivity : ComponentActivity() {
                     isReactingToDm = isReactingToDm,
                     onReactToDm = { dm, emoji, targetMessageId ->
                         reactToLockScreenDm(dm, emoji, targetMessageId)
+                    },
+                    isModifyingOwnMessage = isModifyingOwnMessage,
+                    onPinDmForEdit = { dm ->
+                        ensureDmPinnedInList(dm)
+                        selectedDmThreadId = dm.threadId
+                        isUserPinnedDm = true
+                        newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds - dm.threadId
+                    },
+                    onEditOwnMessage = { dm, item, updatedText, onDone ->
+                        editLockScreenOwnMessage(dm, item, updatedText, onDone)
+                    },
+                    onDeleteOwnMessage = { dm, item, onDone ->
+                        deleteLockScreenOwnMessage(dm, item, onDone)
                     },
                     isVolumeAdjustMode = isVolumeAdjustMode,
                     phoneVolumePercent = phoneVolumePercent,
@@ -1704,7 +1728,10 @@ class LockScreenPttActivity : ComponentActivity() {
                                 senderName = msg.senderName,
                                 messageText = formatted,
                                 timestampMillis = msg.createdAt?.toDate()?.time ?: 0L,
-                                reactionsByUserId = msg.reactionsByUserId
+                                reactionsByUserId = msg.reactionsByUserId,
+                                rawText = msg.text.trim(),
+                                messageType = msg.messageType,
+                                isEdited = msg.edited
                             )
                         }
                     }
@@ -1724,7 +1751,10 @@ class LockScreenPttActivity : ComponentActivity() {
                                     senderName = "You",
                                     messageText = localSent.messageText,
                                     timestampMillis = localSent.timestampMillis,
-                                    reactionsByUserId = emptyMap()
+                                    reactionsByUserId = emptyMap(),
+                                    rawText = localSent.messageText.removePrefix("You: ").trim(),
+                                    messageType = DirectMessage.TYPE_TEXT,
+                                    isEdited = false
                                 )
                                 (listOf(localItem) + historyItems).take(30)
                             } else {
@@ -1808,6 +1838,253 @@ class LockScreenPttActivity : ComponentActivity() {
                     Log.w(TAG, "Failed to react to lock-screen DM", err)
                     replyFeedbackIsError = true
                     replyFeedbackMessage = err.message ?: "Unable to react right now."
+                }
+            }
+        }
+    }
+
+    private fun editLockScreenOwnMessage(
+        dm: LockScreenRecentDm,
+        targetItem: LockScreenDmMessageItem?,
+        newText: String,
+        onCompleted: () -> Unit
+    ) {
+        if (dm.threadId.isBlank() || dm.voxOfficial || isModifyingOwnMessage) return
+        val draftTrimmed = newText.trim()
+        if (draftTrimmed.isEmpty()) {
+            replyFeedbackIsError = true
+            replyFeedbackMessage = "Message cannot be empty."
+            return
+        }
+        isModifyingOwnMessage = true
+        val appContext = applicationContext
+        activityScope.launch(Dispatchers.IO) {
+            val outcome = runCatching {
+                val uid = Firebase.auth.currentUser?.uid
+                    ?: throw IllegalStateException("Please sign in to VOX first.")
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val threadRef = db.collection("directThreads").document(dm.threadId)
+                val threadSnap = threadRef.get().await()
+                val thread = threadSnap.toObject(DirectThread::class.java)
+                val staffSnap = runCatching {
+                    db.collection("staffRoles").document(uid).get().await()
+                }.getOrNull()
+                val actorTier = StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+                val cleanText = draftTrimmed.take(DirectMessage.maxMessageLengthFor(actorTier))
+                if (cleanText.isEmpty()) {
+                    throw IllegalArgumentException("Message cannot be empty.")
+                }
+
+                val snap = threadRef.collection("messages")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                val ordered = snap.documents
+                    .mapNotNull { doc -> runCatching { doc.toObject(DirectMessage::class.java) }.getOrNull() }
+                    .filter { msg -> msg.id.isNotBlank() && !msg.isHiddenFor(uid) && !msg.isSystemNotice() }
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                val cleanTargetId = targetItem?.id?.takeIf { it.isNotBlank() && !it.startsWith("local_") }
+                val targetMsg = cleanTargetId?.let { id ->
+                    ordered.firstOrNull { it.id == id && it.senderId == uid }
+                } ?: ordered.firstOrNull { it.senderId == uid && it.messageType == DirectMessage.TYPE_TEXT }
+                    ?: throw IllegalStateException("Your message could not be found.")
+                if (targetMsg.senderId != uid) {
+                    throw IllegalStateException("You can only edit your own messages.")
+                }
+                if (targetMsg.messageType != DirectMessage.TYPE_TEXT) {
+                    throw IllegalStateException("This message cannot be edited.")
+                }
+
+                threadRef.collection("messages").document(targetMsg.id)
+                    .update(
+                        mapOf(
+                            "text" to cleanText,
+                            "edited" to true
+                        )
+                    )
+                    .await()
+
+                val isNewestMessage = ordered.firstOrNull()?.id == targetMsg.id
+                val oldSnippet = targetMsg.text.trim().take(40)
+                if (thread != null &&
+                    !thread.voxOfficial &&
+                    !thread.hasAnyBlock() &&
+                    thread.lastMessageSenderId == uid &&
+                    (isNewestMessage || (oldSnippet.isNotBlank() && thread.lastMessageText.contains(oldSnippet)))
+                ) {
+                    runCatching {
+                        threadRef.update(
+                            mapOf(
+                                "lastMessageText" to cleanText.replace('\n', ' ').take(300),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                Triple(targetMsg.id, cleanText, isNewestMessage)
+            }
+
+            launch(Dispatchers.Main.immediate) {
+                isModifyingOwnMessage = false
+                outcome.onSuccess { (editedMsgId, cleanText, isNewestMessage) ->
+                    LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
+                    val formatted = "You: $cleanText".take(500)
+                    val existingHistory = messageHistoryByThreadId[dm.threadId].orEmpty()
+                    if (existingHistory.isNotEmpty()) {
+                        messageHistoryByThreadId = messageHistoryByThreadId + (
+                            dm.threadId to existingHistory.map { item ->
+                                val matches = item.id == editedMsgId ||
+                                    (targetItem != null &&
+                                        ((targetItem.id.isNotBlank() && item.id == targetItem.id) ||
+                                            (item.id.startsWith("local_") && item.timestampMillis == targetItem.timestampMillis)))
+                                if (matches) {
+                                    item.copy(
+                                        id = editedMsgId,
+                                        messageText = formatted,
+                                        rawText = cleanText,
+                                        isEdited = true
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                        )
+                    }
+                    if (isNewestMessage) {
+                        val updatedDm = (recentDms.firstOrNull { it.threadId == dm.threadId } ?: dm).copy(
+                            messageText = formatted
+                        )
+                        localSentOverridesByThreadId[dm.threadId] = updatedDm
+                        recentDms = recentDms.map { if (it.threadId == dm.threadId) updatedDm else it }
+                        DirectMessageNotificationHelper.updateRecentDmWithSentMessage(applicationContext, updatedDm)
+                    }
+                    replyFeedbackIsError = false
+                    replyFeedbackMessage = "Message updated"
+                    onCompleted()
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to edit lock-screen DM message", err)
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = err.message ?: "Could not edit message right now."
+                }
+            }
+        }
+    }
+
+    private fun deleteLockScreenOwnMessage(
+        dm: LockScreenRecentDm,
+        targetItem: LockScreenDmMessageItem?,
+        onCompleted: () -> Unit
+    ) {
+        if (dm.threadId.isBlank() || dm.voxOfficial || isModifyingOwnMessage) return
+        isModifyingOwnMessage = true
+        val appContext = applicationContext
+        activityScope.launch(Dispatchers.IO) {
+            val outcome = runCatching {
+                val uid = Firebase.auth.currentUser?.uid
+                    ?: throw IllegalStateException("Please sign in to VOX first.")
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val threadRef = db.collection("directThreads").document(dm.threadId)
+                val threadSnap = threadRef.get().await()
+                val thread = threadSnap.toObject(DirectThread::class.java)
+                val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
+
+                val snap = threadRef.collection("messages")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                val ordered = snap.documents
+                    .mapNotNull { doc -> runCatching { doc.toObject(DirectMessage::class.java) }.getOrNull() }
+                    .filter { msg -> msg.id.isNotBlank() && !msg.isHiddenFor(uid) && !msg.isSystemNotice() }
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                val cleanTargetId = targetItem?.id?.takeIf { it.isNotBlank() && !it.startsWith("local_") }
+                val targetMsg = cleanTargetId?.let { id ->
+                    ordered.firstOrNull { it.id == id && it.senderId == uid }
+                } ?: ordered.firstOrNull { it.senderId == uid }
+                    ?: throw IllegalStateException("Your message could not be found.")
+                if (targetMsg.senderId != uid) {
+                    throw IllegalStateException("You can only delete your own messages.")
+                }
+                if (currentPinnedId.isNotBlank() && currentPinnedId == targetMsg.id) {
+                    throw IllegalStateException("Unpin this message before deleting it.")
+                }
+
+                // Permanently delete for sender and everyone in the DM
+                threadRef.collection("messages").document(targetMsg.id)
+                    .delete()
+                    .await()
+
+                val remaining = ordered.filterNot { it.id == targetMsg.id }
+                val nextLatest = remaining.firstOrNull()
+                val wasNewest = ordered.firstOrNull()?.id == targetMsg.id
+                if (wasNewest && thread != null && !thread.voxOfficial && !thread.hasAnyBlock()) {
+                    val nextSnippet = nextLatest?.let { msg ->
+                        when {
+                            msg.text.isNotBlank() -> msg.text.trim().replace('\n', ' ').take(300)
+                            msg.imageBase64.isNotBlank() -> "📷 Photo"
+                            msg.audioBase64.isNotBlank() -> "🎤 Voice note"
+                            else -> "Message deleted"
+                        }
+                    } ?: "Message deleted"
+                    val nextSenderId = nextLatest?.senderId ?: uid
+                    runCatching {
+                        threadRef.update(
+                            mapOf(
+                                "lastMessageText" to nextSnippet,
+                                "lastMessageSenderId" to nextSenderId,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+                val rebuiltHistory = remaining.mapNotNull { msg ->
+                    val formatted = formatHistoryMessageText(msg, uid, dm.isGroup)
+                    if (formatted.isBlank()) null else LockScreenDmMessageItem(
+                        id = msg.id,
+                        senderId = msg.senderId,
+                        senderName = msg.senderName,
+                        messageText = formatted,
+                        timestampMillis = msg.createdAt?.toDate()?.time ?: 0L,
+                        reactionsByUserId = msg.reactionsByUserId,
+                        rawText = msg.text.trim(),
+                        messageType = msg.messageType,
+                        isEdited = msg.edited
+                    )
+                }.take(30)
+                Triple(targetMsg.id, rebuiltHistory, nextLatest?.reactionsByUserId.orEmpty())
+            }
+
+            launch(Dispatchers.Main.immediate) {
+                isModifyingOwnMessage = false
+                outcome.onSuccess { (_, rebuiltHistory, latestReactions) ->
+                    LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
+                    localSentOverridesByThreadId.remove(dm.threadId)
+                    messageHistoryByThreadId = messageHistoryByThreadId + (dm.threadId to rebuiltHistory)
+                    reactionsByThreadId = reactionsByThreadId + (dm.threadId to latestReactions)
+                    val newestItem = rebuiltHistory.firstOrNull()
+                    val baseDm = recentDms.firstOrNull { it.threadId == dm.threadId } ?: dm
+                    val updatedDm = if (newestItem != null) {
+                        baseDm.copy(
+                            senderId = newestItem.senderId,
+                            messageText = newestItem.messageText,
+                            timestampMillis = newestItem.timestampMillis
+                        )
+                    } else {
+                        baseDm.copy(
+                            messageText = "Message deleted",
+                            timestampMillis = System.currentTimeMillis()
+                        )
+                    }
+                    recentDms = recentDms.map { if (it.threadId == dm.threadId) updatedDm else it }
+                    DirectMessageNotificationHelper.updateRecentDmWithSentMessage(applicationContext, updatedDm)
+                    replyFeedbackIsError = false
+                    replyFeedbackMessage = "Message deleted for everyone"
+                    onCompleted()
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to delete lock-screen DM message", err)
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = err.message ?: "Could not delete message right now."
                 }
             }
         }
@@ -2306,12 +2583,12 @@ class LockScreenPttActivity : ComponentActivity() {
                 batch.update(threadRef, threadUpdates)
                 batch.commit().await()
                 DirectMessageNotificationHelper.cancelThreadNotification(appContext, targetDm.threadId)
-                formattedReplyText
+                msgRef.id to formattedReplyText
             }
 
             launch(Dispatchers.Main.immediate) {
                 isSendingReply = false
-                outcome.onSuccess { sentDisplayText ->
+                outcome.onSuccess { (sentMsgId, sentDisplayText) ->
                     LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
                     replyFeedbackIsError = false
                     replyFeedbackMessage = "Sent to $targetLabel: \"$sentDisplayText\""
@@ -2319,7 +2596,8 @@ class LockScreenPttActivity : ComponentActivity() {
                     applySentMessageToRecentDm(
                         threadId = targetDm.threadId,
                         spokenText = sentDisplayText,
-                        fallbackDm = targetDm
+                        fallbackDm = targetDm,
+                        messageId = sentMsgId
                     )
                 }.onFailure { err ->
                     Log.w(TAG, "Failed to send lock-screen voice-to-text DM reply", err)
@@ -2428,6 +2706,10 @@ private fun LockScreenPttContent(
     messageHistoryByThreadId: Map<String, List<LockScreenDmMessageItem>>,
     isReactingToDm: Boolean,
     onReactToDm: (LockScreenRecentDm, String, String?) -> Unit,
+    isModifyingOwnMessage: Boolean,
+    onPinDmForEdit: (LockScreenRecentDm) -> Unit,
+    onEditOwnMessage: (LockScreenRecentDm, LockScreenDmMessageItem?, String, () -> Unit) -> Unit,
+    onDeleteOwnMessage: (LockScreenRecentDm, LockScreenDmMessageItem?, () -> Unit) -> Unit,
     isVolumeAdjustMode: Boolean,
     phoneVolumePercent: Int,
     onToggleVolumeAdjustMode: () -> Unit,
@@ -2736,12 +3018,35 @@ private fun LockScreenPttContent(
         // Recent DM Preview, Multi-DM Switcher, Double-Tap Keyboard Reply & Voice-to-Text Reply Selector Area
         var reactionPickerTargetDm by remember { mutableStateOf<LockScreenRecentDm?>(null) }
         var reactionPickerTargetMessageId by remember { mutableStateOf<String?>(null) }
+        var ownActionTargetDm by remember { mutableStateOf<LockScreenRecentDm?>(null) }
+        var ownActionTargetItem by remember { mutableStateOf<LockScreenDmMessageItem?>(null) }
+        var isConfirmingDeleteOwn by remember { mutableStateOf(false) }
+        var isEditingOwnMessage by remember { mutableStateOf(false) }
+        var editOwnDraftText by remember { mutableStateOf("") }
+        val editFocusRequester = remember { FocusRequester() }
         var typedReplyText by remember { mutableStateOf("") }
         val replyFocusRequester = remember { FocusRequester() }
         val keyboardController = LocalSoftwareKeyboardController.current
         val activeDmReactions = recentDm?.let { reactionsByThreadId[it.threadId].orEmpty() }.orEmpty()
         val activeDmHistory = recentDm?.let { messageHistoryByThreadId[it.threadId].orEmpty() }.orEmpty()
 
+        fun clearOwnMessageMode() {
+            ownActionTargetDm = null
+            ownActionTargetItem = null
+            isConfirmingDeleteOwn = false
+            isEditingOwnMessage = false
+            editOwnDraftText = ""
+            keyboardController?.hide()
+        }
+
+        BackHandler(enabled = isEditingOwnMessage) {
+            isEditingOwnMessage = false
+            editOwnDraftText = ""
+            keyboardController?.hide()
+        }
+        BackHandler(enabled = !isEditingOwnMessage && ownActionTargetDm != null) {
+            clearOwnMessageMode()
+        }
         BackHandler(enabled = typingReplyTargetDm != null) {
             keyboardController?.hide()
             onSetTypingReplyTarget(null)
@@ -2759,12 +3064,43 @@ private fun LockScreenPttContent(
                 keyboardController?.show()
             }
         }
+        LaunchedEffect(isEditingOwnMessage) {
+            if (isEditingOwnMessage) {
+                delay(60L)
+                runCatching { editFocusRequester.requestFocus() }
+                keyboardController?.show()
+            }
+        }
 
         val recentDmSection: @Composable () -> Unit = {
         if (showRecentDm) {
             val isReactionPickerOpen = reactionPickerTargetDm != null &&
                 recentDm != null &&
                 reactionPickerTargetDm?.threadId == recentDm.threadId
+            val isOwnMessageActionsOpen = ownActionTargetDm != null &&
+                recentDm != null &&
+                ownActionTargetDm?.threadId == recentDm.threadId &&
+                !isEditingOwnMessage
+            val isEditingOwnMessageOpen = ownActionTargetDm != null &&
+                recentDm != null &&
+                ownActionTargetDm?.threadId == recentDm.threadId &&
+                isEditingOwnMessage
+            val isTypingReplyOpen = typingReplyTargetDm != null &&
+                recentDm != null &&
+                typingReplyTargetDm.threadId == recentDm.threadId &&
+                !recentDm.voxOfficial &&
+                !isEditingOwnMessageOpen &&
+                !isOwnMessageActionsOpen
+            val sendTypedReplyAction = {
+                val target = typingReplyTargetDm ?: recentDm
+                val trimmed = typedReplyText.trim()
+                if (target != null && !target.voxOfficial && trimmed.isNotBlank() && !isSendingReply) {
+                    onSendQuickTextReply(target, trimmed)
+                    typedReplyText = ""
+                    onSetTypingReplyTarget(null)
+                    keyboardController?.hide()
+                }
+            }
             LockScreenRecentDmCard(
                 recentDms = effectiveDmList,
                 recentDm = recentDm,
@@ -2772,6 +3108,19 @@ private fun LockScreenPttContent(
                 isPinned = (isUserPinnedDm || isDmReplySelected) && recentDm != null,
                 isReactionPickerOpen = isReactionPickerOpen,
                 isReactingToDm = isReactingToDm,
+                isOwnMessageActionsOpen = isOwnMessageActionsOpen,
+                isConfirmingDeleteOwn = isConfirmingDeleteOwn,
+                isEditingOwnMessageOpen = isEditingOwnMessageOpen,
+                isTypingReplyOpen = isTypingReplyOpen,
+                typedReplyText = typedReplyText,
+                replyFocusRequester = replyFocusRequester,
+                canEditOwnTargetMessage = ownActionTargetItem == null ||
+                    (ownActionTargetItem?.messageType == DirectMessage.TYPE_TEXT &&
+                        (ownActionTargetItem?.rawText?.isNotBlank() == true ||
+                            ownActionTargetItem?.messageText?.removePrefix("You: ")?.trim()?.isNotBlank() == true)),
+                editOwnDraftText = editOwnDraftText,
+                editFocusRequester = editFocusRequester,
+                isModifyingOwnMessage = isModifyingOwnMessage,
                 newMsgThreadIds = newMsgWhileLockedThreadIds,
                 isDictating = isDictating,
                 isSendingReply = isSendingReply,
@@ -2781,7 +3130,10 @@ private fun LockScreenPttContent(
                 threadHistory = activeDmHistory,
                 layoutOption = effectiveLayout,
                 onToggleSelect = {
-                    if (reactionPickerTargetDm != null) {
+                    if (isEditingOwnMessage || isTypingReplyOpen) return@LockScreenRecentDmCard
+                    if (ownActionTargetDm != null) {
+                        clearOwnMessageMode()
+                    } else if (reactionPickerTargetDm != null) {
                         reactionPickerTargetDm = null
                         reactionPickerTargetMessageId = null
                     } else {
@@ -2793,18 +3145,34 @@ private fun LockScreenPttContent(
                         onShowReadOnlyNotice()
                     } else {
                         onCancelDictation()
+                        clearOwnMessageMode()
                         reactionPickerTargetDm = null
                         reactionPickerTargetMessageId = null
                         onSetTypingReplyTarget(target)
                         LivePttSessionManager.triggerPttHaptic(context)
                     }
                 },
-                onLongPressReact = { target, msgId ->
+                onLongPressReact = { target, msgItem ->
                     LivePttSessionManager.triggerPttHaptic(context)
                     onSetTypingReplyTarget(null)
                     keyboardController?.hide()
-                    reactionPickerTargetDm = target
-                    reactionPickerTargetMessageId = msgId
+                    val isOwnMsg = !target.voxOfficial &&
+                        msgItem != null &&
+                        currentUserId.isNotBlank() &&
+                        (msgItem.senderId == currentUserId || msgItem.messageText.startsWith("You: "))
+                    if (isOwnMsg) {
+                        reactionPickerTargetDm = null
+                        reactionPickerTargetMessageId = null
+                        onPinDmForEdit(target)
+                        ownActionTargetDm = target
+                        ownActionTargetItem = msgItem
+                        isConfirmingDeleteOwn = false
+                        isEditingOwnMessage = false
+                    } else {
+                        clearOwnMessageMode()
+                        reactionPickerTargetDm = target
+                        reactionPickerTargetMessageId = msgItem?.id
+                    }
                 },
                 onSelectReactionEmoji = { emoji ->
                     val target = reactionPickerTargetDm ?: recentDm
@@ -2818,7 +3186,60 @@ private fun LockScreenPttContent(
                     reactionPickerTargetDm = null
                     reactionPickerTargetMessageId = null
                 },
+                onStartEditOwn = {
+                    val target = ownActionTargetDm ?: recentDm
+                    if (target != null && !target.voxOfficial) {
+                        val initialText = ownActionTargetItem?.rawText?.takeIf { it.isNotBlank() }
+                            ?: ownActionTargetItem?.messageText?.removePrefix("You: ")?.trim()
+                            ?: target.messageText.removePrefix("You: ").trim()
+                        editOwnDraftText = initialText
+                        isConfirmingDeleteOwn = false
+                        isEditingOwnMessage = true
+                        onPinDmForEdit(target)
+                    }
+                },
+                onEditOwnDraftChange = { editOwnDraftText = it },
+                onSaveEditOwn = {
+                    val target = ownActionTargetDm ?: recentDm
+                    if (target != null && !isModifyingOwnMessage) {
+                        onEditOwnMessage(target, ownActionTargetItem, editOwnDraftText) {
+                            clearOwnMessageMode()
+                        }
+                    }
+                },
+                onCancelEditOwn = {
+                    isEditingOwnMessage = false
+                    editOwnDraftText = ""
+                    keyboardController?.hide()
+                },
+                onRequestDeleteOwn = {
+                    isConfirmingDeleteOwn = true
+                },
+                onCancelDeleteOwn = {
+                    isConfirmingDeleteOwn = false
+                },
+                onConfirmDeleteOwn = {
+                    val target = ownActionTargetDm ?: recentDm
+                    if (target != null && !isModifyingOwnMessage) {
+                        onDeleteOwnMessage(target, ownActionTargetItem) {
+                            clearOwnMessageMode()
+                        }
+                    }
+                },
+                onOpenReactFromOwnActions = {
+                    val target = ownActionTargetDm ?: recentDm
+                    val msgId = ownActionTargetItem?.id
+                    clearOwnMessageMode()
+                    if (target != null) {
+                        reactionPickerTargetDm = target
+                        reactionPickerTargetMessageId = msgId
+                    }
+                },
+                onDismissOwnActions = {
+                    clearOwnMessageMode()
+                },
                 onSelectDm = { dm ->
+                    clearOwnMessageMode()
                     reactionPickerTargetDm = null
                     reactionPickerTargetMessageId = null
                     if (typingReplyTargetDm != null && !dm.voxOfficial) {
@@ -2827,139 +3248,22 @@ private fun LockScreenPttContent(
                     onSelectDmThread(dm)
                 },
                 onCycleDm = { delta ->
+                    clearOwnMessageMode()
                     reactionPickerTargetDm = null
                     reactionPickerTargetMessageId = null
                     onCycleDm(delta)
+                },
+                onTypedReplyChange = { typedReplyText = it.take(500) },
+                onSendTypedReply = sendTypedReplyAction,
+                onDismissTypedReply = {
+                    keyboardController?.hide()
+                    onSetTypingReplyTarget(null)
+                    typedReplyText = ""
                 },
                 onSendQuickTextReply = { quickText ->
                     recentDm?.let { onSendQuickTextReply(it, quickText) }
                 }
             )
-            AnimatedVisibility(visible = typingReplyTargetDm != null) {
-                val target = typingReplyTargetDm
-                if (target != null) {
-                    val sendTypedReplyAction = {
-                        val trimmed = typedReplyText.trim()
-                        if (trimmed.isNotBlank() && !isSendingReply) {
-                            onSendQuickTextReply(target, trimmed)
-                            typedReplyText = ""
-                            onSetTypingReplyTarget(null)
-                            keyboardController?.hide()
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF0F172A).copy(alpha = 0.96f),
-                        border = BorderStroke(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.75f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                            .testTag("lock_screen_typed_reply_box")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Type reply to ${target.threadTitle.ifBlank { target.senderName }}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF38BDF8),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    onClick = {
-                                        keyboardController?.hide()
-                                        onSetTypingReplyTarget(null)
-                                        typedReplyText = ""
-                                    },
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .testTag("lock_screen_typed_reply_close")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Close keyboard reply",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = typedReplyText,
-                                    onValueChange = { typedReplyText = it.take(500) },
-                                    placeholder = {
-                                        Text(
-                                            text = "Type your message…",
-                                            color = Color.White.copy(alpha = 0.55f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    },
-                                    singleLine = false,
-                                    maxLines = 3,
-                                    keyboardOptions = KeyboardOptions(
-                                        capitalization = KeyboardCapitalization.Sentences,
-                                        imeAction = ImeAction.Send
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onSend = { sendTypedReplyAction() }
-                                    ),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        cursorColor = Color(0xFF38BDF8),
-                                        focusedBorderColor = Color(0xFF38BDF8),
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                        focusedContainerColor = Color.Black.copy(alpha = 0.35f),
-                                        unfocusedContainerColor = Color.Black.copy(alpha = 0.28f)
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(replyFocusRequester)
-                                        .testTag("lock_screen_typed_reply_input")
-                                )
-                                FilledTonalIconButton(
-                                    onClick = sendTypedReplyAction,
-                                    enabled = typedReplyText.isNotBlank() && !isSendingReply,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("lock_screen_typed_reply_send_button"),
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = Color(0xFF0EA5E9),
-                                        contentColor = Color.White,
-                                        disabledContainerColor = Color.White.copy(alpha = 0.12f),
-                                        disabledContentColor = Color.White.copy(alpha = 0.40f)
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Send typed message"
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         } else {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -3822,6 +4126,16 @@ internal fun LockScreenRecentDmCard(
     isPinned: Boolean,
     isReactionPickerOpen: Boolean,
     isReactingToDm: Boolean,
+    isOwnMessageActionsOpen: Boolean,
+    isConfirmingDeleteOwn: Boolean,
+    isEditingOwnMessageOpen: Boolean,
+    isTypingReplyOpen: Boolean,
+    typedReplyText: String,
+    replyFocusRequester: FocusRequester,
+    canEditOwnTargetMessage: Boolean,
+    editOwnDraftText: String,
+    editFocusRequester: FocusRequester,
+    isModifyingOwnMessage: Boolean,
     newMsgThreadIds: Set<String>,
     isDictating: Boolean,
     isSendingReply: Boolean,
@@ -3832,15 +4146,27 @@ internal fun LockScreenRecentDmCard(
     layoutOption: LockScreenLayoutOption = LockScreenLayoutOption.CLASSIC_WALKIE,
     onToggleSelect: () -> Unit,
     onDoubleTapTypeReply: (LockScreenRecentDm) -> Unit,
-    onLongPressReact: (LockScreenRecentDm, String?) -> Unit,
+    onLongPressReact: (LockScreenRecentDm, LockScreenDmMessageItem?) -> Unit,
     onSelectReactionEmoji: (String) -> Unit,
     onDismissReactionPicker: () -> Unit,
+    onStartEditOwn: () -> Unit,
+    onEditOwnDraftChange: (String) -> Unit,
+    onSaveEditOwn: () -> Unit,
+    onCancelEditOwn: () -> Unit,
+    onRequestDeleteOwn: () -> Unit,
+    onCancelDeleteOwn: () -> Unit,
+    onConfirmDeleteOwn: () -> Unit,
+    onOpenReactFromOwnActions: () -> Unit,
+    onDismissOwnActions: () -> Unit,
     onSelectDm: (LockScreenRecentDm) -> Unit,
     onCycleDm: (Int) -> Unit,
+    onTypedReplyChange: (String) -> Unit,
+    onSendTypedReply: () -> Unit,
+    onDismissTypedReply: () -> Unit,
     onSendQuickTextReply: (String) -> Unit
 ) {
     val accentBlue = Color(0xFF38BDF8)
-    val isHighlighted = isSelected || isReactionPickerOpen
+    val isHighlighted = isSelected || isReactionPickerOpen || isOwnMessageActionsOpen || isEditingOwnMessageOpen || isTypingReplyOpen
     val isGlass = layoutOption == LockScreenLayoutOption.CLEAN_STUDIO_GLASS ||
         layoutOption == LockScreenLayoutOption.MINIMAL_DRIVE
     val isExec = layoutOption == LockScreenLayoutOption.EXECUTIVE_DECK ||
@@ -3900,7 +4226,14 @@ internal fun LockScreenRecentDmCard(
                 senderName = recentDm.senderName,
                 messageText = recentDm.messageText,
                 timestampMillis = recentDm.timestampMillis,
-                reactionsByUserId = latestReactions
+                reactionsByUserId = latestReactions,
+                rawText = if (matchesTop && !topHistory?.rawText.isNullOrBlank()) {
+                    topHistory?.rawText.orEmpty()
+                } else {
+                    recentDm.messageText.removePrefix("You: ").trim()
+                },
+                messageType = if (matchesTop) topHistory?.messageType ?: DirectMessage.TYPE_TEXT else DirectMessage.TYPE_TEXT,
+                isEdited = if (matchesTop) topHistory?.isEdited == true else false
             )
             val olderItems = if (matchesTop) threadHistory.drop(1) else threadHistory
             listOf(currentItem) + olderItems
@@ -3976,11 +4309,11 @@ internal fun LockScreenRecentDmCard(
                 )
             }
             .then(
-                if (recentDm != null) {
+                if (recentDm != null && !isEditingOwnMessageOpen && !isTypingReplyOpen) {
                     Modifier.combinedClickable(
                         onClick = onToggleSelect,
                         onDoubleClick = { onDoubleTapTypeReply(recentDm) },
-                        onLongClick = { onLongPressReact(recentDm, viewedMessageItem?.id) }
+                        onLongClick = { onLongPressReact(recentDm, viewedMessageItem) }
                     )
                 } else {
                     Modifier
@@ -4012,6 +4345,9 @@ internal fun LockScreenRecentDmCard(
                     )
                     Text(
                         text = when {
+                            isTypingReplyOpen -> "TYPE REPLY"
+                            isEditingOwnMessageOpen -> "EDIT YOUR MESSAGE"
+                            isOwnMessageActionsOpen -> "YOUR MESSAGE OPTIONS"
                             isReactionPickerOpen -> "REACT TO MESSAGE"
                             isSelected -> "QUICK DM REPLY · PINNED"
                             isPinned -> "RECENT DM · PINNED"
@@ -4269,14 +4605,17 @@ internal fun LockScreenRecentDmCard(
                 Surface(
                     shape = RoundedCornerShape(if (isGlass) 14.dp else 12.dp),
                     color = when {
-                        isReactionPickerOpen -> Color(0xFF0F172A).copy(alpha = 0.72f)
+                        isTypingReplyOpen || isEditingOwnMessageOpen || isOwnMessageActionsOpen || isReactionPickerOpen ->
+                            Color(0xFF0F172A).copy(alpha = 0.88f)
                         isGlass -> Color.White.copy(alpha = 0.08f)
                         else -> Color.Black.copy(alpha = 0.28f)
                     },
                     border = BorderStroke(
-                        width = 1.dp,
+                        width = if (isTypingReplyOpen) 1.5.dp else 1.dp,
                         color = when {
-                            isReactionPickerOpen -> accentBlue.copy(alpha = 0.55f)
+                            isTypingReplyOpen -> accentBlue.copy(alpha = 0.82f)
+                            isEditingOwnMessageOpen || isOwnMessageActionsOpen || isReactionPickerOpen ->
+                                accentBlue.copy(alpha = 0.65f)
                             isViewingOlderMessage -> Color(0xFF818CF8).copy(alpha = 0.55f)
                             isGlass -> Color.White.copy(alpha = 0.22f)
                             else -> Color.White.copy(alpha = 0.10f)
@@ -4286,102 +4625,427 @@ internal fun LockScreenRecentDmCard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .then(
-                            if (isReactionPickerOpen) {
-                                Modifier.testTag("lock_screen_reaction_picker")
-                            } else {
-                                Modifier.testTag("lock_screen_recent_dm_message_box")
+                            when {
+                                isTypingReplyOpen -> Modifier.testTag("lock_screen_typed_reply_box")
+                                isEditingOwnMessageOpen -> Modifier.testTag("lock_screen_edit_own_message_box")
+                                isOwnMessageActionsOpen -> Modifier.testTag("lock_screen_own_message_actions_box")
+                                isReactionPickerOpen -> Modifier.testTag("lock_screen_reaction_picker")
+                                else -> Modifier.testTag("lock_screen_recent_dm_message_box")
                             }
                         )
                 ) {
-                    if (isReactionPickerOpen) {
-                        // Inline reaction picker inside the exact same 54.dp message slot — zero height shift!
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
-                                val selectedEmoji = myReactionEmoji == emoji
-                                Surface(
-                                    onClick = { onSelectReactionEmoji(emoji) },
-                                    enabled = !isReactingToDm,
-                                    shape = CircleShape,
-                                    color = if (selectedEmoji) {
-                                        Color(0xFF0EA5E9).copy(alpha = 0.38f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.10f)
+                    when {
+                        isTypingReplyOpen -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = typedReplyText,
+                                    onValueChange = onTypedReplyChange,
+                                    enabled = !isSendingReply,
+                                    placeholder = {
+                                        Text(
+                                            text = "Reply to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.54f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     },
-                                    border = BorderStroke(
-                                        width = if (selectedEmoji) 2.dp else 1.dp,
-                                        color = if (selectedEmoji) accentBlue else Color.White.copy(alpha = 0.18f)
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = Color.White,
+                                        lineHeight = 19.sp
+                                    ),
+                                    minLines = 1,
+                                    maxLines = 3,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Sentences,
+                                        imeAction = ImeAction.Send
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (typedReplyText.isNotBlank() && !isSendingReply) {
+                                                onSendTypedReply()
+                                            }
+                                        }
+                                    ),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        cursorColor = accentBlue,
+                                        focusedBorderColor = Color.Transparent,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent
                                     ),
                                     modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 50.dp)
+                                        .focusRequester(replyFocusRequester)
+                                        .testTag("lock_screen_typed_reply_input")
+                                )
+                                FilledTonalIconButton(
+                                    onClick = onSendTypedReply,
+                                    enabled = typedReplyText.isNotBlank() && !isSendingReply,
+                                    modifier = Modifier
                                         .size(42.dp)
-                                        .testTag("lock_screen_react_emoji_$idx")
+                                        .testTag("lock_screen_typed_reply_send_button"),
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = Color(0xFF0EA5E9),
+                                        contentColor = Color.White,
+                                        disabledContainerColor = Color.White.copy(alpha = 0.12f),
+                                        disabledContentColor = Color.White.copy(alpha = 0.40f)
+                                    )
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(text = emoji, fontSize = 20.sp)
+                                    if (isSendingReply) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send typed message",
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
                         }
-                    } else {
-                        // reverseLayout = true lays older messages to the left of page 0,
-                        // so scrolling/swiping right reveals older messages and scrolling left returns to page 0 (current).
-                        HorizontalPager(
-                            state = pagerState,
-                            reverseLayout = true,
-                            userScrollEnabled = effectiveHistory.size > 1,
-                            key = { page ->
-                                effectiveHistory.getOrNull(page)?.let { item ->
-                                    "${recentDm.threadId}_${page}_${item.id}_${item.timestampMillis}"
-                                } ?: "${recentDm.threadId}_empty_$page"
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = onToggleSelect,
-                                    onDoubleClick = { onDoubleTapTypeReply(recentDm) },
-                                    onLongClick = { onLongPressReact(recentDm, viewedMessageItem?.id) }
-                                )
-                        ) { page ->
-                            val item = effectiveHistory.getOrNull(page)
-                            val pageText = item?.messageText ?: recentDm.messageText
-                            val pageScrollState = rememberScrollState()
-                            LaunchedEffect(recentDm.threadId, page, pageText) {
-                                pageScrollState.scrollTo(0)
-                            }
-                            LaunchedEffect(
-                                page,
-                                safeHistoryIndex,
-                                pageScrollState.value,
-                                pageScrollState.maxValue
-                            ) {
-                                if (page == safeHistoryIndex) {
-                                    activePageCanScrollDown =
-                                        pageScrollState.maxValue > 0 &&
-                                            pageScrollState.value < pageScrollState.maxValue
-                                }
-                            }
-                            Column(
+
+                        isEditingOwnMessageOpen -> {
+                            OutlinedTextField(
+                                value = editOwnDraftText,
+                                onValueChange = onEditOwnDraftChange,
+                                enabled = !isModifyingOwnMessage,
+                                placeholder = {
+                                    Text(
+                                        text = "Edit your message…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.52f)
+                                    )
+                                },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = Color.White,
+                                    lineHeight = 19.sp
+                                ),
+                                minLines = 1,
+                                maxLines = 3,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (editOwnDraftText.trim().isNotEmpty() && !isModifyingOwnMessage) {
+                                            onSaveEditOwn()
+                                        }
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    cursorColor = accentBlue,
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 54.dp, max = 96.dp)
-                                    .verticalScroll(pageScrollState)
-                                    .padding(horizontal = 11.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = pageText,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
-                                    color = Color.White.copy(alpha = 0.96f),
+                                    .heightIn(min = 54.dp)
+                                    .focusRequester(editFocusRequester)
+                                    .testTag("lock_screen_edit_own_message_input")
+                            )
+                        }
+
+                        isOwnMessageActionsOpen -> {
+                            if (isConfirmingDeleteOwn) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("lock_screen_recent_dm_message_text")
-                                )
+                                        .height(54.dp)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Delete for everyone?",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFCA5A5),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        onClick = onCancelDeleteOwn,
+                                        enabled = !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("lock_screen_delete_own_cancel")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onConfirmDeleteOwn,
+                                        enabled = !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFFDC2626),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("lock_screen_delete_own_confirm")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            if (isModifyingOwnMessage) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(13.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Delete,
+                                                    contentDescription = "Confirm delete for everyone",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Delete",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    if (canEditOwnTargetMessage) {
+                                        Surface(
+                                            onClick = onStartEditOwn,
+                                            enabled = !isModifyingOwnMessage,
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFF0EA5E9).copy(alpha = 0.28f),
+                                            border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.72f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .testTag("lock_screen_own_msg_edit_button")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                                modifier = Modifier.padding(horizontal = 10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Edit,
+                                                    contentDescription = "Edit message",
+                                                    tint = Color(0xFFE0F2FE),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = "Edit",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onRequestDeleteOwn,
+                                        enabled = !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFFEF4444).copy(alpha = 0.28f),
+                                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.75f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag("lock_screen_own_msg_delete_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = "Delete message for everyone",
+                                                tint = Color(0xFFFECACA),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "Delete",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onOpenReactFromOwnActions,
+                                        enabled = !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .testTag("lock_screen_own_msg_react_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.EmojiEmotions,
+                                                contentDescription = "React to message",
+                                                tint = Color(0xFFFDE68A),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "React",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        isReactionPickerOpen -> {
+                            // Inline reaction picker inside the exact same 54.dp message slot — zero height shift!
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DirectMessage.ALLOWED_REACTIONS.forEachIndexed { idx, emoji ->
+                                    val selectedEmoji = myReactionEmoji == emoji
+                                    Surface(
+                                        onClick = { onSelectReactionEmoji(emoji) },
+                                        enabled = !isReactingToDm,
+                                        shape = CircleShape,
+                                        color = if (selectedEmoji) {
+                                            Color(0xFF0EA5E9).copy(alpha = 0.38f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                        border = BorderStroke(
+                                            width = if (selectedEmoji) 2.dp else 1.dp,
+                                            color = if (selectedEmoji) accentBlue else Color.White.copy(alpha = 0.18f)
+                                        ),
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .testTag("lock_screen_react_emoji_$idx")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(text = emoji, fontSize = 20.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            // reverseLayout = true lays older messages to the left of page 0,
+                            // so scrolling/swiping right reveals older messages and scrolling left returns to page 0 (current).
+                            HorizontalPager(
+                                state = pagerState,
+                                reverseLayout = true,
+                                userScrollEnabled = effectiveHistory.size > 1,
+                                key = { page ->
+                                    effectiveHistory.getOrNull(page)?.let { item ->
+                                        "${recentDm.threadId}_${page}_${item.id}_${item.timestampMillis}"
+                                    } ?: "${recentDm.threadId}_empty_$page"
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = onToggleSelect,
+                                        onDoubleClick = { onDoubleTapTypeReply(recentDm) },
+                                        onLongClick = { onLongPressReact(recentDm, viewedMessageItem) }
+                                    )
+                            ) { page ->
+                                val item = effectiveHistory.getOrNull(page)
+                                val baseText = item?.messageText ?: recentDm.messageText
+                                val pageText = if (item?.isEdited == true && !baseText.endsWith("(edited)")) {
+                                    "$baseText (edited)"
+                                } else {
+                                    baseText
+                                }
+                                val pageScrollState = rememberScrollState()
+                                LaunchedEffect(recentDm.threadId, page, pageText) {
+                                    pageScrollState.scrollTo(0)
+                                }
+                                LaunchedEffect(
+                                    page,
+                                    safeHistoryIndex,
+                                    pageScrollState.value,
+                                    pageScrollState.maxValue
+                                ) {
+                                    if (page == safeHistoryIndex) {
+                                        activePageCanScrollDown =
+                                            pageScrollState.maxValue > 0 &&
+                                                pageScrollState.value < pageScrollState.maxValue
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 54.dp, max = 96.dp)
+                                        .verticalScroll(pageScrollState)
+                                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = pageText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                                        color = Color.White.copy(alpha = 0.96f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("lock_screen_recent_dm_message_text")
+                                    )
+                                }
                             }
                         }
                     }
@@ -4389,8 +5053,7 @@ internal fun LockScreenRecentDmCard(
 
                 // Single permanent fixed-height footer slot (always 32.dp) so clicking or long-pressing
                 // the Recent DM box swaps the hint/reactions row with Quick Replies, Live Transcript,
-                // or Reaction Picker status in-place with ZERO card height change — the PTT button below
-                // never shifts or clips.
+                // Own-Message Edit/Delete actions, or Reaction Picker status in-place with ZERO card height change.
                 val showLiveDictationBar = isDictating || (isSendingReply && liveTranscript.isNotBlank())
                 Box(
                     modifier = Modifier
@@ -4399,6 +5062,187 @@ internal fun LockScreenRecentDmCard(
                     contentAlignment = Alignment.CenterStart
                 ) {
                     when {
+                        isTypingReplyOpen -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Replying to: ${viewedMessageItem?.messageText ?: recentDm.messageText}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    onClick = onDismissTypedReply,
+                                    enabled = !isSendingReply,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .height(26.dp)
+                                        .testTag("lock_screen_typed_reply_close")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Close keyboard reply",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Cancel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        isEditingOwnMessageOpen -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Editing your message",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentBlue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = onCancelEditOwn,
+                                        enabled = !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        modifier = Modifier
+                                            .height(26.dp)
+                                            .testTag("lock_screen_edit_own_cancel")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onSaveEditOwn,
+                                        enabled = editOwnDraftText.trim().isNotEmpty() && !isModifyingOwnMessage,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (editOwnDraftText.trim().isNotEmpty()) Color(0xFF0EA5E9) else Color.White.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .height(26.dp)
+                                            .testTag("lock_screen_edit_own_save")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (isModifyingOwnMessage) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(12.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = "Save edited message",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Save",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        isOwnMessageActionsOpen -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isConfirmingDeleteOwn) {
+                                        "Removes for you and everyone in chat"
+                                    } else {
+                                        "Your message · Edit or delete for everyone"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isConfirmingDeleteOwn) Color(0xFFFCA5A5) else accentBlue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    onClick = onDismissOwnActions,
+                                    enabled = !isModifyingOwnMessage,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .height(26.dp)
+                                        .testTag("lock_screen_own_actions_close")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Close message options",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Close",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         isReactionPickerOpen -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -4536,7 +5380,7 @@ internal fun LockScreenRecentDmCard(
                                                     width = 1.dp,
                                                     color = if (isMine) accentBlue else Color.White.copy(alpha = 0.16f)
                                                 ),
-                                                onClick = { onLongPressReact(recentDm, viewedMessageItem?.id) }
+                                                onClick = { onLongPressReact(recentDm, viewedMessageItem) }
                                             ) {
                                                 Text(
                                                     text = if (count > 1) "$emoji $count" else emoji,
@@ -4619,5 +5463,8 @@ internal data class LockScreenDmMessageItem(
     val senderName: String,
     val messageText: String,
     val timestampMillis: Long,
-    val reactionsByUserId: Map<String, String> = emptyMap()
+    val reactionsByUserId: Map<String, String> = emptyMap(),
+    val rawText: String = "",
+    val messageType: String = DirectMessage.TYPE_TEXT,
+    val isEdited: Boolean = false
 )

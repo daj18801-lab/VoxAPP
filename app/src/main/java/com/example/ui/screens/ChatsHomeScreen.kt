@@ -165,9 +165,11 @@ import com.example.ui.components.ConfirmRemoveDirectThreadDialog
 import com.example.ui.components.DirectThreadLongPressDialog
 import com.example.ui.components.FeatureRestrictionsDialog
 import com.example.ui.components.FullScreenStoryViewerDialog
+import com.example.ui.components.LocalVipBadgeUserIds
 import com.example.ui.components.OpenReportUserLongPressMenuDialog
 import com.example.ui.components.OpenReportedUserItem
 import com.example.ui.components.OpenReportedUserRow
+import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.RequestBanOrAdminBanDialog
 import com.example.ui.components.ResolveReportActionMenuDialog
 import com.example.ui.components.StaffMuteDurationDialog
@@ -377,8 +379,10 @@ fun ChatsHomeScreen(
     onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
     onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onOpenPostActivityNotification: (com.example.notifications.PostActivityNotificationEvent) -> Unit = { onOpenProfileTab() },
+    onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
     canNavigateBackTab: Boolean = false,
-    onNavigateBackTab: (() -> Unit)? = null
+    onNavigateBackTab: (() -> Unit)? = null,
+    suppressAutoWelcomeGuide: Boolean = false
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -392,10 +396,16 @@ fun ChatsHomeScreen(
     val activePttThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val isPttLiveConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
     val isPttLiveConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val isLockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
+    val volumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
     val effectiveLivePttThreadId = if (isPttLiveConnected || isPttLiveConnecting) activePttThreadId else null
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val isAnyPttOrVoiceCallLive = isVoiceCallActive ||
+        isPttLiveConnected ||
+        isPttLiveConnecting ||
+        LivePttSessionManager.hasActiveLivePttSession()
     var selectedFilter by remember { mutableIntStateOf(0) }
     val filterHistory = remember { mutableStateListOf<Int>() }
     fun selectChatsFilter(nextFilter: Int) {
@@ -413,6 +423,11 @@ fun ChatsHomeScreen(
     var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
     var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
+    var profilePeekUserId by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = profilePeekUserId != null) {
+        profilePeekUserId = null
+    }
 
     val pendingStoryResume by NavigationBreadcrumbManager.pendingStoryResume.collectAsStateWithLifecycle()
     LaunchedEffect(pendingStoryResume) {
@@ -601,13 +616,50 @@ fun ChatsHomeScreen(
             canNavigateBackTab -> onNavigateBackTab?.invoke()
         }
     }
+    var pendingVolumeVttMicThread by remember { mutableStateOf<DirectThread?>(null) }
+    val selectThreadForVolumeDownVtt: (DirectThread) -> Unit = { targetThread ->
+        val peerLabel = if (targetThread.isGroup) {
+            targetThread.displayTitle(currentUserId)
+        } else {
+            val otherUid = targetThread.otherUserId(currentUserId)
+            val dirName = directoryEntries.firstOrNull { it.userId == otherUid }?.effectiveDisplayName().orEmpty()
+            val fallbackName = dirName.ifBlank { targetThread.displayTitle(currentUserId) }
+            com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                context = context,
+                friendUserId = otherUid,
+                fallbackName = fallbackName
+            )
+        }.ifBlank { "Private Chat" }
+        val myName = userProfile?.effectiveDisplayName().orEmpty().ifBlank { "Member" }
+        val selected = LivePttSessionManager.selectVolumeDownVttTarget(
+            context = context,
+            threadId = targetThread.id,
+            peerName = peerLabel,
+            myUserId = currentUserId,
+            myDisplayName = myName
+        )
+        if (selected) {
+            android.widget.Toast.makeText(
+                context,
+                "Vol Down Voice-to-Text set to $peerLabel",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val pending = pendingPttMicThread
+        val pendingPtt = pendingPttMicThread
         pendingPttMicThread = null
-        if (granted && pending != null) {
-            onConnectPttForThread(pending)
+        val pendingVtt = pendingVolumeVttMicThread
+        pendingVolumeVttMicThread = null
+        if (granted) {
+            if (pendingPtt != null) {
+                onConnectPttForThread(pendingPtt)
+            }
+            if (pendingVtt != null) {
+                selectThreadForVolumeDownVtt(pendingVtt)
+            }
         }
     }
     val nowMillis = rememberPresenceClockMillis()
@@ -811,31 +863,51 @@ fun ChatsHomeScreen(
                         }
 
                         if (isSubAccount) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (isDndOn) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onToggleDnd(!isDndOn) }
-                                    .testTag("sub_account_chats_dnd_toggle")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                if (isLockScreenPttEnabled) {
+                                    ChatsTopBarIconButton(
+                                        icon = Icons.Rounded.Lock,
+                                        contentDescription = "Open lock screen",
+                                        badgeCount = 0,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        tag = "chats_open_lock_screen_button",
+                                        compact = isNarrowPane,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            com.example.media.LockScreenPttActivity.launchPreview(context)
+                                        }
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isDndOn) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onToggleDnd(!isDndOn) }
+                                        .testTag("sub_account_chats_dnd_toggle")
                                 ) {
-                                    Icon(
-                                        imageVector = if (isDndOn) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
-                                        contentDescription = if (isDndOn) "Do Not Disturb On" else "Do Not Disturb Off",
-                                        tint = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (isDndOn) "DND ON" else "DND",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isDndOn) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                                            contentDescription = if (isDndOn) "Do Not Disturb On" else "Do Not Disturb Off",
+                                            tint = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isDndOn) "DND ON" else "DND",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isDndOn) LiveCoral else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -843,6 +915,21 @@ fun ChatsHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 0.dp else 2.dp)
                             ) {
+                                if (isLockScreenPttEnabled) {
+                                    ChatsTopBarIconButton(
+                                        icon = Icons.Rounded.Lock,
+                                        contentDescription = "Open lock screen",
+                                        badgeCount = 0,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        tag = "chats_open_lock_screen_button",
+                                        compact = isNarrowPane,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            com.example.media.LockScreenPttActivity.launchPreview(context)
+                                        }
+                                    )
+                                }
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.Add,
                                     contentDescription = "Add friends",
@@ -1191,7 +1278,7 @@ fun ChatsHomeScreen(
                                                             viewingFriendsOnlyStories = false
                                                             viewingStoryGroupIndex = friendStoryIndex
                                                         } else {
-                                                            onStartChatWithUser(otherId, otherName, otherColor, otherTier)
+                                                            profilePeekUserId = otherId
                                                         }
                                                     },
                                                     onClick = {
@@ -2208,6 +2295,8 @@ fun ChatsHomeScreen(
                                         isActiveVideo = isVideoHere,
                                         hasFreshChirp = hasFreshChirpHere,
                                         isPinned = isPinnedHere,
+                                        isVolumeDownVttTarget = !isAnyPttOrVoiceCallLive &&
+                                            volumeDownVttTargetThreadId == thread.id,
                                         onTogglePin = if (!isSubAccount && !thread.voxOfficial) {
                                             {
                                                 swipedOpenThreadId = null
@@ -2259,8 +2348,8 @@ fun ChatsHomeScreen(
                                                 swipedOpenThreadId = null
                                             } else if (thread.isGroup) {
                                                 onOpenThread(thread.id)
-                                            } else {
-                                                onOpenUserProfile(otherUid)
+                                            } else if (otherUid.isNotBlank()) {
+                                                profilePeekUserId = otherUid
                                             }
                                         }
                                     )
@@ -2403,7 +2492,7 @@ fun ChatsHomeScreen(
         }
     }
 
-    if (showWelcomeGuide) {
+    if (showWelcomeGuide && !suppressAutoWelcomeGuide) {
         com.example.ui.components.VoxWelcomeGuideDialog(
             onDismiss = {
                 showWelcomeGuide = false
@@ -2551,11 +2640,36 @@ fun ChatsHomeScreen(
 
     longPressedThread?.let { selectedThread ->
         val freshThread = allThreads.firstOrNull { it.id == selectedThread.id } ?: selectedThread
+        val isSelectedForVolVtt = !isAnyPttOrVoiceCallLive && volumeDownVttTargetThreadId == freshThread.id
         DirectThreadLongPressDialog(
             thread = freshThread,
             currentUserId = currentUserId,
             isAppAdmin = staffCapabilities.isAdmin,
             activePttThreadId = effectiveLivePttThreadId,
+            isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
+            isSelectedForVolumeDownVtt = isSelectedForVolVtt,
+            onToggleVolumeDownVttTarget = {
+                longPressedThread = null
+                if (isSelectedForVolVtt) {
+                    LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
+                    android.widget.Toast.makeText(
+                        context,
+                        "Vol Down Voice-to-Text target cleared",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else if (!LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) {
+                        selectThreadForVolumeDownVtt(freshThread)
+                    } else {
+                        pendingVolumeVttMicThread = freshThread
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            },
             onDismiss = { longPressedThread = null },
             onAddUserToGroup = {
                 longPressedThread = null
@@ -2626,6 +2740,7 @@ fun ChatsHomeScreen(
             onDismiss = { confirmRemoveDmThread = null },
             onConfirm = {
                 confirmRemoveDmThread = null
+                LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
                 onRemoveDirectThread(freshThread)
             }
         )
@@ -3157,6 +3272,57 @@ fun ChatsHomeScreen(
             }
         )
     }
+
+    profilePeekUserId?.let { peekUid ->
+        val peekEntry = directoryByUid[peekUid]
+        val peekFriendship = friendships.firstOrNull { it.otherUserId(currentUserId) == peekUid }
+        val peekThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
+        val peekThread = peekThreads.firstOrNull { !it.isGroup && it.otherUserId(currentUserId) == peekUid }
+        val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
+            ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
+            ?: peekThread?.otherName(currentUserId)?.ifBlank { null }
+            ?: "Member"
+        val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
+            ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
+            ?: peekThread?.otherColorHex(currentUserId)?.ifBlank { null }
+            ?: "#0088FF"
+        val fallbackTier = peekEntry?.tierEnum()
+            ?: peekFriendship?.otherTier(currentUserId)
+            ?: peekThread?.otherTier(currentUserId)
+            ?: StaffTier.USER
+        ProfilePeekBottomSheet(
+            targetUserId = peekUid,
+            directoryEntry = peekEntry,
+            fallbackDisplayName = fallbackName,
+            fallbackColorHex = fallbackColor,
+            fallbackPhotoBase64 = peekEntry?.photoBase64.orEmpty(),
+            fallbackTier = fallbackTier,
+            currentUserId = currentUserId,
+            isViewerStaff = staffCapabilities.isStaff,
+            friendship = peekFriendship,
+            activeStories = activeStories,
+            onLoadRecentPosts = onLoadUserRecentPosts,
+            showMessageButton = true,
+            onWatchStory = { group ->
+                profilePeekUserId = null
+                val groupIdx = groupedStories.indexOfFirst { it.authorId == group.authorId }
+                if (groupIdx >= 0) {
+                    viewingFriendsOnlyStories = false
+                    viewingStoryInitialSlideIndex = 0
+                    viewingStoryGroupIndex = groupIdx
+                } else {
+                    onOpenUserProfile(peekUid)
+                }
+            },
+            onAddFriend = { entry -> onSendFriendRequest(entry) },
+            onAcceptFriendRequest = { f -> onAcceptFriendRequest(f) },
+            onMessageUser = {
+                onStartChatWithUser(peekUid, fallbackName, fallbackColor, fallbackTier)
+            },
+            onOpenFullProfile = { onOpenUserProfile(peekUid) },
+            onDismiss = { profilePeekUserId = null }
+        )
+    }
 }
 
 @Composable
@@ -3363,6 +3529,7 @@ private fun SnapChatFeedRow(
     isActiveVideo: Boolean = false,
     hasFreshChirp: Boolean = false,
     isPinned: Boolean = false,
+    isVolumeDownVttTarget: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
     onEndVoiceCall: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -3412,10 +3579,14 @@ private fun SnapChatFeedRow(
     }
 
     val talkStreak = if (!isGroup && !isVoxOfficial) thread.activeTalkStreakCount() else 0
+    val otherUidForBadges = if (isGroup || isVoxOfficial) null else thread.otherUserId(currentUserId)
+    val hasVipBadge = !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalVipBadgeUserIds.current
     val hasSecondaryBadges = isVoxOfficial ||
         isGroup ||
         otherTier != StaffTier.USER ||
+        hasVipBadge ||
         talkStreak >= 3 ||
+        isVolumeDownVttTarget ||
         (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp)
 
     Surface(
@@ -3427,6 +3598,7 @@ private fun SnapChatFeedRow(
             width = when {
                 isVoxOfficial -> 1.8.dp
                 isActiveVoiceOrPtt -> 2.dp
+                isVolumeDownVttTarget -> 1.6.dp
                 hasFreshChirp -> 1.5.dp
                 isUnread -> 1.4.dp
                 isPinned -> 1.2.dp
@@ -3435,6 +3607,7 @@ private fun SnapChatFeedRow(
             color = when {
                 isVoxOfficial -> LiveCoral
                 isActiveVoiceOrPtt -> SafetyEmerald
+                isVolumeDownVttTarget -> SnapBlue
                 hasFreshChirp -> ModAmber
                 isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                 isPinned -> ModAmber.copy(alpha = 0.55f)
@@ -3650,13 +3823,28 @@ private fun SnapChatFeedRow(
                                 }
                             }
                         } else {
-                            StaffTierBadge(tier = otherTier)
+                            StaffTierBadge(tier = otherTier, userId = otherUidForBadges)
                             if (talkStreak >= 3) {
                                 TalkStreakBadge(
                                     streakDays = talkStreak,
                                     expiringToday = thread.isTalkStreakExpiringToday(),
                                     compact = true,
                                     modifier = Modifier.testTag("chat_talk_streak_${thread.id}")
+                                )
+                            }
+                        }
+                        if (isVolumeDownVttTarget && !isVoxOfficial) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SnapBlue.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, SnapBlue.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("chat_vol_vtt_badge_${thread.id}")
+                            ) {
+                                Text(
+                                    text = "VOL- VTT",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = SnapBlue,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
                         }

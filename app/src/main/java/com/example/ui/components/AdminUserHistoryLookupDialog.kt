@@ -72,6 +72,7 @@ import com.example.data.PerkGrant
 import com.example.data.SafetyReport
 import com.example.data.StaffTier
 import com.example.data.UserFileNote
+import com.example.data.formatUsdCents
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -326,7 +327,7 @@ fun AdminUserHistoryLookupDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            StaffTierBadge(tier = snapshot.tier)
+                            StaffTierBadge(tier = snapshot.tier, userId = snapshot.userId)
                         }
                         val handleText = profile?.handle?.takeIf { it.isNotBlank() }?.let { "@$it · " }.orEmpty()
                         Text(
@@ -387,6 +388,23 @@ fun AdminUserHistoryLookupDialog(
                             HistoryStatusBadge(proTier.label.uppercase(), VoiceCyan)
                         }
                         HistoryStatusBadge("${profile.formattedPointsBalance()} pts", SafetyEmerald)
+                        if (profile.bonusPttSeconds > 0L) {
+                            HistoryStatusBadge("Bonus PTT: ${profile.bonusPttMinutesRemaining()}m", VoiceCyan)
+                        }
+                        if (profile.bonusVoiceSeconds > 0L) {
+                            HistoryStatusBadge("Bonus Voice: ${profile.bonusVoiceMinutesRemaining()}m", SafetyEmerald)
+                        }
+                        val tempColorRem = profile.tempNameColorRemainingLabel(nowMs)
+                        if (tempColorRem.isNotBlank()) {
+                            HistoryStatusBadge("7d Color: $tempColorRem", ModAmber)
+                        }
+                        val tempVipRem = profile.tempVipBadgeRemainingLabel(nowMs)
+                        if (tempVipRem.isNotBlank()) {
+                            HistoryStatusBadge("7d VIP Badge: $tempVipRem", ModAmber)
+                        }
+                        if (profile.totalSpentCents > 0L) {
+                            HistoryStatusBadge("Spent: ${formatUsdCents(profile.totalSpentCents)}", SafetyEmerald)
+                        }
                         val joinedDate = formatHistoryDateOnly(profile.createdAt)
                         if (joinedDate.isNotBlank()) {
                             HistoryStatusBadge("Joined $joinedDate", MaterialTheme.colorScheme.primary)

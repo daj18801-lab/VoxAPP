@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -375,7 +376,7 @@ fun ProfilePeekBottomSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        StaffTierBadge(tier = resolvedTier)
+                        StaffTierBadge(tier = resolvedTier, userId = targetUserId)
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -448,7 +449,8 @@ fun ProfilePeekBottomSheet(
             }
 
             // Tier & Status Badges Row
-            val showBadges = roleSubtitle.isNotBlank() || isProActive || isBoosted || friendAccepted
+            val hasTempVipBadge = directoryEntry?.hasVipProfileBadge() == true
+            val showBadges = roleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
             if (showBadges) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -466,6 +468,13 @@ fun ProfilePeekBottomSheet(
                             label = if (effectiveProTier == ProTier.VIP_PRO) "VIP PRO" else "VOX PRO",
                             tint = ModAmber,
                             leadingIcon = Icons.Rounded.WorkspacePremium
+                        )
+                    }
+                    if (hasTempVipBadge) {
+                        ProfilePeekBadgePill(
+                            label = "VIP · 7d",
+                            tint = ModAmber,
+                            leadingIcon = Icons.Rounded.Star
                         )
                     }
                     if (isBoosted) {
@@ -970,6 +979,43 @@ fun ProfilePeekBottomSheet(
                             text = "Message",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1
+                        )
+                    }
+                }
+
+                val giftController = LocalMinutePackGiftController.current
+                if (!isSelf && giftController != null && targetUserId.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            giftController.onOpenGiftForUser(
+                                MinutePackGiftTarget(
+                                    userId = targetUserId,
+                                    displayName = resolvedName,
+                                    handle = resolvedHandle
+                                )
+                            )
+                        },
+                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ModAmber),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_peek_gift_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Gift minutes to $resolvedName",
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Gift",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

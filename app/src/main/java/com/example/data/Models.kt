@@ -670,6 +670,10 @@ data class UserProfile(
     val doNotDisturb: Boolean = false,
     val usageQuota: Map<String, Long> = emptyMap(),
     val unlimitedMediaPasses: Map<String, Long> = emptyMap(),
+    val bonusPttSeconds: Long = 0L,
+    val bonusVoiceSeconds: Long = 0L,
+    val tempNameColorUntilMillis: Long = 0L,
+    val tempVipBadgeUntilMillis: Long = 0L,
     val forceSessionResetAtMillis: Long = 0L,
     val forceSessionResetByName: String = "",
     val forceSessionResetReason: String = "",
@@ -858,8 +862,26 @@ data class UserProfile(
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         val eff = effectiveProTier(tier, nowMs)
-        return tier.isStaff() || eff == ProTier.VIP_PRO
+        return tier.isStaff() || eff == ProTier.VIP_PRO || tempNameColorUntilMillis > nowMs
     }
+
+    fun bonusPttMinutesRemaining(): Long =
+        ((bonusPttSeconds.coerceAtLeast(0L) + 59L) / 60L)
+
+    fun bonusVoiceMinutesRemaining(): Long =
+        ((bonusVoiceSeconds.coerceAtLeast(0L) + 59L) / 60L)
+
+    fun hasTempNameColorPerk(nowMs: Long = System.currentTimeMillis()): Boolean =
+        tempNameColorUntilMillis > nowMs
+
+    fun hasTempVipBadgePerk(nowMs: Long = System.currentTimeMillis()): Boolean =
+        tempVipBadgeUntilMillis > nowMs
+
+    fun tempNameColorRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
+        formatRemainingHoursLabel(tempNameColorUntilMillis, nowMs)
+
+    fun tempVipBadgeRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
+        formatRemainingHoursLabel(tempVipBadgeUntilMillis, nowMs)
 
     fun canCustomizeLockScreenLayout(
         tier: StaffTier = StaffTier.USER,
@@ -895,7 +917,7 @@ data class UserProfile(
     fun hasVipProfileBadge(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean = !tier.isStaff() && effectiveProTier(tier, nowMs).hasVipProfileBadge
+    ): Boolean = !tier.isStaff() && (effectiveProTier(tier, nowMs).hasVipProfileBadge || tempVipBadgeUntilMillis > nowMs)
 
     fun maxCompanySubAccounts(
         tier: StaffTier = StaffTier.USER,
@@ -1497,6 +1519,8 @@ data class DirectoryEntry(
     val customDisplayName: String = "",
     val customNameColorHex: String = "",
     val customMembershipTier: String = "",
+    val tempNameColorUntilMillis: Long = 0L,
+    val tempVipBadgeUntilMillis: Long = 0L,
     val companySubAccount: Boolean = false,
     val parentCompanyOwnerId: String = "",
     val doNotDisturb: Boolean = false,
@@ -1542,10 +1566,10 @@ data class DirectoryEntry(
     fun isBusinessAccount(nowMs: Long = System.currentTimeMillis()): Boolean = false
     fun canUseVipProNameColor(nowMs: Long = System.currentTimeMillis()): Boolean {
         val eff = effectiveProTier(nowMs)
-        return tierEnum().isStaff() || eff == ProTier.VIP_PRO
+        return tierEnum().isStaff() || eff == ProTier.VIP_PRO || tempNameColorUntilMillis > nowMs
     }
     fun hasVipProfileBadge(nowMs: Long = System.currentTimeMillis()): Boolean =
-        !tierEnum().isStaff() && effectiveProTier(nowMs).hasVipProfileBadge
+        !tierEnum().isStaff() && (effectiveProTier(nowMs).hasVipProfileBadge || tempVipBadgeUntilMillis > nowMs)
     fun maxGroupDmMembers(nowMs: Long = System.currentTimeMillis()): Int =
         if (tierEnum().isStaff()) 50 else effectiveProTier(nowMs).maxGroupDmMembers
     fun maxPrivateRoomUsers(nowMs: Long = System.currentTimeMillis()): Int {
@@ -2152,11 +2176,21 @@ data class DirectMessage(
         const val TYPE_GROUP_URGENT_ALERT = "GROUP_URGENT_ALERT"
         val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
         val ALLOWED_REACTIONS = listOf(
-            "👍", "❤️", "😂", "🤣", "😍", "🔥",
-            "😮", "😢", "😡", "👏", "🙌", "🎉",
-            "💯", "🙏", "😎", "🥳", "😘", "🤯",
-            "👀", "✨", "💀", "💔", "🤝", "🫡",
-            "🤔", "😴", "😈", "👑", "🫶", "🤗"
+            "❤️", "👍", "😂", "😮", "😢", "🔥",
+            "🤣", "😍", "🥰", "😘", "😊", "😁",
+            "😎", "🥳", "🤩", "😇", "🤗", "🤭",
+            "😏", "😉", "🤪", "😜", "🤓", "🫠",
+            "🥺", "😭", "😳", "😲", "🤯", "😱",
+            "😤", "😡", "🤬", "🙄", "🤔", "🤨",
+            "😐", "😬", "😅", "😴", "🤮", "🤕",
+            "💀", "🤡", "👻", "😈", "👽", "🤖",
+            "👎", "👏", "🙌", "🙏", "🤝", "🫶",
+            "🫡", "✌️", "🤞", "👌", "🤙", "💪",
+            "👀", "👋", "🤦", "🤷", "💯", "✨",
+            "🎉", "🎊", "👑", "🏆", "🥇", "🎯",
+            "⚡", "🌟", "💎", "🚀", "💖", "💙",
+            "💚", "💜", "🖤", "🤍", "💔", "❤️‍🔥",
+            "🎵", "☕", "🍕", "🍻", "🌹", "✅"
         )
     }
 }
@@ -2305,7 +2339,8 @@ data class ProfilePost(
     }
 
     companion object {
-        val ALLOWED_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
+        val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
+        val ALLOWED_REACTIONS = DirectMessage.ALLOWED_REACTIONS
         const val STORY_PREFIX = "[[VOX_STORY:"
         const val STORY_SUFFIX = "]]"
         const val POST_STYLE_PREFIX = "[[VOX_POST_STYLE:"
@@ -2446,13 +2481,156 @@ enum class PointTransactionType(val label: String) {
     UNLOCK_PROFILE_VIEWERS("Who Viewed My Profile Unlock (2 pts)"),
     PRIORITY_CHIRP("Priority Break-In Chirp"),
     DM_SCROLLING_BANNER("24h DM Scrolling Banner (1 pt)"),
-    GIFT_PRO_PASS("Gifted 1-Month VOX Pro Pass (15 pts)");
+    GIFT_PRO_PASS("Gifted 1-Month VOX Pro Pass (15 pts)"),
+    BUY_PTT_MINUTES("Bought PTT Minutes Pack"),
+    BUY_VOICE_MINUTES("Bought Voice Call Minutes Pack"),
+    GIFT_PTT_MINUTES("Gifted PTT Minutes Pack"),
+    GIFT_VOICE_MINUTES("Gifted Voice Call Minutes Pack");
+
+    fun isMinutePackTransaction(): Boolean =
+        this == BUY_PTT_MINUTES ||
+            this == BUY_VOICE_MINUTES ||
+            this == GIFT_PTT_MINUTES ||
+            this == GIFT_VOICE_MINUTES
 
     companion object {
         fun fromRaw(raw: String?): PointTransactionType {
             if (raw.equals("ELITE_PRO_MEMBERSHIP", ignoreCase = true)) return VIP_PRO_MEMBERSHIP
             return entries.firstOrNull { it.name == raw } ?: BUY_POINTS
         }
+    }
+}
+
+enum class MinutePackCategory {
+    PTT,
+    VOICE
+}
+
+enum class MinutePackType(
+    val category: MinutePackCategory,
+    val title: String,
+    val shortTitle: String,
+    val primaryMinutes: Long,
+    val bonusPttMinutes: Long,
+    val bonusVoiceMinutes: Long,
+    val includesCustomNameColorWeek: Boolean,
+    val includesVipBadgeWeek: Boolean,
+    val priceCents: Long,
+    val pointsCost: Long,
+    val priceLabel: String,
+    val playProductId: String,
+    val perkSummary: String
+) {
+    PTT_100(
+        category = MinutePackCategory.PTT,
+        title = "100 PTT Minutes",
+        shortTitle = "100 PTT min",
+        primaryMinutes = 100L,
+        bonusPttMinutes = 100L,
+        bonusVoiceMinutes = 0L,
+        includesCustomNameColorWeek = false,
+        includesVipBadgeWeek = false,
+        priceCents = 300L,
+        pointsCost = 3L,
+        priceLabel = "$3",
+        playProductId = "voxstage_ptt_minutes_100",
+        perkSummary = "+100 PTT Live minutes (never expire)"
+    ),
+    PTT_200(
+        category = MinutePackCategory.PTT,
+        title = "200 PTT Minutes",
+        shortTitle = "200 PTT min",
+        primaryMinutes = 200L,
+        bonusPttMinutes = 200L,
+        bonusVoiceMinutes = 0L,
+        includesCustomNameColorWeek = false,
+        includesVipBadgeWeek = false,
+        priceCents = 500L,
+        pointsCost = 5L,
+        priceLabel = "$5",
+        playProductId = "voxstage_ptt_minutes_200",
+        perkSummary = "+200 PTT Live minutes (best mid value)"
+    ),
+    PTT_500_VIP(
+        category = MinutePackCategory.PTT,
+        title = "500 PTT Minutes + VIP Bundle",
+        shortTitle = "500 PTT + VIP",
+        primaryMinutes = 500L,
+        bonusPttMinutes = 500L,
+        bonusVoiceMinutes = 100L,
+        includesCustomNameColorWeek = true,
+        includesVipBadgeWeek = true,
+        priceCents = 1000L,
+        pointsCost = 10L,
+        priceLabel = "$10",
+        playProductId = "voxstage_ptt_minutes_500_vip",
+        perkSummary = "+500 PTT min · +100 Voice Call min · 7d Custom Name Color · 7d VIP Badge"
+    ),
+    VOICE_100(
+        category = MinutePackCategory.VOICE,
+        title = "100 Voice Call Minutes",
+        shortTitle = "100 Voice min",
+        primaryMinutes = 100L,
+        bonusPttMinutes = 0L,
+        bonusVoiceMinutes = 100L,
+        includesCustomNameColorWeek = false,
+        includesVipBadgeWeek = false,
+        priceCents = 300L,
+        pointsCost = 3L,
+        priceLabel = "$3",
+        playProductId = "voxstage_voice_minutes_100",
+        perkSummary = "+100 Phone Voice Call minutes"
+    ),
+    VOICE_200(
+        category = MinutePackCategory.VOICE,
+        title = "200 Voice Call Minutes",
+        shortTitle = "200 Voice min",
+        primaryMinutes = 200L,
+        bonusPttMinutes = 0L,
+        bonusVoiceMinutes = 200L,
+        includesCustomNameColorWeek = false,
+        includesVipBadgeWeek = false,
+        priceCents = 500L,
+        pointsCost = 5L,
+        priceLabel = "$5",
+        playProductId = "voxstage_voice_minutes_200",
+        perkSummary = "+200 Phone Voice Call minutes"
+    ),
+    VOICE_500_COLOR(
+        category = MinutePackCategory.VOICE,
+        title = "500 Voice Minutes + Color Bundle",
+        shortTitle = "500 Voice + Color",
+        primaryMinutes = 500L,
+        bonusPttMinutes = 100L,
+        bonusVoiceMinutes = 500L,
+        includesCustomNameColorWeek = true,
+        includesVipBadgeWeek = false,
+        priceCents = 1000L,
+        pointsCost = 10L,
+        priceLabel = "$10",
+        playProductId = "voxstage_voice_minutes_500_color",
+        perkSummary = "+500 Voice Call min · +100 PTT min · 7d Custom Name Color"
+    );
+
+    val bonusPttSeconds: Long get() = bonusPttMinutes * 60L
+    val bonusVoiceSeconds: Long get() = bonusVoiceMinutes * 60L
+
+    fun transactionType(isGift: Boolean): PointTransactionType = when (category) {
+        MinutePackCategory.PTT -> if (isGift) PointTransactionType.GIFT_PTT_MINUTES else PointTransactionType.BUY_PTT_MINUTES
+        MinutePackCategory.VOICE -> if (isGift) PointTransactionType.GIFT_VOICE_MINUTES else PointTransactionType.BUY_VOICE_MINUTES
+    }
+
+    companion object {
+        const val BONUS_PERK_DURATION_MS = 7L * 24L * 60L * 60L * 1000L
+
+        fun pttPacks(): List<MinutePackType> = listOf(PTT_100, PTT_200, PTT_500_VIP)
+        fun voicePacks(): List<MinutePackType> = listOf(VOICE_100, VOICE_200, VOICE_500_COLOR)
+
+        fun fromProductId(productId: String): MinutePackType? =
+            entries.firstOrNull { it.playProductId == productId }
+
+        fun fromRaw(raw: String?): MinutePackType? =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
     }
 }
 
@@ -3166,6 +3344,10 @@ enum class UnlimitedPassDuration(
 
 enum class AppPerkType(val label: String, val shortDesc: String) {
     UNLIMITED_MEDIA_PASS("Unlimited PTT / Voice / Video", "Grant unlimited PTT Live, Voice Call, and/or Video Call time (1d, 3d, 1w, 1m, or Forever)"),
+    PTT_MINUTES_PACK("PTT Minutes Pack", "Add 100, 200, or 500 PTT Live minutes (+ Voice/Color/VIP perks on 500m pack)"),
+    VOICE_MINUTES_PACK("Voice Call Minutes Pack", "Add 100, 200, or 500 Voice Call minutes (+ PTT/Color perks on 500m pack)"),
+    TEMP_NAME_COLOR_7D("7-Day Custom Name Color", "Unlock custom username color palette for 7 days"),
+    TEMP_VIP_BADGE_7D("7-Day VIP Badge", "Display gold VIP badge next to username for 7 days"),
     VOX_PRO_TRIAL("VOX Pro Trial Pass", "Grant a VOX Pro trial for 1 day, 3 days, 1 week, 1 month, or Forever"),
     VOX_PRO_30D("VOX Pro (30 Days)", "1m PTT, Who Viewed My Profile & Group DMs up to 10 users"),
     VOX_PRO_LIFETIME("VOX Pro (Lifetime)", "Permanent VOX Pro membership that never expires"),

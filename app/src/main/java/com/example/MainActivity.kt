@@ -183,6 +183,7 @@ import com.example.data.DmAccessPass
 import com.example.data.Friendship
 import com.example.data.StaffTier
 import com.example.data.DmPolicy
+import com.example.data.MinutePackType
 import com.example.data.PointTransaction
 import com.example.data.PostComment
 import com.example.data.PresenceStatus
@@ -233,11 +234,16 @@ import com.example.ui.components.PersistentSessionPillState
 import com.example.ui.components.PipFullBleedFloatingVideoOverlay
 import com.example.ui.components.RoomVideoStreamEntry
 import com.example.ui.components.UserStoryGroup
+import com.example.ui.components.GiftMinutePackDialog
 import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
 import com.example.ui.components.LocalGlobalChatNotice
+import com.example.ui.components.LocalMinutePackGiftController
 import com.example.ui.components.LocalOpenReportedUserIds
+import com.example.ui.components.LocalVipBadgeUserIds
+import com.example.ui.components.MinutePackGiftController
+import com.example.ui.components.MinutePackGiftTarget
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.LocalSpotlightFrameByUserId
@@ -906,7 +912,7 @@ fun VoxStageRoot(
                     }
                 )
             }
-            if (showFirstOpenOverlayDialog) {
+            if (showFirstOpenOverlayDialog && currentTrial != null) {
                 FirstOpenOverlayPermissionDialog(
                     onOpenSettings = {
                         DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
@@ -943,25 +949,6 @@ fun VoxStageRoot(
                     trialNoticeMessage = "Admin preview closed — signing you back in as Admin."
                 }
             )
-        }
-        if (showFirstOpenOverlayDialog) {
-            val resolvedOverlayTheme = AppThemePreferences.getLastResolvedTheme(context)
-            VoxStageTheme(
-                darkTheme = resolvedOverlayTheme.isDark,
-                themeOption = resolvedOverlayTheme
-            ) {
-                FirstOpenOverlayPermissionDialog(
-                    onOpenSettings = {
-                        DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
-                        showFirstOpenOverlayDialog = false
-                        openAlwaysOnTopSettings(context)
-                    },
-                    onDismiss = {
-                        DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
-                        showFirstOpenOverlayDialog = false
-                    }
-                )
-            }
         }
     }
 }
@@ -1221,6 +1208,25 @@ private fun AuthenticatedVoxStageApp(
     var notifViewerStoryOpenComments by remember(currentUserId) { mutableStateOf(false) }
     var addUserToPttThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
     var showAgeVerificationDialog by remember(currentUserId) { mutableStateOf(false) }
+    val isNewAccountSession by mainViewModel.isNewAccountSession.collectAsStateWithLifecycle()
+    var showNewUserPermissionsSetup by remember(currentUserId) {
+        mutableStateOf(
+            !com.example.ui.components.VoxQuickStartPrefs.hasCompletedQuickPermissionsSetup(context, currentUserId) &&
+                !com.example.ui.components.VoxQuickStartPrefs.hasSeenWelcomeTour(context, currentUserId)
+        )
+    }
+    LaunchedEffect(currentUserId, isNewAccountSession) {
+        if (isNewAccountSession &&
+            !com.example.ui.components.VoxQuickStartPrefs.hasCompletedQuickPermissionsSetup(context, currentUserId)
+        ) {
+            showNewUserPermissionsSetup = true
+        }
+    }
+    LaunchedEffect(showNewUserPermissionsSetup) {
+        if (showNewUserPermissionsSetup) {
+            DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
+        }
+    }
 
     LaunchedEffect(currentUserId, realUserProfile?.userId) {
         SubAccountLoginPrefs.clearAll(context)
@@ -1299,6 +1305,9 @@ private fun AuthenticatedVoxStageApp(
     val pttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
     val pttThreadDndActiveForMe by LivePttSessionManager.threadDndActiveForMe.collectAsStateWithLifecycle()
     val pttVolumeDownEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
+    val pttVolumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
+    val pttVolumeDownVttTargetPeerName by LivePttSessionManager.volumeDownVttTargetPeerName.collectAsStateWithLifecycle()
+    val pttIsVoiceToTextOnly by LivePttSessionManager.isVoiceToTextOnlyTransmitting.collectAsStateWithLifecycle()
     val isLockScreenOpen by LivePttSessionManager.isLockScreenOpen.collectAsStateWithLifecycle()
     val activeMinimizedRoom by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
     val activeMinimizedRoomSpeaker by ActiveRoomSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
@@ -1428,6 +1437,7 @@ private fun AuthenticatedVoxStageApp(
         realUserProfile?.proLifetime,
         realUserProfile?.proExpiresAtMillis,
         realUserProfile?.proTier,
+        realUserProfile?.tempNameColorUntilMillis,
         realStaffCapabilities.isAdmin,
         staffCapabilities.tier,
         currentUserId,
@@ -1451,6 +1461,28 @@ private fun AuthenticatedVoxStageApp(
             if (myHex.isNotBlank() && canUseMyColor) put(currentUserId, myHex) else remove(currentUserId)
         }
     }
+
+    val vipBadgeUserIds = remember(
+        directoryEntries,
+        userProfile?.tempVipBadgeUntilMillis,
+        currentUserId
+    ) {
+        val nowMs = System.currentTimeMillis()
+        buildSet {
+            directoryEntries.forEach { entry ->
+                if (entry.hasVipProfileBadge(nowMs)) {
+                    add(entry.userId)
+                }
+            }
+            if (userProfile?.hasTempVipBadgePerk(nowMs) == true) {
+                add(currentUserId)
+            }
+        }
+    }
+
+    var showGiftMinutePackDialog by remember { mutableStateOf(false) }
+    var giftMinutePackTarget by remember { mutableStateOf<MinutePackGiftTarget?>(null) }
+    var giftMinutePackInitialPack by remember { mutableStateOf(MinutePackType.PTT_100) }
 
     val activeSpotlightFramesByUserId = remember(
         directoryEntries,
@@ -2869,6 +2901,24 @@ private fun AuthenticatedVoxStageApp(
                         navigateForward(ROUTE_COMPANY_TEAM)
                     }
                 }
+                is PlayBillingEvent.MinutePackVerifiedAndConsumed -> {
+                    val recipientId = event.recipientUserId
+                    if (!recipientId.isNullOrBlank()) {
+                        mainViewModel.giftMinutePackToUser(
+                            targetUserId = recipientId,
+                            targetName = event.recipientDisplayName?.ifBlank { "Member" } ?: "Member",
+                            pack = event.pack,
+                            playOrderId = event.orderId,
+                            playProductId = event.productId
+                        )
+                    } else {
+                        mainViewModel.purchaseMinutePack(
+                            pack = event.pack,
+                            playOrderId = event.orderId,
+                            playProductId = event.productId
+                        )
+                    }
+                }
                 is PlayBillingEvent.Message -> {
                     snackbarHostState.showTopMessage(event.text)
                 }
@@ -3068,6 +3118,14 @@ private fun AuthenticatedVoxStageApp(
         onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) }
     )
 
+    val minutePackGiftController = remember {
+        MinutePackGiftController { target ->
+            giftMinutePackTarget = target
+            giftMinutePackInitialPack = MinutePackType.PTT_100
+            showGiftMinutePackDialog = true
+        }
+    }
+
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
         LocalBusinessUserIds provides businessUserIds,
@@ -3076,6 +3134,8 @@ private fun AuthenticatedVoxStageApp(
         LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
         LocalCustomNameColors provides customNameColorsByUserId,
+        LocalVipBadgeUserIds provides vipBadgeUserIds,
+        LocalMinutePackGiftController provides minutePackGiftController,
         LocalStaffUserQuickActions provides staffUserQuickController,
         LocalGlobalChatNotice provides GlobalChatNoticeState(
             notice = globalChatNotice,
@@ -4005,8 +4065,10 @@ private fun AuthenticatedVoxStageApp(
                                                  }
                                              }
                                          },
+                                         onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
                                          canNavigateBackTab = topTabHistory.isNotEmpty(),
-                                         onNavigateBackTab = { stepBackTopTab() }
+                                         onNavigateBackTab = { stepBackTopTab() },
+                                         suppressAutoWelcomeGuide = showNewUserPermissionsSetup
                                      )
                                  }
 
@@ -4426,6 +4488,23 @@ private fun AuthenticatedVoxStageApp(
                                                 playBillingManager.launchPointsPurchase(hostActivity, pts)
                                                 isProcessingWallet = false
                                             }
+                                        },
+                                        onBuyMinutePackPoints = { pack, onInsufficient ->
+                                            mainViewModel.purchaseMinutePack(
+                                                pack = pack,
+                                                onInsufficientPoints = onInsufficient
+                                            )
+                                        },
+                                        onBuyMinutePackPlay = { pack ->
+                                            val hostActivity = context as? Activity
+                                            if (hostActivity != null) {
+                                                playBillingManager.launchMinutePackPurchase(hostActivity, pack)
+                                            }
+                                        },
+                                        onOpenGiftMinutePack = { pack ->
+                                            giftMinutePackTarget = null
+                                            giftMinutePackInitialPack = pack
+                                            showGiftMinutePackDialog = true
                                         },
                                         onUpgradeToProPlay = {
                                             val hostActivity = context as? Activity
@@ -5672,6 +5751,99 @@ private fun AuthenticatedVoxStageApp(
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
+                val latestViewedDmForVttToast by rememberUpdatedState(currentViewedDmThreadId)
+                val latestThreadsForVttToast by rememberUpdatedState(allDirectThreads)
+                val latestPinnedPeerForVttToast by rememberUpdatedState(pttVolumeDownVttTargetPeerName)
+                LaunchedEffect(currentUserId) {
+                    LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, spokenText) ->
+                        if (sentThreadId.isNotBlank() && latestViewedDmForVttToast != sentThreadId) {
+                            val matched = latestThreadsForVttToast.firstOrNull { it.id == sentThreadId }
+                            val peerLabel = matched?.let { t ->
+                                if (t.isGroup) t.displayTitle(currentUserId)
+                                else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                                    context = context,
+                                    friendUserId = t.otherUserId(currentUserId),
+                                    fallbackName = t.otherName(currentUserId).ifBlank { latestPinnedPeerForVttToast }
+                                )
+                            }?.ifBlank { null } ?: latestPinnedPeerForVttToast.ifBlank { "DM" }
+                            snackbarHostState.showTopMessage("Sent to $peerLabel: \"$spokenText\"")
+                        }
+                    }
+                }
+
+                val isAnyLiveVoiceOrPttForVttPill = isAnyPrivateVoiceCallActive ||
+                    isAnyPrivateCamActive ||
+                    isAnyPrivateSessionConnected ||
+                    pttIsConnected ||
+                    pttIsConnecting ||
+                    LivePttSessionManager.hasActiveLivePttSession()
+                val activePinnedVttTid = if (!isAnyLiveVoiceOrPttForVttPill) {
+                    pttVolumeDownVttTargetThreadId?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val isListeningOffDmVtt = !isAnyLiveVoiceOrPttForVttPill &&
+                    ((pttIsTransmitting && pttIsVoiceToTextOnly) || pttIsVttFinalizing) &&
+                    !pttVttTargetThreadId.isNullOrBlank() &&
+                    !pttVttTargetThreadId.orEmpty().startsWith(LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX) &&
+                    currentViewedDmThreadId != pttVttTargetThreadId
+                val pillVttTid = if (isListeningOffDmVtt) pttVttTargetThreadId else activePinnedVttTid
+                val pillVttMatchedThread = remember(pillVttTid, allDirectThreads) {
+                    if (pillVttTid.isNullOrBlank()) null else allDirectThreads.firstOrNull { it.id == pillVttTid }
+                }
+                val pillVttPeerLabel = remember(pillVttMatchedThread, pttVolumeDownVttTargetPeerName, currentUserId) {
+                    pillVttMatchedThread?.let { t ->
+                        if (t.isGroup) t.displayTitle(currentUserId)
+                        else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                            context = context,
+                            friendUserId = t.otherUserId(currentUserId),
+                            fallbackName = t.otherName(currentUserId).ifBlank { pttVolumeDownVttTargetPeerName }
+                        )
+                    }?.ifBlank { null } ?: pttVolumeDownVttTargetPeerName.ifBlank { "Private Chat" }
+                }
+                val showGlobalVolVttPill = !isSuspendedNow &&
+                    !isReturningDeviceFlagged &&
+                    incomingVoiceCallThread == null &&
+                    !isLockScreenOpen &&
+                    persistentPillState == null &&
+                    !pillVttTid.isNullOrBlank() &&
+                    currentViewedDmThreadId != pillVttTid
+                com.example.ui.components.VolumeDownVttTargetPill(
+                    visible = showGlobalVolVttPill,
+                    peerName = pillVttPeerLabel,
+                    isListening = isListeningOffDmVtt && pttIsTransmitting && pttIsVoiceToTextOnly,
+                    isFinalizing = isListeningOffDmVtt && pttIsVttFinalizing,
+                    isSpeechReady = pttIsSpeechReady,
+                    liveTranscript = pttLiveTranscript,
+                    bottomPadding = if (currentViewedDmThreadId == null && currentViewedRoomId == null) 84.dp else 72.dp,
+                    onOpenTargetDm = {
+                        val tid = pillVttTid
+                        if (!tid.isNullOrBlank()) {
+                            navController.navigate(dmRoute(tid)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onSendNow = {
+                        val tid = pillVttTid ?: return@VolumeDownVttTargetPill
+                        LivePttSessionManager.setTransmitting(
+                            context = context,
+                            transmitting = false,
+                            threadId = tid,
+                            peerName = pillVttPeerLabel,
+                            forceVoiceToTextOnly = true,
+                            keepListeningIfNotReady = false
+                        )
+                    },
+                    onCancelListening = {
+                        LivePttSessionManager.cancelPttSpeechCapture()
+                    },
+                    onClearTarget = {
+                        LivePttSessionManager.clearVolumeDownVttTarget()
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+
                 // In-app floating PTT bubble fallback when system overlay permission isn't granted yet
                 val showInAppFloatingBubble = !canDrawSystemOverlay &&
                     !pttVolumeDownEnabled &&
@@ -6266,8 +6438,11 @@ private fun AuthenticatedVoxStageApp(
                 activeLimitPopup?.let { limitPrompt ->
                     com.example.ui.components.LimitHitUpgradeDialog(
                         prompt = limitPrompt,
-                        onDismiss = {
-                            com.example.media.UsageQuotaManager.dismissLimitPopup()
+                        onDismiss = { suppress24h ->
+                            com.example.media.UsageQuotaManager.dismissLimitPopup(
+                                suppress24h = suppress24h,
+                                context = context
+                            )
                         },
                         onUpgradeTier = { targetTier ->
                             com.example.media.UsageQuotaManager.dismissLimitPopup()
@@ -6281,6 +6456,84 @@ private fun AuthenticatedVoxStageApp(
                         onComparePlans = {
                             com.example.media.UsageQuotaManager.dismissLimitPopup()
                             openProfileBuyPoints()
+                        },
+                        onBuyMinutePack = { pack ->
+                            com.example.media.UsageQuotaManager.dismissLimitPopup()
+                            val hasEnoughPoints = staffCapabilities.isStaff ||
+                                (userProfile?.pointsBalance ?: 0L) >= pack.pointsCost
+                            if (hasEnoughPoints) {
+                                mainViewModel.purchaseMinutePack(
+                                    pack = pack,
+                                    onInsufficientPoints = { openProfileBuyPoints() }
+                                )
+                            } else {
+                                val hostActivity = context as? Activity
+                                if (hostActivity != null) {
+                                    playBillingManager.launchMinutePackPurchase(hostActivity, pack)
+                                } else {
+                                    openProfileBuyPoints()
+                                }
+                            }
+                        },
+                        onOpenStore = {
+                            com.example.media.UsageQuotaManager.dismissLimitPopup()
+                            openProfileBuyPoints()
+                        }
+                    )
+                }
+
+                if (showGiftMinutePackDialog) {
+                    GiftMinutePackDialog(
+                        currentUserId = currentUserId,
+                        preselectedTarget = giftMinutePackTarget,
+                        initialPack = giftMinutePackInitialPack,
+                        directoryEntries = visibleDirectoryEntries,
+                        userPointsBalance = userProfile?.pointsBalance ?: 0L,
+                        isStaffFreePerks = staffCapabilities.isStaff,
+                        isProcessingWallet = isWalletBusy,
+                        playBillingManager = playBillingManager,
+                        onDismiss = { showGiftMinutePackDialog = false },
+                        onGiftWithPoints = { targetUid, targetName, pack ->
+                            mainViewModel.giftMinutePackToUser(
+                                targetUserId = targetUid,
+                                targetName = targetName,
+                                pack = pack,
+                                onInsufficientPoints = {
+                                    showGiftMinutePackDialog = false
+                                    openProfileBuyPoints()
+                                },
+                                onGifted = {
+                                    showGiftMinutePackDialog = false
+                                }
+                            )
+                        },
+                        onGiftWithPlay = { targetUid, targetName, pack ->
+                            val hostActivity = context as? Activity
+                            if (hostActivity != null) {
+                                showGiftMinutePackDialog = false
+                                playBillingManager.launchMinutePackPurchase(
+                                    activity = hostActivity,
+                                    pack = pack,
+                                    recipientUserId = targetUid,
+                                    recipientDisplayName = targetName
+                                )
+                            }
+                        }
+                    )
+                }
+
+                if (showNewUserPermissionsSetup) {
+                    com.example.ui.components.NewUserPermissionsSetupDialog(
+                        onOpenOverlaySettings = {
+                            openAlwaysOnTopSettings(context)
+                        },
+                        onDismiss = {
+                            showNewUserPermissionsSetup = false
+                            com.example.ui.components.VoxQuickStartPrefs.markQuickPermissionsSetupCompleted(
+                                context,
+                                currentUserId
+                            )
+                            DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
                         }
                     )
                 }

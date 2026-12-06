@@ -27,7 +27,10 @@ import kotlinx.coroutines.launch
 object CallRingtoneEngine {
 
     private const val TAG = "CallRingtoneEngine"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed unhandled CallRingtoneEngine coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     private var activeRingtone: Ringtone? = null
     private var ringLoopJob: Job? = null
