@@ -213,6 +213,30 @@ object AudioOutputRouteManager {
     }
 
     /**
+     * Checks whether Android's active communication audio output currently matches [route].
+     */
+    fun isCurrentCommunicationDeviceMatching(context: Context, route: AudioOutputRoute): Boolean =
+        runCatching {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val activeType = audioManager.communicationDevice?.type
+                when (route) {
+                    AudioOutputRoute.SPEAKER -> activeType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    AudioOutputRoute.EARPIECE -> activeType == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    AudioOutputRoute.BLUETOOTH -> activeType != null && isBluetoothCommunicationDeviceType(activeType)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                when (route) {
+                    AudioOutputRoute.SPEAKER -> audioManager.isSpeakerphoneOn && !audioManager.isBluetoothScoOn
+                    AudioOutputRoute.EARPIECE -> !audioManager.isSpeakerphoneOn && !audioManager.isBluetoothScoOn
+                    AudioOutputRoute.BLUETOOTH -> audioManager.isBluetoothScoOn
+                }
+            }
+        }.getOrDefault(false)
+
+    /**
      * Applies the requested route directly on Android's AudioManager.
      */
     fun applyRouteToAudioManager(
@@ -231,27 +255,54 @@ object AudioOutputRouteManager {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
             } else if (forceInCommunicationMode) {
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (keepNormalModeForBgVolumePtt && route == AudioOutputRoute.SPEAKER) {
-                    // In MODE_NORMAL, clearing any communication device lets audio play on the
-                    // built-in loudspeaker without activating a VoIP communication route in
-                    // AudioDeviceBroker (which would bypass MediaSession VolumeProvider and send
-                    // hardware Volume Down straight to STREAM_VOICE_CALL).
+                    // Only in non-live background standby: clearing any communication device lets
+                    // MODE_NORMAL route hardware Volume Down to MediaSession VolumeProvider.
                     audioManager.clearCommunicationDevice()
                 } else {
                     val devices = audioManager.availableCommunicationDevices
                     when (route) {
                         AudioOutputRoute.SPEAKER -> {
+                            @Suppress("DEPRECATION")
+                            if (audioManager.isBluetoothScoOn) {
+                                runCatching {
+                                    audioManager.isBluetoothScoOn = false
+                                    audioManager.stopBluetoothSco()
+                                }
+                            }
                             val speaker = devices.firstOrNull {
                                 it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                             }
                             if (speaker != null) {
-                                audioManager.setCommunicationDevice(speaker)
+                                val applied = audioManager.setCommunicationDevice(speaker)
+                                if (!applied) {
+                                    runCatching { audioManager.clearCommunicationDevice() }
+                                    audioManager.setCommunicationDevice(speaker)
+                                }
+                            }
+                            // Belt-and-suspenders for OEM Android 12-14 HALs & Twilio AudioSwitch sync.
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                audioManager.isSpeakerphoneOn = true
                             }
                         }
                         AudioOutputRoute.EARPIECE -> {
+                            @Suppress("DEPRECATION")
+                            if (audioManager.isBluetoothScoOn) {
+                                runCatching {
+                                    audioManager.isBluetoothScoOn = false
+                                    audioManager.stopBluetoothSco()
+                                }
+                            }
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                audioManager.isSpeakerphoneOn = false
+                            }
                             val earpiece = devices.firstOrNull {
                                 it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
                             }
@@ -262,6 +313,10 @@ object AudioOutputRouteManager {
                             }
                         }
                         AudioOutputRoute.BLUETOOTH -> {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                audioManager.isSpeakerphoneOn = false
+                            }
                             val btDevice = devices.firstOrNull {
                                 isBluetoothCommunicationDeviceType(it.type)
                             }

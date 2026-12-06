@@ -665,7 +665,10 @@ object LivePttSessionManager {
         suppressInCommModeForBgVolumePtt &&
             _isAppInBackground.value &&
             _isVolumeDownPttEnabled.value &&
-            !_isLockScreenVolumeAdjustActive.value
+            !_isLockScreenVolumeAdjustActive.value &&
+            !_isConnected.value &&
+            !_isConnecting.value &&
+            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
 
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
         _isLockScreenVolumeAdjustActive.value = active
@@ -2684,11 +2687,8 @@ object LivePttSessionManager {
 
     fun setLoudspeakerEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
-        _isLoudspeakerEnabled.value = enabled
-        DirectMessageNotificationPrefs.setPttLoudspeakerEnabled(appContext, enabled)
         val route = if (enabled) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE
-        AudioOutputRouteManager.syncRouteFromLoudspeakerPref(enabled)
-        liveKitManager?.setAudioOutputRoute(route)
+        AudioOutputRouteManager.setRoute(appContext, route)
         triggerPttHaptic(appContext)
     }
 
@@ -3747,12 +3747,13 @@ object LivePttSessionManager {
                 }
                 syncSelfThreadListFieldInFirestore(appContext, threadId, "pttDndUserIds", true)
             }
+            val activeRoute = AudioOutputRouteManager.currentRoute.value
             val manager = LiveKitRoomManager(
                 appContext = appContext,
-                forceLoudspeaker = true,
-                useMediaAudioType = AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.EARPIECE
+                forceLoudspeaker = (activeRoute == AudioOutputRoute.SPEAKER),
+                useMediaAudioType = false
             )
-            manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
+            manager.setAudioOutputRoute(activeRoute)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
             manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
             liveKitManager = manager

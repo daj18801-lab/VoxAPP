@@ -44,8 +44,10 @@ import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -110,6 +112,9 @@ class PrivateCallForegroundService : Service() {
     private var bannerSavedY: Int? = null
     private var bannerHoldRunnable: Runnable? = null
     private var isBannerHoldingTx: Boolean = false
+    private var isOverlayKeyVolumeDownHeld: Boolean = false
+    private var overlayFocusYieldedForUserInput: Boolean = false
+    private var overlayFocusReclaimRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val isDeviceLockedOrOffFlow = MutableStateFlow(false)
     private var currentThreadId: String = ""
@@ -845,9 +850,14 @@ class PrivateCallForegroundService : Service() {
             // activating MediaSession so Android's MediaSessionStack immediately accepts our
             // remote VolumeProvider as the top hardware volume handler.
             val currentRoute = AudioOutputRouteManager.currentRoute.value
+            val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
             LivePttSessionManager.suppressInCommModeForBgVolumePtt =
-                currentRoute != AudioOutputRoute.BLUETOOTH
-            enforceNormalAudioModeNow(currentRoute)
+                !hasLivePttAudio && currentRoute != AudioOutputRoute.BLUETOOTH
+            if (LivePttSessionManager.suppressInCommModeForBgVolumePtt) {
+                enforceNormalAudioModeNow(currentRoute)
+            } else {
+                LivePttSessionManager.reapplyAudioRouteIfConnected()
+            }
 
             requestBackgroundVolumeAudioFocus()
             primeMediaSessionStackWithSilentAudioTrack()
@@ -1107,9 +1117,12 @@ class PrivateCallForegroundService : Service() {
     private fun reassertBackgroundVolumeMediaSession() {
         if (!volumePttReceiverRegistered) return
         val route = AudioOutputRouteManager.currentRoute.value
-        if (route != AudioOutputRoute.BLUETOOTH) {
+        val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
+        if (!hasLivePttAudio && route != AudioOutputRoute.BLUETOOTH) {
             LivePttSessionManager.suppressInCommModeForBgVolumePtt = true
             enforceNormalAudioModeNow(route)
+        } else {
+            LivePttSessionManager.suppressInCommModeForBgVolumePtt = false
         }
         val session = backgroundVolumeMediaSession
         if (session == null) {
@@ -1176,12 +1189,13 @@ class PrivateCallForegroundService : Service() {
             combine(
                 AudioOutputRouteManager.currentRoute,
                 LivePttSessionManager.isConnected,
+                LivePttSessionManager.isConnecting,
                 LivePttSessionManager.isTransmitting
-            ) { route, _, _ ->
-                // Keep AudioManager in MODE_NORMAL whenever Volume Down PTT is armed in background
-                // for non-Bluetooth routes so Android routes hardware Volume Down to our MediaSession
-                // VolumeProvider instead of turning down STREAM_VOICE_CALL.
-                val preferNormal = route != AudioOutputRoute.BLUETOOTH
+            ) { route, isConnected, isConnecting, _ ->
+                // Only hold MODE_NORMAL during background Volume Down standby when no live PTT
+                // WebRTC audio stream is active; during live PTT keep MODE_IN_COMMUNICATION +
+                // setCommunicationDevice so Loudspeaker/Earpiece/Bluetooth routing stays rock-solid.
+                val preferNormal = !isConnected && !isConnecting && route != AudioOutputRoute.BLUETOOTH
                 preferNormal to route
             }.collect { (preferNormal, route) ->
                 LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
@@ -1270,6 +1284,7 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun handleBackgroundVolumeDownPulse() {
+        if (isOverlayKeyVolumeDownHeld) return
         if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) {
             releaseBackgroundVolumeDownPttIfHeld()
             return
@@ -1279,8 +1294,9 @@ class PrivateCallForegroundService : Service() {
         val wasHeld = isBackgroundVolumeDownPttHeld
         if (!wasHeld) {
             isBackgroundVolumeDownHeldFlow.value = true
+            val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
             LivePttSessionManager.suppressInCommModeForBgVolumePtt =
-                AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.BLUETOOTH
+                !hasLivePttAudio && AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.BLUETOOTH
             enforceNormalAudioModeNow()
             val started = LivePttSessionManager.handleHardwarePttKey(this, pressed = true)
             if (!started) {
@@ -1515,6 +1531,7 @@ class PrivateCallForegroundService : Service() {
         if (bannerRootView != null) {
             val activePeer = LivePttSessionManager.activePeerName.value.ifBlank { currentPeerName }
             bannerTitleView?.text = activePeer.ifBlank { "PTT Live" }
+            syncBannerOverlayFocusability()
             ensureBackgroundVolumePttArmedForFloatingWindow()
             return
         }
@@ -1532,12 +1549,26 @@ class PrivateCallForegroundService : Service() {
         }
         bannerCardBg = cardBg
 
-        val root = LinearLayout(this).apply {
+        val root = VolumeInterceptBannerLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(6), dp(8), dp(6))
             elevation = dp(12).toFloat()
             background = cardBg
+            val captureVol = shouldOverlayCaptureVolumeDown() && !overlayFocusYieldedForUserInput
+            isFocusable = captureVol
+            isFocusableInTouchMode = captureVol
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val imeVisible = runCatching {
+                        insets.isVisible(WindowInsets.Type.ime())
+                    }.getOrDefault(false)
+                    if (!imeVisible && !overlayFocusYieldedForUserInput) {
+                        mainHandler.post { syncBannerOverlayFocusability() }
+                    }
+                }
+                view.onApplyWindowInsets(insets)
+            }
         }
 
         // Draggable / tappable / hold-to-talk body container (left of action buttons)
@@ -1742,11 +1773,12 @@ class PrivateCallForegroundService : Service() {
         }
 
         val defaultX = ((screenWidthPx - bannerWidthPx) / 2).coerceAtLeast(0)
+        val initialFocusable = shouldOverlayCaptureVolumeDown() && !overlayFocusYieldedForUserInput
         val params = WindowManager.LayoutParams(
             bannerWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            computeBannerOverlayFlags(initialFocusable),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -1860,10 +1892,144 @@ class PrivateCallForegroundService : Service() {
             wm.addView(root, params)
             bannerRootView = root
             bannerLayoutParams = params
+            if (initialFocusable) {
+                runCatching { root.requestFocus() }
+            }
             startObservingBannerVisualState()
             ensureBackgroundVolumePttArmedForFloatingWindow()
         } catch (err: Exception) {
             Log.w(TAG, "Unable to attach background Live PTT banner overlay", err)
+        }
+    }
+
+    private fun shouldOverlayCaptureVolumeDown(): Boolean =
+        isPttMode &&
+            LivePttSessionManager.isAppInBackground.value &&
+            DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
+            !LivePttSessionManager.isLockScreenVolumeAdjustActive.value
+
+    private fun isSystemImeVisible(view: View?): Boolean {
+        if (view == null) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+    }
+
+    private fun computeBannerOverlayFlags(focusable: Boolean): Int {
+        return if (focusable) {
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
+    }
+
+    private fun syncBannerOverlayFocusability() {
+        val root = bannerRootView ?: return
+        val params = bannerLayoutParams ?: return
+        val wm = windowManager ?: return
+        val wantFocusable = shouldOverlayCaptureVolumeDown() &&
+            !overlayFocusYieldedForUserInput &&
+            !isSystemImeVisible(root)
+        val desiredFlags = computeBannerOverlayFlags(wantFocusable)
+        if (params.flags != desiredFlags) {
+            params.flags = desiredFlags
+            root.isFocusable = wantFocusable
+            root.isFocusableInTouchMode = wantFocusable
+            runCatching { wm.updateViewLayout(root, params) }
+            if (wantFocusable) {
+                runCatching { root.requestFocus() }
+            }
+        }
+        if (!wantFocusable && isOverlayKeyVolumeDownHeld) {
+            isOverlayKeyVolumeDownHeld = false
+            isBackgroundVolumeDownHeldFlow.value = false
+            LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+        }
+    }
+
+    private fun temporarilyYieldBannerFocus(durationMs: Long) {
+        overlayFocusReclaimRunnable?.let { mainHandler.removeCallbacks(it) }
+        overlayFocusYieldedForUserInput = true
+        syncBannerOverlayFocusability()
+        val reclaim = Runnable {
+            overlayFocusReclaimRunnable = null
+            overlayFocusYieldedForUserInput = false
+            syncBannerOverlayFocusability()
+        }
+        overlayFocusReclaimRunnable = reclaim
+        mainHandler.postDelayed(reclaim, durationMs)
+    }
+
+    private inner class VolumeInterceptBannerLayout(context: Context) : LinearLayout(context) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && shouldOverlayCaptureVolumeDown()) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0 && !isOverlayKeyVolumeDownHeld) {
+                            volumePttReleaseJob?.cancel()
+                            volumePttReleaseJob = null
+                            postReleaseRestoreJob?.cancel()
+                            postReleaseRestoreJob = null
+                            isOverlayKeyVolumeDownHeld = true
+                            isBackgroundVolumeDownHeldFlow.value = true
+                            triggerShortHaptic()
+                            val started = LivePttSessionManager.handleHardwarePttKey(
+                                this@PrivateCallForegroundService,
+                                pressed = true
+                            )
+                            if (!started) {
+                                isOverlayKeyVolumeDownHeld = false
+                                isBackgroundVolumeDownHeldFlow.value = false
+                            }
+                        }
+                        return true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (isOverlayKeyVolumeDownHeld) {
+                            isOverlayKeyVolumeDownHeld = false
+                            isBackgroundVolumeDownHeldFlow.value = false
+                            LivePttSessionManager.handleHardwarePttKey(
+                                this@PrivateCallForegroundService,
+                                pressed = false
+                            )
+                        }
+                        return true
+                    }
+                }
+                return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    temporarilyYieldBannerFocus(durationMs = 2_500L)
+                }
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_OUTSIDE -> {
+                    if (!isOverlayKeyVolumeDownHeld) {
+                        temporarilyYieldBannerFocus(durationMs = 550L)
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    overlayFocusReclaimRunnable?.let { mainHandler.removeCallbacks(it) }
+                    overlayFocusReclaimRunnable = null
+                    overlayFocusYieldedForUserInput = false
+                    syncBannerOverlayFocusability()
+                }
+            }
+            return super.dispatchTouchEvent(ev)
         }
     }
 
@@ -1965,6 +2131,7 @@ class PrivateCallForegroundService : Service() {
                         contentDescription = "Mute PTT audio"
                     }
                 }
+                syncBannerOverlayFocusability()
             }
         }
     }
@@ -1983,6 +2150,14 @@ class PrivateCallForegroundService : Service() {
     private fun removeFloatingBannerOverlay() {
         bannerHoldRunnable?.let { mainHandler.removeCallbacks(it) }
         bannerHoldRunnable = null
+        overlayFocusReclaimRunnable?.let { mainHandler.removeCallbacks(it) }
+        overlayFocusReclaimRunnable = null
+        overlayFocusYieldedForUserInput = false
+        if (isOverlayKeyVolumeDownHeld) {
+            isOverlayKeyVolumeDownHeld = false
+            isBackgroundVolumeDownHeldFlow.value = false
+            LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+        }
         if (isBannerHoldingTx) {
             isBannerHoldingTx = false
             LivePttSessionManager.setTransmitting(this, false)

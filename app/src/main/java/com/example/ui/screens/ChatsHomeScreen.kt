@@ -380,6 +380,7 @@ fun ChatsHomeScreen(
     onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onOpenPostActivityNotification: (com.example.notifications.PostActivityNotificationEvent) -> Unit = { onOpenProfileTab() },
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     canNavigateBackTab: Boolean = false,
     onNavigateBackTab: (() -> Unit)? = null,
     suppressAutoWelcomeGuide: Boolean = false
@@ -3302,6 +3303,7 @@ fun ChatsHomeScreen(
             friendship = peekFriendship,
             activeStories = activeStories,
             onLoadRecentPosts = onLoadUserRecentPosts,
+            onOpenPost = onOpenPost,
             showMessageButton = true,
             onWatchStory = { group ->
                 profilePeekUserId = null

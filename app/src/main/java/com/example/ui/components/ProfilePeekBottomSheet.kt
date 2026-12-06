@@ -171,6 +171,7 @@ fun ProfilePeekBottomSheet(
     activeStories: List<ProfilePost>,
     recentPosts: List<ProfilePost> = emptyList(),
     onLoadRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     showMessageButton: Boolean = true,
     onWatchStory: (UserStoryGroup) -> Unit,
     onAddFriend: ((DirectoryEntry) -> Unit)? = null,
@@ -642,9 +643,13 @@ fun ProfilePeekBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = onOpenFullProfile != null) {
+                                .clickable(enabled = onOpenPost != null || onOpenFullProfile != null) {
                                     onDismiss()
-                                    onOpenFullProfile?.invoke()
+                                    if (onOpenPost != null) {
+                                        onOpenPost(latestPost)
+                                    } else {
+                                        onOpenFullProfile?.invoke()
+                                    }
                                 }
                                 .testTag("profile_peek_recent_post_card")
                         ) {

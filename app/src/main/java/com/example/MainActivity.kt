@@ -1209,14 +1209,40 @@ private fun AuthenticatedVoxStageApp(
     var addUserToPttThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
     var showAgeVerificationDialog by remember(currentUserId) { mutableStateOf(false) }
     val isNewAccountSession by mainViewModel.isNewAccountSession.collectAsStateWithLifecycle()
+    var dismissedQuickPermissionsThisSession by remember(currentUserId) { mutableStateOf(false) }
     var showNewUserPermissionsSetup by remember(currentUserId) {
-        mutableStateOf(
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasVideo = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        val hasFloatingReady = hasOverlay && DirectMessageNotificationPrefs.isFloatingPttEnabled(context)
+        val missingMicOrVideo = !hasMic || !hasVideo
+        val needsFirstSetup =
             !com.example.ui.components.VoxQuickStartPrefs.hasCompletedQuickPermissionsSetup(context, currentUserId) &&
-                !com.example.ui.components.VoxQuickStartPrefs.hasSeenWelcomeTour(context, currentUserId)
-        )
+                (!hasMic || !hasVideo || !hasFloatingReady)
+        mutableStateOf(missingMicOrVideo || needsFirstSetup)
     }
     LaunchedEffect(currentUserId, isNewAccountSession) {
-        if (isNewAccountSession &&
+        if (dismissedQuickPermissionsThisSession) return@LaunchedEffect
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasVideo = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        val hasFloatingReady = hasOverlay && DirectMessageNotificationPrefs.isFloatingPttEnabled(context)
+        if (!hasMic || !hasVideo) {
+            showNewUserPermissionsSetup = true
+        } else if (isNewAccountSession &&
+            !hasFloatingReady &&
             !com.example.ui.components.VoxQuickStartPrefs.hasCompletedQuickPermissionsSetup(context, currentUserId)
         ) {
             showNewUserPermissionsSetup = true
@@ -4066,6 +4092,12 @@ private fun AuthenticatedVoxStageApp(
                                              }
                                          },
                                          onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                                         onOpenPost = { post ->
+                                             notifViewerStory = null
+                                             notifViewerStoryOpenComments = false
+                                             notifViewerOpenComments = false
+                                             notifViewerPost = post
+                                         },
                                          canNavigateBackTab = topTabHistory.isNotEmpty(),
                                          onNavigateBackTab = { stepBackTopTab() },
                                          suppressAutoWelcomeGuide = showNewUserPermissionsSetup
@@ -4915,6 +4947,12 @@ private fun AuthenticatedVoxStageApp(
                                             activeStories = activeStories,
                                             recentPosts = (recentPostsState as? UiState.Success)?.data.orEmpty(),
                                             onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                                            onOpenPost = { post ->
+                                                notifViewerStory = null
+                                                notifViewerStoryOpenComments = false
+                                                notifViewerOpenComments = false
+                                                notifViewerPost = post
+                                            },
                                             onReactToStory = mainViewModel::togglePostReaction,
                                             onLikeStory = mainViewModel::toggleLikePost,
                                             onDeleteStory = mainViewModel::deleteProfilePost,
@@ -4991,6 +5029,12 @@ private fun AuthenticatedVoxStageApp(
                                             activeStories = activeStories,
                                             recentPosts = (recentPostsState as? UiState.Success)?.data.orEmpty(),
                                             onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                                            onOpenPost = { post ->
+                                                notifViewerStory = null
+                                                notifViewerStoryOpenComments = false
+                                                notifViewerOpenComments = false
+                                                notifViewerPost = post
+                                            },
                                             onReactToStory = mainViewModel::togglePostReaction,
                                             onLikeStory = mainViewModel::toggleLikePost,
                                             onDeleteStory = mainViewModel::deleteProfilePost,
@@ -6528,6 +6572,7 @@ private fun AuthenticatedVoxStageApp(
                             openAlwaysOnTopSettings(context)
                         },
                         onDismiss = {
+                            dismissedQuickPermissionsThisSession = true
                             showNewUserPermissionsSetup = false
                             com.example.ui.components.VoxQuickStartPrefs.markQuickPermissionsSetupCompleted(
                                 context,

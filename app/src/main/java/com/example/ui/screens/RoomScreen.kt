@@ -222,6 +222,7 @@ fun RoomScreen(
     activeStories: List<ProfilePost> = emptyList(),
     recentPosts: List<ProfilePost> = emptyList(),
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onLikeStory: ((ProfilePost) -> Unit)? = null,
     onDeleteStory: (ProfilePost) -> Unit = {},
@@ -1980,6 +1981,7 @@ fun RoomScreen(
             activeStories = activeStories,
             recentPosts = recentPosts,
             onLoadRecentPosts = onLoadUserRecentPosts,
+            onOpenPost = onOpenPost,
             showMessageButton = peekUid != viewModel.currentUserId,
             onWatchStory = { group ->
                 profilePeekUserId = null

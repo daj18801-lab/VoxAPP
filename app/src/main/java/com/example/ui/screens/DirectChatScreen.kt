@@ -179,11 +179,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -311,6 +313,7 @@ fun DirectChatScreen(
     activeStories: List<ProfilePost> = emptyList(),
     recentPosts: List<ProfilePost> = emptyList(),
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     onReactToStory: (ProfilePost, String) -> Unit = { _, _ -> },
     onLikeStory: ((ProfilePost) -> Unit)? = null,
     onDeleteStory: (ProfilePost) -> Unit = {},
@@ -2070,6 +2073,31 @@ fun DirectChatScreen(
                                     profilePeekUserId = otherUid
                                 }
                             },
+                            onHeaderProfileLongClick = if (
+                                isAppStaff &&
+                                !isGroup &&
+                                !isVoxOfficial &&
+                                otherUid.isNotBlank() &&
+                                otherUid != viewModel.currentUserId
+                            ) {
+                                {
+                                    longPressDmMember = DmUserListMember(
+                                        uid = otherUid,
+                                        displayName = otherName,
+                                        colorHex = otherColorHex,
+                                        photoBase64 = otherPhotoBase64,
+                                        staffTier = otherTier,
+                                        status = otherDisplayedStatus,
+                                        isSelf = false,
+                                        isGroupAdmin = thread?.isGroupAdmin(otherUid) == true,
+                                        isSupervisor = thread?.isGroup == true && thread.isGroupSupervisor(otherUid),
+                                        isSupport = thread?.isGroup == true && thread.isGroupSupport(otherUid),
+                                        isMuted = thread?.isMutedInGroup(otherUid) == true,
+                                        isOnMic = false,
+                                        isPttEnabled = thread?.isPttEnabledFor(otherUid) == true
+                                    )
+                                }
+                            } else null,
                             onOpenUserList = { showUserListDrawer = true },
                             onOpenAddPersonSheet = { showAddPersonSheet = true },
                             onToggleTopActions = { showTopActionsPanel = !showTopActionsPanel },
@@ -2491,6 +2519,7 @@ fun DirectChatScreen(
         activeStories = activeStories,
         recentPosts = recentPosts,
         onLoadUserRecentPosts = onLoadUserRecentPosts,
+        onOpenPost = onOpenPost,
         snackbarHostState = snackbarHostState,
         showActiveVideoBackGuardDialog = showActiveVideoBackGuardDialog,
         onDismissActiveVideoBackGuard = { showActiveVideoBackGuardDialog = false },
@@ -3211,6 +3240,7 @@ private fun DmChatModalsPartOne(
     activeStories: List<ProfilePost>,
     recentPosts: List<ProfilePost>,
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)?,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     snackbarHostState: SnackbarHostState,
     showActiveVideoBackGuardDialog: Boolean,
     onDismissActiveVideoBackGuard: () -> Unit,
@@ -3624,6 +3654,7 @@ private fun DmChatModalsPartOne(
             activeStories = activeStories,
             recentPosts = recentPosts,
             onLoadRecentPosts = onLoadUserRecentPosts,
+            onOpenPost = onOpenPost,
             showMessageButton = isGroup && peekUid != viewModel.currentUserId,
             onWatchStory = { group ->
                 onSetProfilePeekUserId(null)
@@ -4513,6 +4544,7 @@ private fun DmChatModalsPartTwo(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DmChatTopHeaderBar(
     thread: DirectThread?,
@@ -4547,6 +4579,7 @@ private fun DmChatTopHeaderBar(
     showQuickVolumeControl: Boolean,
     onBack: () -> Unit,
     onHeaderProfileClick: () -> Unit,
+    onHeaderProfileLongClick: (() -> Unit)? = null,
     onOpenUserList: () -> Unit,
     onOpenAddPersonSheet: () -> Unit = {},
     onToggleTopActions: () -> Unit,
@@ -4558,6 +4591,7 @@ private fun DmChatTopHeaderBar(
     isSupportOnly: Boolean = false,
     onRequestHelpOrAdmin: () -> Unit = {}
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -4580,13 +4614,22 @@ private fun DmChatTopHeaderBar(
             )
         }
 
+        val headerProfileEnabled = (isVoxOfficial && isAppStaff) || (!isVoxOfficial && (isGroup || otherUid.isNotBlank()))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .weight(1f)
-                .clickable(enabled = (isVoxOfficial && isAppStaff) || (!isVoxOfficial && (isGroup || otherUid.isNotBlank()))) {
-                    onHeaderProfileClick()
-                }
+                .heightIn(min = 48.dp)
+                .combinedClickable(
+                    enabled = headerProfileEnabled,
+                    onClick = { onHeaderProfileClick() },
+                    onLongClick = onHeaderProfileLongClick?.let { longClick ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            longClick()
+                        }
+                    }
+                )
                 .padding(end = 4.dp)
                 .testTag("dm_header_profile_link")
         ) {
