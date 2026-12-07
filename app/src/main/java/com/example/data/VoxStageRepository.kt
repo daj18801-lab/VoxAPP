@@ -6790,6 +6790,7 @@ class VoxStageRepository(
                 safeType == DirectMessage.TYPE_SCREENSHOT -> "📸 $cleanText"
                 cleanAudio.isNotEmpty() && cleanText.isNotEmpty() -> "🎤 $cleanText"
                 cleanAudio.isNotEmpty() -> "🎤 Voice note (${safeAudioDuration.coerceAtLeast(1L)}s)"
+                cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.VIEW_ONCE_SNAP_MARKER) -> "🔥 View-once snap"
                 cleanImage.isNotEmpty() && cleanText.isNotEmpty() -> "📷 $cleanText"
                 cleanImage.isNotEmpty() -> "📷 Sent a snap"
                 else -> cleanText
@@ -9672,6 +9673,22 @@ class VoxStageRepository(
             // Silent cleanup for expired messages if already deleted
             Result.failure(e)
         }
+    }
+
+    /**
+     * Marks a view-once snap as viewed/hidden for the current viewer (always permitted by Firestore rules)
+     * and attempts immediate document deletion when permitted (e.g., admin/owner/expired).
+     */
+    suspend fun consumeViewOnceSnap(
+        threadId: String,
+        messageId: String
+    ): Result<Unit> {
+        if (auth.currentUser?.uid == null || threadId.isBlank() || messageId.isBlank()) {
+            return Result.success(Unit)
+        }
+        val hideRes = hideDirectMessageForSelf(threadId = threadId, messageId = messageId)
+        runCatching { deleteDirectMessage(threadId = threadId, messageId = messageId) }
+        return hideRes
     }
 
     suspend fun editDirectMessage(

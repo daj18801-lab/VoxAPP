@@ -2210,8 +2210,9 @@ fun ChatsHomeScreen(
                                     val isVoiceCallHere = isVoiceCallActive && activeVoiceCallThreadId == thread.id
                                     val isPttHere = thread.id !in pendingDisablePttThreadIds && (
                                         effectiveLivePttThreadId == thread.id ||
-                                            thread.isPttEnabledFor(currentUserId) ||
-                                            thread.isPttListenOnlyEnabledFor(currentUserId)
+                                            (thread.id in userOptedInPttThreadIds &&
+                                                (thread.isPttEnabledFor(currentUserId) ||
+                                                    thread.isPttListenOnlyEnabledFor(currentUserId)))
                                         )
                                     val activeStatusLabel = when {
                                         isVoiceCallHere -> "IN CALL"
@@ -2282,9 +2283,10 @@ fun ChatsHomeScreen(
                                 !t.voxOfficial &&
                                     t.id !in pendingDisablePttThreadIds && (
                                         effectiveLivePttThreadId == t.id ||
-                                            t.isPttEnabledFor(currentUserId) ||
-                                            t.isPttListenOnlyEnabledFor(currentUserId) ||
-                                            t.pttEnabledUserIds.isNotEmpty()
+                                            (t.id in userOptedInPttThreadIds &&
+                                                (t.isPttEnabledFor(currentUserId) ||
+                                                    t.isPttListenOnlyEnabledFor(currentUserId))) ||
+                                            t.isOtherPttEnabled(currentUserId)
                                         )
 
                             fun hasThreadFreshChirp(t: DirectThread): Boolean {

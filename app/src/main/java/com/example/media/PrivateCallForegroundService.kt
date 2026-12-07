@@ -783,11 +783,12 @@ class PrivateCallForegroundService : Service() {
         volumePttObserverJob = serviceScope.launch {
             val threadPresentFlow = combine(
                 LivePttSessionManager.activeThreadId,
+                LivePttSessionManager.volumeDownVttTargetThreadId,
                 currentThreadIdFlow
-            ) { activeTid, serviceTid ->
+            ) { activeTid, volVttTid, serviceTid ->
                 !activeTid.isNullOrBlank() ||
-                    serviceTid.isNotBlank() ||
-                    LivePttSessionManager.getSavedLastThreadId(this@PrivateCallForegroundService).isNotBlank()
+                    !volVttTid.isNullOrBlank() ||
+                    serviceTid.isNotBlank()
             }
             combine(
                 LivePttSessionManager.isAppInBackground,
@@ -814,8 +815,8 @@ class PrivateCallForegroundService : Service() {
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
             (
                 !LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
-                    currentThreadId.isNotBlank() ||
-                    LivePttSessionManager.getSavedLastThreadId(this).isNotBlank()
+                    !LivePttSessionManager.volumeDownVttTargetThreadId.value.isNullOrBlank() ||
+                    currentThreadId.isNotBlank()
                 )
         if (!shouldArm) return
         if (!volumePttReceiverRegistered) {
@@ -1567,20 +1568,11 @@ class PrivateCallForegroundService : Service() {
             setPadding(dp(10), dp(6), dp(8), dp(6))
             elevation = dp(12).toFloat()
             background = cardBg
-            val captureVol = shouldOverlayCaptureVolumeDown() && !overlayFocusYieldedForUserInput
-            isFocusable = captureVol
-            isFocusableInTouchMode = captureVol
-            setOnApplyWindowInsetsListener { view, insets ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val imeVisible = runCatching {
-                        insets.isVisible(WindowInsets.Type.ime())
-                    }.getOrDefault(false)
-                    if (!imeVisible && !overlayFocusYieldedForUserInput) {
-                        mainHandler.post { syncBannerOverlayFocusability() }
-                    }
-                }
-                view.onApplyWindowInsets(insets)
-            }
+            // Always keep the floating banner non-focusable so underlying apps can open
+            // the soft keyboard (IME) and handle Back/input normally. Background Volume-Down
+            // PTT continues to work through MediaSession VolumeProvider + volume observer.
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
 
         // Draggable / tappable / hold-to-talk body container (left of action buttons)
@@ -1785,12 +1777,11 @@ class PrivateCallForegroundService : Service() {
         }
 
         val defaultX = ((screenWidthPx - bannerWidthPx) / 2).coerceAtLeast(0)
-        val initialFocusable = shouldOverlayCaptureVolumeDown() && !overlayFocusYieldedForUserInput
         val params = WindowManager.LayoutParams(
             bannerWidthPx,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
-            computeBannerOverlayFlags(initialFocusable),
+            computeBannerOverlayFlags(focusable = false),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -1904,9 +1895,6 @@ class PrivateCallForegroundService : Service() {
             wm.addView(root, params)
             bannerRootView = root
             bannerLayoutParams = params
-            if (initialFocusable) {
-                runCatching { root.requestFocus() }
-            }
             startObservingBannerVisualState()
             ensureBackgroundVolumePttArmedForFloatingWindow()
         } catch (err: Exception) {
@@ -1914,52 +1902,28 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
-    private fun shouldOverlayCaptureVolumeDown(): Boolean =
-        isPttMode &&
-            LivePttSessionManager.isAppInBackground.value &&
-            DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
-            !LivePttSessionManager.isLockScreenVolumeAdjustActive.value
+    private fun shouldOverlayCaptureVolumeDown(): Boolean = false
 
-    private fun isSystemImeVisible(view: View?): Boolean {
-        if (view == null) return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching {
-                view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-            }.getOrDefault(false)
-        } else {
-            false
-        }
-    }
-
-    private fun computeBannerOverlayFlags(focusable: Boolean): Int {
-        return if (focusable) {
+    private fun computeBannerOverlayFlags(@Suppress("UNUSED_PARAMETER") focusable: Boolean): Int {
+        // Always include FLAG_NOT_FOCUSABLE so the floating Live PTT banner never steals
+        // window/IME focus or prevents the soft keyboard from opening in other apps.
+        return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        }
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
     }
 
     private fun syncBannerOverlayFocusability() {
         val root = bannerRootView ?: return
         val params = bannerLayoutParams ?: return
         val wm = windowManager ?: return
-        val wantFocusable = shouldOverlayCaptureVolumeDown() &&
-            !overlayFocusYieldedForUserInput &&
-            !isSystemImeVisible(root)
-        val desiredFlags = computeBannerOverlayFlags(wantFocusable)
-        if (params.flags != desiredFlags) {
+        val desiredFlags = computeBannerOverlayFlags(focusable = false)
+        if (params.flags != desiredFlags || root.isFocusable || root.isFocusableInTouchMode) {
             params.flags = desiredFlags
-            root.isFocusable = wantFocusable
-            root.isFocusableInTouchMode = wantFocusable
+            root.isFocusable = false
+            root.isFocusableInTouchMode = false
             runCatching { wm.updateViewLayout(root, params) }
-            if (wantFocusable) {
-                runCatching { root.requestFocus() }
-            }
         }
-        if (!wantFocusable && isOverlayKeyVolumeDownHeld) {
+        if (isOverlayKeyVolumeDownHeld) {
             isOverlayKeyVolumeDownHeld = false
             isBackgroundVolumeDownHeldFlow.value = false
             LivePttSessionManager.handleHardwarePttKey(this, pressed = false)

@@ -2203,6 +2203,17 @@ data class DirectMessage(
     fun isNameHiddenFor(viewerUid: String): Boolean = hideSenderName && senderId != viewerUid
     fun isHiddenFor(viewerUid: String): Boolean = viewerUid.isNotBlank() && hiddenByUserIds.contains(viewerUid)
     fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+    fun isViewOnceSnap(): Boolean = imageBase64.isNotBlank() && text.trim().startsWith(VIEW_ONCE_SNAP_MARKER)
+    fun viewOnceCaption(): String = if (isViewOnceSnap()) text.trim().removePrefix(VIEW_ONCE_SNAP_MARKER).trim() else text
+    fun isViewOnceConsumedForSender(isGroup: Boolean): Boolean {
+        if (!isViewOnceSnap()) return false
+        return if (!isGroup) {
+            hiddenByUserIds.any { it.isNotBlank() && it != senderId }
+        } else {
+            val recipients = participantIds.filter { it.isNotBlank() && it != senderId }
+            recipients.isNotEmpty() && recipients.all { it in hiddenByUserIds }
+        }
+    }
     fun isScreenshotNotice(): Boolean = messageType == TYPE_SCREENSHOT
     fun isSupportHandoffNotice(): Boolean = messageType == TYPE_SUPPORT_HANDOFF
     fun isPriorityChirp(): Boolean = messageType == TYPE_PRIORITY_CHIRP
@@ -2255,6 +2266,7 @@ data class DirectMessage(
         const val TYPE_SUPPORT_HANDOFF = "SUPPORT_HANDOFF"
         const val TYPE_PRIORITY_CHIRP = "PRIORITY_CHIRP"
         const val TYPE_GROUP_URGENT_ALERT = "GROUP_URGENT_ALERT"
+        const val VIEW_ONCE_SNAP_MARKER = "[[VOX_VIEW_ONCE_SNAP]]"
         val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
         val ALLOWED_REACTIONS = listOf(
             "❤️", "👍", "😂", "😮", "😢", "🔥",

@@ -770,7 +770,7 @@ object LivePttSessionManager {
      */
     fun resolveActiveLivePttSession(excludeThreadId: String? = null): Pair<String, String>? {
         val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && it != excludeThreadId }
-        if (activeTid != null) {
+        if (activeTid != null && isUserOptedInPttForThread(activeTid)) {
             val activePolicy = threadPttPolicyById[activeTid]
             val activeConnectedBroadcast = (_isConnected.value || _isConnecting.value) && !_isListenOnlyMode.value
             val activePolicyLive = activePolicy != null &&
@@ -789,6 +789,7 @@ object LivePttSessionManager {
         val fallbackEntry = threadPttPolicyById.entries.firstOrNull { (tid, policy) ->
             tid.isNotBlank() &&
                 tid != excludeThreadId &&
+                isUserOptedInPttForThread(tid) &&
                 tid !in _pendingDisablePttThreadIds.value &&
                 policy.myPttEnabled &&
                 policy.hasAnyLiveListener &&
@@ -1107,7 +1108,12 @@ object LivePttSessionManager {
             _threadDndActiveForMe.value = threadPttPolicyById.values.any { it.myDndActive }
             recomputeRemoteAudioMute()
         }
-        if (policy.senderSelfVttOn || policy.anyNeedsVtt || !policy.hasAnyLiveListener) {
+        val isFocusedPttOrVttThread =
+            (!activeTid.isNullOrBlank() && thread.id == activeTid) ||
+                thread.id == _volumeDownVttTargetThreadId.value
+        if (isFocusedPttOrVttThread &&
+            (policy.senderSelfVttOn || policy.anyNeedsVtt || !policy.hasAnyLiveListener)
+        ) {
             warmUpPttSpeechRecognizer(context)
         }
     }
@@ -1340,9 +1346,9 @@ object LivePttSessionManager {
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val tid = _activeThreadId.value.orEmpty()
-        val peer = _activePeerName.value
         val hasLive = _isConnected.value || _isConnecting.value
+        val tid = if (hasLive) _activeThreadId.value.orEmpty() else ""
+        val peer = if (hasLive) _activePeerName.value else ""
         PrivateCallForegroundService.startPtt(
             context = appContext,
             threadId = tid,
@@ -1366,22 +1372,20 @@ object LivePttSessionManager {
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val resolvedTid = _activeThreadId.value?.takeIf { it.isNotBlank() }
-            ?: _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
-            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
-            ?: return
-        val resolvedPeer = when {
-            !_activeThreadId.value.isNullOrBlank() -> _activePeerName.value
-            !_volumeDownVttTargetThreadId.value.isNullOrBlank() -> _volumeDownVttTargetPeerName.value
-            else -> getSavedLastPeerName(appContext)
-        }.ifBlank { "Private Chat" }
         val hasLive = _isConnected.value || _isConnecting.value
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
+        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
+        val resolvedTid = activeTid ?: pinnedVttTid ?: return
+        val resolvedPeer = when {
+            activeTid != null -> _activePeerName.value
+            else -> _volumeDownVttTargetPeerName.value
+        }.ifBlank { "Private Chat" }
         PrivateCallForegroundService.startPtt(
             context = appContext,
             threadId = resolvedTid,
             peerName = resolvedPeer,
             isTransmitting = _isTransmitting.value,
-            showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(resolvedTid)
+            showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(resolvedTid)
         )
     }
 
@@ -1389,15 +1393,14 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isVolumeDownPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, enabled)
-        val tid = _activeThreadId.value?.takeIf { it.isNotBlank() }
-            ?: _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
-            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
-        val peer = when {
-            !_activeThreadId.value.isNullOrBlank() -> _activePeerName.value
-            !_volumeDownVttTargetThreadId.value.isNullOrBlank() -> _volumeDownVttTargetPeerName.value
-            else -> getSavedLastPeerName(appContext)
-        }.ifBlank { "Private Chat" }
         val hasLive = _isConnected.value || _isConnecting.value
+        val tid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
+            ?: _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
+        val peer = when {
+            !_activeThreadId.value.isNullOrBlank() && hasLive -> _activePeerName.value
+            !_volumeDownVttTargetThreadId.value.isNullOrBlank() -> _volumeDownVttTargetPeerName.value
+            else -> ""
+        }.ifBlank { "Private Chat" }
         if (!enabled) {
             clearVolumeDownVttTarget()
             handleHardwarePttKey(appContext, pressed = false)
@@ -3057,7 +3060,10 @@ object LivePttSessionManager {
         _suppressedForCallThreadId.value = null
         val snapshot = pausedPttSnapshot
         pausedPttSnapshot = null
-        if (snapshot != null && snapshot.threadId !in _pendingDisablePttThreadIds.value) {
+        if (snapshot != null &&
+            isUserOptedInPttForThread(snapshot.threadId) &&
+            snapshot.threadId !in _pendingDisablePttThreadIds.value
+        ) {
             if (snapshot.listenOnly) {
                 ensureConnectedListenOnly(
                     context = appContext,
@@ -3544,27 +3550,25 @@ object LivePttSessionManager {
     fun onAppForegrounded(context: Context) {
         val appContext = context.applicationContext
         _isAppInBackground.value = false
-        val tid = _activeThreadId.value?.takeIf { it.isNotBlank() }
-            ?: _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
-            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
-        val peer = when {
-            !_activeThreadId.value.isNullOrBlank() -> _activePeerName.value
-            !_volumeDownVttTargetThreadId.value.isNullOrBlank() -> _volumeDownVttTargetPeerName.value
-            else -> getSavedLastPeerName(appContext)
-        }.ifBlank { "Private Chat" }
         val hasLive = _isConnected.value || _isConnecting.value
-        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value || _isVolumeDownPttEnabled.value)) {
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
+        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() && _isVolumeDownPttEnabled.value }
+        val tid = activeTid ?: pinnedVttTid
+        val peer = when {
+            activeTid != null -> _activePeerName.value
+            pinnedVttTid != null -> _volumeDownVttTargetPeerName.value
+            else -> ""
+        }.ifBlank { "Private Chat" }
+        if (!tid.isNullOrBlank()) {
             PrivateCallForegroundService.startPtt(
                 context = appContext,
                 threadId = tid,
                 peerName = peer,
                 isTransmitting = _isTransmitting.value,
-                showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
+                showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
             )
         } else if (_isLockScreenPttEnabled.value) {
             ensureLockScreenStandbyIfEnabled(appContext)
-        } else {
-            ensureVolumeDownPttStandbyIfEnabled(appContext)
         }
     }
 
@@ -3579,23 +3583,23 @@ object LivePttSessionManager {
             return@runCatching
         }
         _isAppInBackground.value = true
-        val tid = _activeThreadId.value?.takeIf { it.isNotBlank() }
-            ?: _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
-            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
-        val peer = when {
-            !_activeThreadId.value.isNullOrBlank() -> _activePeerName.value
-            !_volumeDownVttTargetThreadId.value.isNullOrBlank() -> _volumeDownVttTargetPeerName.value
-            else -> getSavedLastPeerName(appContext)
-        }.ifBlank { "Private Chat" }
         val hasLive = _isConnected.value || _isConnecting.value
-        if (!tid.isNullOrBlank() && (hasLive || _isLockScreenPttEnabled.value || _isVolumeDownPttEnabled.value)) {
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
+        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() && _isVolumeDownPttEnabled.value }
+        val tid = activeTid ?: pinnedVttTid
+        val peer = when {
+            activeTid != null -> _activePeerName.value
+            pinnedVttTid != null -> _volumeDownVttTargetPeerName.value
+            else -> ""
+        }.ifBlank { "Private Chat" }
+        if (!tid.isNullOrBlank()) {
             if (PrivateCallForegroundService.isRunning) {
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
                     threadId = tid,
                     peerName = peer,
                     isTransmitting = _isTransmitting.value,
-                    showFloatingOverlay = hasLive && shouldShowFloatingOverlayFor(tid)
+                    showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
                 )
             }
         } else if (PrivateCallForegroundService.isRunning) {
@@ -3685,6 +3689,10 @@ object LivePttSessionManager {
         myDisplayName: String
     ) {
         if (threadId.isBlank() || myUserId.isBlank()) return
+        if (!isUserOptedInPttForThread(threadId)) {
+            Log.d(TAG, "Blocked unrequested PTT Live connect for $threadId (user has not opted in)")
+            return
+        }
         if (getActivePttSuspensionUntilMillis(context.applicationContext, myUserId) > 0L) {
             Log.d(TAG, "PTT Live connect blocked: account has an active PTT Live suspension")
             return
@@ -3757,6 +3765,10 @@ object LivePttSessionManager {
         myDisplayName: String
     ) {
         if (threadId.isBlank() || myUserId.isBlank()) return
+        if (!isUserOptedInPttForThread(threadId)) {
+            Log.d(TAG, "Blocked unrequested Listen-Only PTT connect for $threadId (user has not opted in)")
+            return
+        }
         val (pttAllowed, _) = UsageQuotaManager.canUsePttLive()
         if (!pttAllowed) {
             return
@@ -3984,6 +3996,11 @@ object LivePttSessionManager {
                         liveKitManager = null
                         runCatching { manager.disconnect() }
                     }
+                    clearUserOptedInPttForThread(threadId)
+                    if (_activeThreadId.value == threadId) {
+                        _activeThreadId.value = null
+                        _activePeerName.value = ""
+                    }
                     _isConnected.value = false
                     _isTransmitting.value = false
                     VoxPttWidgetProvider.requestUpdate(appContext)
@@ -4134,13 +4151,15 @@ object LivePttSessionManager {
 
                 val ready = if (liveKitManager?.isConnected?.value == true && _activeThreadId.value == targetThreadId) {
                     true
-                } else if (uid.isNotBlank()) {
+                } else if (uid.isNotBlank() && isUserOptedInPttForThread(targetThreadId)) {
                     connectInternal(appContext, targetThreadId, targetPeer, uid, name, listenOnly = false)
                 } else {
                     false
                 }
                 if (!ready) {
-                    _limitReachedEvents.tryEmit("Live PTT could not connect — check your connection and try again.")
+                    if (isUserOptedInPttForThread(targetThreadId)) {
+                        _limitReachedEvents.tryEmit("Live PTT could not connect — check your connection and try again.")
+                    }
                     return@launch
                 }
                 val micEnabled = liveKitManager?.setMicEnabled(true) == true
@@ -4836,6 +4855,9 @@ object LivePttSessionManager {
         _threadDndActiveForMe.value = false
         allOtherRecipientsInDnd = false
         _remoteSpeakingName.value = null
+        if (!_isAllPttPausedForVoiceCall.value && !prevThread.isNullOrBlank()) {
+            clearUserOptedInPttForThread(prevThread)
+        }
         _activeThreadId.value = null
         _activePeerName.value = ""
         _floatingButtonDockedThreadId.value = null

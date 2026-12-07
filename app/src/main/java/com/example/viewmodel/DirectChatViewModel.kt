@@ -770,6 +770,27 @@ class DirectChatViewModel(
         }
     }
 
+    fun purgeConsumedViewOnceSnapsIfNeeded(
+        messages: List<DirectMessage>,
+        isGroup: Boolean
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val pinnedIds = thread.allPinnedMessageIds()
+        val consumedMine = messages.filter { msg ->
+            msg.id.isNotBlank() &&
+                !pinnedIds.contains(msg.id) &&
+                msg.senderId == currentUserId &&
+                msg.isViewOnceConsumedForSender(isGroup) &&
+                purgedMessageIds.add("vo_${msg.id}")
+        }
+        if (consumedMine.isEmpty()) return
+        viewModelScope.launch {
+            consumedMine.forEach { msg ->
+                repository.deleteDirectMessage(threadId, msg.id)
+            }
+        }
+    }
+
     fun sendMessage(
         senderName: String,
         senderTier: StaffTier,
@@ -837,6 +858,68 @@ class DirectChatViewModel(
                 _snackbarEvents.tryEmit(err.message ?: "Could not send message")
             }
             _isSending.value = false
+        }
+    }
+
+    fun sendViewOnceSnap(
+        senderName: String,
+        senderTier: StaffTier,
+        imageBase64: String,
+        hideSenderName: Boolean = false,
+        displayedSenderTier: StaffTier = senderTier
+    ) {
+        val cleanImage = imageBase64.trim()
+        if (cleanImage.isEmpty()) return
+        sendMessage(
+            senderName = senderName,
+            senderTier = senderTier,
+            text = DirectMessage.VIEW_ONCE_SNAP_MARKER,
+            imageBase64 = cleanImage,
+            hideSenderName = hideSenderName,
+            displayedSenderTier = displayedSenderTier
+        )
+    }
+
+    fun consumeViewOnceSnap(
+        message: DirectMessage,
+        reactionEmoji: String?,
+        myDisplayName: String,
+        myStaffTier: StaffTier,
+        myDisplayedTier: StaffTier,
+        hideSenderName: Boolean
+    ) {
+        if (message.id.isBlank()) return
+        val thread = (threadState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            val cleanEmoji = reactionEmoji?.trim().orEmpty()
+            if (cleanEmoji.isNotEmpty()) {
+                runCatching {
+                    repository.toggleDirectMessageReaction(
+                        threadId = threadId,
+                        messageId = message.id,
+                        currentReactions = message.reactionsByUserId,
+                        emoji = cleanEmoji
+                    )
+                }
+                if (thread != null && !thread.voxOfficial) {
+                    val senderLabel = message.senderName.trim().ifBlank { "your" }
+                    val reactText = "$cleanEmoji Reacted to $senderLabel's view-once snap"
+                    runCatching {
+                        repository.sendDirectMessage(
+                            thread = thread,
+                            senderName = myDisplayName,
+                            senderTier = myStaffTier,
+                            text = reactText,
+                            hideSenderName = hideSenderName,
+                            displayedSenderTier = myDisplayedTier
+                        )
+                    }
+                }
+            }
+            repository.consumeViewOnceSnap(
+                threadId = threadId,
+                messageId = message.id
+            )
         }
     }
 
@@ -1332,6 +1415,9 @@ class DirectChatViewModel(
                     _snackbarEvents.tryEmit(msg)
                 }
                 .onFailure { err ->
+                    if (enabled) {
+                        LivePttSessionManager.clearUserOptedInPttForThread(threadId)
+                    }
                     _snackbarEvents.tryEmit(err.message ?: "Could not update Push-to-Talk")
                 }
         }
@@ -1401,6 +1487,9 @@ class DirectChatViewModel(
                     )
                 }
                 .onFailure { err ->
+                    if (enabled) {
+                        LivePttSessionManager.clearUserOptedInPttForThread(threadId)
+                    }
                     _snackbarEvents.tryEmit(err.message ?: "Could not update Live Audio setting")
                 }
         }
@@ -1413,6 +1502,11 @@ class DirectChatViewModel(
     fun clearStalePttEnrollmentIfNeeded() {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (LivePttSessionManager.isUserOptedInPttForThread(threadId)) return
+        if (LivePttSessionManager.activeThreadId.value == threadId &&
+            !LivePttSessionManager.isVoiceToTextOnlyTransmitting.value
+        ) {
+            LivePttSessionManager.disconnect(appContext)
+        }
         val hasStalePtt = thread.isPttEnabledFor(currentUserId)
         val hasStaleListen = thread.isPttListenOnlyEnabledFor(currentUserId)
         if (!hasStalePtt && !hasStaleListen) return
