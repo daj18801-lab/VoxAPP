@@ -37,6 +37,7 @@ import com.example.data.Reel
 import com.example.data.ReelComment
 import com.example.data.RoomTransfer
 import com.example.data.StaffTier
+import com.example.data.UserFollow
 import com.example.ui.theme.AppLayoutOption
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -87,7 +88,10 @@ data class PostActivityNotificationEvent(
     val isPicture: Boolean,
     val isStory: Boolean = false,
     val isComment: Boolean = false,
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val targetThreadId: String = "",
+    val targetRoomId: String = "",
+    val isFollower: Boolean = false
 )
 
 /**
@@ -362,6 +366,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
     private const val KEY_FLOATING_PTT_ENABLED = "ptt_floating_overlay_enabled"
     private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
+    private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
     private const val KEY_LOCK_SCREEN_DND_ENABLED = "ptt_lock_screen_dnd_enabled"
     private const val KEY_OVERLAY_FIRST_OPEN_PROMPTED = "overlay_first_open_prompted"
     private const val KEY_SEEDED_PREFIX = "dm_seeded_"
@@ -377,6 +382,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_DISMISSED_NON_URGENT_ALERTS_PREFIX = "dismissed_non_urgent_alerts_"
     private const val KEY_NOTIFIED_OWNER_PROTECTION_PREFIX = "notified_owner_protection_"
     private const val KEY_SEEN_BELL_NOTIF_IDS_PREFIX = "seen_bell_notif_ids_"
+    private const val KEY_BELL_NOTIF_HISTORY_PREFIX = "bell_notif_history_json_"
+    private const val MAX_BELL_NOTIF_HISTORY = 100
     private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
     private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
     private const val KEY_LOCK_SCREEN_BG_PRESET = "lock_screen_bg_preset"
@@ -517,6 +524,13 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_PTT_VOICE_TO_TEXT_ENABLED, enabled).apply()
     }
 
+    fun isVolVttBannerHidden(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VOL_VTT_BANNER_HIDDEN, false)
+
+    fun setVolVttBannerHidden(context: Context, hidden: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VOL_VTT_BANNER_HIDDEN, hidden).apply()
+    }
+
     fun hasPromptedOverlayOnFirstOpen(context: Context): Boolean =
         prefs(context).getBoolean(KEY_OVERLAY_FIRST_OPEN_PROMPTED, false)
 
@@ -575,12 +589,12 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_KEEP_CPU_AWAKE_ENABLED, enabled).apply()
     }
 
-    fun isPostActivityNotifyEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_POST_ACTIVITY_NOTIFY_ENABLED, true)
+    fun isPostActivityNotifyEnabled(context: Context): Boolean = true
 
     fun setPostActivityNotifyEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_POST_ACTIVITY_NOTIFY_ENABLED, enabled).apply()
-        DirectMessageNotificationHelper.syncPostActivityEnabledState(enabled)
+        // All users always receive in-app bell notifications.
+        prefs(context).edit().putBoolean(KEY_POST_ACTIVITY_NOTIFY_ENABLED, true).apply()
+        DirectMessageNotificationHelper.syncPostActivityEnabledState(true)
     }
 
     fun isSmartwatchDmEnabled(context: Context): Boolean =
@@ -840,9 +854,86 @@ object DirectMessageNotificationPrefs {
         val cleanIds = notifIds.map { it.trim() }.filter { it.isNotBlank() }
         if (cleanIds.isEmpty()) return
         val existing = getSeenBellNotificationIds(context, uid)
-        val updated = (existing + cleanIds).toList().takeLast(250).toSet()
+        val updated = (existing + cleanIds).toList().takeLast(400).toSet()
         prefs(context).edit()
             .putStringSet("${KEY_SEEN_BELL_NOTIF_IDS_PREFIX}$uid", updated)
+            .apply()
+    }
+
+    fun getBellNotificationHistory(context: Context, uid: String): List<PostActivityNotificationEvent> {
+        if (uid.isBlank()) return emptyList()
+        val raw = prefs(context).getString("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid", "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isBlank()) continue
+                    add(
+                        PostActivityNotificationEvent(
+                            id = id,
+                            postId = obj.optString("postId", ""),
+                            actorId = obj.optString("actorId", ""),
+                            actorName = obj.optString("actorName", ""),
+                            title = obj.optString("title", ""),
+                            body = obj.optString("body", ""),
+                            badgeEmoji = obj.optString("badgeEmoji", "🔔"),
+                            isPicture = obj.optBoolean("isPicture", false),
+                            isStory = obj.optBoolean("isStory", false),
+                            isComment = obj.optBoolean("isComment", false),
+                            timestampMillis = obj.optLong("timestampMillis", 0L),
+                            targetThreadId = obj.optString("targetThreadId", ""),
+                            targetRoomId = obj.optString("targetRoomId", ""),
+                            isFollower = obj.optBoolean("isFollower", false)
+                        )
+                    )
+                }
+            }.sortedByDescending { it.timestampMillis }.take(MAX_BELL_NOTIF_HISTORY)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveBellNotificationHistory(
+        context: Context,
+        uid: String,
+        items: List<PostActivityNotificationEvent>
+    ) {
+        if (uid.isBlank()) return
+        val trimmed = items
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMillis }
+            .take(MAX_BELL_NOTIF_HISTORY)
+        val arr = org.json.JSONArray()
+        trimmed.forEach { item ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", item.id)
+                    put("postId", item.postId)
+                    put("actorId", item.actorId)
+                    put("actorName", item.actorName)
+                    put("title", item.title)
+                    put("body", item.body)
+                    put("badgeEmoji", item.badgeEmoji)
+                    put("isPicture", item.isPicture)
+                    put("isStory", item.isStory)
+                    put("isComment", item.isComment)
+                    put("timestampMillis", item.timestampMillis)
+                    put("targetThreadId", item.targetThreadId)
+                    put("targetRoomId", item.targetRoomId)
+                    put("isFollower", item.isFollower)
+                }
+            )
+        }
+        prefs(context).edit()
+            .putString("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid", arr.toString())
+            .apply()
+    }
+
+    fun clearBellNotificationHistory(context: Context, uid: String) {
+        if (uid.isBlank()) return
+        prefs(context).edit()
+            .remove("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid")
             .apply()
     }
 
@@ -942,15 +1033,33 @@ object DirectMessageNotificationHelper {
     private val _postActivityEvents = MutableSharedFlow<PostActivityNotificationEvent>(extraBufferCapacity = 16)
     val postActivityEvents: SharedFlow<PostActivityNotificationEvent> = _postActivityEvents.asSharedFlow()
 
+    private val _newFollowerEvents = MutableSharedFlow<PostActivityNotificationEvent>(extraBufferCapacity = 8)
+    val newFollowerEvents: SharedFlow<PostActivityNotificationEvent> = _newFollowerEvents.asSharedFlow()
+
     private val _incomingInviteEvents = MutableSharedFlow<IncomingInvitePopupEvent>(extraBufferCapacity = 8)
     val incomingInviteEvents: SharedFlow<IncomingInvitePopupEvent> = _incomingInviteEvents.asSharedFlow()
 
+    private val _volVttIncomingDmBannerEvents = MutableSharedFlow<VolVttIncomingDmBannerEvent>(extraBufferCapacity = 8)
+    val volVttIncomingDmBannerEvents: SharedFlow<VolVttIncomingDmBannerEvent> = _volVttIncomingDmBannerEvents.asSharedFlow()
+
+    private val lastShownVolVttBannerKeyByThread = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val notifiedFriendAddKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val notifiedVoiceCallIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val notifiedInviteKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    fun clearVolVttBannerDedupeForThread(context: Context, uid: String, threadId: String) {
+        if (threadId.isBlank()) return
+        lastShownVolVttBannerKeyByThread.remove(threadId)
+        if (uid.isNotBlank()) {
+            DirectMessageNotificationPrefs.setLastNotifiedKey(context, uid, threadId, "")
+        }
+    }
+
     private val _recentPostActivities = MutableStateFlow<List<PostActivityNotificationEvent>>(emptyList())
     val recentPostActivities: StateFlow<List<PostActivityNotificationEvent>> = _recentPostActivities.asStateFlow()
+
+    private val _seenBellNotificationIds = MutableStateFlow<Set<String>>(emptySet())
+    val seenBellNotificationIds: StateFlow<Set<String>> = _seenBellNotificationIds.asStateFlow()
 
     private val _unreadPostActivityCount = MutableStateFlow(0)
     val unreadPostActivityCount: StateFlow<Int> = _unreadPostActivityCount.asStateFlow()
@@ -958,14 +1067,75 @@ object DirectMessageNotificationHelper {
     private val _postActivityEnabled = MutableStateFlow(true)
     val postActivityEnabled: StateFlow<Boolean> = _postActivityEnabled.asStateFlow()
 
+    @Volatile
+    private var loadedBellUserId: String = ""
+
     fun syncPostActivityEnabledState(enabled: Boolean) {
-        _postActivityEnabled.value = enabled
+        _postActivityEnabled.value = true
     }
 
     fun loadPostActivityEnabledState(context: Context): Boolean {
-        val enabled = DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context)
-        _postActivityEnabled.value = enabled
-        return enabled
+        _postActivityEnabled.value = true
+        return true
+    }
+
+    fun loadBellNotificationsForUser(context: Context, userId: String) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) {
+            clearInMemoryBellState()
+            return
+        }
+        val persisted = DirectMessageNotificationPrefs.getBellNotificationHistory(context, cleanUid)
+        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
+        val merged = if (loadedBellUserId == cleanUid) {
+            (persisted + _recentPostActivities.value)
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestampMillis }
+                .take(100)
+        } else {
+            persisted
+        }
+        loadedBellUserId = cleanUid
+        _recentPostActivities.value = merged
+        _seenBellNotificationIds.value = seenAll
+        _unreadPostActivityCount.value = merged.count { it.id !in seenAll }.coerceAtMost(99)
+    }
+
+    fun clearInMemoryBellState() {
+        loadedBellUserId = ""
+        _recentPostActivities.value = emptyList()
+        _seenBellNotificationIds.value = emptySet()
+        _unreadPostActivityCount.value = 0
+    }
+
+    fun recordBellNotification(
+        context: Context,
+        currentUserId: String,
+        event: PostActivityNotificationEvent,
+        emitForegroundEvent: Boolean = false
+    ) {
+        val cleanUid = currentUserId.trim()
+        if (cleanUid.isBlank() || event.id.isBlank()) return
+        if (loadedBellUserId != cleanUid) {
+            loadBellNotificationsForUser(context, cleanUid)
+        }
+        val existing = _recentPostActivities.value
+        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
+        _seenBellNotificationIds.value = seenAll
+        if (existing.any { it.id == event.id } || event.id in seenAll) {
+            _unreadPostActivityCount.value = existing.count { it.id !in seenAll }.coerceAtMost(99)
+            return
+        }
+        val updated = (listOf(event) + existing)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMillis }
+            .take(100)
+        _recentPostActivities.value = updated
+        DirectMessageNotificationPrefs.saveBellNotificationHistory(context, cleanUid, updated)
+        _unreadPostActivityCount.value = updated.count { it.id !in seenAll }.coerceAtMost(99)
+        if (emitForegroundEvent && VoxStageNotificationState.isAppInForeground) {
+            _postActivityEvents.tryEmit(event)
+        }
     }
 
     fun markPostActivitiesRead() {
@@ -977,15 +1147,19 @@ object DirectMessageNotificationHelper {
         userId: String,
         ids: Collection<String>
     ) {
+        val cleanUid = userId.trim()
         val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        if (userId.isNotBlank() && cleanIds.isNotEmpty()) {
-            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, cleanIds)
+        if (cleanUid.isNotBlank() && cleanIds.isNotEmpty()) {
+            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, cleanUid, cleanIds)
         }
-        val seenAll = if (userId.isNotBlank()) {
-            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId)
+        val seenAll = if (cleanUid.isNotBlank()) {
+            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid) + cleanIds
         } else {
-            cleanIds
+            _seenBellNotificationIds.value + cleanIds
         }
+        _seenBellNotificationIds.value = seenAll
+        // Keep all notifications in _recentPostActivities so the user can always view history,
+        // while clearing the "new" alert badge for everything already seen.
         _unreadPostActivityCount.value = _recentPostActivities.value
             .count { it.id !in seenAll }
             .coerceAtMost(99)
@@ -996,35 +1170,26 @@ object DirectMessageNotificationHelper {
         userId: String,
         ids: Collection<String>
     ) {
-        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        if (userId.isNotBlank() && cleanIds.isNotEmpty()) {
-            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, cleanIds)
-        }
-        val seenAll = if (userId.isNotBlank()) {
-            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId) + cleanIds
-        } else {
-            cleanIds
-        }
-        val remaining = _recentPostActivities.value.filterNot { it.id in seenAll }
-        _recentPostActivities.value = remaining
-        _unreadPostActivityCount.value = remaining.size.coerceAtMost(99)
+        // Seen notifications remain visible in bell history; only their new-alert status is cleared.
+        markBellNotificationsSeen(context, userId, ids)
     }
 
     fun pruneSeenBellNotifications(context: Context, userId: String) {
-        if (userId.isBlank()) return
-        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, userId)
-        if (seenAll.isEmpty()) return
-        val remaining = _recentPostActivities.value.filterNot { it.id in seenAll }
-        _recentPostActivities.value = remaining
-        _unreadPostActivityCount.value = _unreadPostActivityCount.value.coerceAtMost(remaining.size)
+        loadBellNotificationsForUser(context, userId)
     }
 
     fun clearPostActivities(context: Context? = null, userId: String = "") {
-        if (context != null && userId.isNotBlank()) {
+        val cleanUid = userId.trim()
+        if (context != null && cleanUid.isNotBlank()) {
             val currentIds = _recentPostActivities.value.map { it.id }
             if (currentIds.isNotEmpty()) {
-                DirectMessageNotificationPrefs.markBellNotificationsSeen(context, userId, currentIds)
+                DirectMessageNotificationPrefs.markBellNotificationsSeen(context, cleanUid, currentIds)
             }
+            DirectMessageNotificationPrefs.clearBellNotificationHistory(context, cleanUid)
+            _seenBellNotificationIds.value = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
+        } else {
+            _seenBellNotificationIds.value = emptySet()
+            loadedBellUserId = ""
         }
         _recentPostActivities.value = emptyList()
         _unreadPostActivityCount.value = 0
@@ -1398,6 +1563,28 @@ object DirectMessageNotificationHelper {
         val ageMs = System.currentTimeMillis() - thread.lastAlertAtMillis
         if (ageMs > ALERT_FRESHNESS_WINDOW_MS) return
 
+        val senderName = FriendCustomizationPrefs.resolveDisplayName(
+            context = context,
+            friendUserId = thread.lastAlertSenderId,
+            fallbackName = thread.otherName(currentUserId).ifBlank { "Friend" }
+        )
+        recordBellNotification(
+            context = context,
+            currentUserId = currentUserId,
+            event = PostActivityNotificationEvent(
+                id = "friend_alert_${thread.id}_${thread.lastAlertAtMillis}",
+                postId = "",
+                actorId = thread.lastAlertSenderId,
+                actorName = senderName,
+                title = "$senderName sent you an Attention Alert",
+                body = "Tap to open your direct chat with $senderName",
+                badgeEmoji = "🔔",
+                isPicture = false,
+                timestampMillis = thread.lastAlertAtMillis,
+                targetThreadId = thread.id
+            )
+        )
+
         // Emit in-app pulsing dialog when the app is open (no OS phone notification —
         // OS notifications are strictly limited to friend adds, DMs, phone calls, video calls, and PTT).
         if (VoxStageNotificationState.isAppInForeground) {
@@ -1448,6 +1635,25 @@ object DirectMessageNotificationHelper {
         val ageMs = System.currentTimeMillis() - thread.lastGroupAlertAtMillis
         if (ageMs > GROUP_ALERT_FRESHNESS_WINDOW_MS) return
 
+        val groupTitle = thread.displayTitle(currentUserId).ifBlank { "Group Chat" }
+        val senderName = thread.participantNamesById[thread.lastGroupAlertSenderId].orEmpty().ifBlank { "Group Member" }
+        recordBellNotification(
+            context = context,
+            currentUserId = currentUserId,
+            event = PostActivityNotificationEvent(
+                id = "group_alert_${thread.id}_${thread.lastGroupAlertAtMillis}",
+                postId = "",
+                actorId = thread.lastGroupAlertSenderId,
+                actorName = senderName,
+                title = "Urgent Alert in $groupTitle",
+                body = "$senderName sent an urgent group alert — tap to open",
+                badgeEmoji = "🚨",
+                isPicture = false,
+                timestampMillis = thread.lastGroupAlertAtMillis,
+                targetThreadId = thread.id
+            )
+        )
+
         // Emit in-app urgent alert dialog when app is open (no OS phone notification)
         if (VoxStageNotificationState.isAppInForeground) {
             vibrateAttentionPattern(context)
@@ -1474,23 +1680,21 @@ object DirectMessageNotificationHelper {
         val safeTitle = title.ifBlank { "App Owner Protection Alert" }
         val safeBody = message.ifBlank { "A staff member attempted to edit or remove your App Owner account." }
         val eventId = "owner_prot_$alertId"
-        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, ownerUserId, eventId)) return
-        val event = PostActivityNotificationEvent(
-            id = eventId,
-            postId = "",
-            actorId = "system_security",
-            actorName = "Security",
-            title = safeTitle,
-            body = safeBody,
-            badgeEmoji = "🛡️",
-            isPicture = false,
-            timestampMillis = System.currentTimeMillis()
+        recordBellNotification(
+            context = context,
+            currentUserId = ownerUserId,
+            event = PostActivityNotificationEvent(
+                id = eventId,
+                postId = "",
+                actorId = "system_security",
+                actorName = "Security",
+                title = safeTitle,
+                body = safeBody,
+                badgeEmoji = "🛡️",
+                isPicture = false,
+                timestampMillis = System.currentTimeMillis()
+            )
         )
-        val existing = _recentPostActivities.value
-        if (existing.none { it.id == event.id }) {
-            _recentPostActivities.value = (listOf(event) + existing).take(40)
-            _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
-        }
     }
 
     /**
@@ -1511,23 +1715,21 @@ object DirectMessageNotificationHelper {
 
         val safeTitle = title.ifBlank { "Staff Requested Admin Review" }
         val safeBody = message.ifBlank { "A Support Staff member requested Admin assistance on an open report." }
-        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, adminUserId, dedupeKey)) return
-        val event = PostActivityNotificationEvent(
-            id = dedupeKey,
-            postId = "",
-            actorId = "system_admin",
-            actorName = "Admin Review",
-            title = safeTitle,
-            body = safeBody,
-            badgeEmoji = "⚖️",
-            isPicture = false,
-            timestampMillis = System.currentTimeMillis()
+        recordBellNotification(
+            context = context,
+            currentUserId = adminUserId,
+            event = PostActivityNotificationEvent(
+                id = dedupeKey,
+                postId = "",
+                actorId = "system_admin",
+                actorName = "Admin Review",
+                title = safeTitle,
+                body = safeBody,
+                badgeEmoji = "⚖️",
+                isPicture = false,
+                timestampMillis = System.currentTimeMillis()
+            )
         )
-        val existing = _recentPostActivities.value
-        if (existing.none { it.id == event.id }) {
-            _recentPostActivities.value = (listOf(event) + existing).take(40)
-            _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
-        }
     }
 
     /**
@@ -1782,6 +1984,75 @@ object DirectMessageNotificationHelper {
         }
     }
 
+    private fun maybeShowVolVttIncomingBanner(
+        context: Context,
+        thread: DirectThread,
+        currentUserId: String,
+        msgKey: String,
+        isDeviceLockedOrScreenOff: Boolean
+    ): Boolean {
+        val pinnedTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
+        if (pinnedTid.isNullOrBlank() || thread.id != pinnedTid) return false
+        if (LivePttSessionManager.isAnyPttOrVoiceCallLive()) return false
+        if (isDeviceLockedOrScreenOff || VoxStageNotificationState.isLockScreenOpen) return false
+        if (VoxStageNotificationState.isAppInForeground &&
+            VoxStageNotificationState.activeDmThreadId == thread.id
+        ) {
+            return false
+        }
+        if (lastShownVolVttBannerKeyByThread[thread.id] == msgKey) return false
+
+        val senderUserId = thread.lastMessageSenderId
+        val senderName = when {
+            thread.voxOfficial -> "VOX • Official Update"
+            thread.isGroup -> {
+                val baseWho = thread.participantNamesById[senderUserId].orEmpty()
+                val who = if (baseWho.isNotBlank() && senderUserId.isNotBlank()) {
+                    FriendCustomizationPrefs.resolveDisplayName(context, senderUserId, baseWho)
+                } else baseWho
+                val groupTitle = thread.displayTitle(currentUserId)
+                if (who.isNotBlank()) "$who · $groupTitle" else groupTitle
+            }
+            else -> {
+                val peerUid = thread.otherUserId(currentUserId).ifBlank { senderUserId }
+                val baseName = thread.otherName(currentUserId).ifBlank { "Private Message" }
+                FriendCustomizationPrefs.resolveDisplayName(context, peerUid, baseName)
+            }
+        }
+        val avatarColorHex = if (!thread.isGroup && !thread.voxOfficial) {
+            thread.otherColorHex(currentUserId).ifBlank { "#0088FF" }
+        } else {
+            "#0088FF"
+        }
+        val messagePreview = thread.lastMessageText.ifBlank { "Sent you a message" }
+        val event = VolVttIncomingDmBannerEvent(
+            threadId = thread.id,
+            senderUserId = senderUserId,
+            senderName = senderName,
+            messageText = messagePreview,
+            avatarColorHex = avatarColorHex,
+            messageKey = msgKey,
+            timestampMillis = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+        )
+
+        if (VoxStageNotificationState.isAppInForeground) {
+            lastShownVolVttBannerKeyByThread[thread.id] = msgKey
+            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
+            _volVttIncomingDmBannerEvents.tryEmit(event)
+            return true
+        }
+
+        // App is in the background and screen is ON & unlocked: show floating overlay banner
+        // when overlay permission is granted (otherwise fall through to Android heads-up notification).
+        val shownOverlay = VolVttIncomingBannerOverlayManager.show(context, event)
+        if (shownOverlay) {
+            lastShownVolVttBannerKeyByThread[thread.id] = msgKey
+            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
+            return true
+        }
+        return false
+    }
+
     /**
      * Posts a phone top-bar notification with inline Direct Reply for an incoming unread private
      * message whenever the user does not have this DM window open and the VOX lock screen is not
@@ -1794,7 +2065,11 @@ object DirectMessageNotificationHelper {
         currentUserId: String
     ) {
         if (thread.id.isBlank()) return
-        if (thread.lastMessageSenderId.isBlank() || thread.lastMessageSenderId == currentUserId) return
+        if (thread.lastMessageSenderId == currentUserId) {
+            clearVolVttBannerDedupeForThread(context, currentUserId, thread.id)
+            return
+        }
+        if (thread.lastMessageSenderId.isBlank()) return
         if (!thread.isUnreadFor(currentUserId)) return
         if (thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
 
@@ -1825,6 +2100,21 @@ object DirectMessageNotificationHelper {
             VoxStageNotificationState.activeDmThreadId == thread.id
         if (readingThisChatNow || (VoxStageNotificationState.isLockScreenOpen && !smartwatchDmEnabled)) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
+            return
+        }
+
+        // If this DM is pinned for Volume-Down Voice-to-Text, no live PTT/voice session is active,
+        // the user is not viewing this DM, and the screen is ON & unlocked, pop a live banner
+        // (in-app while browsing VOX, or floating overlay over other apps when backgrounded).
+        // Never show this banner while the screen is off or locked (lockscreen handles it).
+        if (maybeShowVolVttIncomingBanner(
+                context = context,
+                thread = thread,
+                currentUserId = currentUserId,
+                msgKey = msgKey,
+                isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff
+            )
+        ) {
             return
         }
 
@@ -2097,24 +2387,100 @@ object DirectMessageNotificationHelper {
         event: PostActivityNotificationEvent
     ) {
         if (currentUserId.isBlank() || event.actorId == currentUserId) return
-        val enabled = DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context)
-        _postActivityEnabled.value = enabled
-        if (!enabled) return
-        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, currentUserId, event.id)) return
+        _postActivityEnabled.value = true
+        recordBellNotification(
+            context = context,
+            currentUserId = currentUserId,
+            event = event,
+            emitForegroundEvent = true
+        )
+    }
 
-        // Record in recent activity feed for the Chat tab Notification Bell panel (deduplicated by id)
-        val existing = _recentPostActivities.value
-        if (existing.any { it.id == event.id }) return
-        _recentPostActivities.value = (listOf(event) + existing).take(40)
-        _unreadPostActivityCount.value = (_unreadPostActivityCount.value + 1).coerceAtMost(99)
+    /**
+     * Records a new follower in the persistent in-app Notification Bell (with Follow Back support),
+     * alerts the user in-app when open, and posts a phone notification when backgrounded.
+     */
+    fun notifyNewFollower(
+        context: Context,
+        currentUserId: String,
+        followerUserId: String,
+        followerDisplayName: String,
+        followedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        val cleanUid = currentUserId.trim()
+        val cleanFollowerId = followerUserId.trim()
+        if (cleanUid.isBlank() || cleanFollowerId.isBlank() || cleanFollowerId == cleanUid) return
+
+        val resolvedName = FriendCustomizationPrefs.resolveDisplayName(
+            context = context,
+            friendUserId = cleanFollowerId,
+            fallbackName = followerDisplayName.trim().ifBlank { "Someone" }
+        )
+        val safeTs = if (followedAtMillis > 0L) followedAtMillis else System.currentTimeMillis()
+        val eventId = "new_follower_${cleanFollowerId}_$safeTs"
+        val alreadySeen = DirectMessageNotificationPrefs.hasSeenBellNotification(context, cleanUid, eventId)
+        val alreadyRecorded = _recentPostActivities.value.any { it.id == eventId }
+
+        val event = PostActivityNotificationEvent(
+            id = eventId,
+            postId = "",
+            actorId = cleanFollowerId,
+            actorName = resolvedName,
+            title = "$resolvedName started following you",
+            body = "Tap Follow Back or view their profile",
+            badgeEmoji = "👤",
+            isPicture = false,
+            timestampMillis = safeTs,
+            isFollower = true
+        )
+        recordBellNotification(
+            context = context,
+            currentUserId = cleanUid,
+            event = event,
+            emitForegroundEvent = true
+        )
+        if (alreadySeen || alreadyRecorded) return
 
         if (VoxStageNotificationState.isAppInForeground) {
-            _postActivityEvents.tryEmit(event)
+            _newFollowerEvents.tryEmit(event)
+            return
+        }
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
+        val notifId = FRIEND_ADD_NOTIFICATION_ID_BASE + (eventId.hashCode() and 0x0FFF)
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_USER_PROFILE_ID, cleanFollowerId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID_FRIEND_ADD)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("New Follower")
+            .setContentText("$resolvedName started following you")
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for new follower notification", sec)
         }
     }
 
     /**
-     * Posts an OS phone notification for a new incoming friend request or accepted friend add.
+     * Posts an OS phone notification for a new incoming friend request or accepted friend add,
+     * and records it in the persistent in-app Notification Bell feed.
      */
     fun notifyFriendAddIfNew(
         context: Context,
@@ -2127,9 +2493,6 @@ object DirectMessageNotificationHelper {
         if (currentUserId.isBlank() || otherUserId.isBlank() || otherUserId == currentUserId) return
         val dedupeKey = "${currentUserId}_${friendshipId}_${if (isAccepted) "acc" else "req"}"
         if (!notifiedFriendAddKeys.add(dedupeKey)) return
-
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
 
         val resolvedName = FriendCustomizationPrefs.resolveDisplayName(
             context = context,
@@ -2146,6 +2509,24 @@ object DirectMessageNotificationHelper {
         } else {
             "$resolvedName wants to add you as a friend."
         }
+        recordBellNotification(
+            context = context,
+            currentUserId = currentUserId,
+            event = PostActivityNotificationEvent(
+                id = "friend_add_${friendshipId}_${if (isAccepted) "acc" else "req"}",
+                postId = "",
+                actorId = otherUserId,
+                actorName = resolvedName,
+                title = title,
+                body = body,
+                badgeEmoji = if (isAccepted) "🤝" else "👋",
+                isPicture = false,
+                timestampMillis = System.currentTimeMillis()
+            )
+        )
+
+        if (!hasNotificationPermission(context)) return
+        ensureChannel(context)
         val notifId = FRIEND_ADD_NOTIFICATION_ID_BASE + (dedupeKey.hashCode() and 0x0FFF)
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -2395,6 +2776,31 @@ object DirectMessageNotificationHelper {
         val dedupeKey = "${currentUserId}_${event.id}"
         if (!notifiedInviteKeys.add(dedupeKey)) return
 
+        recordBellNotification(
+            context = context,
+            currentUserId = currentUserId,
+            event = PostActivityNotificationEvent(
+                id = "invite_${event.id}",
+                postId = "",
+                actorId = "",
+                actorName = event.inviterName,
+                title = if (event.isRoomInvite) {
+                    "Room Invite · ${event.title.ifBlank { "Chat Room" }}"
+                } else {
+                    "DM Invite · ${event.title.ifBlank { event.inviterName.ifBlank { "Direct Message" } }}"
+                },
+                body = event.body.ifBlank {
+                    if (event.isRoomInvite) "You were invited to join a chat room."
+                    else "You were invited to a direct message."
+                },
+                badgeEmoji = if (event.isRoomInvite) "🎙️" else "✉️",
+                isPicture = false,
+                timestampMillis = System.currentTimeMillis(),
+                targetThreadId = event.targetThreadId,
+                targetRoomId = event.targetRoomId
+            )
+        )
+
         if (isAppOpenAndUnlocked(context)) {
             _incomingInviteEvents.tryEmit(event)
             return
@@ -2465,6 +2871,7 @@ class DirectMessageNotificationMonitor(
     private var activeUserId: String? = null
     private var threadsRegistration: ListenerRegistration? = null
     private var friendshipsRegistration: ListenerRegistration? = null
+    private var myFollowersRegistration: ListenerRegistration? = null
     private var roomTransferRegistration: ListenerRegistration? = null
     private var directoryRegistration: ListenerRegistration? = null
     private var myPostsRegistration: ListenerRegistration? = null
@@ -2472,12 +2879,14 @@ class DirectMessageNotificationMonitor(
     private var userBlocksRegistration: ListenerRegistration? = null
     private var initialSnapshotProcessed: Boolean = false
     private var friendshipsInitialized: Boolean = false
+    private var myFollowersInitialized: Boolean = false
     private var directoryInitialized: Boolean = false
     private var myPostsInitialized: Boolean = false
     private var myReelsInitialized: Boolean = false
     private var acceptedFriendIds: Set<String> = emptySet()
     private var mutuallyBlockedUserIds: Set<String> = emptySet()
     private val seenIncomingFriendRequestIds = mutableSetOf<String>()
+    private val seenFollowerIds = mutableSetOf<String>()
     private val seenVideoBroadcastersByThreadId = mutableMapOf<String, Set<String>>()
     private val seenPttEnabledByThreadId = mutableMapOf<String, Set<String>>()
     private val lastOnlineSeenAtMs = mutableMapOf<String, Long>()
@@ -2535,6 +2944,8 @@ class DirectMessageNotificationMonitor(
         threadsRegistration = null
         runCatching { friendshipsRegistration?.remove() }
         friendshipsRegistration = null
+        runCatching { myFollowersRegistration?.remove() }
+        myFollowersRegistration = null
         runCatching { roomTransferRegistration?.remove() }
         roomTransferRegistration = null
         runCatching { directoryRegistration?.remove() }
@@ -2548,12 +2959,14 @@ class DirectMessageNotificationMonitor(
         activeUserId = uid
         initialSnapshotProcessed = false
         friendshipsInitialized = false
+        myFollowersInitialized = false
         directoryInitialized = false
         myPostsInitialized = false
         myReelsInitialized = false
         acceptedFriendIds = emptySet()
         mutuallyBlockedUserIds = emptySet()
         seenIncomingFriendRequestIds.clear()
+        seenFollowerIds.clear()
         seenVideoBroadcastersByThreadId.clear()
         seenPttEnabledByThreadId.clear()
         lastOnlineSeenAtMs.clear()
@@ -2567,10 +2980,13 @@ class DirectMessageNotificationMonitor(
         if (uid.isNullOrBlank()) {
             DirectMessageNotificationHelper.cancelAllNotifications(appContext)
             DirectMessageNotificationHelper.clearRecentDm(appContext)
-            DirectMessageNotificationHelper.clearPostActivities()
+            DirectMessageNotificationHelper.clearInMemoryBellState()
             DirectMessageSyncWorker.cancel(appContext)
             return
         }
+
+        // Load persisted in-app bell notification history & unread count for the signed-in user
+        DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
 
         // Schedule resilient periodic background sync in case OS freezes the app process
         DirectMessageSyncWorker.schedule(appContext)
@@ -3009,6 +3425,113 @@ class DirectMessageNotificationMonitor(
                     }
                     }.onFailure { err ->
                         Log.w(TAG, "Ignored error in friendships listener", err)
+                    }
+                }
+
+            // Watch new followers (userFollows where followingId == uid) and notify via the Notification Bell
+            myFollowersRegistration = db.collection("userFollows")
+                .whereEqualTo("followingId", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    runCatching {
+                        val nowMs = System.currentTimeMillis()
+                        if (!myFollowersInitialized) {
+                            myFollowersInitialized = true
+                            snapshot.documents.forEach { doc ->
+                                val follow = runCatching { doc.toObject(UserFollow::class.java) }.getOrNull()
+                                    ?: return@forEach
+                                val fid = follow.followerId.trim()
+                                if (fid.isBlank() || fid == uid) return@forEach
+                                seenFollowerIds.add(fid)
+                                val createdMs = follow.createdAt?.toDate()?.time ?: 0L
+                                if (createdMs > 0L && (nowMs - createdMs) <= RECENT_ARRIVAL_WINDOW_MS && fid !in mutuallyBlockedUserIds) {
+                                    val cachedName = latestDirectoryEntries[fid]?.effectiveDisplayName()?.trim().orEmpty()
+                                    if (cachedName.isNotBlank()) {
+                                        DirectMessageNotificationHelper.notifyNewFollower(
+                                            context = appContext,
+                                            currentUserId = uid,
+                                            followerUserId = fid,
+                                            followerDisplayName = cachedName,
+                                            followedAtMillis = createdMs
+                                        )
+                                    } else {
+                                        db.collection("userDirectory").document(fid).get()
+                                            .addOnSuccessListener { dirDoc ->
+                                                val dirName = runCatching {
+                                                    dirDoc.toObject(DirectoryEntry::class.java)?.effectiveDisplayName()
+                                                }.getOrNull()?.trim().orEmpty().ifBlank { "Someone" }
+                                                DirectMessageNotificationHelper.notifyNewFollower(
+                                                    context = appContext,
+                                                    currentUserId = uid,
+                                                    followerUserId = fid,
+                                                    followerDisplayName = dirName,
+                                                    followedAtMillis = createdMs
+                                                )
+                                            }
+                                            .addOnFailureListener {
+                                                DirectMessageNotificationHelper.notifyNewFollower(
+                                                    context = appContext,
+                                                    currentUserId = uid,
+                                                    followerUserId = fid,
+                                                    followerDisplayName = "Someone",
+                                                    followedAtMillis = createdMs
+                                                )
+                                            }
+                                    }
+                                }
+                            }
+                            return@runCatching
+                        }
+
+                        for (change in snapshot.documentChanges) {
+                            val follow = runCatching { change.document.toObject(UserFollow::class.java) }.getOrNull()
+                                ?: continue
+                            val fid = follow.followerId.trim()
+                            if (fid.isBlank() || fid == uid) continue
+                            if (change.type == DocumentChange.Type.REMOVED) {
+                                seenFollowerIds.remove(fid)
+                                continue
+                            }
+                            if (change.type == DocumentChange.Type.ADDED && seenFollowerIds.add(fid)) {
+                                if (fid in mutuallyBlockedUserIds) continue
+                                val followedAtMs = follow.createdAt?.toDate()?.time ?: nowMs
+                                val cachedName = latestDirectoryEntries[fid]?.effectiveDisplayName()?.trim().orEmpty()
+                                if (cachedName.isNotBlank()) {
+                                    DirectMessageNotificationHelper.notifyNewFollower(
+                                        context = appContext,
+                                        currentUserId = uid,
+                                        followerUserId = fid,
+                                        followerDisplayName = cachedName,
+                                        followedAtMillis = followedAtMs
+                                    )
+                                } else {
+                                    db.collection("userDirectory").document(fid).get()
+                                        .addOnSuccessListener { dirDoc ->
+                                            val dirName = runCatching {
+                                                dirDoc.toObject(DirectoryEntry::class.java)?.effectiveDisplayName()
+                                            }.getOrNull()?.trim().orEmpty().ifBlank { "Someone" }
+                                            DirectMessageNotificationHelper.notifyNewFollower(
+                                                context = appContext,
+                                                currentUserId = uid,
+                                                followerUserId = fid,
+                                                followerDisplayName = dirName,
+                                                followedAtMillis = followedAtMs
+                                            )
+                                        }
+                                        .addOnFailureListener {
+                                            DirectMessageNotificationHelper.notifyNewFollower(
+                                                context = appContext,
+                                                currentUserId = uid,
+                                                followerUserId = fid,
+                                                followerDisplayName = "Someone",
+                                                followedAtMillis = followedAtMs
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Ignored error in myFollowers listener", err)
                     }
                 }
 

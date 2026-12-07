@@ -57,17 +57,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -83,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -278,7 +274,7 @@ fun LobbyScreen(
 
                     // Compact Featured Live Stage Hero Banner
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 2.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
@@ -287,7 +283,7 @@ fun LobbyScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(78.dp)
+                                .height(64.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.img_lounge_hero_1795298732457),
@@ -311,13 +307,13 @@ fun LobbyScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = if (isNarrowPane) 10.dp else 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = if (isNarrowPane) 10.dp else 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 6.dp else 10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 6.dp else 8.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -326,7 +322,7 @@ fun LobbyScreen(
                                         Text(
                                             text = "Jump on the Mic",
                                             style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = if (isNarrowPane) 13.sp else 14.sp,
+                                                fontSize = if (isNarrowPane) 12.5.sp else 13.5.sp,
                                                 fontWeight = FontWeight.ExtraBold
                                             ),
                                             color = Color.White,
@@ -340,9 +336,9 @@ fun LobbyScreen(
                                             border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.65f))
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -354,7 +350,7 @@ fun LobbyScreen(
                                                     text = if (livePublicCount == 1) "1 Live" else "$livePublicCount Live",
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 9.5.sp
+                                                        fontSize = 9.sp
                                                     ),
                                                     color = Color.White,
                                                     maxLines = 1,
@@ -365,7 +361,7 @@ fun LobbyScreen(
                                     }
                                     Text(
                                         text = "Drop into a lounge or host your own room.",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                         color = Color.White.copy(alpha = 0.84f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -374,28 +370,31 @@ fun LobbyScreen(
                                 Button(
                                     onClick = { showCreateSheet = true },
                                     enabled = canCreateRooms,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = LiveCoral,
                                         contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(
-                                        horizontal = if (isNarrowPane) 8.dp else 11.dp,
-                                        vertical = 6.dp
+                                        horizontal = if (isNarrowPane) 7.dp else 9.dp,
+                                        vertical = 4.dp
                                     ),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .height(30.dp)
                                         .testTag("go_live_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
                                         contentDescription = "Create live room",
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = if (isNarrowPane) "Create" else stringResource(R.string.action_create_room),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -407,7 +406,7 @@ fun LobbyScreen(
                     // Stealth Ghost Entry toggle for Main Admin & Authorized Support Staff
                     if (staffCapabilities.effectiveCanEnterInvisible) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = if (invisibleActive) {
                                 usernameColor(staffCapabilities.tier).copy(alpha = 0.14f)
                             } else {
@@ -427,7 +426,7 @@ fun LobbyScreen(
                                 .testTag("lobby_ghost_mode_toggle")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -440,13 +439,13 @@ fun LobbyScreen(
                                         contentDescription = "Ghost entry",
                                         tint = if (invisibleActive) usernameColor(staffCapabilities.tier)
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
                                             text = if (invisibleActive) "Ghost Entry Active (Invisible)" else "Ghost Entry Off (Visible)",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = if (invisibleActive) usernameColor(staffCapabilities.tier)
                                             else MaterialTheme.colorScheme.onSurface
                                         )
@@ -456,14 +455,17 @@ fun LobbyScreen(
                                             } else {
                                                 "Enter rooms unseen (switch to Visible inside a room to use mic)"
                                             },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                                 Switch(
                                     checked = invisibleActive,
-                                    onCheckedChange = onToggleInvisiblePreference
+                                    onCheckedChange = onToggleInvisiblePreference,
+                                    modifier = Modifier.scale(0.82f)
                                 )
                             }
                         }
@@ -557,53 +559,90 @@ fun LobbyScreen(
                             .testTag("room_search_input")
                     )
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(
-                            selected = !showOnlyMyRooms,
-                            onClick = { onToggleMyRooms(false) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            modifier = Modifier.testTag("filter_all_rooms")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("Public Live")
-                        }
-                        SegmentedButton(
-                            selected = showOnlyMyRooms,
-                            onClick = { onToggleMyRooms(true) },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            modifier = Modifier.testTag("filter_my_rooms")
-                        ) {
-                            Text("My Rooms")
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (!showOnlyMyRooms) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onToggleMyRooms(false) }
+                                    .testTag("filter_all_rooms")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Public Live",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (!showOnlyMyRooms) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = if (!showOnlyMyRooms) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (showOnlyMyRooms) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onToggleMyRooms(true) }
+                                    .testTag("filter_my_rooms")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "My Rooms",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (showOnlyMyRooms) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = if (showOnlyMyRooms) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
             item(key = "category_chips") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
-                        FilterChip(
+                        CompactLobbyPillChip(
+                            label = "All Stages",
                             selected = selectedCategory == null,
                             onClick = { onCategorySelected(null) },
-                            label = { Text("All Stages") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
                             modifier = Modifier.testTag("category_all")
                         )
                     }
-                    items(RoomCategory.entries) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
+                    item {
+                        val voiceVideo = RoomCategory.VOICE_VIDEO
+                        CompactLobbyPillChip(
+                            label = voiceVideo.label,
+                            selected = selectedCategory == voiceVideo,
                             onClick = {
-                                onCategorySelected(if (selectedCategory == cat) null else cat)
+                                onCategorySelected(if (selectedCategory == voiceVideo) null else voiceVideo)
                             },
-                            label = { Text(cat.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("category_${cat.name.lowercase()}")
+                            modifier = Modifier.testTag("category_${voiceVideo.name.lowercase()}")
                         )
                     }
                 }
@@ -1110,20 +1149,23 @@ private fun LiveRoomCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    val liveHostName = com.example.ui.components.resolveLiveDisplayName(room.hostId, room.hostName)
                     Text(
-                        text = if (isHost) "You" else room.hostName,
+                        text = if (isHost) "You" else liveHostName,
                         style = MaterialTheme.typography.labelSmall,
                         color = usernameColor(hostTier, isRoomLeader = true, userId = room.hostId),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "· ${room.categoryEnum().label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (room.categoryEnum() == RoomCategory.VOICE_VIDEO) {
+                        Text(
+                            text = "· ${RoomCategory.VOICE_VIDEO.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (room.topic.isNotBlank()) {
                         Text(
                             text = "· ${room.topic}",
@@ -1168,15 +1210,15 @@ private fun LiveRoomCard(
                 }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Participants",
                         tint = if (isOfficial) SnapBlue else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                     val countText = if (!room.officialVoxChat && room.maxPrivateUsers > 0L) {
                         "${room.participantCount}/${room.maxPrivateUsers}"
@@ -1185,24 +1227,24 @@ private fun LiveRoomCard(
                     }
                     Text(
                         text = countText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
-            // One-tap Pin / Star favorite room control
+            // Compact one-tap Pin / Star favorite room control
             IconButton(
                 onClick = onTogglePin,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(32.dp)
                     .testTag("room_pin_button_${room.id}")
             ) {
                 Icon(
                     imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                     contentDescription = if (isPinned) "Unpin ${room.displayTitle()}" else "Pin ${room.displayTitle()}",
                     tint = if (isPinned) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
 
@@ -1211,27 +1253,27 @@ private fun LiveRoomCard(
                 IconButton(
                     onClick = onEditRoomClick,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(30.dp)
                         .testTag("edit_room_${room.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Edit or delete room name",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(
                     onClick = onCloseRoomClick,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(30.dp)
                         .testTag("close_room_${room.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PowerSettingsNew,
                         contentDescription = "Close room",
                         tint = LiveCoral,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             } else {
@@ -1239,7 +1281,7 @@ private fun LiveRoomCard(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Enter room",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1292,7 +1334,7 @@ private fun CreateRoomSheetContent(
 ) {
     var title by remember { mutableStateOf("") }
     var topic by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(RoomCategory.VOICE_VIDEO) }
+    val category = RoomCategory.VOICE_VIDEO
     var coverKey by remember { mutableStateOf(RoomCoverKey.HERO) }
     var visibility by remember { mutableStateOf(RoomVisibility.PUBLIC) }
     var videoEnabled by remember { mutableStateOf(true) }
@@ -1308,23 +1350,43 @@ private fun CreateRoomSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Launch a Live Stage",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            ) {
+                Text(
+                    text = category.label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
         Text(
-            text = "Launch a Live Stage",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = "As the creator, you are the Room Administrator and can appoint Co-Admins, edit or delete the room name, and moderate members.",
-            style = MaterialTheme.typography.bodySmall,
+            text = "You're the Room Admin — appoint Co-Admins, edit room name & moderate members.",
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (!existingLiveRoomTitle.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = LiveCoral.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
                 modifier = Modifier
@@ -1332,10 +1394,10 @@ private fun CreateRoomSheetContent(
                     .testTag("create_room_active_limit_banner")
             ) {
                 Text(
-                    text = "1-Room Limit: You already have an active room live (\"$existingLiveRoomTitle\"). Close your active public or private room before creating another.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    text = "1-Room Limit: \"$existingLiveRoomTitle\" is already live. Close it before creating another.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = LiveCoral,
-                    modifier = Modifier.padding(12.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                 )
             }
         }
@@ -1346,9 +1408,11 @@ private fun CreateRoomSheetContent(
                 title = it.take(60)
                 validationError = null
             },
-            label = { Text("Room Title (3–60 chars)") },
-            placeholder = { Text("Late Night Acoustic & Voice Lounge") },
+            label = { Text("Room Title (3–60 chars)", style = MaterialTheme.typography.labelSmall) },
+            placeholder = { Text("Late Night Voice & Video Lounge", style = MaterialTheme.typography.bodySmall) },
+            textStyle = MaterialTheme.typography.bodyMedium,
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("create_room_title_input")
@@ -1357,132 +1421,127 @@ private fun CreateRoomSheetContent(
         OutlinedTextField(
             value = topic,
             onValueChange = { topic = it.take(160) },
-            label = { Text("Welcome Topic & Room Rules") },
-            placeholder = { Text("Be respectful, raise hand to join stage, no spam.") },
-            minLines = 2,
-            maxLines = 3,
+            label = { Text("Welcome Topic & Rules", style = MaterialTheme.typography.labelSmall) },
+            placeholder = { Text("Be respectful, raise hand to join stage.", style = MaterialTheme.typography.bodySmall) },
+            textStyle = MaterialTheme.typography.bodySmall,
+            minLines = 1,
+            maxLines = 2,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("create_room_topic_input")
         )
 
-        Text("Category", style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            RoomCategory.entries.forEach { cat ->
-                FilterChip(
-                    selected = category == cat,
-                    onClick = {
-                        category = cat
-                        coverKey = when (cat) {
-                            RoomCategory.MUSIC -> RoomCoverKey.MUSIC
-                            RoomCategory.TECH, RoomCategory.GAMING -> RoomCoverKey.TECH
-                            RoomCategory.LOUNGE, RoomCategory.LANGUAGE, RoomCategory.SAFE_SPACE -> RoomCoverKey.DEBATE
-                            RoomCategory.VOICE_VIDEO -> RoomCoverKey.HERO
-                        }
-                    },
-                    label = { Text(cat.label) }
-                )
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = "Stage Artwork",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RoomCoverKey.entries.forEach { key ->
+                    CompactLobbyPillChip(
+                        label = key.label,
+                        selected = coverKey == key,
+                        onClick = { coverKey = key }
+                    )
+                }
             }
         }
 
-        Text("Stage Artwork", style = MaterialTheme.typography.labelLarge)
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            RoomCoverKey.entries.forEach { key ->
-                FilterChip(
-                    selected = coverKey == key,
-                    onClick = { coverKey = key },
-                    label = { Text(key.label) }
-                )
-            }
-        }
-
-        Text("Visibility", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RoomVisibility.entries.forEach { vis ->
-                FilterChip(
-                    selected = visibility == vis,
-                    onClick = { visibility = vis },
-                    label = { Text(vis.label) },
-                    modifier = Modifier.testTag("create_room_visibility_${vis.name.lowercase()}")
-                )
+            Text(
+                text = "Visibility",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoomVisibility.entries.forEach { vis ->
+                    CompactLobbyPillChip(
+                        label = vis.label,
+                        selected = visibility == vis,
+                        onClick = { visibility = vis },
+                        modifier = Modifier.testTag("create_room_visibility_${vis.name.lowercase()}")
+                    )
+                }
             }
         }
 
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("private_room_tier_caps_card")
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Public/Private Chat Capacity (Your Limit: $myPrivateRoomCap users)",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    text = "Room Capacity (Your Limit: $myPrivateRoomCap users)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Free: 25 users · VOX Pro: 50 users · VIP Pro: 75 users",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Free: 25 · VOX Pro: 50 · VIP Pro: 75 users",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Integrated Moderation & Media Controls",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "Moderation & Media Controls",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = SafetyEmerald
                 )
 
-                ToggleSettingRow(
-                    title = "Enable Live Video Streaming",
-                    subtitle = "Allow stage speakers to broadcast live CameraX video",
+                CompactCreateRoomToggleRow(
+                    title = "Live Video Streaming",
+                    subtitle = "Allow stage speakers to broadcast camera",
                     checked = videoEnabled,
                     onCheckedChange = { videoEnabled = it }
                 )
-                ToggleSettingRow(
+                CompactCreateRoomToggleRow(
                     title = "Auto-Mod Keyword Filter",
-                    subtitle = "Automatically catch profanity & abusive terms in chat",
+                    subtitle = "Catch profanity & abusive terms in chat",
                     checked = autoModEnabled,
                     onCheckedChange = { autoModEnabled = it }
                 )
                 if (autoModEnabled) {
-                    ToggleSettingRow(
+                    CompactCreateRoomToggleRow(
                         title = "Strict Block Mode",
-                        subtitle = "Block flagged messages completely instead of masking",
+                        subtitle = "Block flagged messages instead of masking",
                         checked = autoModBlockMode,
                         onCheckedChange = { autoModBlockMode = it }
                     )
                 }
-                ToggleSettingRow(
+                CompactCreateRoomToggleRow(
                     title = "Block External Links",
-                    subtitle = "Prevent phishing or spam URLs in real-time chat",
+                    subtitle = "Prevent spam URLs in room chat",
                     checked = linksBlocked,
                     onCheckedChange = { linksBlocked = it }
                 )
-
-                ToggleSettingRow(
+                CompactCreateRoomToggleRow(
                     title = "Lock Room with 4-Digit PIN",
-                    subtitle = "Require a 4-digit PIN code for guests to enter your room",
+                    subtitle = "Require PIN code for guests to enter",
                     checked = pinLocked,
                     onCheckedChange = { enabled ->
                         pinLocked = enabled
@@ -1497,25 +1556,39 @@ private fun CreateRoomSheetContent(
                             roomPinCode = raw.filter { it.isDigit() }.take(4)
                             validationError = null
                         },
-                        label = { Text("4-Digit Room PIN") },
-                        placeholder = { Text("e.g. 2468") },
+                        label = { Text("4-Digit Room PIN", style = MaterialTheme.typography.labelSmall) },
+                        placeholder = { Text("e.g. 2468", style = MaterialTheme.typography.bodySmall) },
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        supportingText = { Text("${roomPinCode.length}/4 digits") },
+                        supportingText = { Text("${roomPinCode.length}/4 digits", style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("create_room_pin_input")
                     )
                 }
 
-                Text("Slow Mode Cooldown", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0L to "Off", 3L to "3s", 10L to "10s", 30L to "30s").forEach { (sec, label) ->
-                        FilterChip(
-                            selected = slowModeSeconds == sec,
-                            onClick = { slowModeSeconds = sec },
-                            label = { Text(label) }
-                        )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Slow Mode",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(0L to "Off", 3L to "3s", 10L to "10s", 30L to "30s").forEach { (sec, label) ->
+                            CompactLobbyPillChip(
+                                label = label,
+                                selected = slowModeSeconds == sec,
+                                onClick = { slowModeSeconds = sec }
+                            )
+                        }
                     }
                 }
             }
@@ -1524,14 +1597,14 @@ private fun CreateRoomSheetContent(
         if (validationError != null) {
             Text(
                 text = validationError!!,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error
             )
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
                 onClick = onCancel,
@@ -1540,12 +1613,16 @@ private fun CreateRoomSheetContent(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .height(38.dp)
             ) {
-                Text("Cancel")
+                Text(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
             }
             Button(
                 onClick = {
@@ -1576,23 +1653,114 @@ private fun CreateRoomSheetContent(
                     containerColor = LiveCoral,
                     contentColor = Color.White
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .weight(1.4f)
-                    .height(50.dp)
+                    .weight(1.35f)
+                    .height(38.dp)
                     .testTag("confirm_create_room_button")
             ) {
                 if (isSubmitting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(16.dp),
                         color = Color.White,
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text("Go Live Now")
+                    Text(
+                        text = "Go Live Now",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactLobbyPillChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 11.sp
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactCreateRoomToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.scale(0.78f)
+        )
     }
 }
 

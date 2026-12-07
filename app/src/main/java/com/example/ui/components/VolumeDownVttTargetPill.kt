@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ fun VolumeDownVttTargetPill(
     onOpenTargetDm: () -> Unit,
     onSendNow: () -> Unit,
     onCancelListening: () -> Unit,
+    onHideBanner: (() -> Unit)? = null,
     onClearTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -176,6 +178,21 @@ fun VolumeDownVttTargetPill(
                         )
                     }
                 } else if (!isFinalizing) {
+                    if (onHideBanner != null) {
+                        IconButton(
+                            onClick = onHideBanner,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("global_vol_vtt_hide_banner_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = "Hide Volume Down VTT banner",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onClearTarget,
                         modifier = Modifier

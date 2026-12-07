@@ -347,27 +347,6 @@ fun UserListLongPressMenuDialog(
                 )
             )
         }
-        if (staffQuickActions != null && staffSnapshot != null && staffQuickActions.isStaff && targetUserId != staffQuickActions.currentUserIdProvider()) {
-            val isBlocked = staffSnapshot.isBlockedByViewer
-            add(
-                AdminControlActionItem(
-                    label = if (isBlocked) "Unblock User" else "Block User",
-                    subtitle = if (isBlocked) {
-                        "Restore messaging & hide block"
-                    } else {
-                        "Instantly block user & hide messages"
-                    },
-                    icon = Icons.Rounded.Block,
-                    tint = if (isBlocked) SafetyEmerald else LiveCoral,
-                    isDestructive = !isBlocked,
-                    testTag = "user_list_popup_staff_block_user",
-                    onClick = {
-                        staffQuickActions.toggleBlockUser(staffSnapshot)
-                        onDismiss()
-                    }
-                )
-            )
-        }
     }
 
     val hasModControls = roomModActionItems.isNotEmpty()
@@ -616,8 +595,23 @@ fun UserListLongPressMenuDialog(
                     }
                 }
 
-                // Safety actions for regular users (and DM/Room block & report controls)
-                if (onReportUser != null || onBlockToggle != null) {
+                // Safety actions for regular users and staff (single unified Block User control)
+                val effectiveBlockToggle: (() -> Unit)? = onBlockToggle ?: if (
+                    staffQuickActions != null &&
+                    staffSnapshot != null &&
+                    staffQuickActions.isStaff &&
+                    targetUserId != staffQuickActions.currentUserIdProvider()
+                ) {
+                    { staffQuickActions.toggleBlockUser(staffSnapshot) }
+                } else {
+                    null
+                }
+                val effectiveIsTargetBlocked = if (onBlockToggle != null) {
+                    isTargetBlocked
+                } else {
+                    staffSnapshot?.isBlockedByViewer == true
+                }
+                if (onReportUser != null || effectiveBlockToggle != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     if (staffQuickActions == null && !hasModControls) {
                         Text(
@@ -649,22 +643,22 @@ fun UserListLongPressMenuDialog(
                                 )
                             )
                         }
-                        if (onBlockToggle != null) {
+                        if (effectiveBlockToggle != null) {
                             AdminControlActionRow(
                                 item = AdminControlActionItem(
-                                    label = if (isTargetBlocked) "Unblock User" else "Block User",
-                                    subtitle = if (isTargetBlocked) {
+                                    label = if (effectiveIsTargetBlocked) "Unblock User" else "Block User",
+                                    subtitle = if (effectiveIsTargetBlocked) {
                                         "Allow messages from this member again"
                                     } else {
                                         "Hide messages and block private chats"
                                     },
                                     icon = Icons.Rounded.Block,
-                                    tint = if (isTargetBlocked) SafetyEmerald else LiveCoral,
-                                    isDestructive = !isTargetBlocked,
+                                    tint = if (effectiveIsTargetBlocked) SafetyEmerald else LiveCoral,
+                                    isDestructive = !effectiveIsTargetBlocked,
                                     testTag = "user_list_popup_block",
                                     onClick = {
                                         onDismiss()
-                                        onBlockToggle()
+                                        effectiveBlockToggle()
                                     }
                                 )
                             )

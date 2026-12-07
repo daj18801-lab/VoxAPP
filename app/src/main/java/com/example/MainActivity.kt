@@ -239,16 +239,22 @@ import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
 import com.example.ui.components.LocalGlobalChatNotice
+import com.example.ui.components.LocalMiniUserPostsController
 import com.example.ui.components.LocalMinutePackGiftController
 import com.example.ui.components.LocalOpenReportedUserIds
 import com.example.ui.components.LocalVipBadgeUserIds
+import com.example.ui.components.MiniUserPostsController
+import com.example.ui.components.MiniUserPostsDialog
+import com.example.ui.components.MiniUserPostsTarget
 import com.example.ui.components.MinutePackGiftController
 import com.example.ui.components.MinutePackGiftTarget
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
+import com.example.ui.components.LocalProfileViewRecorder
 import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
+import com.example.ui.components.ProfileViewRecorder
 import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.ThemedInAppNotificationDialog
 import com.example.ui.components.TopSnackbarOverlay
@@ -724,6 +730,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isActivityForeground = true
+        runCatching { com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss() }
         runCatching { com.example.media.AppConnectionShutdownManager.onAppOpened(this) }
             .onFailure { Log.e("MainActivity", "onAppOpened failed", it) }
         runCatching { LivePttSessionManager.onAppForegrounded(applicationContext) }
@@ -735,6 +742,7 @@ class MainActivity : ComponentActivity() {
         val pm = getSystemService(POWER_SERVICE) as? PowerManager
         val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
         if (pm?.isInteractive == false || km?.isKeyguardLocked == true) {
+            runCatching { com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss() }
             maybeLaunchLockScreenPttFromForeground()
         }
         super.onPause()
@@ -1333,6 +1341,7 @@ private fun AuthenticatedVoxStageApp(
     val pttVolumeDownEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
     val pttVolumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
     val pttVolumeDownVttTargetPeerName by LivePttSessionManager.volumeDownVttTargetPeerName.collectAsStateWithLifecycle()
+    val pttVolVttBannerHidden by LivePttSessionManager.isVolVttBannerHidden.collectAsStateWithLifecycle()
     val pttIsVoiceToTextOnly by LivePttSessionManager.isVoiceToTextOnlyTransmitting.collectAsStateWithLifecycle()
     val isLockScreenOpen by LivePttSessionManager.isLockScreenOpen.collectAsStateWithLifecycle()
     val activeMinimizedRoom by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
@@ -2221,6 +2230,7 @@ private fun AuthenticatedVoxStageApp(
     }
 
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
+    val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val isAllPttPausedForVoiceCall by LivePttSessionManager.isAllPttPausedForVoiceCall.collectAsStateWithLifecycle()
     val isAnyPrivateVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
     val activePrivateCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
@@ -2235,6 +2245,7 @@ private fun AuthenticatedVoxStageApp(
         isSubPttBlocked,
         currentUserId,
         pendingDisablePttThreadIds,
+        userOptedInPttThreadIds,
         isAllPttPausedForVoiceCall,
         isAnyPrivateVoiceCallActive,
         isClearingOnLogin
@@ -2269,7 +2280,8 @@ private fun AuthenticatedVoxStageApp(
 
         val broadcastThreads = if (!micBlocked && hasMicPermission) {
             threads.filter { thread ->
-                thread.id !in pendingDisablePttThreadIds &&
+                thread.id in userOptedInPttThreadIds &&
+                    thread.id !in pendingDisablePttThreadIds &&
                     !thread.hasAnyBlock() &&
                     !thread.isUserKicked(currentUserId) &&
                     thread.isPttEnabledFor(currentUserId) &&
@@ -2282,7 +2294,8 @@ private fun AuthenticatedVoxStageApp(
         val targetBroadcastThread = broadcastThreads.firstOrNull { it.id == activeTid } ?: broadcastThreads.firstOrNull()
 
         val listenOnlyThreads = threads.filter { thread ->
-            thread.id !in pendingDisablePttThreadIds &&
+            thread.id in userOptedInPttThreadIds &&
+                thread.id !in pendingDisablePttThreadIds &&
                 !thread.hasAnyBlock() &&
                 !thread.isUserKicked(currentUserId) &&
                 thread.isPttListenOnlyEnabledFor(currentUserId)
@@ -2360,12 +2373,18 @@ private fun AuthenticatedVoxStageApp(
     // Ends both traditional signaled voice calls and 1-on-1 video/voice call sessions when the peer taps Hang Up.
     val activeSessionStartedAtMillis by PrivateVoiceCallSessionManager.sessionStartedAtMillis.collectAsStateWithLifecycle()
     val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
+    val privateLocalVideoTrack by PrivateVoiceCallSessionManager.localVideoTrack.collectAsStateWithLifecycle()
+    val privateRemoteVideoTracks by PrivateVoiceCallSessionManager.remoteVideoTracks.collectAsStateWithLifecycle()
     val isAnyPrivateSessionConnected by PrivateVoiceCallSessionManager.isConnected.collectAsStateWithLifecycle()
     val isForegroundRoomCamActive by ActiveRoomSessionManager.isForegroundRoomCamActive.collectAsStateWithLifecycle()
+    val isForegroundRoomViewingLiveVideo by ActiveRoomSessionManager.isForegroundRoomViewingLiveVideo.collectAsStateWithLifecycle()
     val activeMinimizedRoomForWakeLock by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
     val globalFloatingVideoForWakeLock by GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
     val keepScreenAwakeForCameraOrVideo = isAnyPrivateCamActive ||
+        privateLocalVideoTrack != null ||
+        privateRemoteVideoTracks.isNotEmpty() ||
         isForegroundRoomCamActive ||
+        isForegroundRoomViewingLiveVideo ||
         activeMinimizedRoomForWakeLock?.isCamActive == true ||
         globalFloatingVideoForWakeLock != null
     DisposableEffect(keepScreenAwakeForCameraOrVideo) {
@@ -2625,7 +2644,8 @@ private fun AuthenticatedVoxStageApp(
                         globalFloatingVideoForWakeLock?.sourceId == thread.id
                 if (alreadyConnectedOnThread || alreadyFloatingOnThread) continue
                 val baseName = if (thread.isGroup) {
-                    thread.participantNamesById[broadcasterUid]?.ifBlank { null }
+                    com.example.data.LiveDisplayNameRegistry.resolveOrNull(broadcasterUid)
+                        ?: thread.participantNamesById[broadcasterUid]?.ifBlank { null }
                         ?: thread.displayTitle(currentUserId)
                 } else {
                     thread.otherName(currentUserId)
@@ -3024,6 +3044,14 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.newFollowerEvents.collect { event ->
+            if (!latestIsDndActive) {
+                snackbarHostState.showTopMessage("👤 ${event.title}")
+            }
+        }
+    }
+
     // Post likes, story likes, reactions, and comments are routed directly to the
     // Notification Bell tab at the top of the Chat tab (no snackbar or phone notification).
 
@@ -3144,6 +3172,13 @@ private fun AuthenticatedVoxStageApp(
         onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) }
     )
 
+    var miniUserPostsTarget by remember { mutableStateOf<MiniUserPostsTarget?>(null) }
+    val miniUserPostsController = remember {
+        MiniUserPostsController { target ->
+            miniUserPostsTarget = target
+        }
+    }
+
     val minutePackGiftController = remember {
         MinutePackGiftController { target ->
             giftMinutePackTarget = target
@@ -3152,16 +3187,34 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
+    val profileViewRecorder = remember(mainViewModel) {
+        ProfileViewRecorder { targetUid ->
+            mainViewModel.recordProfileViewIfNeeded(targetUid)
+        }
+    }
+
+    val liveDisplayNamesByUserId = remember(directoryEntries, userProfile, allUsers) {
+        com.example.data.LiveDisplayNameRegistry.updateFromDirectory(
+            directoryEntries = directoryEntries,
+            currentUserProfile = userProfile,
+            allUsers = allUsers
+        )
+        com.example.data.LiveDisplayNameRegistry.namesFlow.value
+    }
+
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
         LocalBusinessUserIds provides businessUserIds,
         LocalViewerIsStaff provides staffCapabilities.isStaff,
         LocalOpenReportedUserIds provides openReportedUserIds,
         LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
+        com.example.ui.components.LocalLiveDisplayNamesByUserId provides liveDisplayNamesByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
         LocalCustomNameColors provides customNameColorsByUserId,
         LocalVipBadgeUserIds provides vipBadgeUserIds,
         LocalMinutePackGiftController provides minutePackGiftController,
+        LocalMiniUserPostsController provides miniUserPostsController,
+        LocalProfileViewRecorder provides profileViewRecorder,
         LocalStaffUserQuickActions provides staffUserQuickController,
         LocalGlobalChatNotice provides GlobalChatNoticeState(
             notice = globalChatNotice,
@@ -4058,9 +4111,19 @@ private fun AuthenticatedVoxStageApp(
                                          onReportContent = mainViewModel::reportProfileContent,
                                          onOpenPostActivityNotification = { event ->
                                              val postId = event.postId.trim()
-                                             if (postId.isBlank()) {
+                                             val targetThreadId = event.targetThreadId.trim()
+                                             val targetRoomId = event.targetRoomId.trim()
+                                             if (targetThreadId.isNotBlank()) {
+                                                 navigateForward("dm/$targetThreadId")
+                                             } else if (targetRoomId.isNotBlank()) {
+                                                 navigateForward("room/$targetRoomId", replaceRoom = true)
+                                             } else if ((event.isFollower || event.id.startsWith("new_follower_")) && event.actorId.isNotBlank()) {
+                                                 navigateForward("user/${event.actorId}")
+                                             } else if (postId.isBlank()) {
                                                  if (event.id.startsWith("owner_prot_") || event.id.startsWith("admin_esc_")) {
                                                      openSafetyCenter()
+                                                 } else if (event.id.startsWith("friend_add_")) {
+                                                     navigateToTopTab(ROUTE_DISCOVER)
                                                  } else {
                                                      navigateToTopTab(ROUTE_PROFILE)
                                                  }
@@ -4090,6 +4153,12 @@ private fun AuthenticatedVoxStageApp(
                                                      }
                                                  }
                                              }
+                                         },
+                                         followingUserIds = remember(myFollowing) {
+                                             myFollowing.map { it.followingId }.toSet()
+                                         },
+                                         onFollowBackUser = { targetUid, targetName ->
+                                             mainViewModel.followUser(targetUid, targetName)
                                          },
                                          onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
                                          onOpenPost = { post ->
@@ -4343,6 +4412,13 @@ private fun AuthenticatedVoxStageApp(
                                         },
                                         onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
                                         onReportContent = mainViewModel::reportProfileContent,
+                                        onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                                        onOpenPost = { post ->
+                                            notifViewerStory = null
+                                            notifViewerStoryOpenComments = false
+                                            notifViewerOpenComments = false
+                                            notifViewerPost = post
+                                        },
                                         canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
                                         onNavigateBackTab = { stepBackTopTab() }
                                     )
@@ -4551,7 +4627,16 @@ private fun AuthenticatedVoxStageApp(
                                             }
                                         },
                                         onActivateProWithPoints = {
-                                            mainViewModel.activateProMembership(paidWithPoints = true)
+                                            mainViewModel.activateProMembership(
+                                                paidWithPoints = true,
+                                                targetTier = ProTier.PRO
+                                            )
+                                        },
+                                        onActivateVipProWithPoints = {
+                                            mainViewModel.activateProMembership(
+                                                paidWithPoints = true,
+                                                targetTier = ProTier.VIP_PRO
+                                            )
                                         },
                                         onCancelOwnMembership = { reason, onDone ->
                                             mainViewModel.cancelOwnMembershipAndRefund(
@@ -4569,6 +4654,7 @@ private fun AuthenticatedVoxStageApp(
                                         incomingReferral = incomingReferral,
                                         invitedReferrals = invitedReferrals,
                                         onRedeemReferralCode = mainViewModel::redeemReferralCode,
+                                        onClaimReferralProMilestone = mainViewModel::claimReferralProMilestone,
                                         onRequestAgeVerification = { showAgeVerificationDialog = true },
                                         onSetDmPolicy = mainViewModel::setDmPolicy,
                                         onSetStoryFriendsOnly = mainViewModel::setStoryFriendsOnly,
@@ -4816,7 +4902,22 @@ private fun AuthenticatedVoxStageApp(
                                             }
                                         },
                                         supportTickets = supportTickets,
+                                        onCreateSupportTicket = mainViewModel::createSupportTicket,
                                         onReplyToSupportTicket = mainViewModel::respondToSupportTicket,
+                                        onEditSupportTicket = mainViewModel::editSupportTicket,
+                                        onDeleteSupportTicket = mainViewModel::deleteSupportTicket,
+                                        onCloseSupportTicket = mainViewModel::closeMySupportTicket,
+                                        onStartChatWithUser = { otherUid, otherName, otherColor, otherTier ->
+                                            mainViewModel.startPrivateChat(
+                                                otherUserId = otherUid,
+                                                otherName = otherName,
+                                                otherColorHex = otherColor,
+                                                otherTier = otherTier,
+                                                onThreadReady = { threadId ->
+                                                    navigateForward("dm/$threadId")
+                                                }
+                                            )
+                                        },
                                         onAdminRemoveUserSuspension = { targetUid, targetName ->
                                             mainViewModel.adminRemoveUserSuspension(
                                                 targetUserId = targetUid,
@@ -5820,7 +5921,13 @@ private fun AuthenticatedVoxStageApp(
                     isAnyPrivateSessionConnected ||
                     pttIsConnected ||
                     pttIsConnecting ||
+                    userOptedInPttThreadIds.isNotEmpty() ||
                     LivePttSessionManager.hasActiveLivePttSession()
+                LaunchedEffect(isAnyLiveVoiceOrPttForVttPill) {
+                    if (isAnyLiveVoiceOrPttForVttPill) {
+                        LivePttSessionManager.clearVolumeDownVttTarget()
+                    }
+                }
                 val activePinnedVttTid = if (!isAnyLiveVoiceOrPttForVttPill) {
                     pttVolumeDownVttTargetThreadId?.takeIf { it.isNotBlank() }
                 } else {
@@ -5851,7 +5958,8 @@ private fun AuthenticatedVoxStageApp(
                     !isLockScreenOpen &&
                     persistentPillState == null &&
                     !pillVttTid.isNullOrBlank() &&
-                    currentViewedDmThreadId != pillVttTid
+                    currentViewedDmThreadId != pillVttTid &&
+                    (isListeningOffDmVtt || !pttVolVttBannerHidden)
                 com.example.ui.components.VolumeDownVttTargetPill(
                     visible = showGlobalVolVttPill,
                     peerName = pillVttPeerLabel,
@@ -5882,11 +5990,66 @@ private fun AuthenticatedVoxStageApp(
                     onCancelListening = {
                         LivePttSessionManager.cancelPttSpeechCapture()
                     },
+                    onHideBanner = {
+                        LivePttSessionManager.setVolVttBannerHidden(context, true)
+                        android.widget.Toast.makeText(
+                            context,
+                            "Vol- VTT banner hidden — Vol Down still replies to $pillVttPeerLabel (long-press DM to show)",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
                     onClearTarget = {
                         LivePttSessionManager.clearVolumeDownVttTarget()
                     },
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
+
+                var activeVolVttIncomingBanner by remember(currentUserId) {
+                    mutableStateOf<com.example.notifications.VolVttIncomingDmBannerEvent?>(null)
+                }
+                val latestLiveVoiceOrPttForBanner by rememberUpdatedState(isAnyLiveVoiceOrPttForVttPill)
+                val latestPinnedVttTidForBanner by rememberUpdatedState(activePinnedVttTid)
+                val latestLockScreenOpenForBanner by rememberUpdatedState(isLockScreenOpen)
+                LaunchedEffect(currentUserId) {
+                    DirectMessageNotificationHelper.volVttIncomingDmBannerEvents.collect { event ->
+                        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        val screenOnAndUnlocked = pm?.isInteractive != false && km?.isKeyguardLocked != true
+                        if (screenOnAndUnlocked &&
+                            !latestLiveVoiceOrPttForBanner &&
+                            !latestLockScreenOpenForBanner &&
+                            latestPinnedVttTidForBanner == event.threadId &&
+                            latestViewedDmForVttToast != event.threadId
+                        ) {
+                            activeVolVttIncomingBanner = event
+                        }
+                    }
+                }
+                LaunchedEffect(
+                    activeVolVttIncomingBanner?.messageKey,
+                    activeVolVttIncomingBanner?.timestampMillis
+                ) {
+                    if (activeVolVttIncomingBanner != null) {
+                        delay(8_000L)
+                        activeVolVttIncomingBanner = null
+                    }
+                }
+                LaunchedEffect(
+                    currentViewedDmThreadId,
+                    isAnyLiveVoiceOrPttForVttPill,
+                    activePinnedVttTid,
+                    isLockScreenOpen
+                ) {
+                    val banner = activeVolVttIncomingBanner ?: return@LaunchedEffect
+                    if (isAnyLiveVoiceOrPttForVttPill ||
+                        isLockScreenOpen ||
+                        activePinnedVttTid.isNullOrBlank() ||
+                        activePinnedVttTid != banner.threadId ||
+                        currentViewedDmThreadId == banner.threadId
+                    ) {
+                        activeVolVttIncomingBanner = null
+                    }
+                }
 
                 // In-app floating PTT bubble fallback when system overlay permission isn't granted yet
                 val showInAppFloatingBubble = !canDrawSystemOverlay &&
@@ -6657,6 +6820,46 @@ private fun AuthenticatedVoxStageApp(
                     )
                 }
 
+                miniUserPostsTarget?.let { postsTarget ->
+                    val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
+                    val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
+                    val combinedLivePosts = remember(myPostsList, recentPostsList) {
+                        (myPostsList + recentPostsList).distinctBy { it.id }
+                    }
+                    MiniUserPostsDialog(
+                        target = postsTarget,
+                        livePostsPool = combinedLivePosts,
+                        currentUserId = currentUserId,
+                        userProfile = userProfile,
+                        directoryEntries = visibleDirectoryEntries,
+                        staffCapabilities = staffCapabilities,
+                        isProcessingWallet = isWalletBusy,
+                        onLoadUserPosts = { uid ->
+                            mainViewModel.fetchRecentPostsForUser(uid, limit = 10)
+                        },
+                        onFetchPostById = mainViewModel::fetchProfilePostById,
+                        onOpenUserProfile = ::openUserProfile,
+                        onToggleLikePost = mainViewModel::toggleLikePost,
+                        onTogglePostReaction = mainViewModel::togglePostReaction,
+                        onObservePostComments = mainViewModel::observePostComments,
+                        onAddPostComment = mainViewModel::addPostComment,
+                        onReplyPostComment = { p, text, replyTo, onSent ->
+                            mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
+                        },
+                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onEditPostComment = mainViewModel::editPostComment,
+                        onDeletePostComment = mainViewModel::deletePostComment,
+                        onEditPost = mainViewModel::updateProfilePost,
+                        onDeletePost = mainViewModel::deleteProfilePost,
+                        onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                        onExternalSharePost = mainViewModel::recordExternalPostShare,
+                        onBoostPost = mainViewModel::boostProfilePost,
+                        onOpenBuyPoints = ::openProfileBuyPoints,
+                        onReportContent = mainViewModel::reportProfileContent,
+                        onDismiss = { miniUserPostsTarget = null }
+                    )
+                }
+
                 notifViewerStory?.let { targetStory ->
                     val liveStory = activeStories.firstOrNull { it.id == targetStory.id } ?: targetStory
                     val authorEntry = visibleDirectoryEntries.firstOrNull { it.userId == liveStory.authorId }
@@ -6781,6 +6984,33 @@ private fun AuthenticatedVoxStageApp(
                 }
 
                 StaffUserQuickControlsDialogHost(controller = staffUserQuickController)
+
+                val volVttBannerSenderPhoto = remember(
+                    activeVolVttIncomingBanner?.senderUserId,
+                    visibleDirectoryEntries
+                ) {
+                    val uid = activeVolVttIncomingBanner?.senderUserId.orEmpty()
+                    if (uid.isBlank()) "" else {
+                        visibleDirectoryEntries.firstOrNull { it.userId == uid }?.photoBase64.orEmpty()
+                    }
+                }
+                com.example.ui.components.VolVttIncomingMessageBanner(
+                    event = if (!isSuspendedNow && !isReturningDeviceFlagged && !isLockScreenOpen) {
+                        activeVolVttIncomingBanner
+                    } else null,
+                    senderPhotoBase64 = volVttBannerSenderPhoto,
+                    onOpenDm = { tid ->
+                        activeVolVttIncomingBanner = null
+                        DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
+                        if (tid.isNotBlank()) {
+                            navController.navigate(dmRoute(tid)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onDismiss = { activeVolVttIncomingBanner = null },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
 
                 TopSnackbarOverlay(
                     hostState = snackbarHostState,

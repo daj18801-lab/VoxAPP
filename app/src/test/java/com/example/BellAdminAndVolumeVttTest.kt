@@ -38,9 +38,10 @@ class BellAdminAndVolumeVttTest {
     }
 
     @Test
-    fun bellNotification_markedReadAndDismissed_isNeverShownAgain() {
+    fun bellNotification_seenStaysInHistory_onlyAlertsOnNew() {
         val uid = "user_bell_test_1"
-        val event = PostActivityNotificationEvent(
+        DirectMessageNotificationHelper.clearPostActivities(context, uid)
+        val firstEvent = PostActivityNotificationEvent(
             id = "post_like_post42_actor9",
             postId = "post42",
             actorId = "actor9",
@@ -48,26 +49,45 @@ class BellAdminAndVolumeVttTest {
             title = "Alex liked your post",
             body = "Nice photo",
             badgeEmoji = "❤️",
-            isPicture = true
+            isPicture = true,
+            timestampMillis = 1_000L
         )
 
-        DirectMessageNotificationHelper.notifyPostActivity(context, uid, event)
+        // All users always get in-app bell notifications even if setPostActivityNotifyEnabled(false) is called
+        DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, false)
+        assertTrue(DirectMessageNotificationPrefs.isPostActivityNotifyEnabled(context))
+
+        DirectMessageNotificationHelper.notifyPostActivity(context, uid, firstEvent)
         assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
         assertEquals(1, DirectMessageNotificationHelper.unreadPostActivityCount.value)
 
-        // Seeing and closing the bell sheet marks the notification read and removes it
-        DirectMessageNotificationHelper.markBellNotificationsSeen(context, uid, listOf(event.id))
+        // Opening the bell marks the notification seen: alert badge drops to 0, but item stays in history
+        DirectMessageNotificationHelper.markBellNotificationsSeen(context, uid, listOf(firstEvent.id))
         assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
-        assertTrue(DirectMessageNotificationPrefs.hasSeenBellNotification(context, uid, event.id))
+        assertTrue(DirectMessageNotificationPrefs.hasSeenBellNotification(context, uid, firstEvent.id))
+        assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
 
-        DirectMessageNotificationHelper.dismissSeenBellNotifications(context, uid, listOf(event.id))
-        assertTrue(DirectMessageNotificationHelper.recentPostActivities.value.isEmpty())
+        // Re-delivering the same notification must NOT re-alert or duplicate it
+        DirectMessageNotificationHelper.notifyPostActivity(context, uid, firstEvent)
+        assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
         assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
 
-        // Re-delivering the same bell notification must be ignored permanently
-        DirectMessageNotificationHelper.notifyPostActivity(context, uid, event)
-        assertTrue(DirectMessageNotificationHelper.recentPostActivities.value.isEmpty())
+        // Reloading from disk keeps the seen notification visible with 0 unread alerts
+        DirectMessageNotificationHelper.clearInMemoryBellState()
+        DirectMessageNotificationHelper.loadBellNotificationsForUser(context, uid)
+        assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
         assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
+
+        // A brand-new notification alerts ONLY for the new item (unread = 1, total history = 2)
+        val secondEvent = firstEvent.copy(
+            id = "post_comment_post42_c2",
+            title = "Jordan commented on your post",
+            badgeEmoji = "💬",
+            timestampMillis = 2_000L
+        )
+        DirectMessageNotificationHelper.notifyPostActivity(context, uid, secondEvent)
+        assertEquals(2, DirectMessageNotificationHelper.recentPostActivities.value.size)
+        assertEquals(1, DirectMessageNotificationHelper.unreadPostActivityCount.value)
     }
 
     @Test

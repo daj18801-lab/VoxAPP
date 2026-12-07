@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VoiceOverOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,7 +79,9 @@ fun DirectThreadLongPressDialog(
     activePttThreadId: String?,
     isAnyPttOrVoiceCallLive: Boolean = false,
     isSelectedForVolumeDownVtt: Boolean = false,
+    isVolVttBannerHidden: Boolean = false,
     onToggleVolumeDownVttTarget: () -> Unit = {},
+    onToggleVolVttBannerHidden: () -> Unit = {},
     onDismiss: () -> Unit,
     onAddUserToGroup: () -> Unit,
     onRemoveUser: () -> Unit,
@@ -85,8 +89,29 @@ fun DirectThreadLongPressDialog(
     onConnectPtt: () -> Unit,
     onDisconnectPtt: () -> Unit
 ) {
-    val title = thread.displayTitle(currentUserId)
+    val liveNamesByUid = LocalLiveDisplayNamesByUserId.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val isOfficial = thread.voxOfficial
+    val otherUid = thread.otherUserId(currentUserId)
+    val baseOtherName = if (!thread.isGroup && !isOfficial && otherUid.isNotBlank()) {
+        liveNamesByUid[otherUid]?.trim()?.takeIf { it.isNotBlank() } ?: thread.otherName(currentUserId)
+    } else {
+        thread.otherName(currentUserId)
+    }
+    val resolvedOtherName = if (!thread.isGroup && !isOfficial && otherUid.isNotBlank()) {
+        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+            context = context,
+            friendUserId = otherUid,
+            fallbackName = baseOtherName
+        )
+    } else {
+        baseOtherName
+    }
+    val title = if (!thread.isGroup && !isOfficial) {
+        resolvedOtherName.ifBlank { thread.displayTitle(currentUserId) }
+    } else {
+        thread.displayTitle(currentUserId)
+    }
     val pttEnabledForMe = thread.isPttEnabledFor(currentUserId)
     val pttLiveConnected = activePttThreadId == thread.id
     val canManageMembers = !thread.isGroup || thread.isGroupAdmin(currentUserId) || isAppAdmin
@@ -182,6 +207,25 @@ fun DirectThreadLongPressDialog(
                             tag = "dm_longpress_volume_vtt_target",
                             onClick = onToggleVolumeDownVttTarget
                         )
+                        if (isSelectedForVolumeDownVtt) {
+                            LongPressOptionRow(
+                                icon = if (isVolVttBannerHidden) {
+                                    Icons.Rounded.Visibility
+                                } else {
+                                    Icons.Rounded.VisibilityOff
+                                },
+                                title = if (isVolVttBannerHidden) {
+                                    "Show Vol- VTT Banner"
+                                } else {
+                                    "Hide Vol- VTT Banner"
+                                },
+                                tint = SnapBlue,
+                                badge = if (isVolVttBannerHidden) "HIDDEN" else "SHOWN",
+                                highlighted = isVolVttBannerHidden,
+                                tag = "dm_longpress_toggle_vol_vtt_banner",
+                                onClick = onToggleVolVttBannerHidden
+                            )
+                        }
                     }
 
                     if (!isOfficial) {
@@ -231,8 +275,7 @@ fun DirectThreadLongPressDialog(
                     }
                     val giftController = LocalMinutePackGiftController.current
                     if (!isOfficial && !thread.isGroup && giftController != null) {
-                        val otherUid = thread.otherUserId(currentUserId)
-                        val otherName = thread.otherName(currentUserId)
+                        val otherName = resolvedOtherName.ifBlank { thread.otherName(currentUserId) }
                         if (otherUid.isNotBlank() && otherUid != currentUserId) {
                             LongPressOptionRow(
                                 icon = Icons.Rounded.CardGiftcard,
@@ -361,6 +404,10 @@ fun AddUserToDirectThreadDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("dm_longpress_add_user_dialog"),
         title = {
+            val liveThreadTitle = run {
+                val _live = LocalLiveDisplayNamesByUserId.current
+                thread.displayTitle(currentUserId)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Add User to Group",
@@ -368,9 +415,9 @@ fun AddUserToDirectThreadDialog(
                 )
                 Text(
                     text = if (thread.isGroup) {
-                        "Pick someone to add to ${thread.displayTitle(currentUserId)}"
+                        "Pick someone to add to $liveThreadTitle"
                     } else {
-                        "Pick someone to start a group DM with ${thread.displayTitle(currentUserId)}"
+                        "Pick someone to start a group DM with $liveThreadTitle"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -642,7 +689,18 @@ fun ConfirmRemoveDirectThreadDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val label = thread.displayTitle(currentUserId)
+    val _liveNames = LocalLiveDisplayNamesByUserId.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val label = if (!thread.isGroup && !thread.voxOfficial) {
+        val otherUid = thread.otherUserId(currentUserId)
+        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+            context = context,
+            friendUserId = otherUid,
+            fallbackName = thread.displayTitle(currentUserId)
+        )
+    } else {
+        thread.displayTitle(currentUserId)
+    }
     val isLeavingGroup = thread.isGroup && !thread.isGroupAdmin(currentUserId) && !isAppAdmin
     AlertDialog(
         onDismissRequest = onDismiss,

@@ -83,6 +83,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -379,6 +380,8 @@ fun ChatsHomeScreen(
     onToggleStoryCommentReaction: ((String, String, String) -> Unit)? = null,
     onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onOpenPostActivityNotification: (com.example.notifications.PostActivityNotificationEvent) -> Unit = { onOpenProfileTab() },
+    followingUserIds: Set<String> = emptySet(),
+    onFollowBackUser: (userId: String, displayName: String) -> Unit = { _, _ -> },
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
     onOpenPost: ((ProfilePost) -> Unit)? = null,
     canNavigateBackTab: Boolean = false,
@@ -399,6 +402,8 @@ fun ChatsHomeScreen(
     val isPttLiveConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
     val isLockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
     val volumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
+    val isVolVttBannerHidden by LivePttSessionManager.isVolVttBannerHidden.collectAsStateWithLifecycle()
+    val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val effectiveLivePttThreadId = if (isPttLiveConnected || isPttLiveConnecting) activePttThreadId else null
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
@@ -406,6 +411,7 @@ fun ChatsHomeScreen(
     val isAnyPttOrVoiceCallLive = isVoiceCallActive ||
         isPttLiveConnected ||
         isPttLiveConnecting ||
+        userOptedInPttThreadIds.isNotEmpty() ||
         LivePttSessionManager.hasActiveLivePttSession()
     var selectedFilter by remember { mutableIntStateOf(0) }
     val filterHistory = remember { mutableStateListOf<Int>() }
@@ -441,10 +447,7 @@ fun ChatsHomeScreen(
     }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
     var showPostActivityNotifSheet by remember { mutableStateOf(false) }
-    var bellSheetDisplayedItems by remember {
-        mutableStateOf<List<com.example.notifications.PostActivityNotificationEvent>>(emptyList())
-    }
-    var bellSheetSeenIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var bellSheetNewlyOpenedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showWelcomeGuide by remember(currentUserId) {
         mutableStateOf(!isSubAccount && !com.example.ui.components.VoxQuickStartPrefs.hasSeenWelcomeTour(context, currentUserId))
     }
@@ -454,58 +457,37 @@ fun ChatsHomeScreen(
     var friendsStoriesCollapsed by remember(currentUserId) {
         mutableStateOf(com.example.ui.components.VoxQuickStartPrefs.isFriendsStoriesCollapsed(context, currentUserId))
     }
-    val postActivityNotifEnabled by com.example.notifications.DirectMessageNotificationHelper.postActivityEnabled
-        .collectAsStateWithLifecycle()
     val recentPostActivities by com.example.notifications.DirectMessageNotificationHelper.recentPostActivities
+        .collectAsStateWithLifecycle()
+    val seenBellNotificationIds by com.example.notifications.DirectMessageNotificationHelper.seenBellNotificationIds
         .collectAsStateWithLifecycle()
     val unreadPostActivityCount by com.example.notifications.DirectMessageNotificationHelper.unreadPostActivityCount
         .collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         StoryViewTracker.load(context)
-        com.example.notifications.DirectMessageNotificationHelper.loadPostActivityEnabledState(context)
     }
     LaunchedEffect(currentUserId) {
-        com.example.notifications.DirectMessageNotificationHelper.pruneSeenBellNotifications(context, currentUserId)
+        com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
     }
-    LaunchedEffect(showPostActivityNotifSheet, recentPostActivities) {
+    LaunchedEffect(showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
         if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
-            val existingIds = bellSheetDisplayedItems.map { it.id }.toSet()
-            val newlyArrived = recentPostActivities.filter { it.id !in existingIds }
-            if (newlyArrived.isNotEmpty()) {
-                bellSheetDisplayedItems = (newlyArrived + bellSheetDisplayedItems).take(40)
-            }
-            val newIds = recentPostActivities.map { it.id }.filter { it.isNotBlank() }.toSet()
-            val addedIds = newIds - bellSheetSeenIds
-            if (addedIds.isNotEmpty()) {
-                bellSheetSeenIds = bellSheetSeenIds + addedIds
+            val liveUnseenIds = recentPostActivities
+                .map { it.id }
+                .filter { it.isNotBlank() && it !in seenBellNotificationIds }
+                .toSet()
+            if (liveUnseenIds.isNotEmpty()) {
+                bellSheetNewlyOpenedIds = bellSheetNewlyOpenedIds + liveUnseenIds
                 com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
                     context = context,
                     userId = currentUserId,
-                    ids = addedIds
+                    ids = liveUnseenIds
                 )
             }
         }
     }
-    fun closeBellSheetAndRemoveSeen() {
-        val seenIds = bellSheetSeenIds + bellSheetDisplayedItems.map { it.id }
-        if (seenIds.isNotEmpty()) {
-            com.example.notifications.DirectMessageNotificationHelper.dismissSeenBellNotifications(
-                context = context,
-                userId = currentUserId,
-                ids = seenIds
-            )
-        }
-        bellSheetDisplayedItems = emptyList()
-        bellSheetSeenIds = emptySet()
+    fun closeBellSheet() {
+        bellSheetNewlyOpenedIds = emptySet()
         showPostActivityNotifSheet = false
-    }
-    val postNotifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, true)
-            com.example.notifications.DirectMessageNotificationHelper.ensureChannel(context)
-        }
     }
     var longPressedThread by remember { mutableStateOf<DirectThread?>(null) }
     var addUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
@@ -585,7 +567,7 @@ fun ChatsHomeScreen(
             }
             showQuickCreateSheet -> showQuickCreateSheet = false
             showNewChatSheet -> showNewChatSheet = false
-            showPostActivityNotifSheet -> closeBellSheetAndRemoveSeen()
+            showPostActivityNotifSheet -> closeBellSheet()
             longPressedThread != null -> longPressedThread = null
             addUserTargetThread != null -> addUserTargetThread = null
             removeUserTargetThread != null -> removeUserTargetThread = null
@@ -809,7 +791,16 @@ fun ChatsHomeScreen(
                                 modifier = Modifier
                                     .size(if (isNarrowPane) 44.dp else 48.dp)
                                     .clip(CircleShape)
-                                    .clickable(onClick = onOpenProfileTab)
+                                    .clickable(
+                                        onClickLabel = "Open my mini profile",
+                                        onClick = {
+                                            if (currentUserId.isNotBlank()) {
+                                                profilePeekUserId = currentUserId
+                                            } else {
+                                                onOpenProfileTab()
+                                            }
+                                        }
+                                    )
                                     .testTag("chats_avatar_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -955,28 +946,33 @@ fun ChatsHomeScreen(
                                     icon = Icons.Rounded.Notifications,
                                     contentDescription = "Notifications",
                                     badgeCount = unreadPostActivityCount,
-                                    containerColor = if (postActivityNotifEnabled) {
+                                    containerColor = if (unreadPostActivityCount > 0) {
                                         MaterialTheme.colorScheme.primaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                    iconTint = if (postActivityNotifEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
+                                    iconTint = MaterialTheme.colorScheme.primary,
                                     tag = "chats_post_activity_notif_toggle",
                                     compact = isNarrowPane,
                                     onClick = {
-                                        val snapshot = recentPostActivities
-                                        val ids = snapshot.map { it.id }.filter { it.isNotBlank() }.toSet()
-                                        bellSheetDisplayedItems = snapshot
-                                        bellSheetSeenIds = ids
-                                        com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
+                                        com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(
                                             context = context,
-                                            userId = currentUserId,
-                                            ids = ids
+                                            userId = currentUserId
                                         )
+                                        val currentItems = com.example.notifications.DirectMessageNotificationHelper.recentPostActivities.value
+                                        val seenSet = com.example.notifications.DirectMessageNotificationHelper.seenBellNotificationIds.value
+                                        val unseenIds = currentItems
+                                            .map { it.id }
+                                            .filter { it.isNotBlank() && it !in seenSet }
+                                            .toSet()
+                                        bellSheetNewlyOpenedIds = unseenIds
+                                        if (unseenIds.isNotEmpty()) {
+                                            com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
+                                                context = context,
+                                                userId = currentUserId,
+                                                ids = unseenIds
+                                            )
+                                        }
                                         showPostActivityNotifSheet = true
                                     }
                                 )
@@ -1256,7 +1252,8 @@ fun ChatsHomeScreen(
                                                 key = { idx, friendship -> "friend_circle_${idx}_${friendship.id}" }
                                             ) { _, friendship ->
                                                 val otherId = friendship.otherUserId(currentUserId)
-                                                val otherName = friendship.otherName(currentUserId)
+                                                val otherName = directoryByUid[otherId]?.effectiveDisplayName()?.takeIf { it.isNotBlank() }
+                                                    ?: com.example.ui.components.resolveLiveDisplayName(otherId, friendship.otherName(currentUserId))
                                                 val otherColor = friendship.otherColorHex(currentUserId)
                                                 val otherTier = friendship.otherTier(currentUserId)
                                                 val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
@@ -1283,7 +1280,7 @@ fun ChatsHomeScreen(
                                                         }
                                                     },
                                                     onClick = {
-                                                        onStartChatWithUser(otherId, otherName, otherColor, otherTier)
+                                                        profilePeekUserId = otherId
                                                     }
                                                 )
                                             }
@@ -1394,74 +1391,161 @@ fun ChatsHomeScreen(
 
                 if (!isSubAccount && selectedFilter == 5) {
                     item(key = "chats_friends_stories_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            Row(
+                            val hasMyStory = myOwnStoryGroupIndex >= 0
+                            val stackActionsBelow = maxWidth < if (hasMyStory) 390.dp else 330.dp
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .testTag("chats_friends_stories_banner_card")
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = LiveCoral.copy(alpha = 0.14f),
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = "Friends' Stories",
-                                            tint = LiveCoral,
-                                            modifier = Modifier.size(21.dp)
+                                if (stackActionsBelow) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = LiveCoral.copy(alpha = 0.14f),
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AutoAwesome,
+                                                        contentDescription = "Friends' Stories",
+                                                        tint = LiveCoral,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Friends' Stories",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (friendStoryGroups.isEmpty()) {
+                                                        "Only friends with active stories appear here"
+                                                    } else {
+                                                        "${friendStoryGroups.size} friend${if (friendStoryGroups.size == 1) "" else "s"} shared a story"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (hasMyStory) {
+                                                DiscoverChatStylePill(
+                                                    label = "My Story",
+                                                    selected = false,
+                                                    onClick = {
+                                                        viewingFriendsOnlyStories = false
+                                                        viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                    },
+                                                    modifier = Modifier.testTag("chats_stories_my_story_button")
+                                                )
+                                            }
+                                            DiscoverChatStylePill(
+                                                label = "Add",
+                                                selected = true,
+                                                icon = Icons.Rounded.Add,
+                                                onClick = {
+                                                    quickCreateInitialMode = QuickCreateMode.STORY
+                                                    showQuickCreateSheet = true
+                                                },
+                                                modifier = Modifier.testTag("chats_stories_add_button")
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = LiveCoral.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = "Friends' Stories",
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Friends' Stories",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (friendStoryGroups.isEmpty()) {
+                                                    "Only friends with active stories appear here"
+                                                } else {
+                                                    "${friendStoryGroups.size} friend${if (friendStoryGroups.size == 1) "" else "s"} shared a story"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (hasMyStory) {
+                                            DiscoverChatStylePill(
+                                                label = "My Story",
+                                                selected = false,
+                                                onClick = {
+                                                    viewingFriendsOnlyStories = false
+                                                    viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                },
+                                                modifier = Modifier.testTag("chats_stories_my_story_button")
+                                            )
+                                        }
+                                        DiscoverChatStylePill(
+                                            label = "Add",
+                                            selected = true,
+                                            icon = Icons.Rounded.Add,
+                                            onClick = {
+                                                quickCreateInitialMode = QuickCreateMode.STORY
+                                                showQuickCreateSheet = true
+                                            },
+                                            modifier = Modifier.testTag("chats_stories_add_button")
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Friends' Stories",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (friendStoryGroups.isEmpty()) {
-                                            "Only friends with active stories appear here"
-                                        } else {
-                                            "${friendStoryGroups.size} friend${if (friendStoryGroups.size == 1) "" else "s"} shared a story"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (myOwnStoryGroupIndex >= 0) {
-                                    DiscoverChatStylePill(
-                                        label = "My Story",
-                                        selected = false,
-                                        onClick = {
-                                            viewingFriendsOnlyStories = false
-                                            viewingStoryGroupIndex = myOwnStoryGroupIndex
-                                        },
-                                        modifier = Modifier.testTag("chats_stories_my_story_button")
-                                    )
-                                }
-                                DiscoverChatStylePill(
-                                    label = "Add",
-                                    selected = true,
-                                    icon = Icons.Rounded.Add,
-                                    onClick = {
-                                        quickCreateInitialMode = QuickCreateMode.STORY
-                                        showQuickCreateSheet = true
-                                    },
-                                    modifier = Modifier.testTag("chats_stories_add_button")
-                                )
                             }
                         }
                     }
@@ -1586,7 +1670,16 @@ fun ChatsHomeScreen(
                                                 color = usernameColor(group.authorTier),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable(
+                                                        onClickLabel = "View ${group.authorName}'s mini profile"
+                                                    ) {
+                                                        profilePeekUserId = group.authorId
+                                                    }
+                                                    .padding(vertical = 2.dp)
+                                                    .testTag("chat_friend_story_name_${group.authorId}")
                                             )
                                             if (group.hasUnviewed) {
                                                 Surface(
@@ -2649,6 +2742,7 @@ fun ChatsHomeScreen(
             activePttThreadId = effectiveLivePttThreadId,
             isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
             isSelectedForVolumeDownVtt = isSelectedForVolVtt,
+            isVolVttBannerHidden = isVolVttBannerHidden,
             onToggleVolumeDownVttTarget = {
                 longPressedThread = null
                 if (isSelectedForVolVtt) {
@@ -2671,6 +2765,20 @@ fun ChatsHomeScreen(
                     }
                 }
             },
+            onToggleVolVttBannerHidden = {
+                longPressedThread = null
+                val nextHidden = !isVolVttBannerHidden
+                LivePttSessionManager.setVolVttBannerHidden(context, nextHidden)
+                android.widget.Toast.makeText(
+                    context,
+                    if (nextHidden) {
+                        "Vol- VTT banner hidden — Vol Down still replies to this DM"
+                    } else {
+                        "Vol- VTT banner shown"
+                    },
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
             onDismiss = { longPressedThread = null },
             onAddUserToGroup = {
                 longPressedThread = null
@@ -2686,6 +2794,7 @@ fun ChatsHomeScreen(
             },
             onConnectPtt = {
                 longPressedThread = null
+                LivePttSessionManager.clearVolumeDownVttTarget()
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
@@ -2962,184 +3071,300 @@ fun ChatsHomeScreen(
     }
 
     if (showPostActivityNotifSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { closeBellSheetAndRemoveSeen() }
+        var localFollowedBackIds by remember(showPostActivityNotifSheet) { mutableStateOf<Set<String>>(emptySet()) }
+        Dialog(
+            onDismissRequest = { closeBellSheet() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 340.dp)
+                    .testTag("chats_notifications_window")
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Likes, Stories & Comments",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "In-app bell feed for likes, post likes, story likes, reactions & comments",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (bellSheetDisplayedItems.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                val ids = bellSheetSeenIds + bellSheetDisplayedItems.map { it.id }
-                                com.example.notifications.DirectMessageNotificationHelper.dismissSeenBellNotifications(
-                                    context = context,
-                                    userId = currentUserId,
-                                    ids = ids
-                                )
-                                com.example.notifications.DirectMessageNotificationHelper.clearPostActivities(
-                                    context = context,
-                                    userId = currentUserId
-                                )
-                                bellSheetDisplayedItems = emptyList()
-                                bellSheetSeenIds = emptySet()
-                            },
-                            modifier = Modifier.testTag("chats_post_activity_clear_button")
-                        ) {
-                            Text("Clear")
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (postActivityNotifEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val next = !postActivityNotifEnabled
-                                com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, next)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (postActivityNotifEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                            contentDescription = null,
-                            tint = if (postActivityNotifEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (postActivityNotifEnabled) "In-App Bell Alerts ON" else "In-App Bell Alerts OFF",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (postActivityNotifEnabled) {
-                                    "Likes, story likes & comments appear here (no phone notifications)"
-                                } else {
-                                    "Paused — turn on to track likes, story likes & comments here"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = postActivityNotifEnabled,
-                            onCheckedChange = { enable ->
-                                com.example.notifications.DirectMessageNotificationPrefs.setPostActivityNotifyEnabled(context, enable)
-                            },
-                            modifier = Modifier.testTag("chats_post_activity_notif_switch")
-                        )
-                    }
-                }
-
-                if (bellSheetDisplayedItems.isEmpty()) {
-                    Text(
-                        text = "No new notifications. Seen bell notifications are marked as read and won't be shown again.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .testTag("chats_post_activity_list"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(bellSheetDisplayedItems.size, key = { bellSheetDisplayedItems[it].id }) { idx ->
-                            val item = bellSheetDisplayedItems[idx]
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        closeBellSheetAndRemoveSeen()
-                                        onOpenPostActivityNotification(item)
-                                    }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                                Text(
+                                    text = "Notifications",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (bellSheetNewlyOpenedIds.isNotEmpty()) {
                                     Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = item.badgeEmoji.ifBlank { "❤️" },
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = "${bellSheetNewlyOpenedIds.size} New",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
                                         )
-                                        if (item.body.isNotBlank()) {
-                                            Text(
-                                                text = item.body,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    }
+                                } else if (recentPostActivities.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = "${recentPostActivities.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Likes, comments, followers & alerts",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (recentPostActivities.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        com.example.notifications.DirectMessageNotificationHelper.clearPostActivities(
+                                            context = context,
+                                            userId = currentUserId
+                                        )
+                                        bellSheetNewlyOpenedIds = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .testTag("chats_post_activity_clear_button")
+                                ) {
+                                    Text(
+                                        text = "Clear",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { closeBellSheet() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close notifications",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    if (recentPostActivities.isEmpty()) {
+                        Text(
+                            text = "No notifications yet. Likes, comments, stories, followers, invites & alerts will stay here so you can check them anytime.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 100.dp, max = 420.dp)
+                                .testTag("chats_post_activity_list"),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            contentPadding = PaddingValues(bottom = 4.dp)
+                        ) {
+                            items(recentPostActivities.size, key = { recentPostActivities[it].id }) { idx ->
+                                val item = recentPostActivities[idx]
+                                val isNew = item.id in bellSheetNewlyOpenedIds
+                                val isFollowerNotif = (item.isFollower || item.id.startsWith("new_follower_")) &&
+                                    item.actorId.isNotBlank() &&
+                                    item.actorId != currentUserId
+                                val alreadyFollowingBack = isFollowerNotif &&
+                                    (item.actorId in followingUserIds || item.actorId in localFollowedBackIds)
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isNew) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isNew) 1.2.dp else 1.dp,
+                                        color = if (isNew) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                                         }
-                                        if (item.timestampMillis > 0L) {
-                                            Text(
-                                                text = formatTimestampShort(
-                                                    com.google.firebase.Timestamp(java.util.Date(item.timestampMillis))
-                                                ),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                            )
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            closeBellSheet()
+                                            onOpenPostActivityNotification(item)
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isNew) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = item.badgeEmoji.ifBlank { "🔔" },
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.title,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isNew) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isNew) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    ) {
+                                                        Text(
+                                                            text = "NEW",
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                fontSize = 8.5.sp
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (item.body.isNotBlank() && !isFollowerNotif) {
+                                                Text(
+                                                    text = item.body,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (item.timestampMillis > 0L) {
+                                                    Text(
+                                                        text = formatTimestampShort(
+                                                            com.google.firebase.Timestamp(java.util.Date(item.timestampMillis))
+                                                        ),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                                    )
+                                                } else {
+                                                    Spacer(modifier = Modifier.width(1.dp))
+                                                }
+                                                if (isFollowerNotif) {
+                                                    if (alreadyFollowingBack) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = SafetyEmerald.copy(alpha = 0.16f),
+                                                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.5f)),
+                                                            modifier = Modifier.testTag("notif_following_badge_${item.actorId}")
+                                                        ) {
+                                                            Text(
+                                                                text = "Following ✓",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 10.sp
+                                                                ),
+                                                                color = SafetyEmerald,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Button(
+                                                            onClick = {
+                                                                localFollowedBackIds = localFollowedBackIds + item.actorId
+                                                                onFollowBackUser(item.actorId, item.actorName)
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                                            ),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                            modifier = Modifier
+                                                                .height(26.dp)
+                                                                .testTag("notif_follow_back_${item.actorId}")
+                                                        ) {
+                                                            Text(
+                                                                text = "Follow Back",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 10.sp
+                                                                ),
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -3275,19 +3500,45 @@ fun ChatsHomeScreen(
     }
 
     profilePeekUserId?.let { peekUid ->
-        val peekEntry = directoryByUid[peekUid]
+        val isPeekingSelf = peekUid == currentUserId
+        val rawPeekEntry = directoryByUid[peekUid]
+        val peekEntry = if (isPeekingSelf && userProfile != null) {
+            (rawPeekEntry ?: DirectoryEntry(userId = peekUid)).copy(
+                userId = peekUid,
+                displayName = userProfile.displayName.ifBlank { rawPeekEntry?.displayName.orEmpty() },
+                customDisplayName = userProfile.customDisplayName,
+                handle = userProfile.handle.ifBlank { rawPeekEntry?.handle.orEmpty() },
+                bio = userProfile.bio,
+                avatarColorHex = userProfile.avatarColorHex.ifBlank { rawPeekEntry?.avatarColorHex ?: "#0088FF" },
+                photoBase64 = userProfile.photoBase64.ifBlank { rawPeekEntry?.photoBase64.orEmpty() },
+                staffTier = staffCapabilities.tier.name,
+                proMember = userProfile.proMember,
+                proExpiresAtMillis = userProfile.proExpiresAtMillis,
+                proLifetime = userProfile.proLifetime,
+                proTier = userProfile.proTier,
+                profileBoostedUntilMillis = userProfile.profileBoostedUntilMillis,
+                tempVipBadgeUntilMillis = userProfile.tempVipBadgeUntilMillis,
+                online = true,
+                appearanceStatus = userProfile.appearanceStatus
+            )
+        } else {
+            rawPeekEntry
+        }
         val peekFriendship = friendships.firstOrNull { it.otherUserId(currentUserId) == peekUid }
         val peekThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
         val peekThread = peekThreads.firstOrNull { !it.isGroup && it.otherUserId(currentUserId) == peekUid }
         val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
+            ?: (if (isPeekingSelf) userProfile?.effectiveDisplayName()?.ifBlank { null } else null)
             ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
             ?: peekThread?.otherName(currentUserId)?.ifBlank { null }
             ?: "Member"
         val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
+            ?: (if (isPeekingSelf) userProfile?.avatarColorHex?.ifBlank { null } else null)
             ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
             ?: peekThread?.otherColorHex(currentUserId)?.ifBlank { null }
             ?: "#0088FF"
         val fallbackTier = peekEntry?.tierEnum()
+            ?: (if (isPeekingSelf) staffCapabilities.tier else null)
             ?: peekFriendship?.otherTier(currentUserId)
             ?: peekThread?.otherTier(currentUserId)
             ?: StaffTier.USER
@@ -3304,7 +3555,7 @@ fun ChatsHomeScreen(
             activeStories = activeStories,
             onLoadRecentPosts = onLoadUserRecentPosts,
             onOpenPost = onOpenPost,
-            showMessageButton = true,
+            showMessageButton = !isPeekingSelf,
             onWatchStory = { group ->
                 profilePeekUserId = null
                 val groupIdx = groupedStories.indexOfFirst { it.authorId == group.authorId }
@@ -3312,6 +3563,8 @@ fun ChatsHomeScreen(
                     viewingFriendsOnlyStories = false
                     viewingStoryInitialSlideIndex = 0
                     viewingStoryGroupIndex = groupIdx
+                } else if (isPeekingSelf) {
+                    onOpenProfileTab()
                 } else {
                     onOpenUserProfile(peekUid)
                 }
@@ -3321,7 +3574,13 @@ fun ChatsHomeScreen(
             onMessageUser = {
                 onStartChatWithUser(peekUid, fallbackName, fallbackColor, fallbackTier)
             },
-            onOpenFullProfile = { onOpenUserProfile(peekUid) },
+            onOpenFullProfile = {
+                if (isPeekingSelf) {
+                    onOpenProfileTab()
+                } else {
+                    onOpenUserProfile(peekUid)
+                }
+            },
             onDismiss = { profilePeekUserId = null }
         )
     }
@@ -3354,7 +3613,7 @@ private fun QuickFriendCircleItem(
                 .size(48.dp)
                 .clip(CircleShape)
                 .clickable(
-                    onClickLabel = if (hasStory) "View $name's story" else "Message $name",
+                    onClickLabel = if (hasStory) "View $name's story" else "View $name's mini profile",
                     onClick = onAvatarClick
                 )
                 .then(
@@ -3381,7 +3640,15 @@ private fun QuickFriendCircleItem(
         Spacer(modifier = Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(
+                    onClickLabel = "View $name's mini profile",
+                    onClick = onClick
+                )
+                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .testTag("quick_friend_name_$userId")
         ) {
             PresenceStatusDot(
                 status = presenceStatus,
@@ -3547,6 +3814,7 @@ private fun SnapChatFeedRow(
         com.example.notifications.FriendCustomizationPrefs.ensureLoaded(rowContext)
     }
     val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+    val _liveNames = com.example.ui.components.LocalLiveDisplayNamesByUserId.current
     val baseTitle = if (!isGroup && !isVoxOfficial && otherDirectoryEntry != null && otherDirectoryEntry.effectiveDisplayName().isNotBlank()) {
         otherDirectoryEntry.effectiveDisplayName()
     } else {

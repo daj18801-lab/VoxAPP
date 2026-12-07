@@ -179,6 +179,11 @@ import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.GiftedProPassStoreCard
 import com.example.ui.components.InviteFriendReferralCard
 import com.example.ui.components.MinutePacksStoreCard
+import com.example.ui.components.MyPhotoLightboxDialog
+import com.example.ui.components.MyProfileFeedModeToggle
+import com.example.ui.components.MyProfilePhotoGridTile
+import com.example.ui.components.MyProfilePhotosEmptyState
+import com.example.ui.components.MyProfilePhotosPreviewCard
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.ProMemberBadge
@@ -267,6 +272,7 @@ fun ProfileScreen(
     onUpgradeToProPlay: () -> Unit = {},
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit = {},
+    onActivateVipProWithPoints: () -> Unit = {},
     onCancelOwnMembership: (reason: String, onCompleted: () -> Unit) -> Unit = { _, _ -> },
     onBoostMyProfile: (onInsufficientPoints: () -> Unit) -> Unit = {},
     onSelectOrBuyPttTheme: (PttThemeStyle, onInsufficientPoints: () -> Unit) -> Unit = { _, _ -> },
@@ -279,6 +285,7 @@ fun ProfileScreen(
     invitedReferrals: List<ReferralRecord> = emptyList(),
     userEmailVerified: Boolean = false,
     onRedeemReferralCode: (String) -> Unit = {},
+    onClaimReferralProMilestone: (Int) -> Unit = {},
     playBillingManager: com.example.billing.PlayBillingManager? = null,
     onSetDmPolicy: (DmPolicy) -> Unit,
     onSetStoryFriendsOnly: (Boolean) -> Unit = {},
@@ -632,6 +639,11 @@ fun ProfileScreen(
     ) { granted -> camGranted = granted }
 
     val myPosts = (myPostsState as? UiState.Success)?.data.orEmpty()
+    val myPhotoPosts = remember(myPosts) {
+        myPosts.filter { it.imageBase64.isNotBlank() && !it.isStory() }
+    }
+    var myFeedMode by remember { mutableIntStateOf(0) } // 0 = All Posts, 1 = My Photos
+    var viewingPhotoPostId by remember { mutableStateOf<String?>(null) }
     val currentPhotoBase64 = userProfile?.photoBase64.orEmpty()
     val profileListState = rememberLazyListState()
     var optimisticAppearance by remember(userProfile?.appearanceStatus) {
@@ -679,6 +691,7 @@ fun ProfileScreen(
 
     val hasAnyOpenOverlay = reportTarget != null ||
         showFullAvatar ||
+        viewingPhotoPostId != null ||
         reactionUsersTarget != null ||
         activeCommentsPost != null ||
         editingPost != null ||
@@ -692,7 +705,12 @@ fun ProfileScreen(
         showQuickStatusMenu ||
         showQuickLayoutDialog
 
-    BackHandler(enabled = hasAnyOpenOverlay || tabHistory.isNotEmpty() || canNavigateBackTab) {
+    BackHandler(
+        enabled = hasAnyOpenOverlay ||
+            (selectedTab == 0 && myFeedMode == 1) ||
+            tabHistory.isNotEmpty() ||
+            canNavigateBackTab
+    ) {
         when {
             reportTarget != null -> reportTarget = null
             showFullAvatar -> showFullAvatar = false
@@ -700,6 +718,7 @@ fun ProfileScreen(
             activeCommentsPost != null -> activeCommentsPost = null
             editingPost != null -> editingPost = null
             activeSharePost != null -> activeSharePost = null
+            viewingPhotoPostId != null -> viewingPhotoPostId = null
             activeConnectionsPopup != null -> activeConnectionsPopup = null
             showEditBioDialog -> showEditBioDialog = false
             showDeleteAccountDialog -> if (!isDeletingAccount) showDeleteAccountDialog = false
@@ -708,6 +727,7 @@ fun ProfileScreen(
             showWelcomeGuide -> showWelcomeGuide = false
             showQuickStatusMenu -> showQuickStatusMenu = false
             showQuickLayoutDialog -> showQuickLayoutDialog = false
+            selectedTab == 0 && myFeedMode == 1 -> myFeedMode = 0
             tabHistory.isNotEmpty() -> {
                 val (prevTab, prevSub) = tabHistory.removeAt(tabHistory.lastIndex)
                 selectedTab = prevTab
@@ -1280,8 +1300,10 @@ fun ProfileScreen(
                             }
                             Surface(
                                 onClick = {
+                                    myFeedMode = 0
                                     navigateProfileSubTab(nextTab = 0)
-                                    scope.launch { profileListState.animateScrollToItem(2) }
+                                    val targetIdx = if (myPhotoPosts.isNotEmpty() || currentPhotoBase64.isNotBlank()) 3 else 2
+                                    scope.launch { profileListState.animateScrollToItem(targetIdx) }
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selectedTab == 0) {
@@ -1584,6 +1606,22 @@ fun ProfileScreen(
                 }
             }
 
+            // Quick "My Photos" horizontal preview strip right below the Profile Hero when browsing All Posts
+            if (myFeedMode == 0 && (myPhotoPosts.isNotEmpty() || currentPhotoBase64.isNotBlank())) {
+                item(key = "my_profile_photos_preview") {
+                    MyProfilePhotosPreviewCard(
+                        photoPosts = myPhotoPosts,
+                        profilePhotoBase64 = currentPhotoBase64,
+                        onOpenPhoto = { photoPost -> viewingPhotoPostId = photoPost.id },
+                        onOpenProfilePhoto = { showFullAvatar = true },
+                        onViewAllPhotos = {
+                            myFeedMode = 1
+                            scope.launch { profileListState.animateScrollToItem(2) }
+                        }
+                    )
+                }
+            }
+
             // "Who Viewed My Profile" Teaser Card (Blurred for Free, Unlocked for VOX Pro / 2 pts)
             item(key = "who_viewed_my_profile_card") {
                 com.example.ui.components.WhoViewedMyProfileCard(
@@ -1604,7 +1642,17 @@ fun ProfileScreen(
             }
 
             if (selectedTab == 0) {
-                // MY POSTS FEED
+                // Posts / Photos Segmented Switcher
+                item(key = "my_profile_feed_mode_toggle") {
+                    MyProfileFeedModeToggle(
+                        selectedMode = myFeedMode,
+                        postsCount = myPosts.size,
+                        photosCount = myPhotoPosts.size,
+                        onSelectMode = { mode -> myFeedMode = mode }
+                    )
+                }
+
+                // MY POSTS FEED OR MY PHOTOS GALLERY
                 when (myPostsState) {
                     is UiState.Loading -> {
                         item(key = "my_posts_loading") {
@@ -1630,7 +1678,39 @@ fun ProfileScreen(
                     }
 
                     is UiState.Success -> {
-                        if (myPosts.isEmpty()) {
+                        if (myFeedMode == 1) {
+                            // MY PHOTOS GALLERY GRID
+                            if (myPhotoPosts.isEmpty()) {
+                                item(key = "my_photos_empty") {
+                                    MyProfilePhotosEmptyState(
+                                        hasProfilePhoto = currentPhotoBase64.isNotBlank(),
+                                        onViewProfilePhoto = { showFullAvatar = true }
+                                    )
+                                }
+                            } else {
+                                val photoRows = myPhotoPosts.chunked(3)
+                                items(
+                                    items = photoRows,
+                                    key = { row -> "my_photo_row_${row.first().id}" }
+                                ) { rowPosts ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        rowPosts.forEach { photoPost ->
+                                            MyProfilePhotoGridTile(
+                                                post = photoPost,
+                                                onClick = { viewingPhotoPostId = photoPost.id },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(3 - rowPosts.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (myPosts.isEmpty()) {
                             item(key = "my_posts_empty") {
                                 Surface(
                                     shape = RoundedCornerShape(20.dp),
@@ -2817,6 +2897,7 @@ fun ProfileScreen(
                                         onUpgradeToProPlay = onUpgradeToProPlay,
                                         onUpgradeToVipProPlay = onUpgradeToVipProPlay,
                                         onActivateProWithPoints = onActivateProWithPoints,
+                                        onActivateVipProWithPoints = onActivateVipProWithPoints,
                                         onCancelOwnMembership = onCancelOwnMembership
                                     )
                                 }
@@ -3092,7 +3173,8 @@ fun ProfileScreen(
                                         isEmailVerified = userEmailVerified,
                                         incomingReferral = incomingReferral,
                                         invitedReferrals = invitedReferrals,
-                                        onRedeemReferralCode = onRedeemReferralCode
+                                        onRedeemReferralCode = onRedeemReferralCode,
+                                        onClaimReferralProMilestone = onClaimReferralProMilestone
                                     )
                                 }
                             }
@@ -4466,6 +4548,21 @@ fun ProfileScreen(
         )
     }
 
+    viewingPhotoPostId?.let { photoId ->
+        MyPhotoLightboxDialog(
+            photoPosts = myPhotoPosts,
+            currentPostId = photoId,
+            currentUserId = currentUserId,
+            onSelectPostId = { nextId -> viewingPhotoPostId = nextId },
+            onToggleLike = onToggleLikePost,
+            onOpenComments = { post -> activeCommentsPost = post },
+            onSharePost = { post -> activeSharePost = post },
+            onEditPost = { post -> editingPost = post },
+            onDeletePost = onDeletePost,
+            onDismiss = { viewingPhotoPostId = null }
+        )
+    }
+
     if (showDeleteAccountDialog) {
         val hasActivePlan = userProfile?.isProActive(staffCapabilities.tier) == true ||
             mySubscriptions.any { it.isCurrentlyActive() }
@@ -4979,6 +5076,7 @@ private fun ProMembershipCard(
     onUpgradeToProPlay: () -> Unit,
     onUpgradeToVipProPlay: () -> Unit = {},
     onActivateProWithPoints: () -> Unit,
+    onActivateVipProWithPoints: () -> Unit = {},
     onCancelOwnMembership: (reason: String, onCompleted: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val globalVipUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
@@ -5548,7 +5646,7 @@ private fun ProMembershipCard(
                 }
             }
 
-            // Tier 2: VIP Pro ($15.99/mo)
+            // Tier 2: VIP Pro ($15.99/mo or 20 pts / 30 days)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -5566,12 +5664,18 @@ private fun ProMembershipCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "VIP Pro",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VIP Pro",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "or ${UserProfile.VIP_PRO_REDEEM_POINTS} pts / 30 days",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = vipAccent,
@@ -5594,25 +5698,57 @@ private fun ProMembershipCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = onUpgradeToVipProPlay,
-                        enabled = canClick,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = vipAccent,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("vip_pro_subscribe_play_button")
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Button(
+                            onClick = onUpgradeToVipProPlay,
+                            enabled = canClick,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = vipAccent,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("vip_pro_subscribe_play_button")
+                        ) {
+                            Text(
+                                text = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        val hasEnoughVipPoints = pointsBalance >= UserProfile.VIP_PRO_REDEEM_POINTS
+                        OutlinedButton(
+                            onClick = onActivateVipProWithPoints,
+                            enabled = canClick && hasEnoughVipPoints,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (hasEnoughVipPoints) vipAccent else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("vip_pro_activate_with_points_button")
+                        ) {
+                            Text(
+                                text = if (hasEnoughVipPoints) {
+                                    "Activate 30d with ${UserProfile.VIP_PRO_REDEEM_POINTS} pts ($pointsBalance pts)"
+                                } else {
+                                    "Use ${UserProfile.VIP_PRO_REDEEM_POINTS} pts for 30d ($pointsBalance/${UserProfile.VIP_PRO_REDEEM_POINTS} pts)"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (hasEnoughVipPoints) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -6151,12 +6287,15 @@ private fun PointsWalletSettingsCard(
                             } else {
                                 "7-Day Login Streak Bonus (+0.5 pt banked)"
                             }
-                        PointTransactionType.REFERRAL_BONUS ->
+                        PointTransactionType.REFERRAL_BONUS -> {
+                            val pts = tx.pointsDelta.coerceAtLeast(1L)
+                            val unit = if (pts == 1L) "pt" else "pts"
                             if (isCreatorCredit) {
-                                "Invite-a-Friend Bonus: ${tx.buyerName} verified & sent 1st PTT (+2 pts)"
+                                "Invite-a-Friend Bonus: ${tx.buyerName} joined with your code (+$pts $unit)"
                             } else {
-                                "Invite-a-Friend Bonus with ${tx.creatorName} (+2 pts)"
+                                "Invite-a-Friend Bonus with ${tx.creatorName} (+$pts $unit)"
                             }
+                        }
                         PointTransactionType.UNLOCK_PROFILE_VIEWERS ->
                             "Unlocked Who Viewed My Profile list for 24h (-2 pts)"
                         PointTransactionType.PRIORITY_CHIRP ->

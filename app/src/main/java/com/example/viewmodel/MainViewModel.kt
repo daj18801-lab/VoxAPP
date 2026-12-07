@@ -861,6 +861,8 @@ class MainViewModel(
                 initialValue = emptyList()
             )
 
+    private val claimedReferralMilestonesInSession = mutableSetOf<Int>()
+
     init {
         viewModelScope.launch {
             val safeName = initialDisplayName.ifBlank { "Studio Host" }
@@ -933,18 +935,47 @@ class MainViewModel(
                     }
                 }
         }
-        // Track mutual DM Talk Streaks & trigger Invite-a-Friend +2 pt bonus on first live PTT clip
+        // Track mutual DM Talk Streaks & complete any pending referral bonus
         viewModelScope.launch {
             LivePttSessionManager.completedPttThreadEvents.collect { threadId ->
                 repository.recordLivePttTalkStreak(threadId)
                 repository.completeReferralBonusOnFirstPttClip(effectiveMyProfile().displayName)
                     .onSuccess { award ->
                         if (award != null) {
-                            _snackbarEvents.tryEmit(
-                                "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} points!"
-                            )
+                            val msg = if (award.inviterReceivedPoint) {
+                                "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} point!"
+                            } else {
+                                "Invite bonus unlocked! You earned +${award.bonusPointsEach} point!"
+                            }
+                            _snackbarEvents.tryEmit(msg)
                         }
                     }
+            }
+        }
+        // Automatically claim 10-invite (2-day VOX Pro) and 25-invite (7-day VOX Pro) milestones
+        viewModelScope.launch {
+            combine(invitedReferralsState, userProfileState) { invites, profileState ->
+                invites to (profileState as? UiState.Success)?.data
+            }.collect { (invites, profile) ->
+                if (profile == null) return@collect
+                val joinedCount = invites.count { it.isJoined() }
+                if (joinedCount >= ReferralRecord.MILESTONE_10_COUNT &&
+                    !profile.referralMilestone10Claimed &&
+                    claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_10_COUNT)
+                ) {
+                    claimReferralProMilestoneInternal(
+                        milestoneCount = ReferralRecord.MILESTONE_10_COUNT,
+                        reportFailure = false
+                    )
+                } else if (joinedCount >= ReferralRecord.MILESTONE_25_COUNT &&
+                    !profile.referralMilestone25Claimed &&
+                    claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_25_COUNT)
+                ) {
+                    claimReferralProMilestoneInternal(
+                        milestoneCount = ReferralRecord.MILESTONE_25_COUNT,
+                        reportFailure = false
+                    )
+                }
             }
         }
     }
@@ -1305,6 +1336,7 @@ class MainViewModel(
                             )
                         }
                     }
+                    com.example.media.LivePttSessionManager.markUserOptedInPttForThread(nextThreadId)
                     com.example.media.LivePttSessionManager.ensureConnected(
                         context = appContext,
                         threadId = nextThreadId,
@@ -1435,6 +1467,7 @@ class MainViewModel(
         }
         val title = thread.displayTitle(currentUserId)
         val myName = profile.effectiveDisplayName().ifBlank { "Member" }
+        com.example.media.LivePttSessionManager.markUserOptedInPttForThread(thread.id)
         viewModelScope.launch {
             repository.setDirectThreadPttEnabled(
                 thread = thread,
@@ -1457,6 +1490,7 @@ class MainViewModel(
                     _snackbarEvents.tryEmit("PTT enabled for $title — ready when they turn on PTT.")
                 }
             }.onFailure { err ->
+                com.example.media.LivePttSessionManager.clearUserOptedInPttForThread(thread.id)
                 _snackbarEvents.tryEmit(err.message ?: "Could not connect PTT")
             }
         }
@@ -1467,6 +1501,7 @@ class MainViewModel(
         thread: DirectThread
     ) {
         val title = thread.displayTitle(currentUserId)
+        com.example.media.LivePttSessionManager.clearUserOptedInPttForThread(thread.id)
         viewModelScope.launch {
             if (com.example.media.LivePttSessionManager.activeThreadId.value == thread.id) {
                 com.example.media.LivePttSessionManager.disconnect(context)
@@ -3439,7 +3474,7 @@ class MainViewModel(
         }
     }
 
-    // --- PRO MEMBERSHIP ($7.99/MONTH OR 10 POINTS) ---
+    // --- PRO MEMBERSHIP ($7.99/MONTH OR 10 POINTS) & VIP PRO ($15.99/MONTH OR 20 POINTS FOR 30 DAYS) ---
 
     fun activateProMembership(
         paidWithPoints: Boolean = false,
@@ -3448,7 +3483,7 @@ class MainViewModel(
         targetTier: ProTier = ProTier.PRO
     ) {
         if (_isProcessingWallet.value) return
-        val resolvedTier = if (paidWithPoints) ProTier.PRO else targetTier
+        val resolvedTier = if (targetTier == ProTier.FREE) ProTier.PRO else targetTier
         viewModelScope.launch {
             _isProcessingWallet.value = true
             repository.activateProMembership(
@@ -3942,16 +3977,59 @@ class MainViewModel(
             repository.redeemReferralCode(
                 codeInput = codeInput,
                 myName = effectiveMyProfile().displayName
-            ).onSuccess { inviterName ->
+            ).onSuccess { result ->
                 _isProcessingWallet.value = false
-                _snackbarEvents.tryEmit(
-                    "Invite linked to $inviterName! Send your first PTT clip in any DM to unlock +2 points each."
-                )
+                val msg = when {
+                    result.awardedNow && result.inviterReceivedPoint ->
+                        "Invite code applied! You and ${result.inviterName} each earned +1 point!"
+                    result.awardedNow ->
+                        "Invite code applied! You earned +1 point (and ${result.inviterName}'s invite progress was updated)."
+                    else ->
+                        "Invite linked to ${result.inviterName}! Verify your account to unlock your +1 point bonus."
+                }
+                _snackbarEvents.tryEmit(msg)
             }.onFailure { err ->
                 _isProcessingWallet.value = false
                 _snackbarEvents.tryEmit(err.message ?: "Could not redeem invite code")
             }
         }
+    }
+
+    fun claimReferralProMilestone(milestoneCount: Int) {
+        viewModelScope.launch {
+            claimReferralProMilestoneInternal(
+                milestoneCount = milestoneCount,
+                reportFailure = true
+            )
+        }
+    }
+
+    private suspend fun claimReferralProMilestoneInternal(
+        milestoneCount: Int,
+        reportFailure: Boolean
+    ) {
+        repository.claimReferralProMilestone(milestoneCount)
+            .onSuccess { result ->
+                if (result != null) {
+                    val msg = when {
+                        result.milestoneCount == ReferralRecord.MILESTONE_25_COUNT && result.alreadyLifetime ->
+                            "25-invite milestone reached! You have completed all invite rewards."
+                        result.milestoneCount == ReferralRecord.MILESTONE_25_COUNT ->
+                            "25 friends joined! You unlocked VOX Pro for 7 days. All invite rewards are now complete!"
+                        result.alreadyLifetime ->
+                            "10-invite milestone reached!"
+                        else ->
+                            "10 friends joined! You unlocked VOX Pro for 2 days!"
+                    }
+                    _snackbarEvents.tryEmit(msg)
+                }
+            }
+            .onFailure { err ->
+                claimedReferralMilestonesInSession.remove(milestoneCount)
+                if (reportFailure) {
+                    _snackbarEvents.tryEmit(err.message ?: "Could not claim invite reward")
+                }
+            }
     }
 
     fun unlockProfileViewers(onInsufficientPoints: () -> Unit = {}) {
@@ -5449,6 +5527,37 @@ class MainViewModel(
             title = title,
             ownerUserId = uid
         )
+    }
+
+    fun followUser(targetUserId: String, displayName: String = "") {
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isBlank() || cleanTarget == currentUserId) return
+        viewModelScope.launch {
+            repository.followUser(cleanTarget)
+                .onSuccess {
+                    val label = displayName.trim().ifBlank { "user" }
+                    _snackbarEvents.tryEmit("Following $label!")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not follow user right now.")
+                }
+        }
+    }
+
+    fun recordProfileViewIfNeeded(targetUserId: String) {
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isBlank() || cleanTarget == currentUserId) return
+        val viewerProfile = (userProfileState.value as? UiState.Success)?.data ?: return
+        val viewerTier = staffCapabilities.value.tier
+        viewModelScope.launch {
+            repository.recordProfileView(
+                targetUserId = cleanTarget,
+                viewerProfile = viewerProfile,
+                viewerTier = viewerTier
+            ).onFailure { err ->
+                Log.w(TAG, "recordProfileView failed for target=$cleanTarget", err)
+            }
+        }
     }
 
     private companion object {

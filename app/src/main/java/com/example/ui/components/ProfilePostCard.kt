@@ -352,7 +352,9 @@ fun ProfilePostCard(
             }
 
             // Shared-From Attribution Pill (for reposted unlocked posts)
-            if (post.sharedFromPostId.isNotBlank() && post.sharedFromAuthorName.isNotBlank()) {
+            val liveAuthorName = resolveLiveDisplayName(post.authorId, post.authorName)
+            val liveSharedFromName = resolveLiveDisplayName(post.sharedFromAuthorId, post.sharedFromAuthorName)
+            if (post.sharedFromPostId.isNotBlank() && liveSharedFromName.isNotBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -373,7 +375,7 @@ fun ProfilePostCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Shared from ${post.sharedFromAuthorName}",
+                        text = "Shared from $liveSharedFromName",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -390,7 +392,7 @@ fun ProfilePostCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SpeakingAvatarCircle(
-                    displayName = post.authorName,
+                    displayName = liveAuthorName,
                     colorHex = post.authorColorHex,
                     speakingLevel = 0f,
                     micActive = false,
@@ -405,7 +407,7 @@ fun ProfilePostCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = post.authorName,
+                            text = liveAuthorName,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = usernameColor(tier, userId = post.authorId),
                             maxLines = 1,

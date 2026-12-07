@@ -764,7 +764,15 @@ fun DiscoveryStoryCard(
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(
+                            onClickLabel = "View ${group.authorName}'s profile",
+                            onClick = onOpenProfile
+                        )
+                        .padding(vertical = 2.dp)
+                        .testTag("discover_story_username_${group.authorId}")
                 )
                 Text(
                     text = "${latest.storyTimeAgoLabel()} · ${group.stories.size} ${if (group.stories.size == 1) "story" else "stories"}",

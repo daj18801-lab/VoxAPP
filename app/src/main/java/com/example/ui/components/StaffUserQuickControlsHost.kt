@@ -3,22 +3,33 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -38,7 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AdminUserHistoryBundle
 import com.example.data.AlertSeverity
@@ -63,6 +77,7 @@ import com.example.ui.screens.SendOrEditAlertDialog
 import com.example.ui.screens.SendUserToRoomDialog
 import com.example.ui.screens.SuspendUserDialog
 import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -88,6 +103,20 @@ data class StaffUserQuickSnapshot(
     val suspensionReason: String = "",
     val activeUnlimitedPasses: Map<String, Long> = emptyMap(),
     val isBlockedByViewer: Boolean = false
+)
+
+/**
+ * Target metadata for opening the standalone Staff / Admin Quick Controls menu directly
+ * from a user's mini profile sheet on any screen.
+ */
+data class StaffQuickMenuTarget(
+    val userId: String,
+    val displayName: String,
+    val colorHex: String = "#0088FF",
+    val photoBase64: String = "",
+    val tier: StaffTier = StaffTier.USER,
+    val roleSubtitle: String = "",
+    val lastSeenLabel: String? = null
 )
 
 /**
@@ -214,6 +243,8 @@ class StaffUserQuickController(
 
     internal var activeNotesFile by mutableStateOf<UserModerationFile?>(null)
     internal var resolvingInvestigationFile by mutableStateOf<UserModerationFile?>(null)
+    internal var quickMenuTarget by mutableStateOf<StaffQuickMenuTarget?>(null)
+    internal var quickMenuReportsTarget by mutableStateOf<Pair<String, String>?>(null)
 
     internal var editingTarget by mutableStateOf<Pair<String, String>?>(null)
     internal var editingLoadedProfile by mutableStateOf<UserProfile?>(null)
@@ -538,6 +569,11 @@ class StaffUserQuickController(
     fun openGrantUnlimitedPass(snapshot: StaffUserQuickSnapshot) {
         if (!isStaff) return
         grantingPassTarget = snapshot.userId to snapshot.displayName
+    }
+
+    fun openQuickMenu(target: StaffQuickMenuTarget) {
+        if (!isStaff || target.userId.isBlank() || target.userId == currentUserIdProvider()) return
+        quickMenuTarget = target
     }
 
     companion object {
@@ -1258,5 +1294,217 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                 }
             )
         }
+    }
+
+    // 17. Standalone Staff / Admin Quick Controls Menu (opened from Mini Profile on any screen)
+    controller.quickMenuTarget?.let { target ->
+        if (controller.isStaff) {
+            val staffSnapshot = controller.resolveSnapshot(
+                targetUserId = target.userId,
+                fallbackName = target.displayName,
+                fallbackTier = target.tier
+            )
+            val openSafetyReportsByUserId = LocalOpenSafetyReportsByUserId.current
+            val openReports = openSafetyReportsByUserId[target.userId].orEmpty()
+            val openReportCount = openReports.size
+            val panelAccent = if (controller.isAdmin) {
+                usernameColor(StaffTier.ADMIN)
+            } else {
+                usernameColor(StaffTier.SUPPORT)
+            }
+            val menuTitle = if (controller.isAdmin) "Admin Menu" else "Staff Menu"
+            val statusPills = remember(staffSnapshot, openReportCount) {
+                buildList {
+                    if (staffSnapshot.isPrimaryOwner) add("APP OWNER" to LiveCoral)
+                    if (staffSnapshot.isBusinessAccount) add("BUSINESS" to ModAmber)
+                    if (staffSnapshot.isGloballyBanned) add("BANNED" to LiveCoral)
+                    if (staffSnapshot.isCurrentlySuspended) add("SUSPENDED" to ModAmber)
+                    if (staffSnapshot.isMessagingDisabled) add("NO MSG" to LiveCoral)
+                    if (staffSnapshot.isBlockedByViewer) add("BLOCKED" to LiveCoral)
+                    if (openReportCount > 0) {
+                        add("$openReportCount OPEN ${if (openReportCount == 1) "REPORT" else "REPORTS"}" to LiveCoral)
+                    }
+                }
+            }
+            val safetyActions = buildList {
+                add(
+                    AdminControlActionItem(
+                        label = if (openReportCount > 0) "Open Safety Reports" else "View Reports",
+                        subtitle = if (openReportCount > 0) {
+                            "$openReportCount open report${if (openReportCount == 1) "" else "s"} pending review"
+                        } else {
+                            "Inspect reports filed against this user"
+                        },
+                        icon = Icons.Rounded.Flag,
+                        tint = if (openReportCount > 0) LiveCoral else ModAmber,
+                        badgeText = if (openReportCount > 0) "$openReportCount" else null,
+                        testTag = "staff_quick_menu_view_reports",
+                        onClick = {
+                            controller.quickMenuTarget = null
+                            controller.quickMenuReportsTarget = target.userId to staffSnapshot.displayName
+                        }
+                    )
+                )
+                val isBlocked = staffSnapshot.isBlockedByViewer
+                add(
+                    AdminControlActionItem(
+                        label = if (isBlocked) "Unblock User" else "Block User",
+                        subtitle = if (isBlocked) {
+                            "Restore messaging & lift personal block"
+                        } else {
+                            "Instantly block user & hide messages"
+                        },
+                        icon = Icons.Rounded.Block,
+                        tint = if (isBlocked) SafetyEmerald else LiveCoral,
+                        isDestructive = !isBlocked,
+                        testTag = "staff_quick_menu_block_toggle",
+                        onClick = {
+                            controller.toggleBlockUser(staffSnapshot)
+                            controller.quickMenuTarget = null
+                        }
+                    )
+                )
+            }
+
+            Dialog(
+                onDismissRequest = { controller.quickMenuTarget = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                EnableVolumeDownPttInDialog()
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 18.dp,
+                    border = BorderStroke(1.dp, panelAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 420.dp)
+                        .padding(vertical = 10.dp)
+                        .testTag("staff_admin_quick_menu_dialog")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SpeakingAvatarCircle(
+                                displayName = staffSnapshot.displayName,
+                                colorHex = target.colorHex,
+                                speakingLevel = 0f,
+                                micActive = false,
+                                size = 38.dp,
+                                photoBase64 = target.photoBase64,
+                                userId = target.userId
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = staffSnapshot.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = usernameColor(
+                                            staffSnapshot.tier,
+                                            userId = target.userId
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .openReportUsernameBorder(target.userId)
+                                    )
+                                    StaffTierBadge(tier = staffSnapshot.tier, userId = target.userId)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (controller.isAdmin) {
+                                            Icons.Rounded.AdminPanelSettings
+                                        } else {
+                                            Icons.Rounded.SupportAgent
+                                        },
+                                        contentDescription = null,
+                                        tint = panelAccent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    val subtitleText = listOfNotNull(
+                                        menuTitle,
+                                        target.roleSubtitle.takeIf { it.isNotBlank() },
+                                        target.lastSeenLabel?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { controller.quickMenuTarget = null },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("staff_quick_menu_close_button")
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close $menuTitle",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (statusPills.isNotEmpty()) {
+                            AdminUserStatusPillsRow(pills = statusPills)
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        StaffUserQuickControlsSection(
+                            staffQuickActions = controller,
+                            staffSnapshot = staffSnapshot,
+                            onDismissParent = { controller.quickMenuTarget = null },
+                            compact = true,
+                            leadingTabTitle = "Safety",
+                            leadingTabBadgeCount = openReportCount,
+                            leadingTabActions = safetyActions
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    controller.quickMenuReportsTarget?.let { (targetUid, targetName) ->
+        val openSafetyReportsByUserId = LocalOpenSafetyReportsByUserId.current
+        StaffUserReportsDialog(
+            targetName = targetName,
+            reports = openSafetyReportsByUserId[targetUid].orEmpty(),
+            onDismiss = { controller.quickMenuReportsTarget = null }
+        )
     }
 }

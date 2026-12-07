@@ -1988,7 +1988,14 @@ class LockScreenPttActivity : ComponentActivity() {
                 val threadRef = db.collection("directThreads").document(dm.threadId)
                 val threadSnap = threadRef.get().await()
                 val thread = threadSnap.toObject(DirectThread::class.java)
-                val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
+                val rawPinnedIds = (threadSnap.get("pinnedMessageIds") as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    .orEmpty()
+                val legacyPinnedIds = threadSnap.getString("pinnedMessageId").orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val allPinnedIds = (rawPinnedIds + legacyPinnedIds + thread?.allPinnedMessageIds().orEmpty()).toSet()
 
                 val snap = threadRef.collection("messages")
                     .whereArrayContains("participantIds", uid)
@@ -2006,7 +2013,7 @@ class LockScreenPttActivity : ComponentActivity() {
                 if (targetMsg.senderId != uid) {
                     throw IllegalStateException("You can only delete your own messages.")
                 }
-                if (currentPinnedId.isNotBlank() && currentPinnedId == targetMsg.id) {
+                if (allPinnedIds.contains(targetMsg.id)) {
                     throw IllegalStateException("Unpin this message before deleting it.")
                 }
 

@@ -11,6 +11,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
@@ -1723,6 +1724,20 @@ class VoxStageRepository(
                 sex = sex,
                 age = age
             )
+            LiveDisplayNameRegistry.updateSingle(uid, safeName)
+            if (nameChanged && isRealStaff) {
+                runCatching {
+                    val roleRef = db.collection("staffRoles").document(uid)
+                    if (roleRef.get().await().exists()) {
+                        roleRef.update(
+                            mapOf(
+                                "displayName" to safeName,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1964,6 +1979,7 @@ class VoxStageRepository(
                     ).await()
                 }
             }
+            LiveDisplayNameRegistry.updateSingle(targetUserId, safeName)
             val nowMsAudit = System.currentTimeMillis()
             val auditDuration = when {
                 globallyBanned -> "Permanent"
@@ -6936,8 +6952,8 @@ class VoxStageRepository(
         val path = msgRef.path
         return try {
             val threadSnap = threadRef.get().await()
-            val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
-            if (currentPinnedId.isNotBlank() && currentPinnedId == messageId) {
+            val pinnedIds = extractPinnedMessageIdsFromSnap(threadSnap)
+            if (pinnedIds.contains(messageId)) {
                 return Result.failure(IllegalStateException("Pinned messages cannot be deleted until unpinned."))
             }
             msgRef.update("hiddenByUserIds", FieldValue.arrayUnion(uid)).await()
@@ -9641,9 +9657,9 @@ class VoxStageRepository(
         return try {
             val threadRef = db.collection("directThreads").document(threadId)
             val threadSnap = threadRef.get().await()
-            val currentPinnedId = threadSnap.getString("pinnedMessageId").orEmpty()
-            if (currentPinnedId.isNotBlank() && currentPinnedId == messageId) {
-                return Result.success(Unit)
+            val pinnedIds = extractPinnedMessageIdsFromSnap(threadSnap)
+            if (pinnedIds.contains(messageId)) {
+                return Result.failure(IllegalStateException("Unpin this message before deleting it."))
             }
             threadRef
                 .collection("messages").document(messageId)
@@ -9738,7 +9754,8 @@ class VoxStageRepository(
                 val threadRef = db.collection("directThreads").document(thread.id)
                 val freshThreadSnap = threadRef.get().await()
                 if (!freshThreadSnap.exists()) return@runCatching
-                val freshPinnedId = freshThreadSnap.getString("pinnedMessageId").orEmpty()
+                val freshPinnedIds = extractPinnedMessageIdsFromSnap(freshThreadSnap)
+                val cachedPinnedIds = thread.allPinnedMessageIds()
                 val snap = threadRef
                     .collection("messages")
                     .whereArrayContains("participantIds", uid)
@@ -9746,8 +9763,7 @@ class VoxStageRepository(
                     .await()
                 val expiredRefs = snap.documents.mapNotNull { doc ->
                     val msg = doc.toObject(DirectMessage::class.java) ?: return@mapNotNull null
-                    val isPinned = (freshPinnedId.isNotBlank() && msg.id == freshPinnedId) ||
-                        (thread.pinnedMessageId.isNotBlank() && msg.id == thread.pinnedMessageId)
+                    val isPinned = freshPinnedIds.contains(msg.id) || cachedPinnedIds.contains(msg.id)
                     if (msg.isExpired(nowMs, isPinned = isPinned)) doc.reference else null
                 }
                 if (expiredRefs.isNotEmpty()) {
@@ -10878,18 +10894,51 @@ class VoxStageRepository(
         }
     }
 
-    // --- PINNING & UNPINNING MESSAGES IN PRIVATE CHATS ---
+    // --- PINNING & UNPINNING MESSAGES IN PRIVATE CHATS (UP TO 20 PER DM / GROUP DM) ---
+
+    private fun extractPinnedMessageIdsFromSnap(threadSnap: com.google.firebase.firestore.DocumentSnapshot): List<String> {
+        val combined = linkedSetOf<String>()
+        val rawList = threadSnap.get("pinnedMessageIds") as? List<*>
+        rawList?.forEach { entry ->
+            val clean = (entry as? String)?.trim().orEmpty()
+            if (clean.isNotEmpty()) combined.add(clean)
+        }
+        val legacyRaw = threadSnap.getString("pinnedMessageId").orEmpty()
+        if (legacyRaw.isNotBlank()) {
+            legacyRaw.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { combined.add(it) }
+        }
+        return combined.take(DirectThread.MAX_PINNED_MESSAGES)
+    }
+
+    private fun extractPinnedPreviewsFromSnap(
+        threadSnap: com.google.firebase.firestore.DocumentSnapshot
+    ): MutableMap<String, String> {
+        val result = linkedMapOf<String, String>()
+        val rawMap = threadSnap.get("pinnedMessagePreviewsById") as? Map<*, *>
+        rawMap?.forEach { (k, v) ->
+            val key = (k as? String)?.trim().orEmpty()
+            val value = (v as? String)?.trim().orEmpty()
+            if (key.isNotEmpty() && value.isNotEmpty()) {
+                result[key] = value
+            }
+        }
+        return result
+    }
 
     suspend fun pinDirectMessage(
         threadId: String,
         message: DirectMessage,
         pinnedByName: String
-    ): Result<Unit> {
+    ): Result<Int> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         if (threadId.isBlank() || message.id.isBlank()) {
             return Result.failure(IllegalArgumentException("Invalid message to pin."))
         }
+        val cleanMsgId = message.id.trim().take(128)
         val preview = when {
             message.text.isNotBlank() -> message.text.trim()
             message.hasVoiceNote() -> "Voice note (${message.audioDurationSec}s)"
@@ -10899,23 +10948,70 @@ class VoxStageRepository(
         val safeSenderName = if (message.hideSenderName) {
             "Hidden Member"
         } else {
-            message.senderName.trim().ifBlank { "Member" }.take(40)
+            LiveDisplayNameRegistry.resolve(message.senderId, message.senderName)
+                .trim()
+                .ifBlank { "Member" }
+                .take(40)
         }
         val safePinnerName = pinnedByName.trim().ifBlank { "Member" }.take(40)
         val path = "directThreads/$threadId"
+        val threadRef = db.collection("directThreads").document(threadId)
         return try {
-            db.collection("directThreads").document(threadId).update(
-                mapOf(
-                    "pinnedMessageId" to message.id.take(128),
-                    "pinnedMessageText" to preview,
-                    "pinnedMessageSenderName" to safeSenderName,
-                    "pinnedByUserId" to uid,
-                    "pinnedByName" to safePinnerName,
-                    "pinnedAtMillis" to System.currentTimeMillis(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val threadSnap = threadRef.get().await()
+            val existingIds = extractPinnedMessageIdsFromSnap(threadSnap)
+            if (!existingIds.contains(cleanMsgId) && existingIds.size >= DirectThread.MAX_PINNED_MESSAGES) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Pin limit reached (${DirectThread.MAX_PINNED_MESSAGES}/${DirectThread.MAX_PINNED_MESSAGES}). Unpin a message first."
+                    )
                 )
-            ).await()
-            Result.success(Unit)
+            }
+            val updatedIds = (listOf(cleanMsgId) + existingIds.filterNot { it == cleanMsgId })
+                .take(DirectThread.MAX_PINNED_MESSAGES)
+            val updatedPreviews = extractPinnedPreviewsFromSnap(threadSnap)
+                .filterKeys { it in updatedIds }
+                .toMutableMap()
+            // Preserve legacy single preview if migrating an older 1-pin thread
+            val legacySingleId = threadSnap.getString("pinnedMessageId").orEmpty().split(',').firstOrNull()?.trim().orEmpty()
+            if (legacySingleId.isNotBlank() && legacySingleId in updatedIds && !updatedPreviews.containsKey(legacySingleId)) {
+                val legacySender = threadSnap.getString("pinnedMessageSenderName").orEmpty()
+                val legacyText = threadSnap.getString("pinnedMessageText").orEmpty()
+                if (legacyText.isNotBlank() || legacySender.isNotBlank()) {
+                    updatedPreviews[legacySingleId] = DirectThread.encodePinnedPreview(legacySender, legacyText)
+                }
+            }
+            updatedPreviews[cleanMsgId] = DirectThread.encodePinnedPreview(safeSenderName, preview)
+
+            val nowMs = System.currentTimeMillis()
+            val fullPayload = mapOf(
+                "pinnedMessageId" to cleanMsgId,
+                "pinnedMessageText" to preview,
+                "pinnedMessageSenderName" to safeSenderName,
+                "pinnedByUserId" to uid,
+                "pinnedByName" to safePinnerName,
+                "pinnedAtMillis" to nowMs,
+                "pinnedMessageIds" to updatedIds,
+                "pinnedMessagePreviewsById" to updatedPreviews,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                threadRef.update(fullPayload).await()
+            } catch (permErr: FirebaseFirestoreException) {
+                if (permErr.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw permErr
+                // Graceful compatibility fallback if remote firestore.rules has not been redeployed yet.
+                threadRef.update(
+                    mapOf(
+                        "pinnedMessageId" to updatedIds.joinToString(","),
+                        "pinnedMessageText" to preview,
+                        "pinnedMessageSenderName" to safeSenderName,
+                        "pinnedByUserId" to uid,
+                        "pinnedByName" to safePinnerName,
+                        "pinnedAtMillis" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(updatedIds.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -10924,26 +11020,129 @@ class VoxStageRepository(
         }
     }
 
-    suspend fun unpinDirectMessage(threadId: String): Result<Unit> {
-        auth.currentUser?.uid
+    suspend fun unpinDirectMessage(
+        threadId: String,
+        messageId: String = "",
+        actorName: String = ""
+    ): Result<Int> {
+        val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         if (threadId.isBlank()) {
             return Result.failure(IllegalArgumentException("Invalid thread."))
         }
         val path = "directThreads/$threadId"
+        val threadRef = db.collection("directThreads").document(threadId)
         return try {
-            db.collection("directThreads").document(threadId).update(
-                mapOf(
+            val threadSnap = threadRef.get().await()
+            val existingIds = extractPinnedMessageIdsFromSnap(threadSnap)
+            val cleanTargetId = messageId.trim()
+            val remainingIds = if (cleanTargetId.isEmpty()) {
+                emptyList()
+            } else {
+                existingIds.filterNot { it == cleanTargetId }
+            }
+            if (remainingIds.isEmpty()) {
+                val clearFull = mapOf(
                     "pinnedMessageId" to "",
                     "pinnedMessageText" to "",
                     "pinnedMessageSenderName" to "",
                     "pinnedByUserId" to "",
                     "pinnedByName" to "",
                     "pinnedAtMillis" to 0L,
+                    "pinnedMessageIds" to emptyList<String>(),
+                    "pinnedMessagePreviewsById" to emptyMap<String, String>(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
-            Result.success(Unit)
+                try {
+                    threadRef.update(clearFull).await()
+                } catch (permErr: FirebaseFirestoreException) {
+                    if (permErr.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw permErr
+                    threadRef.update(
+                        mapOf(
+                            "pinnedMessageId" to "",
+                            "pinnedMessageText" to "",
+                            "pinnedMessageSenderName" to "",
+                            "pinnedByUserId" to "",
+                            "pinnedByName" to "",
+                            "pinnedAtMillis" to 0L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(0)
+            }
+
+            val updatedPreviews = extractPinnedPreviewsFromSnap(threadSnap)
+                .filterKeys { it in remainingIds }
+                .toMutableMap()
+            val nextTopId = remainingIds.first()
+            var nextSender = ""
+            var nextText = ""
+            val packedNext = updatedPreviews[nextTopId].orEmpty()
+            if (packedNext.isNotBlank()) {
+                val sepIdx = packedNext.indexOf(DirectThread.PINNED_PREVIEW_SEPARATOR)
+                if (sepIdx >= 0) {
+                    nextSender = packedNext.substring(0, sepIdx)
+                    nextText = packedNext.substring(sepIdx + 1)
+                } else {
+                    nextText = packedNext
+                }
+            }
+            if (nextText.isBlank()) {
+                val msgSnap = runCatching {
+                    threadRef.collection("messages").document(nextTopId).get().await()
+                }.getOrNull()
+                val nextMsg = runCatching { msgSnap?.toObject(DirectMessage::class.java) }.getOrNull()
+                if (nextMsg != null) {
+                    nextSender = if (nextMsg.hideSenderName) {
+                        "Hidden Member"
+                    } else {
+                        LiveDisplayNameRegistry.resolve(nextMsg.senderId, nextMsg.senderName).trim().take(40)
+                    }
+                    nextText = when {
+                        nextMsg.text.isNotBlank() -> nextMsg.text.trim()
+                        nextMsg.hasVoiceNote() -> "Voice note (${nextMsg.audioDurationSec}s)"
+                        nextMsg.imageBase64.isNotBlank() -> "Photo message"
+                        else -> "Pinned message"
+                    }.take(300)
+                    updatedPreviews[nextTopId] = DirectThread.encodePinnedPreview(nextSender, nextText)
+                }
+            }
+            val safeSender = nextSender.ifBlank { "Message" }.take(40)
+            val safeText = nextText.ifBlank { "Pinned message" }.take(300)
+            val safeActorName = actorName.trim()
+                .ifBlank { threadSnap.getString("pinnedByName").orEmpty().trim() }
+                .ifBlank { "Member" }
+                .take(40)
+            val nowMs = System.currentTimeMillis()
+            val fullPayload = mapOf(
+                "pinnedMessageId" to nextTopId,
+                "pinnedMessageText" to safeText,
+                "pinnedMessageSenderName" to safeSender,
+                "pinnedByUserId" to uid,
+                "pinnedByName" to safeActorName,
+                "pinnedAtMillis" to nowMs,
+                "pinnedMessageIds" to remainingIds,
+                "pinnedMessagePreviewsById" to updatedPreviews,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                threadRef.update(fullPayload).await()
+            } catch (permErr: FirebaseFirestoreException) {
+                if (permErr.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw permErr
+                threadRef.update(
+                    mapOf(
+                        "pinnedMessageId" to remainingIds.joinToString(","),
+                        "pinnedMessageText" to safeText,
+                        "pinnedMessageSenderName" to safeSender,
+                        "pinnedByUserId" to uid,
+                        "pinnedByName" to safeActorName,
+                        "pinnedAtMillis" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(remainingIds.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -10952,7 +11151,7 @@ class VoxStageRepository(
         }
     }
 
-    // --- MEMBERSHIP TIERS (VOX PRO $7.99/mo or 10 pts, VIP PRO $15.99/mo) ---
+    // --- MEMBERSHIP TIERS (VOX PRO $7.99/mo or 10 pts, VIP PRO $15.99/mo or 20 pts for 30 days) ---
 
     suspend fun activateProMembership(
         buyerName: String,
@@ -10967,9 +11166,10 @@ class VoxStageRepository(
         val path = "users/$uid"
         return try {
             val effectiveTier = if (targetTier == ProTier.FREE) ProTier.PRO else targetTier
-            require(!paidWithPoints || effectiveTier == ProTier.PRO) {
+            require(!paidWithPoints || effectiveTier == ProTier.PRO || effectiveTier == ProTier.VIP_PRO) {
                 "${effectiveTier.label} (${effectiveTier.priceLabel}) requires a monthly subscription."
             }
+            val requiredPoints = UserProfile.redeemPointsFor(effectiveTier)
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val existingProfile = userSnap.toObject(UserProfile::class.java)
@@ -10979,17 +11179,29 @@ class VoxStageRepository(
                 )
             }
             val currentPoints = (userSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
-            if (paidWithPoints && currentPoints < UserProfile.PRO_REDEEM_POINTS) {
+            if (paidWithPoints && currentPoints < requiredPoints) {
                 return Result.failure(
                     IllegalStateException(
-                        "You need ${UserProfile.PRO_REDEEM_POINTS} points to activate VOX Pro with points (or subscribe via Google Play for \$7.99/mo)."
+                        "You need $requiredPoints points to activate ${effectiveTier.label} for 30 days (or subscribe via Google Play for ${effectiveTier.priceLabel})."
                     )
                 )
             }
             val nowMs = System.currentTimeMillis()
             val existingExpiry = (userSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L
-            val baseMs = maxOf(nowMs, existingExpiry)
-            val maxAllowedExpiry = nowMs + 31L * 24L * 60L * 60L * 1000L
+            val existingTier = ProTier.fromRaw(userSnap.getString("proTier"))
+            val baseMs = if (paidWithPoints && effectiveTier == ProTier.VIP_PRO) {
+                // Using points for VIP Pro strictly grants 30 days of VIP Pro from now.
+                nowMs
+            } else if (existingTier == effectiveTier) {
+                maxOf(nowMs, existingExpiry)
+            } else {
+                nowMs
+            }
+            val maxAllowedExpiry = if (paidWithPoints && effectiveTier == ProTier.VIP_PRO) {
+                nowMs + UserProfile.PRO_DURATION_MILLIS
+            } else {
+                nowMs + 31L * 24L * 60L * 60L * 1000L
+            }
             val newExpiryMs = minOf(baseMs + UserProfile.PRO_DURATION_MILLIS, maxAllowedExpiry)
 
             val safeBuyerName = buyerName.trim().ifBlank { "Member" }.take(40)
@@ -11004,7 +11216,7 @@ class VoxStageRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (paidWithPoints) {
-                userUpdates["pointsBalance"] = FieldValue.increment(-UserProfile.PRO_REDEEM_POINTS)
+                userUpdates["pointsBalance"] = FieldValue.increment(-requiredPoints)
             } else {
                 userUpdates["totalSpentCents"] = FieldValue.increment(effectiveTier.priceCents)
             }
@@ -11016,7 +11228,7 @@ class VoxStageRepository(
                 "creatorId" to "",
                 "creatorName" to "",
                 "postId" to "",
-                "pointsDelta" to if (paidWithPoints) -UserProfile.PRO_REDEEM_POINTS else 0L,
+                "pointsDelta" to if (paidWithPoints) -requiredPoints else 0L,
                 "grossCents" to effectiveTier.priceCents,
                 "creatorShareCents" to 0L,
                 "platformShareCents" to effectiveTier.priceCents,
@@ -11147,8 +11359,9 @@ class VoxStageRepository(
             }.getOrNull()
 
             val paidWithPoints = latestMembershipTx != null && latestMembershipTx.pointsDelta < 0L
+            val maxRefundPoints = UserProfile.redeemPointsFor(activeTier)
             val refundPoints = if (paidWithPoints) {
-                (-latestMembershipTx!!.pointsDelta).coerceIn(1L, UserProfile.PRO_REDEEM_POINTS)
+                (-latestMembershipTx!!.pointsDelta).coerceIn(1L, maxRefundPoints)
             } else {
                 0L
             }
@@ -12497,12 +12710,56 @@ class VoxStageRepository(
         }
     }
 
-    // --- INVITE-A-FRIEND POINT BONUS (+2 PTS EACH AFTER VERIFIED ACCOUNT + FIRST PTT CLIP) ---
+    // --- INVITE-A-FRIEND REWARDS (+1 PT EACH, 3 PTS MAX FOR INVITER; 10 INVITES = 2D VOX PRO; 25 INVITES = 7D VOX PRO) ---
 
     data class ReferralBonusAwarded(
         val inviterName: String,
-        val bonusPointsEach: Int = 2
+        val bonusPointsEach: Int = 1,
+        val inviterReceivedPoint: Boolean = true
     )
+
+    data class ReferralRedeemResult(
+        val inviterName: String,
+        val awardedNow: Boolean,
+        val inviterReceivedPoint: Boolean
+    )
+
+    data class ReferralProMilestoneResult(
+        val milestoneCount: Int,
+        val proDaysGranted: Int,
+        val alreadyLifetime: Boolean = false
+    )
+
+    private suspend fun tryCreditInviterReferralPoint(
+        inviteeUid: String,
+        inviterId: String
+    ): Boolean {
+        return try {
+            val creditBatch = db.batch()
+            creditBatch.update(
+                db.collection("referrals").document(inviteeUid),
+                mapOf(
+                    "inviterPointCredited" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            creditBatch.update(
+                db.collection("users").document(inviterId),
+                mapOf(
+                    "pointsBalance" to FieldValue.increment(ReferralRecord.POINTS_PER_INVITE),
+                    "referralEarnedPoints" to FieldValue.increment(ReferralRecord.POINTS_PER_INVITE),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            creditBatch.commit().await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Expected when the inviter has already reached the 3-point max from invites.
+            false
+        }
+    }
 
     suspend fun ensureMyReferralCode(): Result<String> {
         val uid = auth.currentUser?.uid
@@ -12568,7 +12825,7 @@ class VoxStageRepository(
     suspend fun redeemReferralCode(
         codeInput: String,
         myName: String
-    ): Result<String> {
+    ): Result<ReferralRedeemResult> {
         val currentUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val uid = currentUser.uid
@@ -12598,31 +12855,96 @@ class VoxStageRepository(
             val isVerified = currentUser.isEmailVerified
 
             val batch = db.batch()
-            batch.set(
-                db.collection("referrals").document(uid),
-                mapOf(
-                    "inviteeId" to uid,
-                    "inviteeName" to safeMyName,
-                    "inviterId" to inviterId,
-                    "inviterName" to inviterName,
-                    "referralCode" to normalized,
-                    "accountVerified" to isVerified,
-                    "firstPttSent" to false,
-                    "bonusClaimed" to false,
-                    "bonusPointsEach" to 2,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (isVerified) {
+                val txRef = db.collection("pointTransactions").document()
+                batch.set(
+                    db.collection("referrals").document(uid),
+                    mapOf(
+                        "inviteeId" to uid,
+                        "inviteeName" to safeMyName,
+                        "inviterId" to inviterId,
+                        "inviterName" to inviterName,
+                        "referralCode" to normalized,
+                        "accountVerified" to true,
+                        "firstPttSent" to false,
+                        "bonusClaimed" to true,
+                        "inviterPointCredited" to false,
+                        "bonusPointsEach" to ReferralRecord.POINTS_PER_INVITE.toInt(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.update(
-                db.collection("users").document(uid),
-                mapOf(
-                    "referredByUserId" to inviterId,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                batch.update(
+                    db.collection("users").document(uid),
+                    mapOf(
+                        "referredByUserId" to inviterId,
+                        "referralBonusClaimed" to true,
+                        "pointsBalance" to FieldValue.increment(ReferralRecord.POINTS_PER_INVITE),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
-            Result.success(inviterName)
+                batch.set(
+                    txRef,
+                    mapOf(
+                        "type" to PointTransactionType.REFERRAL_BONUS.name,
+                        "buyerId" to uid,
+                        "buyerName" to safeMyName,
+                        "creatorId" to inviterId,
+                        "creatorName" to inviterName,
+                        "postId" to "",
+                        "pointsDelta" to ReferralRecord.POINTS_PER_INVITE,
+                        "grossCents" to 0L,
+                        "creatorShareCents" to 0L,
+                        "platformShareCents" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                val inviterReceived = tryCreditInviterReferralPoint(
+                    inviteeUid = uid,
+                    inviterId = inviterId
+                )
+                Result.success(
+                    ReferralRedeemResult(
+                        inviterName = inviterName,
+                        awardedNow = true,
+                        inviterReceivedPoint = inviterReceived
+                    )
+                )
+            } else {
+                batch.set(
+                    db.collection("referrals").document(uid),
+                    mapOf(
+                        "inviteeId" to uid,
+                        "inviteeName" to safeMyName,
+                        "inviterId" to inviterId,
+                        "inviterName" to inviterName,
+                        "referralCode" to normalized,
+                        "accountVerified" to false,
+                        "firstPttSent" to false,
+                        "bonusClaimed" to false,
+                        "inviterPointCredited" to false,
+                        "bonusPointsEach" to ReferralRecord.POINTS_PER_INVITE.toInt(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(
+                    db.collection("users").document(uid),
+                    mapOf(
+                        "referredByUserId" to inviterId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                Result.success(
+                    ReferralRedeemResult(
+                        inviterName = inviterName,
+                        awardedNow = false,
+                        inviterReceivedPoint = false
+                    )
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -12645,7 +12967,6 @@ class VoxStageRepository(
 
             val isVerified = currentUser.isEmailVerified
             if (!isVerified) {
-                // Record that first PTT clip is done; bonus will unlock once Google email is verified
                 if (!record.firstPttSent) {
                     refDocRef.update(
                         mapOf(
@@ -12672,17 +12993,9 @@ class VoxStageRepository(
             batch.update(
                 db.collection("users").document(uid),
                 mapOf(
-                    "pointsBalance" to FieldValue.increment(2L),
+                    "pointsBalance" to FieldValue.increment(ReferralRecord.POINTS_PER_INVITE),
                     "referralBonusClaimed" to true,
                     "referredByUserId" to record.inviterId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("users").document(record.inviterId),
-                mapOf(
-                    "pointsBalance" to FieldValue.increment(2L),
-                    "referralEarnedPoints" to FieldValue.increment(2L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -12695,7 +13008,7 @@ class VoxStageRepository(
                     "creatorId" to record.inviterId,
                     "creatorName" to record.inviterName.ifBlank { "Friend" }.take(40),
                     "postId" to "",
-                    "pointsDelta" to 2L,
+                    "pointsDelta" to ReferralRecord.POINTS_PER_INVITE,
                     "grossCents" to 0L,
                     "creatorShareCents" to 0L,
                     "platformShareCents" to 0L,
@@ -12703,11 +13016,139 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
-            Result.success(ReferralBonusAwarded(inviterName = record.inviterName.ifBlank { "your friend" }))
+            val inviterReceived = tryCreditInviterReferralPoint(
+                inviteeUid = uid,
+                inviterId = record.inviterId
+            )
+            Result.success(
+                ReferralBonusAwarded(
+                    inviterName = record.inviterName.ifBlank { "your friend" },
+                    bonusPointsEach = ReferralRecord.POINTS_PER_INVITE.toInt(),
+                    inviterReceivedPoint = inviterReceived
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimReferralProMilestone(milestoneCount: Int): Result<ReferralProMilestoneResult?> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (milestoneCount != ReferralRecord.MILESTONE_10_COUNT &&
+            milestoneCount != ReferralRecord.MILESTONE_25_COUNT
+        ) {
+            return Result.failure(IllegalArgumentException("No further invite rewards are available after 25 invites."))
+        }
+        val userRef = db.collection("users").document(uid)
+        val dirRef = db.collection("userDirectory").document(uid)
+        return try {
+            val userSnap = userRef.get().await()
+            if (!userSnap.exists()) return Result.success(null)
+            val milestoneField = if (milestoneCount == ReferralRecord.MILESTONE_25_COUNT) {
+                "referralMilestone25Claimed"
+            } else {
+                "referralMilestone10Claimed"
+            }
+            if (userSnap.getBoolean(milestoneField) == true) {
+                return Result.success(null)
+            }
+            val invitesSnap = db.collection("referrals")
+                .whereEqualTo("inviterId", uid)
+                .get()
+                .await()
+            val joinedCount = invitesSnap.documents
+                .mapNotNull { it.toObject(ReferralRecord::class.java) }
+                .count { it.isJoined() }
+            if (joinedCount < milestoneCount) {
+                return Result.failure(
+                    IllegalStateException("Invite $milestoneCount friends who join to unlock this reward ($joinedCount/$milestoneCount).")
+                )
+            }
+            val proDays = if (milestoneCount == ReferralRecord.MILESTONE_25_COUNT) {
+                ReferralRecord.MILESTONE_25_PRO_DAYS
+            } else {
+                ReferralRecord.MILESTONE_10_PRO_DAYS
+            }
+            val millisToAdd = if (milestoneCount == ReferralRecord.MILESTONE_25_COUNT) {
+                ReferralRecord.MILESTONE_25_PRO_MILLIS
+            } else {
+                ReferralRecord.MILESTONE_10_PRO_MILLIS
+            }
+            val isLifetime = userSnap.getBoolean("proLifetime") == true
+            if (isLifetime) {
+                userRef.update(
+                    mapOf(
+                        milestoneField to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                return Result.success(
+                    ReferralProMilestoneResult(
+                        milestoneCount = milestoneCount,
+                        proDaysGranted = proDays,
+                        alreadyLifetime = true
+                    )
+                )
+            }
+
+            val nowMs = System.currentTimeMillis()
+            val oldExp = userSnap.getLong("proExpiresAtMillis") ?: 0L
+            val oldProMember = userSnap.getBoolean("proMember") == true
+            val oldTier = userSnap.getString("proTier").orEmpty()
+            val isActivePro = oldProMember && oldExp > nowMs
+            val targetTier = if (
+                isActivePro && oldTier in listOf(
+                    ProTier.PRO.name,
+                    ProTier.VIP_PRO.name,
+                    "ELITE_PRO",
+                    ProTier.BUSINESS.name
+                )
+            ) {
+                oldTier
+            } else {
+                ProTier.PRO.name
+            }
+            val newExpiry = maxOf(nowMs, oldExp) + millisToAdd
+            val dirExists = runCatching { dirRef.get().await().exists() }.getOrDefault(false)
+
+            val batch = db.batch()
+            batch.update(
+                userRef,
+                mapOf(
+                    milestoneField to true,
+                    "proMember" to true,
+                    "proTier" to targetTier,
+                    "proExpiresAtMillis" to newExpiry,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (dirExists) {
+                batch.update(
+                    dirRef,
+                    mapOf(
+                        "proMember" to true,
+                        "proTier" to targetTier,
+                        "proExpiresAtMillis" to newExpiry,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(
+                ReferralProMilestoneResult(
+                    milestoneCount = milestoneCount,
+                    proDaysGranted = proDays,
+                    alreadyLifetime = false
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
             Result.failure(e)
         }
     }

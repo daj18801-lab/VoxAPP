@@ -693,56 +693,69 @@ fun AdminMinutePacksBillingCard(
                                     tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
                                 val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
                                     tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
+                                val liveBuyerName = resolveLiveDisplayName(
+                                    tx.buyerId,
+                                    tx.buyerName.ifBlank { tx.buyerId.take(10) }
+                                )
+                                val liveRecipientName = resolveLiveDisplayName(
+                                    tx.creatorId,
+                                    tx.creatorName
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = when {
-                                                isGift -> Icons.Rounded.CardGiftcard
-                                                isPtt -> Icons.Rounded.Radio
-                                                else -> Icons.Rounded.PhoneInTalk
-                                            },
-                                            contentDescription = null,
-                                            tint = if (isGift) ModAmber else if (isPtt) VoiceCyan else SafetyEmerald,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = when {
+                                                    isGift -> Icons.Rounded.CardGiftcard
+                                                    isPtt -> Icons.Rounded.Radio
+                                                    else -> Icons.Rounded.PhoneInTalk
+                                                },
+                                                contentDescription = null,
+                                                tint = if (isGift) ModAmber else if (isPtt) VoiceCyan else SafetyEmerald,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                             val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: tx.typeEnum().label
                                             Text(
                                                 text = packTitle,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            val subtitle = buildString {
-                                                append("Buyer: ${tx.buyerName.ifBlank { tx.buyerId.take(10) }}")
-                                                if (isGift && tx.creatorName.isNotBlank()) {
-                                                    append(" → ${tx.creatorName}")
-                                                }
-                                            }
                                             Text(
-                                                text = subtitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = if (tx.grossCents > 0L) formatMonthlyRevenueUsd(tx.grossCents) else "Staff",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = SafetyEmerald
                                             )
                                         }
                                         Text(
-                                            text = if (tx.grossCents > 0L) formatMonthlyRevenueUsd(tx.grossCents) else "Staff",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = SafetyEmerald
+                                            text = "Buyer: $liveBuyerName",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
+                                        if (isGift && liveRecipientName.isNotBlank()) {
+                                            Text(
+                                                text = "Recipient: $liveRecipientName",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = ModAmber,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
                             }

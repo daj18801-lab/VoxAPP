@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -341,7 +345,7 @@ fun MinutePacksStoreCard(
                                     .testTag("buy_minute_pack_play_${pack.name.lowercase()}")
                             ) {
                                 Text(
-                                    text = "Play $playPrice",
+                                    text = "Pay $playPrice",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1
                                 )
@@ -416,7 +420,7 @@ fun GiftMinutePackDialog(
                     entry.effectiveDisplayName().lowercase().contains(q) ||
                     entry.handle.lowercase().contains(q)
             }
-            .take(12)
+            .sortedBy { it.effectiveDisplayName().lowercase() }
     }
     val packs = if (selectedCategory == MinutePackCategory.PTT) {
         MinutePackType.pttPacks()
@@ -431,24 +435,23 @@ fun GiftMinutePackDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp,
             border = BorderStroke(1.5.dp, ModAmber.copy(alpha = 0.5f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
+                .widthIn(max = 440.dp)
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
                 .testTag("gift_minute_pack_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Compact pinned header
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -461,18 +464,18 @@ fun GiftMinutePackDialog(
                             imageVector = Icons.Rounded.CardGiftcard,
                             contentDescription = "Gift Minute Pack",
                             tint = ModAmber,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Column {
                             Text(
-                                text = selectedTarget?.let { "Gift to ${it.displayName}" } ?: "Gift PTT or Voice Minutes",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                text = selectedTarget?.let { "Gift to ${it.displayName}" } ?: "Gift Minute Pack",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isStaffFreePerks) "Staff Perk: Free gifting" else "Your balance: $userPointsBalance pts",
+                                text = if (isStaffFreePerks) "Staff Perk: Free gifting" else "Balance: $userPointsBalance pts",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -491,198 +494,287 @@ fun GiftMinutePackDialog(
                     }
                 }
 
-                // Recipient picker when opened without a preselected user (or allow switching)
-                if (preselectedTarget == null) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search member to gift") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gift_minute_pack_search_input")
-                    )
-                    if (selectedTarget != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // Scrollable middle content so bottom buttons are always visible
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Recipient picker with dedicated scrollable username list
+                    if (preselectedTarget == null) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search username to gift") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gift_minute_pack_search_input")
+                        )
+
+                        if (selectedTarget != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SafetyEmerald.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Selected: ${selectedTarget!!.displayName}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = SafetyEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = SafetyEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SafetyEmerald.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                             modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (availableRecipients.isEmpty()) {
+                                Text(
+                                    text = "No matching members found.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 152.dp)
+                                        .testTag("gift_recipients_scrollable_list")
+                                ) {
+                                    items(
+                                        items = availableRecipients,
+                                        key = { it.userId }
+                                    ) { entry ->
+                                        val isChosen = selectedTarget?.userId == entry.userId
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isChosen) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clickable {
+                                                    selectedTarget = MinutePackGiftTarget(
+                                                        userId = entry.userId,
+                                                        displayName = entry.effectiveDisplayName(),
+                                                        handle = entry.handle
+                                                    )
+                                                }
+                                                .testTag("gift_recipient_row_${entry.userId}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = entry.effectiveDisplayName(),
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (entry.handle.isNotBlank()) {
+                                                        Text(
+                                                            text = "@${entry.handle}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (isChosen) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                        contentDescription = "Selected recipient",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Category tabs
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val isPtt = selectedCategory == MinutePackCategory.PTT
+                        Surface(
+                            onClick = {
+                                selectedCategory = MinutePackCategory.PTT
+                                if (selectedPack.category != MinutePackCategory.PTT) {
+                                    selectedPack = MinutePackType.PTT_100
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isPtt) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("gift_tab_ptt")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Radio,
+                                    contentDescription = null,
+                                    tint = if (isPtt) Color.Black else VoiceCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "PTT Minutes",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isPtt) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        val isVoice = selectedCategory == MinutePackCategory.VOICE
+                        Surface(
+                            onClick = {
+                                selectedCategory = MinutePackCategory.VOICE
+                                if (selectedPack.category != MinutePackCategory.VOICE) {
+                                    selectedPack = MinutePackType.VOICE_100
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isVoice) SafetyEmerald else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("gift_tab_voice")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhoneInTalk,
+                                    contentDescription = null,
+                                    tint = if (isVoice) Color.Black else SafetyEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Voice Minutes",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isVoice) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Compact pack choices
+                    packs.forEach { pack ->
+                        val chosen = selectedPack == pack
+                        val accent = if (pack == MinutePackType.PTT_500_VIP || pack == MinutePackType.VOICE_500_COLOR) ModAmber
+                        else if (pack.category == MinutePackCategory.PTT) VoiceCyan else SafetyEmerald
+                        Surface(
+                            onClick = { selectedPack = pack },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (chosen) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                if (chosen) 2.dp else 1.dp,
+                                if (chosen) accent else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("gift_pack_option_${pack.name.lowercase()}")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "Selected: ${selectedTarget!!.displayName}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = SafetyEmerald
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = SafetyEmerald,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        availableRecipients.take(5).forEach { entry ->
-                            val isChosen = selectedTarget?.userId == entry.userId
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isChosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable {
-                                        selectedTarget = MinutePackGiftTarget(
-                                            userId = entry.userId,
-                                            displayName = entry.effectiveDisplayName(),
-                                            handle = entry.handle
-                                        )
-                                    }
-                                    .testTag("gift_recipient_row_${entry.userId}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = entry.effectiveDisplayName(),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (entry.handle.isNotBlank()) {
-                                            Text(
-                                                text = "@${entry.handle}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    if (isChosen) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "Selected recipient",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pack.title,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = pack.perkSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Category tabs
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isPtt = selectedCategory == MinutePackCategory.PTT
-                    Surface(
-                        onClick = {
-                            selectedCategory = MinutePackCategory.PTT
-                            if (selectedPack.category != MinutePackCategory.PTT) {
-                                selectedPack = MinutePackType.PTT_100
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isPtt) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("gift_tab_ptt")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.Radio, contentDescription = null, tint = if (isPtt) Color.Black else VoiceCyan, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("PTT Minutes", fontWeight = FontWeight.ExtraBold, color = if (isPtt) Color.Black else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    val isVoice = selectedCategory == MinutePackCategory.VOICE
-                    Surface(
-                        onClick = {
-                            selectedCategory = MinutePackCategory.VOICE
-                            if (selectedPack.category != MinutePackCategory.VOICE) {
-                                selectedPack = MinutePackType.VOICE_100
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isVoice) SafetyEmerald else MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("gift_tab_voice")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.PhoneInTalk, contentDescription = null, tint = if (isVoice) Color.Black else SafetyEmerald, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Voice Minutes", fontWeight = FontWeight.ExtraBold, color = if (isVoice) Color.Black else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-
-                // Pack choices
-                packs.forEach { pack ->
-                    val chosen = selectedPack == pack
-                    val accent = if (pack == MinutePackType.PTT_500_VIP || pack == MinutePackType.VOICE_500_COLOR) ModAmber
-                    else if (pack.category == MinutePackCategory.PTT) VoiceCyan else SafetyEmerald
-                    Surface(
-                        onClick = { selectedPack = pack },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (chosen) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(if (chosen) 2.dp else 1.dp, if (chosen) accent else MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .testTag("gift_pack_option_${pack.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = pack.title,
+                                    text = pack.priceLabel,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = pack.perkSummary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = accent
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = pack.priceLabel,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = accent
-                            )
                         }
                     }
                 }
 
-                // Action buttons
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                // Pinned bottom action buttons (always visible)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
@@ -696,16 +788,19 @@ fun GiftMinutePackDialog(
                             containerColor = ModAmber,
                             contentColor = Color.Black
                         ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("confirm_gift_minute_pack_points")
                     ) {
-                        Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = if (isStaffFreePerks) "Gift (Staff Free)" else "Gift (${selectedPack.pointsCost} pts)",
-                            fontWeight = FontWeight.ExtraBold
+                            text = if (isStaffFreePerks) "Gift (Free)" else "Gift (${selectedPack.pointsCost} pts)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -716,13 +811,15 @@ fun GiftMinutePackDialog(
                         },
                         enabled = canGiftNow,
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("confirm_gift_minute_pack_play")
                     ) {
                         Text(
-                            text = "Play $playPrice",
-                            fontWeight = FontWeight.Bold
+                            text = "Pay $playPrice",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
                         )
                     }
                 }

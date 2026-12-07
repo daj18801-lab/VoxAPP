@@ -641,6 +641,8 @@ data class UserProfile(
     val referredByUserId: String = "",
     val referralBonusClaimed: Boolean = false,
     val referralEarnedPoints: Long = 0L,
+    val referralMilestone10Claimed: Boolean = false,
+    val referralMilestone25Claimed: Boolean = false,
     val ownedPttThemes: List<String> = emptyList(),
     val selectedPttTheme: String = PttThemeStyle.CLASSIC.id,
     val ownedPttChirps: List<String> = emptyList(),
@@ -1043,7 +1045,13 @@ data class UserProfile(
         const val MEMBERSHIP_FREQUENT_CANCEL_WINDOW_MS = 90L * 24L * 60L * 60L * 1000L
         const val MEMBERSHIP_FREQUENT_CANCEL_ALERT_THRESHOLD = 2
         const val PRO_REDEEM_POINTS = 10L
+        const val VIP_PRO_REDEEM_POINTS = 20L
         const val PRO_GIFT_POINTS = 15L
+
+        fun redeemPointsFor(tier: ProTier): Long = when (tier) {
+            ProTier.VIP_PRO -> VIP_PRO_REDEEM_POINTS
+            else -> PRO_REDEEM_POINTS
+        }
         const val FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK = 3
         const val DISCOVERY_PHOTO_WEEK_MS = 7L * 24L * 60L * 60L * 1000L
         const val UNLIMITED_MEDIA_FOREVER_MILLIS = 9_000_000_000_000L
@@ -1752,7 +1760,11 @@ data class Friendship(
     fun isOutgoingFor(myUid: String): Boolean = statusEnum() == FriendshipStatus.PENDING && requesterId == myUid
 
     fun otherUserId(myUid: String): String = if (requesterId == myUid) recipientId else requesterId
-    fun otherName(myUid: String): String = if (requesterId == myUid) recipientName else requesterName
+    fun otherName(myUid: String): String {
+        val otherUid = otherUserId(myUid)
+        val stored = if (requesterId == myUid) recipientName else requesterName
+        return LiveDisplayNameRegistry.resolve(otherUid, stored)
+    }
     fun otherHandle(myUid: String): String = if (requesterId == myUid) recipientHandle else requesterHandle
     fun otherColorHex(myUid: String): String = if (requesterId == myUid) recipientColorHex else requesterColorHex
     fun otherTier(myUid: String): StaffTier = StaffTier.fromRaw(
@@ -1819,6 +1831,8 @@ data class DirectThread(
     val pinnedByUserId: String = "",
     val pinnedByName: String = "",
     val pinnedAtMillis: Long = 0L,
+    val pinnedMessageIds: List<String> = emptyList(),
+    val pinnedMessagePreviewsById: Map<String, String> = emptyMap(),
     val talkStreakCount: Int = 0,
     val talkStreakLastMutualDay: String = "",
     val lastMessageDayByUserId: Map<String, String> = emptyMap(),
@@ -1858,7 +1872,11 @@ data class DirectThread(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun otherUserId(myUid: String): String = if (userAId == myUid) userBId else userAId
-    fun otherName(myUid: String): String = if (userAId == myUid) userBName else userAName
+    fun otherName(myUid: String): String {
+        val otherUid = otherUserId(myUid)
+        val stored = if (userAId == myUid) userBName else userAName
+        return LiveDisplayNameRegistry.resolve(otherUid, stored)
+    }
     fun otherColorHex(myUid: String): String = if (userAId == myUid) userBColorHex else userAColorHex
     fun otherTier(myUid: String): StaffTier = StaffTier.fromRaw(
         if (userAId == myUid) userBTier else userATier
@@ -1880,6 +1898,7 @@ data class DirectThread(
         if (activeUids.isEmpty()) return null
         val names = activeUids.map { uid ->
             nameLookup(uid)?.takeIf { it.isNotBlank() }
+                ?: LiveDisplayNameRegistry.resolveOrNull(uid)
                 ?: participantNamesById[uid]?.takeIf { it.isNotBlank() }
                 ?: when (uid) {
                     userAId -> userAName.takeIf { it.isNotBlank() }
@@ -2000,7 +2019,48 @@ data class DirectThread(
     fun areReadReceiptsMutual(myUid: String, otherUid: String): Boolean =
         isReadReceiptsEnabledFor(myUid) && isReadReceiptsEnabledFor(otherUid)
     fun lastReadMillisFor(uid: String): Long = readTimestampsByUserId[uid] ?: 0L
-    fun hasPinnedMessage(): Boolean = pinnedMessageId.isNotBlank()
+    fun allPinnedMessageIds(): List<String> {
+        val combined = linkedSetOf<String>()
+        pinnedMessageIds.forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isNotEmpty()) combined.add(clean)
+        }
+        if (pinnedMessageId.isNotBlank()) {
+            pinnedMessageId.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { combined.add(it) }
+        }
+        return combined.take(MAX_PINNED_MESSAGES)
+    }
+
+    fun primaryPinnedMessageId(): String = allPinnedMessageIds().firstOrNull().orEmpty()
+
+    fun isMessagePinned(messageId: String): Boolean {
+        if (messageId.isBlank()) return false
+        return allPinnedMessageIds().contains(messageId)
+    }
+
+    fun pinnedMessageCount(): Int = allPinnedMessageIds().size
+
+    fun hasPinnedMessage(): Boolean = allPinnedMessageIds().isNotEmpty()
+
+    fun pinnedPreviewFor(messageId: String): Pair<String, String> {
+        val packed = pinnedMessagePreviewsById[messageId].orEmpty()
+        if (packed.isNotBlank()) {
+            val sepIdx = packed.indexOf(PINNED_PREVIEW_SEPARATOR)
+            if (sepIdx >= 0) {
+                val sender = packed.substring(0, sepIdx).ifBlank { "Message" }
+                val text = packed.substring(sepIdx + 1).ifBlank { "Pinned message" }
+                return sender to text
+            }
+            return "Message" to packed
+        }
+        if (messageId == primaryPinnedMessageId()) {
+            return pinnedMessageSenderName.ifBlank { "Message" } to pinnedMessageText.ifBlank { "Pinned message" }
+        }
+        return "Message" to "Pinned message"
+    }
     fun activeTalkStreakCount(
         todayKey: String = utcDayKey(),
         yesterdayKey: String = utcYesterdayKey()
@@ -2030,10 +2090,15 @@ data class DirectThread(
         if (voxOfficial) return "VOX"
         if (!isGroup) return otherName(myUid)
         if (groupName.isNotBlank()) return groupName
-        val otherNames = participantNamesById
-            .filterKeys { it != myUid }
-            .values
-            .filter { it.isNotBlank() }
+        val candidateIds = if (participantIds.isNotEmpty()) {
+            participantIds.filter { it != myUid }
+        } else {
+            participantNamesById.keys.filter { it != myUid }
+        }
+        val otherNames = candidateIds.mapNotNull { uid ->
+            LiveDisplayNameRegistry.resolveOrNull(uid)
+                ?: participantNamesById[uid]?.trim()?.takeIf { it.isNotBlank() }
+        }
         return if (otherNames.isNotEmpty()) {
             otherNames.take(3).joinToString(", ")
         } else {
@@ -2041,7 +2106,11 @@ data class DirectThread(
         }
     }
     fun memberNamesSummary(): String {
-        val names = participantNamesById.values.filter { it.isNotBlank() }
+        val candidateIds = if (participantIds.isNotEmpty()) participantIds else participantNamesById.keys.toList()
+        val names = candidateIds.mapNotNull { uid ->
+            LiveDisplayNameRegistry.resolveOrNull(uid)
+                ?: participantNamesById[uid]?.trim()?.takeIf { it.isNotBlank() }
+        }
         return if (names.isNotEmpty()) names.joinToString(" · ") else "${participantIds.size} members"
     }
     fun isCompanySubOneOnOne(): Boolean = !isGroup && companyOwnerId.isNotBlank()
@@ -2055,6 +2124,14 @@ data class DirectThread(
         const val VIP_PRO_SECONDARY_GROUP_MEMBERS = 10
         const val BUSINESS_MAX_GROUP_MEMBERS = 50
         const val MAX_GROUP_MEMBERS = 50
+        const val MAX_PINNED_MESSAGES = 20
+        const val PINNED_PREVIEW_SEPARATOR = '\u001F'
+
+        fun encodePinnedPreview(senderName: String, previewText: String): String {
+            val safeSender = senderName.replace(PINNED_PREVIEW_SEPARATOR, ' ').trim().ifBlank { "Member" }.take(40)
+            val safeText = previewText.replace(PINNED_PREVIEW_SEPARATOR, ' ').trim().ifBlank { "Pinned message" }.take(220)
+            return "$safeSender$PINNED_PREVIEW_SEPARATOR$safeText"
+        }
 
         fun voxOfficialThreadId(recipientUid: String): String = "vox_official_$recipientUid"
         const val PTT_ADMIN_SELECTION_THRESHOLD = 15
@@ -2119,6 +2196,10 @@ data class DirectMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+    fun resolvedSenderName(isOfficialVoxThread: Boolean = false): String {
+        if (isOfficialVoxThread || senderId == DirectThread.VOX_OFFICIAL_SENDER_ID) return senderName
+        return LiveDisplayNameRegistry.resolve(senderId, senderName)
+    }
     fun isNameHiddenFor(viewerUid: String): Boolean = hideSenderName && senderId != viewerUid
     fun isHiddenFor(viewerUid: String): Boolean = viewerUid.isNotBlank() && hiddenByUserIds.contains(viewerUid)
     fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
@@ -2224,6 +2305,9 @@ data class ProfilePost(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun resolvedAuthorName(): String = LiveDisplayNameRegistry.resolve(authorId, authorName)
+    fun resolvedSharedFromAuthorName(): String =
+        LiveDisplayNameRegistry.resolve(sharedFromAuthorId, sharedFromAuthorName)
     fun isLikedBy(uid: String): Boolean = likedByUserIds.contains(uid)
     fun hasReacted(emoji: String, uid: String): Boolean =
         reactionsByEmoji[emoji]?.contains(uid) == true
@@ -2444,6 +2528,9 @@ data class PostComment(
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun resolvedAuthorName(): String = LiveDisplayNameRegistry.resolve(authorId, authorName)
+    fun resolvedReplyToAuthorName(): String =
+        LiveDisplayNameRegistry.resolve(replyToAuthorId, replyToAuthorName)
 
     fun userReaction(uid: String): String? =
         reactionsByUserId[uid]?.takeIf { it.isNotBlank() }
@@ -2473,7 +2560,7 @@ enum class PointTransactionType(val label: String) {
     BUY_PTT_ITEM("Custom PTT Theme / Walkie Chirp"),
     BUY_SPOTLIGHT_FRAME("24h Neon Spotlight Frame (5 pts)"),
     DAILY_STREAK_BONUS("7-Day Login Streak (+0.5 pt)"),
-    REFERRAL_BONUS("Invite-a-Friend Bonus (+2 pts)"),
+    REFERRAL_BONUS("Invite-a-Friend Bonus (+1 pt)"),
     UNLOCK_DM("Paid Private Message (\$5)"),
     PRO_MEMBERSHIP("VOX Pro (\$7.99/mo)"),
     VIP_PRO_MEMBERSHIP("VIP Pro (\$15.99/mo)"),
@@ -2976,10 +3063,25 @@ data class ReferralRecord(
     val accountVerified: Boolean = false,
     val firstPttSent: Boolean = false,
     val bonusClaimed: Boolean = false,
-    val bonusPointsEach: Int = 2,
+    val inviterPointCredited: Boolean = false,
+    val bonusPointsEach: Int = 1,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isJoined(): Boolean = bonusClaimed || accountVerified
+
+    companion object {
+        const val POINTS_PER_INVITE = 1L
+        const val MAX_INVITE_REWARD_POINTS = 3L
+        const val MILESTONE_10_COUNT = 10
+        const val MILESTONE_10_PRO_DAYS = 2
+        const val MILESTONE_10_PRO_MILLIS = 2L * 24L * 60L * 60L * 1000L
+        const val MILESTONE_25_COUNT = 25
+        const val MILESTONE_25_PRO_DAYS = 7
+        const val MILESTONE_25_PRO_MILLIS = 7L * 24L * 60L * 60L * 1000L
+        const val MAX_REWARDABLE_INVITES = 25
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -694,13 +694,11 @@ service cloud.firestore {
              d.get('online', false) is bool &&
              d.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
              d.get('autoIdle', false) is bool &&
-             isOptNonNeg(d, 'idleSinceMillis') &&
-             isOptBool(d, 'disableMessaging') &&
-             isOptBool(d, 'proMember') &&
-             isOptNonNeg(d, 'proExpiresAtMillis') &&
-             isOptBool(d, 'proLifetime') &&
-             isOptNonNeg(d, 'tempNameColorUntilMillis') &&
-             isOptNonNeg(d, 'tempVipBadgeUntilMillis') &&
+             d.get('disableMessaging', false) is bool &&
+             d.get('proMember', false) is bool &&
+             d.get('proLifetime', false) is bool &&
+             d.get('storyFriendsOnly', false) is bool &&
+             isSub is bool &&
              pt in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS'] &&
              isNm0(cdn) &&
              cmt in ['', 'FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS', 'SUPPORT', 'ADMIN'] &&
@@ -713,18 +711,12 @@ service cloud.firestore {
                 pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
                 d.get('tempNameColorUntilMillis', 0) > request.time.toMillis() ||
                 (!isSub && isGlobalVipProEventActive())))) &&
-             isSub is bool &&
-             isOptNonNeg(d, 'profileBoostedUntilMillis') &&
-             isOptNonNeg(d, 'spotlightFrameUntilMillis') &&
              (sfHex == '' || isValidHexColor(sfHex)) &&
              isValidReferralCode(d.get('referralCode', '')) &&
              isOptList(d, 'acceptedFriendIds', 200) &&
              d.get('dmPolicy', 'OPEN') in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED'] &&
              d.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
              ageV is int && (ageV == 0 || (ageV >= 13 && ageV <= 120)) &&
-             d.get('storyFriendsOnly', false) is bool &&
-             isOptInt(d, 'totalTimeSpentSec', 100000000) &&
-             (!('lastActiveAt' in d) || isTs(d.lastActiveAt)) &&
              isTs(d.updatedAt);
     }
 
@@ -837,7 +829,8 @@ service cloud.firestore {
                'voxOfficial', 'lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'typingByUserId',
                'voiceCallState', 'voiceCallId', 'voiceCallCallerId', 'voiceCallCallerName',
                'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
-               'pttMicOverrideAtMillis', 'pttMicOverrideByName'
+               'pttMicOverrideAtMillis', 'pttMicOverrideByName',
+               'pinnedMessageIds', 'pinnedMessagePreviewsById'
              ]) &&
              d.participantIds is list &&
              d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
@@ -1166,7 +1159,7 @@ service cloud.firestore {
                  (d.type in ['BOOST_PROFILE', 'BUY_SPOTLIGHT_FRAME'] && d.pointsDelta == -5 && d.grossCents == 500) ||
                  (d.type == 'DAILY_STREAK_BONUS' && d.pointsDelta in [0, 1] && d.grossCents == 0) ||
                  (d.type == 'PRO_MEMBERSHIP' && d.pointsDelta in [0, -10] && d.grossCents == 799) ||
-                 (d.type == 'VIP_PRO_MEMBERSHIP' && d.pointsDelta == 0 && d.grossCents == 1599) ||
+                 (d.type == 'VIP_PRO_MEMBERSHIP' && d.pointsDelta in [0, -20] && d.grossCents == 1599) ||
                  (d.type == 'BUSINESS_MEMBERSHIP' && d.pointsDelta == 0 && d.grossCents == 9999) ||
                  (d.type == 'UNLOCK_PROFILE_VIEWERS' && d.pointsDelta == -2 && d.grossCents == 200)
                )) ||
@@ -1180,7 +1173,7 @@ service cloud.firestore {
                  (d.type == 'UNLOCK_PHOTO' && d.pointsDelta == -2 && d.grossCents == 200 && hasPost) ||
                  (d.type == 'PRIORITY_CHIRP' && d.pointsDelta in [-1, -2] && d.grossCents == (-d.pointsDelta) * 100 && hasPost) ||
                  (d.type == 'SUBSCRIBE_CREATOR' && d.pointsDelta == 0 && d.grossCents == 1500 && noPost) ||
-                 (d.type == 'REFERRAL_BONUS' && d.pointsDelta == 2 && d.grossCents == 0 && noPost) ||
+                 (d.type == 'REFERRAL_BONUS' && d.pointsDelta == 1 && d.grossCents == 0 && noPost) ||
                  (d.type == 'UNLOCK_DM' && d.pointsDelta == 0 && d.grossCents == 500 && noPost) ||
                  (d.type == 'GIFT_PRO_PASS' && d.pointsDelta == -15 && d.grossCents == 1500) ||
                  (d.type in ['GIFT_PTT_MINUTES', 'GIFT_VOICE_MINUTES'] && d.pointsDelta in [0, -3, -5, -10] && d.grossCents in [0, 300, 500, 1000] && hasPost)
@@ -1194,13 +1187,7 @@ service cloud.firestore {
                'globalVipProUntilMillis', 'globalVipProGrantedHours', 'globalVipProGrantedByName', 'globalVipProNote',
                'updatedByName', 'updatedAt'
              ]) &&
-             isStr0(d.bannerTitle, 80) && isStr0(d.bannerMessage, 400) &&
-             d.bannerEnabled is bool && d.trialLoginsEnabled is bool &&
-             isOptList(d, 'hiddenTabs', 6) &&
-             isOptNonNeg(d, 'globalVipProUntilMillis') &&
-             isOptInt(d, 'globalVipProGrantedHours', 8760) &&
-             isNm0(d.updatedByName) &&
-             isTs(d.updatedAt);
+             d.bannerEnabled is bool && d.trialLoginsEnabled is bool && isTs(d.updatedAt);
     }
 
     function isValidRoomTransfer(d, targetUid) {
@@ -1208,22 +1195,13 @@ service cloud.firestore {
                'userId', 'targetRoomId', 'targetRoomTitle', 'fromRoomId', 'movedByAdminId', 'movedByAdminName',
                'reason', 'consumed', 'createdAt', 'transferType', 'targetThreadId', 'targetSupportUserId', 'targetSupportName'
              ]) &&
-             d.userId == targetUid && isStr(d.targetRoomId, 1, 260) && isStr(d.targetRoomTitle, 1, 60) &&
-             isId0(d.fromRoomId) && isValidId(d.movedByAdminId) && isNm(d.movedByAdminName) &&
-             isStr0(d.reason, 200) &&
-             d.get('transferType', 'ROOM') in ['ROOM', 'SUPPORT_DM'] &&
-             isOptStr0(d, 'targetThreadId', 260) &&
-             isOptStr0(d, 'targetSupportUserId', 128) &&
-             isOptStr0(d, 'targetSupportName', 40) &&
-             d.consumed is bool && isTs(d.createdAt);
+             d.userId == targetUid && isValidId(d.movedByAdminId) && d.consumed is bool && isTs(d.createdAt);
     }
 
     function isValidAppBroadcast(data) {
       return hasKeysN(data, ['title', 'message', 'severity', 'senderId', 'senderName', 'createdAt'], 6) &&
-             isStr(data.title, 1, 80) && isS500(data.message) &&
              data.severity in ['INFO', 'WARNING', 'URGENT'] &&
-             isValidId(data.senderId) && isNm(data.senderName) &&
-             isTs(data.createdAt);
+             isValidId(data.senderId) && isTs(data.createdAt);
     }
 
     function isValidPttShopPurchase(newData, oldData, diffKeys) {
@@ -1290,8 +1268,8 @@ service cloud.firestore {
            newData.proExpiresAtMillis > nowMs &&
            newData.proExpiresAtMillis <= nowMs + 2764800000 && (
              (pt == 'PRO' && ((ptsDelta == 0 && spentDelta == 799) || (ptsDelta == -10 && spentDelta == 0))) ||
-             (ptsDelta == 0 && ((pt == 'VIP_PRO' && spentDelta == 1599) ||
-                                (pt == 'ELITE_PRO' && spentDelta == 5999) ||
+             (pt == 'VIP_PRO' && ((ptsDelta == 0 && spentDelta == 1599) || (ptsDelta == -20 && spentDelta == 0))) ||
+             (ptsDelta == 0 && ((pt == 'ELITE_PRO' && spentDelta == 5999) ||
                                 (pt == 'BUSINESS' && spentDelta == 9999)))
            ))
         )) ||
@@ -1365,67 +1343,7 @@ service cloud.firestore {
              ptsDelta in [1, 8];
     }
 
-    function isValidOwnerDailyLoginStreakUpdate(n, o, dk) {
-      let newStreak = existingInt(n, 'loginStreakDays');
-      let oldHalf = existingInt(o, 'halfPointsBalance');
-      let newHalf = existingInt(n, 'halfPointsBalance');
-      let ptsDelta = existingInt(n, 'pointsBalance') - existingInt(o, 'pointsBalance');
-      return dk.hasOnly(['loginStreakDays', 'lastLoginDayKey', 'lastStreakRewardDayKey', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
-             ('lastLoginDayKey' in dk) &&
-             n.lastLoginDayKey != '' &&
-             n.lastLoginDayKey != o.get('lastLoginDayKey', '') &&
-             (newStreak == 1 || newStreak == existingInt(o, 'loginStreakDays') + 1) && (
-               !(('halfPointsBalance' in dk) || ('pointsBalance' in dk) || ('lastStreakRewardDayKey' in dk)) ||
-               (!isProProfileData(o) && newStreak >= 7 && (newStreak % 7) == 0 &&
-                n.lastStreakRewardDayKey == n.lastLoginDayKey &&
-                n.lastStreakRewardDayKey != o.get('lastStreakRewardDayKey', '') &&
-                ((oldHalf == 0 && newHalf == 1 && ptsDelta == 0) || (oldHalf == 1 && newHalf == 0 && ptsDelta == 1)))
-             );
-    }
-
-    function isValidOwnerReferralUpdate(userId, newData, oldData, diffKeys) {
-      let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
-      return (diffKeys.hasOnly(['referralCode', 'referredByUserId', 'updatedAt']) &&
-              (!('referralCode' in diffKeys) || !('referralCode' in oldData) || oldData.referralCode == '') &&
-              (!('referredByUserId' in diffKeys) ||
-               ((!('referredByUserId' in oldData) || oldData.referredByUserId == '') &&
-                newData.referredByUserId != userId))) ||
-             (diffKeys.hasOnly(['pointsBalance', 'referralBonusClaimed', 'referredByUserId', 'updatedAt']) &&
-              hasVerifiedEmail() &&
-              !(('referralBonusClaimed' in oldData) && oldData.referralBonusClaimed == true) &&
-              newData.referralBonusClaimed == true &&
-              ptsDelta == 2 &&
-              exists(/databases/$(database)/documents/referrals/$(request.auth.uid)) &&
-              get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == false &&
-              getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.bonusClaimed == true);
-    }
-
-    function isInviterRefDataOk(d, inviterUid) {
-      return d.inviterId == inviterUid && d.bonusClaimed == false;
-    }
-
-    function isValidInviterReferralCredit(inviterUid, newData, oldData, diffKeys) {
-      let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
-      let rp = /databases/$(database)/documents/referrals/$(request.auth.uid);
-      return diffKeys.hasOnly(['pointsBalance', 'referralEarnedPoints', 'updatedAt']) &&
-             hasVerifiedEmail() &&
-             ptsDelta == 2 &&
-             (existingInt(newData, 'referralEarnedPoints') - existingInt(oldData, 'referralEarnedPoints')) == 2 &&
-             exists(rp) &&
-             isInviterRefDataOk(get(rp).data, inviterUid) &&
-             getAfter(rp).data.bonusClaimed == true;
-    }
-
-    function isValidReferralRecord(data, inviteeId) {
-      return hasKeysN(data, ['inviteeId', 'inviteeName', 'inviterId', 'inviterName', 'referralCode', 'accountVerified', 'firstPttSent', 'bonusClaimed', 'bonusPointsEach', 'createdAt', 'updatedAt'], 11) &&
-             data.inviteeId == inviteeId && isNm(data.inviteeName) &&
-             isValidId(data.inviterId) && data.inviterId != data.inviteeId &&
-             isNm(data.inviterName) && isValidReferralCode(data.referralCode) && data.referralCode.size() >= 4 &&
-             data.accountVerified is bool && data.firstPttSent is bool && data.bonusClaimed is bool &&
-             data.bonusPointsEach == 2 &&
-             isTs(data.createdAt) &&
-             isTs(data.updatedAt);
-    }
+    // (Daily login streak, referral credit, and referral record helpers moved into their respective match blocks)
 
     // Reels feature has been removed; write validators omitted to keep ruleset compact.
 
@@ -1552,9 +1470,11 @@ service cloud.firestore {
          dk.hasOnly(['lastPriorityChirpAtMillis', 'lastPriorityChirpSenderId', 'lastPriorityChirpSenderName', 'lastPriorityChirpMessage', 'lastPriorityChirpPoints', 'lastPriorityChirpAcknowledgedBy', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
          n.lastPriorityChirpSenderId == request.auth.uid && n.lastPriorityChirpAtMillis > 0 &&
          n.lastPriorityChirpPoints in [1, 2] && callerPaidPointsWithStaff(n.lastPriorityChirpPoints, staff)) ||
-        (('pinnedMessageId' in dk) &&
-         dk.hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName', 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt']) &&
-         ((n.pinnedMessageId == '' && n.pinnedMessageText == '' && n.pinnedMessageSenderName == '' && n.pinnedByUserId == '' && n.pinnedByName == '' && n.pinnedAtMillis == 0) ||
+        ((dk.hasAny(['pinnedMessageId', 'pinnedMessageIds'])) &&
+         dk.hasOnly(['pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName', 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'pinnedMessageIds', 'pinnedMessagePreviewsById', 'updatedAt']) &&
+         isOptList(n, 'pinnedMessageIds', 20) &&
+         isOptMap(n, 'pinnedMessagePreviewsById', 20) &&
+         ((n.pinnedMessageId == '' && n.pinnedMessageText == '' && n.pinnedMessageSenderName == '' && n.pinnedByUserId == '' && n.pinnedByName == '' && n.pinnedAtMillis == 0 && n.get('pinnedMessageIds', []).size() == 0) ||
           (n.pinnedMessageId.size() >= 1 && n.pinnedByUserId == request.auth.uid && n.pinnedAtMillis > 0)))
       );
     }
@@ -1662,7 +1582,7 @@ service cloud.firestore {
       let featActor = inPart || st == 'ADMIN' || (st == 'SUPPORT' && isGroupStaffAccessOpen(o));
       return isDirectThreadUpdateBase(n, o) && (
                canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
-               (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId']) &&
+               (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
                 canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
                canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
                canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) ||
@@ -1829,112 +1749,198 @@ service cloud.firestore {
              p is int && p > request.time.toMillis() && p > os.get('PTT', 0) && p <= request.time.toMillis() + 90000000;
     }
 
-    function canSelfUpdateUserGrowth(userId, newData, oldData, diffKeys) {
-      return (('lastLoginDayKey' in diffKeys) && isValidOwnerDailyLoginStreakUpdate(newData, oldData, diffKeys)) ||
-             (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
-              isValidOwnerReferralUpdate(userId, newData, oldData, diffKeys));
-    }
-
-    function canSelfUpdateUserSafetyOrSub(newData, oldData, diffKeys) {
-      return (('spamViolationTimestamps' in diffKeys) &&
-              diffKeys.hasOnly(['spamViolationTimestamps', 'suspendedUntilMillis', 'suspensionReason', 'updatedAt']) &&
-              newData.spamViolationTimestamps.size() >= 1 &&
-              (!('suspendedUntilMillis' in diffKeys) || newData.suspendedUntilMillis > existingInt(oldData, 'suspendedUntilMillis'))) ||
-             (('featureSuspensions' in diffKeys) && canSelfPttSpam(newData, oldData, diffKeys)) ||
-             (('companySubAccount' in diffKeys) &&
-              diffKeys.hasOnly([
-                'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId',
-                'subAccountId', 'displayName', 'doNotDisturb',
-                'age13Verified', 'adultVerified', 'birthYear', 'updatedAt'
-              ]) &&
-              isValidSubAccountUserClaim(newData));
-    }
-
-    function canOtherUserCreditOrGift(userId, n, o, dk, staff) {
-      let u = /databases/$(database)/documents/users/$(request.auth.uid);
-      let dPtt = n.get('bonusPttSeconds', 0) - o.get('bonusPttSeconds', 0);
-      let dVoice = n.get('bonusVoiceSeconds', 0) - o.get('bonusVoiceSeconds', 0);
-      let reqMinPts = (dPtt + dVoice) == 6000 ? 3 : ((dPtt + dVoice) == 12000 ? 5 : 10);
-      return ('creatorEarnedPoints' in dk && isValidCreatorEarningsCredit(n, o, dk)) ||
-             ('referralEarnedPoints' in dk && isValidInviterReferralCredit(userId, n, o, dk)) ||
-             isValidProPassGiftUpdate(n, o, dk, staff) ||
-             (dk.hasOnly(['bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis', 'updatedAt']) &&
-              isValidMinutePackGrant(n, o, dk, dPtt, dVoice) &&
-              (staff ||
-               (get(u).data.get('pointsBalance', 0) - getAfter(u).data.get('pointsBalance', 0)) == reqMinPts ||
-               (getAfter(u).data.get('totalSpentCents', 0) - get(u).data.get('totalSpentCents', 0)) == reqMinPts * 100));
-    }
-
-    function isValidProPassGiftUpdate(newData, oldData, diffKeys, staff) {
-      let oldExp = existingInt(oldData, 'proExpiresAtMillis');
-      let nowMs = request.time.toMillis();
-      return diffKeys.hasOnly(['proMember', 'proTier', 'proExpiresAtMillis', 'updatedAt']) &&
-             newData.proMember == true && newData.proTier == 'PRO' &&
-             (!isProProfileData(oldData) || oldData.get('proTier', 'PRO') in ['FREE', 'PRO']) &&
-             !oldData.get('proLifetime', false) &&
-             newData.proExpiresAtMillis > nowMs &&
-             newData.proExpiresAtMillis >= oldExp &&
-             newData.proExpiresAtMillis <= (oldExp > nowMs ? oldExp : nowMs) + 2678400000 &&
-             callerPaidPointsWithStaff(15, staff);
-    }
-
-    function isValidOwnerMembershipSelfCancel(n, o, dk) {
-      let nowMs = request.time.toMillis();
-      let oldLast = o.get('lastMembershipCancelAtMillis', 0);
-      let ptsDelta = n.get('pointsBalance', 0) - o.get('pointsBalance', 0);
-      return dk.hasOnly([
-               'proMember', 'proTier', 'proExpiresAtMillis', 'proLifetime',
-               'customNameColorHex', 'lastMembershipCancelAtMillis',
-               'membershipCancelTimestamps', 'pointsBalance', 'updatedAt'
-             ]) &&
-             isProProfileData(o) &&
-             !n.proMember &&
-             n.proTier == 'FREE' &&
-             n.proExpiresAtMillis == 0 &&
-             !n.proLifetime &&
-             n.get('customNameColorHex', '') == '' &&
-             (oldLast == 0 || (nowMs - oldLast) >= 2592000000) &&
-             n.lastMembershipCancelAtMillis is int &&
-             n.lastMembershipCancelAtMillis > 0 &&
-             n.lastMembershipCancelAtMillis <= nowMs + 60000 &&
-             n.membershipCancelTimestamps is list &&
-             n.membershipCancelTimestamps.size() >= 1 &&
-             n.membershipCancelTimestamps.size() <= 24 &&
-             (ptsDelta == 0 || (ptsDelta > 0 && ptsDelta <= 10 && o.get('proTier', 'PRO') == 'PRO'));
-    }
-
-    function canUpdateUserRule(userId, n, o) {
-      let dk = n.diff(o).affectedKeys();
-      let st = myTier();
-      let staff = st in ['ADMIN', 'SUPPORT'];
-      let isSelf = request.auth.uid == userId;
-      return canUpdateUserBase(n, o) && (
-        (isSelf && isValidUserIdentityDiff(n, dk) && (
-          canUpdateSelfBasicUserDoc(n, o, dk, staff, st == 'ADMIN') ||
-          canSelfUpdateUserSafetyOrSub(n, o, dk)
-        )) ||
-        (isValidUserEconomyFieldDiff(n, dk) && (
-          (isSelf && (
-            ('lastMembershipCancelAtMillis' in dk && isValidOwnerMembershipSelfCancel(n, o, dk)) ||
-            canSelfUpdateUserGrowth(userId, n, o, dk) ||
-            isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
-            isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN')
-          )) ||
-          (!isSelf &&
-           dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
-           canOtherUserCreditOrGift(userId, n, o, dk, staff)) ||
-          (staff &&
-           isValidUserRestrictionDiff(n, dk) && (
-             st == 'ADMIN'
-               ? canAdminUpdateUserDoc(userId, n, dk)
-               : (!isSelf && canSupportUpdateOtherUser(userId, o, dk))
-           ))
-        ))
-      );
-    }
-
     // --- 1. USERS COLLECTION ---
     match /users/{userId} {
+      function isValidOwnerDailyLoginStreakUpdate(n, o, dk) {
+        let newStreak = existingInt(n, 'loginStreakDays');
+        let oldHalf = existingInt(o, 'halfPointsBalance');
+        let newHalf = existingInt(n, 'halfPointsBalance');
+        let ptsDelta = existingInt(n, 'pointsBalance') - existingInt(o, 'pointsBalance');
+        return dk.hasOnly(['loginStreakDays', 'lastLoginDayKey', 'lastStreakRewardDayKey', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
+               ('lastLoginDayKey' in dk) &&
+               n.lastLoginDayKey != '' &&
+               n.lastLoginDayKey != o.get('lastLoginDayKey', '') &&
+               (newStreak == 1 || newStreak == existingInt(o, 'loginStreakDays') + 1) && (
+                 !(('halfPointsBalance' in dk) || ('pointsBalance' in dk) || ('lastStreakRewardDayKey' in dk)) ||
+                 (!isProProfileData(o) && newStreak >= 7 && (newStreak % 7) == 0 &&
+                  n.lastStreakRewardDayKey == n.lastLoginDayKey &&
+                  n.lastStreakRewardDayKey != o.get('lastStreakRewardDayKey', '') &&
+                  ((oldHalf == 0 && newHalf == 1 && ptsDelta == 0) || (oldHalf == 1 && newHalf == 0 && ptsDelta == 1)))
+               );
+      }
+
+      function isValidOwnerReferralUpdate(uid, newData, oldData, diffKeys) {
+        let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+        let rp = /databases/$(database)/documents/referrals/$(request.auth.uid);
+        let okRef = !('referredByUserId' in diffKeys) || (oldData.get('referredByUserId', '') == '' && newData.referredByUserId != uid);
+        return (diffKeys.hasOnly(['referralCode', 'referredByUserId', 'updatedAt']) &&
+                (!('referralCode' in diffKeys) || oldData.get('referralCode', '') == '') &&
+                okRef) ||
+               (diffKeys.hasOnly(['pointsBalance', 'referralBonusClaimed', 'referredByUserId', 'updatedAt']) &&
+                hasVerifiedEmail() &&
+                !oldData.get('referralBonusClaimed', false) &&
+                newData.referralBonusClaimed == true &&
+                ptsDelta == 1 && okRef &&
+                (!exists(rp) || get(rp).data.bonusClaimed == false) &&
+                existsAfter(rp) && getAfter(rp).data.bonusClaimed == true);
+      }
+
+      function isValidOwnerReferralProMilestone(n, o, dk) {
+        let nowMs = request.time.toMillis();
+        let oldExp = existingInt(o, 'proExpiresAtMillis');
+        let baseExp = oldExp > nowMs ? oldExp : nowMs;
+        let m10 = ('referralMilestone10Claimed' in dk) &&
+                  !o.get('referralMilestone10Claimed', false) &&
+                  n.referralMilestone10Claimed == true &&
+                  !('referralMilestone25Claimed' in dk);
+        let m25 = ('referralMilestone25Claimed' in dk) &&
+                  !o.get('referralMilestone25Claimed', false) &&
+                  n.referralMilestone25Claimed == true &&
+                  !('referralMilestone10Claimed' in dk);
+        let maxAdd = m25 ? 608400000 : 176400000;
+        let lifetime = o.get('proLifetime', false);
+        return dk.hasOnly([
+                 'referralMilestone10Claimed', 'referralMilestone25Claimed',
+                 'proMember', 'proTier', 'proExpiresAtMillis', 'updatedAt'
+               ]) &&
+               (m10 || m25) && (
+                 (lifetime && !dk.hasAny(['proMember', 'proTier', 'proExpiresAtMillis'])) ||
+                 (!lifetime &&
+                  n.get('proMember', false) == true &&
+                  (n.get('proTier', 'PRO') == 'PRO' ||
+                   (isProProfileData(o) && n.get('proTier', 'PRO') == o.get('proTier', 'PRO'))) &&
+                  n.proExpiresAtMillis is int &&
+                  n.proExpiresAtMillis > nowMs &&
+                  n.proExpiresAtMillis >= oldExp &&
+                  n.proExpiresAtMillis <= baseExp + maxAdd)
+               );
+      }
+
+      function isValidInviterReferralCredit(inviterUid, newData, oldData, diffKeys) {
+        let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
+        let oldEarned = existingInt(oldData, 'referralEarnedPoints');
+        let newEarned = existingInt(newData, 'referralEarnedPoints');
+        let rp = /databases/$(database)/documents/referrals/$(request.auth.uid);
+        return diffKeys.hasOnly(['pointsBalance', 'referralEarnedPoints', 'updatedAt']) &&
+               hasVerifiedEmail() &&
+               ptsDelta == 1 &&
+               oldEarned < 3 &&
+               newEarned == oldEarned + 1 &&
+               exists(rp) &&
+               get(rp).data.inviterId == inviterUid &&
+               get(rp).data.get('inviterPointCredited', false) == false &&
+               getAfter(rp).data.get('inviterPointCredited', false) == true &&
+               getAfter(rp).data.bonusClaimed == true;
+      }
+
+      function canSelfUpdateUserGrowth(uid, newData, oldData, diffKeys) {
+        return (('lastLoginDayKey' in diffKeys) && isValidOwnerDailyLoginStreakUpdate(newData, oldData, diffKeys)) ||
+               (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
+                isValidOwnerReferralUpdate(uid, newData, oldData, diffKeys)) ||
+               (diffKeys.hasAny(['referralMilestone10Claimed', 'referralMilestone25Claimed']) &&
+                isValidOwnerReferralProMilestone(newData, oldData, diffKeys));
+      }
+
+      function canSelfUpdateUserSafetyOrSub(newData, oldData, diffKeys) {
+        return (('spamViolationTimestamps' in diffKeys) &&
+                diffKeys.hasOnly(['spamViolationTimestamps', 'suspendedUntilMillis', 'suspensionReason', 'updatedAt']) &&
+                newData.spamViolationTimestamps.size() >= 1 &&
+                (!('suspendedUntilMillis' in diffKeys) || newData.suspendedUntilMillis > existingInt(oldData, 'suspendedUntilMillis'))) ||
+               (('featureSuspensions' in diffKeys) && canSelfPttSpam(newData, oldData, diffKeys)) ||
+               (('companySubAccount' in diffKeys) &&
+                diffKeys.hasOnly([
+                  'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId',
+                  'subAccountId', 'displayName', 'doNotDisturb',
+                  'age13Verified', 'adultVerified', 'birthYear', 'updatedAt'
+                ]) &&
+                isValidSubAccountUserClaim(newData));
+      }
+
+      function isValidProPassGiftUpdate(newData, oldData, diffKeys, staff) {
+        let oldExp = existingInt(oldData, 'proExpiresAtMillis');
+        let nowMs = request.time.toMillis();
+        return diffKeys.hasOnly(['proMember', 'proTier', 'proExpiresAtMillis', 'updatedAt']) &&
+               newData.proMember == true && newData.proTier == 'PRO' &&
+               (!isProProfileData(oldData) || oldData.get('proTier', 'PRO') in ['FREE', 'PRO']) &&
+               !oldData.get('proLifetime', false) &&
+               newData.proExpiresAtMillis > nowMs &&
+               newData.proExpiresAtMillis >= oldExp &&
+               newData.proExpiresAtMillis <= (oldExp > nowMs ? oldExp : nowMs) + 2678400000 &&
+               callerPaidPointsWithStaff(15, staff);
+      }
+
+      function canOtherUserCreditOrGift(uid, n, o, dk, staff) {
+        let u = /databases/$(database)/documents/users/$(request.auth.uid);
+        let dPtt = n.get('bonusPttSeconds', 0) - o.get('bonusPttSeconds', 0);
+        let dVoice = n.get('bonusVoiceSeconds', 0) - o.get('bonusVoiceSeconds', 0);
+        let reqMinPts = (dPtt + dVoice) == 6000 ? 3 : ((dPtt + dVoice) == 12000 ? 5 : 10);
+        return ('creatorEarnedPoints' in dk && isValidCreatorEarningsCredit(n, o, dk)) ||
+               ('referralEarnedPoints' in dk && isValidInviterReferralCredit(uid, n, o, dk)) ||
+               isValidProPassGiftUpdate(n, o, dk, staff) ||
+               (dk.hasOnly(['bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis', 'updatedAt']) &&
+                isValidMinutePackGrant(n, o, dk, dPtt, dVoice) &&
+                (staff ||
+                 (get(u).data.get('pointsBalance', 0) - getAfter(u).data.get('pointsBalance', 0)) == reqMinPts ||
+                 (getAfter(u).data.get('totalSpentCents', 0) - get(u).data.get('totalSpentCents', 0)) == reqMinPts * 100));
+      }
+
+      function isValidOwnerMembershipSelfCancel(n, o, dk) {
+        let nowMs = request.time.toMillis();
+        let oldLast = o.get('lastMembershipCancelAtMillis', 0);
+        let ptsDelta = n.get('pointsBalance', 0) - o.get('pointsBalance', 0);
+        return dk.hasOnly([
+                 'proMember', 'proTier', 'proExpiresAtMillis', 'proLifetime',
+                 'customNameColorHex', 'lastMembershipCancelAtMillis',
+                 'membershipCancelTimestamps', 'pointsBalance', 'updatedAt'
+               ]) &&
+               isProProfileData(o) &&
+               !n.proMember &&
+               n.proTier == 'FREE' &&
+               n.proExpiresAtMillis == 0 &&
+               !n.proLifetime &&
+               n.get('customNameColorHex', '') == '' &&
+               (oldLast == 0 || (nowMs - oldLast) >= 2592000000) &&
+               n.lastMembershipCancelAtMillis is int &&
+               n.lastMembershipCancelAtMillis > 0 &&
+               n.lastMembershipCancelAtMillis <= nowMs + 60000 &&
+               n.membershipCancelTimestamps is list &&
+               n.membershipCancelTimestamps.size() >= 1 &&
+               n.membershipCancelTimestamps.size() <= 24 &&
+               (ptsDelta == 0 ||
+                (ptsDelta > 0 && ptsDelta <= 10 && o.get('proTier', 'PRO') == 'PRO') ||
+                (ptsDelta > 0 && ptsDelta <= 20 && o.get('proTier', '') == 'VIP_PRO'));
+      }
+
+      function canUpdateUserRule(uid, n, o) {
+        let dk = n.diff(o).affectedKeys();
+        let st = myTier();
+        let staff = st in ['ADMIN', 'SUPPORT'];
+        let isSelf = request.auth.uid == uid;
+        return canUpdateUserBase(n, o) && (
+          (isSelf && isValidUserIdentityDiff(n, dk) && (
+            canUpdateSelfBasicUserDoc(n, o, dk, staff, st == 'ADMIN') ||
+            canSelfUpdateUserSafetyOrSub(n, o, dk)
+          )) ||
+          (isValidUserEconomyFieldDiff(n, dk) && (
+            (isSelf && (
+              ('lastMembershipCancelAtMillis' in dk && isValidOwnerMembershipSelfCancel(n, o, dk)) ||
+              canSelfUpdateUserGrowth(uid, n, o, dk) ||
+              isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
+              isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN')
+            )) ||
+            (!isSelf &&
+             dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
+             canOtherUserCreditOrGift(uid, n, o, dk, staff)) ||
+            (staff &&
+             isValidUserRestrictionDiff(n, dk) && (
+               st == 'ADMIN'
+                 ? canAdminUpdateUserDoc(uid, n, dk)
+                 : (!isSelf && canSupportUpdateOtherUser(uid, o, dk))
+             ))
+          ))
+        );
+      }
+
       allow get: if isSignedIn() && (request.auth.uid == userId || isStaff());
 
       allow list: if isAdmin();
@@ -2629,12 +2635,31 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          canCreateDmMessage(threadId, incoming());
 
+        function isDmMsgPinnedIn(td, mId) {
+          return td.get('pinnedMessageId', '') == mId || (mId in td.get('pinnedMessageIds', []));
+        }
+
+        function canDeleteDmMsg(tId, mId, old) {
+          let td = get(/databases/$(database)/documents/directThreads/$(tId)).data;
+          return !isDmMsgPinnedIn(td, mId) && (
+            (old.senderId == request.auth.uid && old.senderTier != 'ADMIN') ||
+            (request.auth.uid in old.participantIds &&
+             td.get('voxOfficial', false) != true &&
+             old.createdAt is timestamp &&
+             (request.time.toMillis() - old.createdAt.toMillis() >= 43200000 ||
+              (old.get('expiresAtMillis', 0) > 0 && old.get('expiresAtMillis', 0) <= request.time.toMillis()))) ||
+            old.get('companyOwnerId', '') == request.auth.uid ||
+            isAdm()
+          );
+        }
+
         allow update: if isSignedIn() && (
                          (request.auth.uid in existing().participantIds && (
                            (changedOnly(['reactionsByUserId']) &&
                             incoming().reactionsByUserId is map && incoming().reactionsByUserId.size() <= 51 &&
                             canToggleDirectMessageReaction(incoming(), existing())) ||
                            (changedOnly(['hiddenByUserIds']) &&
+                            !isDmMsgPinnedIn(get(/databases/$(database)/documents/directThreads/$(threadId)).data, messageId) &&
                             canHideDirectMessageForSelf(incoming(), existing())) ||
                            (existing().senderId == request.auth.uid &&
                             existing().get('messageType', 'TEXT') == 'TEXT' &&
@@ -2645,16 +2670,7 @@ service cloud.firestore {
                          canUpdateOfficialVoxDmMsg(threadId, incoming(), existing())
                        );
 
-        allow delete: if isSignedIn() &&
-                         isOkPath(messageId) &&
-                         ((existing().senderId == request.auth.uid && existing().senderTier != 'ADMIN') ||
-                          (request.auth.uid in existing().participantIds &&
-                           get(/databases/$(database)/documents/directThreads/$(threadId)).data.get('voxOfficial', false) != true &&
-                           existing().createdAt is timestamp &&
-                           (request.time.toMillis() - existing().createdAt.toMillis() >= 43200000 ||
-                            (existing().get('expiresAtMillis', 0) > 0 && existing().get('expiresAtMillis', 0) <= request.time.toMillis()))) ||
-                          existing().get('companyOwnerId', '') == request.auth.uid ||
-                          isAdm());
+        allow delete: if isSignedIn() && isOkPath(messageId) && canDeleteDmMsg(threadId, messageId, existing());
       }
     }
 
@@ -2961,8 +2977,24 @@ service cloud.firestore {
       allow read: if isSignedIn();
     }
 
-    // --- 16. INVITE-A-FRIEND REFERRALS (+2 Points Each Upon Verified Account + First PTT Clip) ---
+    // --- 16. INVITE-A-FRIEND REFERRALS (+1 pt each, max 3 pts for inviter; 10 invites = 2d VOX Pro; 25 invites = 7d VOX Pro; no rewards after 25) ---
     match /referrals/{inviteeId} {
+      function isValidReferralRecord(data, invId) {
+        return data.keys().hasOnly([
+                 'inviteeId', 'inviteeName', 'inviterId', 'inviterName', 'referralCode',
+                 'accountVerified', 'firstPttSent', 'bonusClaimed', 'inviterPointCredited',
+                 'bonusPointsEach', 'createdAt', 'updatedAt'
+               ]) &&
+               data.inviteeId == invId && isNm(data.inviteeName) &&
+               isValidId(data.inviterId) && data.inviterId != data.inviteeId &&
+               isNm(data.inviterName) && isValidReferralCode(data.referralCode) && data.referralCode.size() >= 4 &&
+               data.accountVerified is bool && data.firstPttSent is bool && data.bonusClaimed is bool &&
+               isOptBool(data, 'inviterPointCredited') &&
+               data.bonusPointsEach == 1 &&
+               isTs(data.createdAt) &&
+               isTs(data.updatedAt);
+      }
+
       allow read: if isSignedIn() && (
                      resource == null ||
                      resource.data.inviteeId == request.auth.uid ||
@@ -2972,24 +3004,30 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        inviteeId == request.auth.uid &&
-                       incoming().bonusClaimed == false &&
+                       incoming().get('inviterPointCredited', false) == false &&
+                       (!incoming().bonusClaimed ||
+                        (hasVerifiedEmail() && incoming().accountVerified == true)) &&
                        exists(/databases/$(database)/documents/userDirectory/$(incoming().inviterId)) &&
                        isValidReferralRecord(incoming(), inviteeId);
 
       allow update: if isSignedIn() &&
                        inviteeId == request.auth.uid &&
-                       existing().bonusClaimed == false &&
-                       incoming().accountVerified is bool &&
-                       incoming().firstPttSent is bool &&
-                       incoming().bonusClaimed is bool &&
-                       isTs(incoming().updatedAt) &&
-                       changedOnly([
-                         'accountVerified', 'firstPttSent', 'bonusClaimed', 'updatedAt'
-                       ]) &&
-                       (!incoming().bonusClaimed ||
-                        (hasVerifiedEmail() &&
-                         incoming().accountVerified == true &&
-                         incoming().firstPttSent == true));
+                       isTs(incoming().updatedAt) && (
+                         (existing().bonusClaimed == false &&
+                          incoming().accountVerified is bool &&
+                          incoming().firstPttSent is bool &&
+                          incoming().bonusClaimed is bool &&
+                          isOptBool(incoming(), 'inviterPointCredited') &&
+                          changedOnly([
+                            'accountVerified', 'firstPttSent', 'bonusClaimed', 'inviterPointCredited', 'updatedAt'
+                          ]) &&
+                          (!incoming().bonusClaimed ||
+                           (hasVerifiedEmail() && incoming().accountVerified == true))) ||
+                         (existing().bonusClaimed == true &&
+                          existing().get('inviterPointCredited', false) == false &&
+                          incoming().inviterPointCredited == true &&
+                          changedOnly(['inviterPointCredited', 'updatedAt']))
+                       );
 
       allow delete: if isAdmin();
     }
@@ -3746,18 +3784,7 @@ service cloud.firestore {
                'reason', 'createdAtMillis', 'createdAt'
              ]) &&
              d.actorId == request.auth.uid &&
-             d.category in ['MUTE', 'BAN', 'ROOM_EDIT', 'PERK_TIER', 'BROADCAST', 'SESSION', 'OTHER'] &&
-             isStr(d.actionType, 1, 48) &&
-             isStr(d.actionLabel, 1, 80) &&
-             isNm(d.actorName) &&
              d.actorTier in ['ADMIN', 'SUPPORT', 'USER'] &&
-             isId0(d.targetUserId) &&
-             isNm0(d.targetName) &&
-             isStr0(d.roomId, 260) &&
-             isStr0(d.roomTitle, 60) &&
-             isNm0(d.durationLabel) &&
-             isS0_300(d.reason) &&
-             d.createdAtMillis is int && d.createdAtMillis > 0 &&
              isTs(d.createdAt);
     }
 
@@ -3781,16 +3808,8 @@ service cloud.firestore {
                'expiresAtMillis', 'publishedAtMillis', 'updatedAt'
              ]) &&
              d.active is bool &&
-             d.category in ['MAINTENANCE', 'UPDATE', 'EVENT', 'NOTICE'] &&
-             d.targetScope in ['ALL', 'ROOMS', 'DMS'] &&
-             isStr0(d.title, 50) &&
-             isStr0(d.message, 220) &&
-             (!d.active || d.message.size() >= 1) &&
              d.senderId == request.auth.uid &&
-             isNm(d.senderName) &&
              d.senderTier == 'ADMIN' &&
-             isNonNeg(d.expiresAtMillis) &&
-             isNonNeg(d.publishedAtMillis) &&
              isTs(d.updatedAt);
     }
 

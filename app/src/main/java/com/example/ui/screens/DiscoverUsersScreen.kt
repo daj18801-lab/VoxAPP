@@ -128,6 +128,7 @@ import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.EditProfilePostDialog
+import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.ProfilePostCard
 import com.example.ui.components.QuickCreateMode
 import com.example.ui.components.QuickCreatePostSheet
@@ -254,6 +255,8 @@ fun DiscoverUsersScreen(
     onReplyPostComment: ((ProfilePost, String, PostComment, () -> Unit) -> Unit)? = null,
     onTogglePostCommentReaction: ((String, String, String) -> Unit)? = null,
     onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
+    onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
+    onOpenPost: ((ProfilePost) -> Unit)? = null,
     canNavigateBackTab: Boolean = false,
     onNavigateBackTab: (() -> Unit)? = null
 ) {
@@ -324,8 +327,10 @@ fun DiscoverUsersScreen(
     var photosAgeFilter by remember { mutableStateOf(AgeFilterRange.ALL) }
     var showPhotosFilters by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
+    var profilePeekUserId by remember { mutableStateOf<String?>(null) }
 
-    val hasAnyOpenOverlay = reportTarget != null ||
+    val hasAnyOpenOverlay = profilePeekUserId != null ||
+        reportTarget != null ||
         viewingStoryGroupIndex != null ||
         previewPhotoPostId != null ||
         reactionUsersTarget != null ||
@@ -348,6 +353,7 @@ fun DiscoverUsersScreen(
 
     BackHandler(enabled = hasAnyOpenOverlay || subTabHistory.isNotEmpty() || canNavigateBackTab) {
         when {
+            profilePeekUserId != null -> profilePeekUserId = null
             reportTarget != null -> reportTarget = null
             viewingStoryGroupIndex != null -> {
                 viewingStoryGroupIndex = null
@@ -1043,7 +1049,7 @@ fun DiscoverUsersScreen(
                                 } else null,
                                 currentUserId = currentUserId,
                                 friendship = friendshipByOtherUid[person.userId],
-                                onClickProfile = { onOpenUserProfile(person.userId) },
+                                onClickProfile = { profilePeekUserId = person.userId },
                                 onSendFriendRequest = { onSendFriendRequest(person) },
                                 onAcceptFriendRequest = { f -> onAcceptFriendRequest(f) },
                                 onMessageUser = {
@@ -1367,8 +1373,8 @@ fun DiscoverUsersScreen(
                                         isUnlocked = unlocked,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
                                         isProcessingUnlock = isProcessingWallet,
-                                        onAuthorClick = { onOpenUserProfile(post.authorId) },
-                                        onOriginalAuthorClick = onOpenUserProfile,
+                                        onAuthorClick = { profilePeekUserId = post.authorId },
+                                        onOriginalAuthorClick = { uid -> profilePeekUserId = uid },
                                         onRequestAgeVerification = onRequestAgeVerification,
                                         onUnlockPost = {
                                             if (!viewerIsAdultVerified) {
@@ -1525,7 +1531,7 @@ fun DiscoverUsersScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
-                                        onClick = { onOpenUserProfile(otherId) },
+                                        onClick = { profilePeekUserId = otherId },
                                         onLongClick = {
                                             if (otherId != currentUserId) {
                                                 giftController?.onOpenGiftForUser(
@@ -1695,7 +1701,7 @@ fun DiscoverUsersScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
-                                        onClick = { onOpenUserProfile(otherId) },
+                                        onClick = { profilePeekUserId = otherId },
                                         onLongClick = {
                                             if (otherId != currentUserId) {
                                                 giftController?.onOpenGiftForUser(
@@ -1853,7 +1859,7 @@ fun DiscoverUsersScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
-                                        onClick = { onOpenUserProfile(otherId) },
+                                        onClick = { profilePeekUserId = otherId },
                                         onLongClick = {
                                             if (otherId != currentUserId) {
                                                 giftController?.onOpenGiftForUser(
@@ -2168,7 +2174,7 @@ fun DiscoverUsersScreen(
                                         nowMillis = nowMillis
                                     ),
                                     isSelf = member.userId == currentUserId,
-                                    onClickProfile = { onOpenUserProfile(member.userId) },
+                                    onClickProfile = { profilePeekUserId = member.userId },
                                     onMessageStaff = {
                                         onMessageUser(
                                             member.userId,
@@ -2413,7 +2419,7 @@ fun DiscoverUsersScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
-                                        onClick = { onOpenUserProfile(entry.userId) },
+                                        onClick = { profilePeekUserId = entry.userId },
                                         onLongClick = {
                                             if (entry.userId != currentUserId) {
                                                 giftController?.onOpenGiftForUser(
@@ -2704,7 +2710,7 @@ fun DiscoverUsersScreen(
                                         group = group,
                                         isMine = group.authorId == currentUserId,
                                         onOpenStory = { viewingStoryGroupIndex = flatIndex },
-                                        onOpenProfile = { onOpenUserProfile(group.authorId) },
+                                        onOpenProfile = { profilePeekUserId = group.authorId },
                                         onMessageAuthor = {
                                             onMessageUser(
                                                 group.authorId,
@@ -2779,7 +2785,7 @@ fun DiscoverUsersScreen(
             isStaff = staffCapabilities.isStaff,
             onAuthorClick = { uid ->
                 activeCommentsPost = null
-                onOpenUserProfile(uid)
+                profilePeekUserId = uid
             },
             onAddComment = { text, onSent ->
                 onAddPostComment(post, text, onSent)
@@ -2830,7 +2836,10 @@ fun DiscoverUsersScreen(
             reactors = reactors,
             currentUserId = currentUserId,
             onDismiss = { reactionUsersTarget = null },
-            onOpenUserProfile = onOpenUserProfile
+            onOpenUserProfile = { uid ->
+                reactionUsersTarget = null
+                profilePeekUserId = uid
+            }
         )
     }
 
@@ -2992,8 +3001,14 @@ fun DiscoverUsersScreen(
             isUnlocked = unlocked,
             viewerIsAdultVerified = viewerIsAdultVerified,
             isProcessingUnlock = isProcessingWallet,
-            onAuthorClick = { onOpenUserProfile(previewPost.authorId) },
-            onOriginalAuthorClick = onOpenUserProfile,
+            onAuthorClick = {
+                previewPhotoPostId = null
+                profilePeekUserId = previewPost.authorId
+            },
+            onOriginalAuthorClick = { uid ->
+                previewPhotoPostId = null
+                profilePeekUserId = uid
+            },
             onRequestAgeVerification = onRequestAgeVerification,
             onUnlockPost = {
                 if (!viewerIsAdultVerified) {
@@ -3107,7 +3122,11 @@ fun DiscoverUsersScreen(
                 onMessageAuthor = { authorId, authorName, authorColor, authorTier ->
                     onMessageUser(authorId, authorName, authorColor, authorTier)
                 },
-                onOpenAuthorProfile = onOpenUserProfile,
+                onOpenAuthorProfile = { uid ->
+                    viewingStoryGroupIndex = null
+                    viewingStoryInitialSlideIndex = 0
+                    profilePeekUserId = uid
+                },
                 onDismiss = {
                     viewingStoryGroupIndex = null
                     viewingStoryInitialSlideIndex = 0
@@ -3149,6 +3168,54 @@ fun DiscoverUsersScreen(
                     reportTarget = null
                 }
             }
+        )
+    }
+
+    profilePeekUserId?.let { peekUid ->
+        val peekEntry = directoryByUid[peekUid]
+        val peekFriendship = friendshipByOtherUid[peekUid]
+        val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
+            ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
+            ?: allRecentPosts.firstOrNull { it.authorId == peekUid }?.authorName?.ifBlank { null }
+            ?: discoveryStoryGroups.firstOrNull { it.authorId == peekUid }?.authorName?.ifBlank { null }
+            ?: "Member"
+        val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
+            ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
+            ?: "#0088FF"
+        val fallbackTier = peekEntry?.tierEnum()
+            ?: peekFriendship?.otherTier(currentUserId)
+            ?: StaffTier.USER
+        ProfilePeekBottomSheet(
+            targetUserId = peekUid,
+            directoryEntry = peekEntry,
+            fallbackDisplayName = fallbackName,
+            fallbackColorHex = fallbackColor,
+            fallbackPhotoBase64 = peekEntry?.photoBase64.orEmpty(),
+            fallbackTier = fallbackTier,
+            currentUserId = currentUserId,
+            isViewerStaff = staffCapabilities.isStaff,
+            friendship = peekFriendship,
+            activeStories = activeStories,
+            onLoadRecentPosts = onLoadUserRecentPosts,
+            onOpenPost = onOpenPost,
+            showMessageButton = true,
+            onWatchStory = { group ->
+                profilePeekUserId = null
+                val groupIdx = discoveryStoryGroups.indexOfFirst { it.authorId == group.authorId }
+                if (groupIdx >= 0) {
+                    viewingStoryInitialSlideIndex = 0
+                    viewingStoryGroupIndex = groupIdx
+                } else {
+                    onOpenUserProfile(peekUid)
+                }
+            },
+            onAddFriend = { entry -> onSendFriendRequest(entry) },
+            onAcceptFriendRequest = { f -> onAcceptFriendRequest(f) },
+            onMessageUser = {
+                onMessageUser(peekUid, fallbackName, fallbackColor, fallbackTier)
+            },
+            onOpenFullProfile = { onOpenUserProfile(peekUid) },
+            onDismiss = { profilePeekUserId = null }
         )
     }
 }

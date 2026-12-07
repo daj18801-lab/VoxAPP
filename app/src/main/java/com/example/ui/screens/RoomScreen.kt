@@ -273,6 +273,13 @@ fun RoomScreen(
     val localVideoTrack by viewModel.liveKitManager.localVideoTrack.collectAsStateWithLifecycle()
     val remoteVideoTracks by viewModel.liveKitManager.remoteVideoTracks.collectAsStateWithLifecycle()
     val remoteVideoStreams by viewModel.liveKitManager.remoteVideoStreams.collectAsStateWithLifecycle()
+    val isViewingRoomLiveVideo = remoteVideoTracks.isNotEmpty() || remoteVideoStreams.isNotEmpty()
+    DisposableEffect(isViewingRoomLiveVideo) {
+        com.example.media.ActiveRoomSessionManager.setForegroundRoomViewingLiveVideo(isViewingRoomLiveVideo)
+        onDispose {
+            com.example.media.ActiveRoomSessionManager.setForegroundRoomViewingLiveVideo(false)
+        }
+    }
     val liveKitConnected by viewModel.liveKitManager.isConnected.collectAsStateWithLifecycle()
     val useFrontCamera by viewModel.useFrontCamera.collectAsStateWithLifecycle()
     val isHandRaised by viewModel.isHandRaised.collectAsStateWithLifecycle()
@@ -2001,6 +2008,11 @@ fun RoomScreen(
                     onOpenUserProfile(peekUid)
                 }
             },
+            onOpenStaffAdminMenu = if (staffCapabilities.isStaff && peekUid != viewModel.currentUserId && peekParticipant != null) {
+                {
+                    longPressParticipant = peekParticipant
+                }
+            } else null,
             onDismiss = { profilePeekUserId = null }
         )
     }
@@ -3962,6 +3974,10 @@ private fun ChatMessageBubble(
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onTapSender)
                         ) {
+                            val liveRoomSenderName = com.example.ui.components.resolveLiveDisplayName(
+                                message.senderId,
+                                message.senderName
+                            )
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -3969,7 +3985,7 @@ private fun ChatMessageBubble(
                                     .testTag("room_msg_avatar_${message.id}")
                             ) {
                                 SpeakingAvatarCircle(
-                                    displayName = message.senderName.ifBlank { "Member" },
+                                    displayName = liveRoomSenderName.ifBlank { "Member" },
                                     colorHex = senderAvatarColorHex,
                                     speakingLevel = 0f,
                                     micActive = false,
@@ -3979,7 +3995,7 @@ private fun ChatMessageBubble(
                                 )
                             }
                             Text(
-                                text = if (isMine) "${message.senderName} (You)" else message.senderName,
+                                text = if (isMine) "$liveRoomSenderName (You)" else liveRoomSenderName,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
                                 maxLines = 1,

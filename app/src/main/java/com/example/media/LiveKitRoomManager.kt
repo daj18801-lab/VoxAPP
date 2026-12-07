@@ -119,6 +119,9 @@ class LiveKitRoomManager(
     private val _hasRemoteAudioTrack = MutableStateFlow(false)
     val hasRemoteAudioTrack: StateFlow<Boolean> = _hasRemoteAudioTrack.asStateFlow()
 
+    private val _remoteParticipantCount = MutableStateFlow(0)
+    val remoteParticipantCount: StateFlow<Int> = _remoteParticipantCount.asStateFlow()
+
     @Volatile
     private var audioOutputRoute: AudioOutputRoute = if (forceLoudspeaker) {
         AudioOutputRoute.SPEAKER
@@ -259,6 +262,7 @@ class LiveKitRoomManager(
             applyRemoteAudioMuteState()
             syncRemoteAudioTrackPresence()
             syncRemoteVideoTracksFromRoom()
+            syncRemoteParticipantCount()
             if (audioRoutingEnabled) {
                 syncDefaultRouteIfNeeded()
                 applyCurrentAudioOutputRoute()
@@ -277,11 +281,13 @@ class LiveKitRoomManager(
                         applyRemoteAudioMuteState()
                         syncRemoteAudioTrackPresence()
                         syncRemoteVideoTracksFromRoom()
+                        syncRemoteParticipantCount()
                     }
                     delay(1_100L)
                     if (_isConnected.value && room.state == Room.State.CONNECTED) {
                         syncRemoteAudioTrackPresence()
                         syncRemoteVideoTracksFromRoom()
+                        syncRemoteParticipantCount()
                     }
                 }.onFailure { err ->
                     Log.w(TAG, "Post-connect sync handled safely: ${err.message}")
@@ -580,6 +586,16 @@ class LiveKitRoomManager(
         _hasRemoteAudioTrack.value = hasAudio
     }
 
+    private fun syncRemoteParticipantCount() {
+        val count = runCatching {
+            room.remoteParticipants.values.count { participant ->
+                val id = participant.identity?.value.orEmpty()
+                !id.startsWith("vox_owner_audit_")
+            }
+        }.getOrDefault(0)
+        _remoteParticipantCount.value = count
+    }
+
     private fun startObservingRoomEvents() {
         eventJob?.cancel()
         eventJob = scope.launch {
@@ -655,6 +671,7 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.ParticipantConnected -> {
+                        syncRemoteParticipantCount()
                         syncRemoteVideoTracksFromRoom()
                         syncRemoteAudioTrackPresence()
                         if (audioRoutingEnabled) {
@@ -662,12 +679,14 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.ParticipantDisconnected -> {
+                        syncRemoteParticipantCount()
                         syncRemoteVideoTracksFromRoom()
                         syncRemoteAudioTrackPresence()
                     }
                     is RoomEvent.Reconnected -> {
                         _isConnected.value = true
                         applyRemoteAudioMuteState()
+                        syncRemoteParticipantCount()
                         syncRemoteAudioTrackPresence()
                         syncRemoteVideoTracksFromRoom()
                         resolveLocalCameraTrack()?.let { _localVideoTrack.value = it }
@@ -696,6 +715,7 @@ class LiveKitRoomManager(
                         connectedRoomName = null
                         _isConnected.value = false
                         _hasRemoteAudioTrack.value = false
+                        _remoteParticipantCount.value = 0
                         _localVideoTrack.value = null
                         _remoteVideoTracks.value = emptyMap()
                         _remoteVideoStreams.value = emptyList()
@@ -1006,6 +1026,7 @@ class LiveKitRoomManager(
         }
         _isConnected.value = false
         _hasRemoteAudioTrack.value = false
+        _remoteParticipantCount.value = 0
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()
         _remoteVideoStreams.value = emptyList()

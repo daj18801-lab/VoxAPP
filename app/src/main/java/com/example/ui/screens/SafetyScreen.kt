@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -155,6 +157,7 @@ import com.example.data.StaffInvite
 import com.example.data.StaffRole
 import com.example.data.StaffTier
 import com.example.data.SupportTicket
+import com.example.data.SupportTicketCategory
 import com.example.data.SupportTicketStatus
 import com.example.data.SuspensionRequest
 import com.example.data.SuspensionRequestStatus
@@ -226,6 +229,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.contrastingForeground
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -413,11 +417,37 @@ fun SafetyScreen(
     ) -> Unit = { _, _, _, _, _ -> },
     onOpenOfficialVoxChat: () -> Unit = {},
     supportTickets: List<SupportTicket> = emptyList(),
+    onCreateSupportTicket: (
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        assignedStaffId: String,
+        assignedStaffName: String,
+        onCreated: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onReplyToSupportTicket: (
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
         onUpdated: () -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onEditSupportTicket: (
+        ticketId: String,
+        category: SupportTicketCategory,
+        subject: String,
+        details: String,
+        onSaved: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteSupportTicket: (
+        ticket: SupportTicket,
+        onDeleted: () -> Unit
+    ) -> Unit = { _, _ -> },
+    onCloseSupportTicket: (ticketId: String) -> Unit = {},
+    onStartChatWithUser: (
+        userId: String,
+        displayName: String,
+        avatarColorHex: String,
+        staffTier: StaffTier
     ) -> Unit = { _, _, _, _ -> },
     onAdminRemoveUserSuspension: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
     deviceRecords: List<BannedDevice> = emptyList(),
@@ -474,6 +504,25 @@ fun SafetyScreen(
     var adminConsoleTab by remember { mutableIntStateOf(0) }
     var expandedAppSection by remember { mutableStateOf<String?>(null) } // "vox_chat", "login_banner", "app_tabs"
     var adminReportsSubTab by remember { mutableIntStateOf(0) } // 0=Reports, 1=Suspensions, 2=Mod Files, 3=Devices
+    var adminSupportSubFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Open, 2=Resolved, 3=Staff
+    var showAdminCreateTicketDialog by remember { mutableStateOf(false) }
+    var adminTicketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
+    var adminTicketBeingReplied by remember { mutableStateOf<SupportTicket?>(null) }
+    var adminLongPressedTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var adminViewingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var adminEditingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    var adminDeletingTicket by remember { mutableStateOf<SupportTicket?>(null) }
+    val adminSupportStaffMembers = remember(directoryEntries, nowMillis, staffCapabilities.isStaff) {
+        directoryEntries
+            .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
+            .sortedWith(
+                compareBy<DirectoryEntry> { if (it.tierEnum() == StaffTier.ADMIN) 0 else 1 }
+                    .thenByDescending {
+                        it.displayedStatusFor(viewerIsStaff = staffCapabilities.isStaff, nowMillis = nowMillis) == PresenceStatus.ONLINE
+                    }
+                    .thenBy { it.displayName.lowercase() }
+            )
+    }
     var limitHitsRangeFilter by remember { mutableStateOf(LimitHitRangeFilter.TODAY) }
     var limitHitsCategoryFilter by remember { mutableStateOf(LimitCategoryFilter.ALL) }
     var showGrantUnlimitedPassDialog by remember { mutableStateOf(false) }
@@ -507,6 +556,9 @@ fun SafetyScreen(
     var billingGiveawayExpanded by remember { mutableStateOf(false) }
     var billingRefundsExpanded by remember { mutableStateOf(false) }
     var billingPerksExpanded by remember { mutableStateOf(false) }
+    var staffPerksGrantsExpanded by remember { mutableStateOf(false) }
+    var staffPerksRefundsExpanded by remember { mutableStateOf(false) }
+    var staffPerksMinutePacksExpanded by remember { mutableStateOf(false) }
     var businessSearch by remember { mutableStateOf("") }
 
     // App Banner, Trial Login & Hidden App Tabs Editor State (synced with Firestore AppConfig)
@@ -907,9 +959,10 @@ fun SafetyScreen(
                 val pendingDeletedFilesCount = moderationFiles.count { it.deletedAccount && !it.deletedFileDecision.equals("KEPT", ignoreCase = true) }
                 val unreadAdminNotifCount = adminNotifications.count { !it.read }
                 val unreadPersonalAlerts = allAlerts.filter { it.targetUserId == currentUserId && !it.acknowledged }
+                val openSupportTicketsCount = supportTickets.count { it.statusEnum() != SupportTicketStatus.RESOLVED }
                 val reportsTabBadge = openCount + pendingSuspCount + pendingAppealsCount + activeInvCount + pendingFlaggedDevCount + pendingDeletedFilesCount
                 val alertsTabBadge = unreadAdminNotifCount + unreadPersonalAlerts.size
-                val totalAdminNeedsAttention = reportsTabBadge + alertsTabBadge
+                val totalAdminNeedsAttention = reportsTabBadge + alertsTabBadge + openSupportTicketsCount
                 val todayUtcKey = UsageQuotaManager.currentUtcDateString(nowMillis)
                 val todayUniqueLimitUsers = usageLimitHits
                     .filter { it.dateKey == todayUtcKey }
@@ -1019,6 +1072,19 @@ fun SafetyScreen(
                             }
                         )
                     }
+                    if (openSupportTicketsCount > 0) {
+                        add(
+                            AdminAttentionShortcutItem(
+                                label = if (openSupportTicketsCount == 1) "Support Ticket" else "Support Tickets",
+                                count = openSupportTicketsCount,
+                                severityTint = LiveCoral,
+                                testTag = "admin_attention_support_tickets"
+                            ) {
+                                adminSupportSubFilter = 1
+                                navigateAdminTab(10)
+                            }
+                        )
+                    }
                 }
 
                 item(key = "admin_console_header") {
@@ -1030,6 +1096,7 @@ fun SafetyScreen(
                         businessCount = businessAccounts.size,
                         reportsTabBadge = reportsTabBadge,
                         alertsTabBadge = alertsTabBadge,
+                        supportTicketsBadge = openSupportTicketsCount,
                         todayUniqueLimitUsers = todayUniqueLimitUsers,
                         totalAdminNeedsAttention = totalAdminNeedsAttention,
                         attentionShortcuts = attentionShortcuts,
@@ -3360,6 +3427,265 @@ fun SafetyScreen(
                             )
                         }
                     }
+
+                    10 -> {
+                        val openOnlyTickets = supportTickets.filter { it.statusEnum() != SupportTicketStatus.RESOLVED }
+                        val resolvedOnlyTickets = supportTickets.filter { it.statusEnum() == SupportTicketStatus.RESOLVED }
+                        val displayedTickets = when (adminSupportSubFilter) {
+                            1 -> openOnlyTickets
+                            2 -> resolvedOnlyTickets
+                            else -> supportTickets
+                        }
+
+                        item(key = "admin_support_desk_banner") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SupportAgent,
+                                                contentDescription = "Support desk",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Support Desk",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Long-press any ticket for actions & staff tools",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            adminTicketTargetStaff = null
+                                            showAdminCreateTicketDialog = true
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .heightIn(min = 38.dp)
+                                            .testTag("admin_create_support_ticket_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "New Ticket",
+                                                tint = MaterialTheme.colorScheme.primary.contrastingForeground(),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "New Ticket",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary.contrastingForeground(),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "admin_support_desk_subfilters") {
+                            val subTabs = listOf(
+                                Triple("All", supportTickets.size, 0),
+                                Triple("Open", openOnlyTickets.size, 1),
+                                Triple("Resolved", resolvedOnlyTickets.size, 2),
+                                Triple("Staff", adminSupportStaffMembers.size, 3)
+                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                subTabs.chunked(2).forEach { rowTabs ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        rowTabs.forEach { (label, count, idx) ->
+                                            val isSel = adminSupportSubFilter == idx
+                                            val isOpenAlert = idx == 1 && count > 0
+                                            val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
+                                            val onActiveColor = activeColor.contrastingForeground()
+                                            Surface(
+                                                onClick = { adminSupportSubFilter = idx },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = when {
+                                                    isSel -> activeColor
+                                                    isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
+                                                    else -> MaterialTheme.colorScheme.surface
+                                                },
+                                                border = if (isSel) null else BorderStroke(
+                                                    1.dp,
+                                                    if (isOpenAlert) LiveCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("admin_support_filter_$idx")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                                ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.SemiBold
+                                                        ),
+                                                        color = when {
+                                                            isSel -> onActiveColor
+                                                            isOpenAlert -> LiveCoral
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (count > 0) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = when {
+                                                                isSel -> onActiveColor.copy(alpha = 0.22f)
+                                                                isOpenAlert -> LiveCoral
+                                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = count.toString(),
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = when {
+                                                                    isSel -> onActiveColor
+                                                                    isOpenAlert -> Color.White
+                                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (adminSupportSubFilter == 3) {
+                            if (adminSupportStaffMembers.isEmpty()) {
+                                item(key = "admin_support_staff_empty") {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "No Admin or Support members found right now.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(adminSupportStaffMembers, key = { "admin_support_staff_${it.userId}" }) { member ->
+                                    SupportStaffMemberCard(
+                                        entry = member,
+                                        presenceStatus = member.displayedStatusFor(
+                                            viewerIsStaff = staffCapabilities.isStaff,
+                                            nowMillis = nowMillis
+                                        ),
+                                        isSelf = member.userId == currentUserId,
+                                        onClickProfile = { onOpenUserProfile(member.userId) },
+                                        onMessageStaff = {
+                                            onStartChatWithUser(
+                                                member.userId,
+                                                member.displayName,
+                                                member.avatarColorHex,
+                                                member.tierEnum()
+                                            )
+                                        },
+                                        onOpenTicketWithStaff = {
+                                            adminTicketTargetStaff = member
+                                            showAdminCreateTicketDialog = true
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            if (displayedTickets.isEmpty()) {
+                                item(key = "admin_support_tickets_empty") {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = when (adminSupportSubFilter) {
+                                                1 -> "No open support tickets right now."
+                                                2 -> "No resolved support tickets yet."
+                                                else -> "No support tickets submitted yet."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(displayedTickets, key = { "admin_support_ticket_${it.id}" }) { ticket ->
+                                    SupportTicketCard(
+                                        ticket = ticket,
+                                        currentUserId = currentUserId,
+                                        isStaff = staffCapabilities.isStaff,
+                                        onViewTicket = { adminViewingTicket = ticket },
+                                        onLongPressTicket = { adminLongPressedTicket = ticket },
+                                        onReplyTicket = { adminTicketBeingReplied = ticket },
+                                        onCloseTicket = { onCloseSupportTicket(ticket.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3712,54 +4038,206 @@ fun SafetyScreen(
 
                 // Tab 4: Perks & Refunds
                 if (supportConsoleTab == 4) {
+                    item(key = "staff_perks_quick_controls") {
+                        val allStaffPerksExpanded = staffPerksGrantsExpanded &&
+                            staffPerksRefundsExpanded &&
+                            staffPerksMinutePacksExpanded
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("staff_perks_control_card"),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CardGiftcard,
+                                            contentDescription = "Staff Perks and Refunds",
+                                            tint = VoiceCyan,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Perks & Refunds",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            val next = !allStaffPerksExpanded
+                                            staffPerksGrantsExpanded = next
+                                            staffPerksRefundsExpanded = next
+                                            staffPerksMinutePacksExpanded = next
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .testTag("staff_perks_toggle_all_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (allStaffPerksExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (allStaffPerksExpanded) "Collapse all sections" else "Expand all sections",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (allStaffPerksExpanded) "Collapse All" else "Expand All",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { showGrantPerkDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = VoiceCyan.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("staff_quick_give_perk_button")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CardGiftcard,
+                                                contentDescription = "Give Perk",
+                                                tint = VoiceCyan,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Give Perk",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { showGrantUnlimitedPassDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = SafetyEmerald.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.50f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("staff_grant_unlimited_pass_button")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AllInclusive,
+                                                contentDescription = "Grant Unlimited Pass",
+                                                tint = SafetyEmerald,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Unlimited",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { showIssueRefundDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = ModAmber.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("staff_quick_issue_refund_button")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CurrencyExchange,
+                                                contentDescription = "Issue Refund",
+                                                tint = ModAmber,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Refund",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "staff_app_perks_section") {
+                        AppPerkGrantsSection(
+                            perkGrants = perkGrants,
+                            onOpenGrantPerk = { showGrantPerkDialog = true },
+                            collapsible = true,
+                            expanded = staffPerksGrantsExpanded,
+                            onToggleExpanded = { staffPerksGrantsExpanded = !staffPerksGrantsExpanded }
+                        )
+                    }
                     item(key = "staff_refunds_section") {
                         RefundsManagementSection(
                             isAdmin = false,
                             isSupport = true,
                             refundReports = refundReports,
                             onOpenIssueRefund = { showIssueRefundDialog = true },
-                            onAcknowledgeReport = onAcknowledgeRefundReport
+                            onAcknowledgeReport = onAcknowledgeRefundReport,
+                            collapsible = true,
+                            expanded = staffPerksRefundsExpanded,
+                            onToggleExpanded = { staffPerksRefundsExpanded = !staffPerksRefundsExpanded }
                         )
                     }
-                    item(key = "staff_grant_unlimited_media_cta") {
-                        Button(
-                            onClick = { showGrantUnlimitedPassDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SafetyEmerald,
-                                contentColor = Color.Black
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("staff_grant_unlimited_pass_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AllInclusive,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Grant Unlimited PTT / Voice / Video Pass",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
-                            )
-                        }
-                    }
                     item(key = "staff_minute_packs_perks_summary") {
-                        var staffMinutePacksExpanded by remember { mutableStateOf(false) }
                         AdminMinutePacksBillingCard(
                             allTransactions = allTransactions,
                             allUsers = allUsers,
                             collapsible = true,
-                            expanded = staffMinutePacksExpanded,
-                            onToggleExpanded = { staffMinutePacksExpanded = !staffMinutePacksExpanded }
-                        )
-                    }
-                    item(key = "staff_app_perks_section") {
-                        AppPerkGrantsSection(
-                            perkGrants = perkGrants,
-                            onOpenGrantPerk = { showGrantPerkDialog = true }
+                            expanded = staffPerksMinutePacksExpanded,
+                            onToggleExpanded = { staffPerksMinutePacksExpanded = !staffPerksMinutePacksExpanded }
                         )
                     }
                 }
@@ -5248,6 +5726,111 @@ fun SafetyScreen(
             },
             onDelete = { onAdminDeleteAlert(existing.id) },
             onDismiss = { alertBeingEdited = null }
+        )
+    }
+
+    if (showAdminCreateTicketDialog) {
+        CreateSupportTicketDialog(
+            initialStaffMember = adminTicketTargetStaff,
+            onDismiss = {
+                showAdminCreateTicketDialog = false
+                adminTicketTargetStaff = null
+            },
+            onSubmit = { category, subject, details, assignedStaffId, assignedStaffName ->
+                onCreateSupportTicket(
+                    category,
+                    subject,
+                    details,
+                    assignedStaffId,
+                    assignedStaffName
+                ) {
+                    showAdminCreateTicketDialog = false
+                    adminTicketTargetStaff = null
+                }
+            }
+        )
+    }
+
+    adminTicketBeingReplied?.let { ticket ->
+        RespondSupportTicketDialog(
+            ticket = ticket,
+            onDismiss = { adminTicketBeingReplied = null },
+            onSubmit = { status, response ->
+                onReplyToSupportTicket(ticket.id, status, response) {
+                    adminTicketBeingReplied = null
+                }
+            }
+        )
+    }
+
+    adminLongPressedTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = requesterEntry?.displayName?.takeIf { it.isNotBlank() }
+            ?: ticket.requesterName.ifBlank { "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        SupportTicketLongPressMenuDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            requesterEntry = requesterEntry,
+            onViewTicket = { adminViewingTicket = ticket },
+            onReplyTicket = { adminTicketBeingReplied = ticket },
+            onEditTicket = { adminEditingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDeleteTicket = { adminDeletingTicket = ticket },
+            onQuickUpdateStatus = { newStatus ->
+                onReplyToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            },
+            onDismiss = { adminLongPressedTicket = null }
+        )
+    }
+
+    adminViewingTicket?.let { ticket ->
+        val requesterEntry = directoryByUid[ticket.requesterId]
+        val requesterName = requesterEntry?.displayName?.takeIf { it.isNotBlank() }
+            ?: ticket.requesterName.ifBlank { "Member" }
+        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
+        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
+        ViewSupportTicketDialog(
+            ticket = ticket,
+            currentUserId = currentUserId,
+            isStaff = staffCapabilities.isStaff,
+            onReply = { adminTicketBeingReplied = ticket },
+            onEdit = { adminEditingTicket = ticket },
+            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
+            onDmUser = {
+                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
+            },
+            onDismiss = { adminViewingTicket = null }
+        )
+    }
+
+    adminEditingTicket?.let { ticket ->
+        EditSupportTicketDialog(
+            ticket = ticket,
+            onDismiss = { adminEditingTicket = null },
+            onSubmit = { category, subject, details ->
+                onEditSupportTicket(ticket.id, category, subject, details) {
+                    adminEditingTicket = null
+                }
+            }
+        )
+    }
+
+    adminDeletingTicket?.let { ticket ->
+        ConfirmDeleteSupportTicketDialog(
+            ticket = ticket,
+            isStaff = staffCapabilities.isStaff,
+            onConfirm = {
+                onDeleteSupportTicket(ticket) {
+                    adminDeletingTicket = null
+                }
+            },
+            onDismiss = { adminDeletingTicket = null }
         )
     }
 

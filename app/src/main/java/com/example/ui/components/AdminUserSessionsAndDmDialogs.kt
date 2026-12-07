@@ -596,6 +596,7 @@ fun OwnerInvisibleDmListDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(filteredThreads, key = { it.id }) { thread ->
+                                val _liveNames = LocalLiveDisplayNamesByUserId.current
                                 val title = thread.displayTitle(targetUser.userId)
                                     .ifBlank { if (thread.isGroup) "Group DM" else "Direct Message" }
                                 val hasPtt = thread.isPttEnabledFor(targetUser.userId) ||
@@ -863,8 +864,13 @@ fun OwnerInvisibleDmHistoryDialog(
                         ) {
                             items(filteredMessages, key = { it.id }) { msg ->
                                 val isTargetSender = msg.senderId == targetUser.userId
-                                val senderLabel = msg.senderName.ifBlank {
+                                val fallbackSender = msg.senderName.ifBlank {
                                     thread.participantNamesById[msg.senderId]?.takeIf { it.isNotBlank() } ?: "Member"
+                                }
+                                val senderLabel = if (thread.voxOfficial || msg.senderId == DirectThread.VOX_OFFICIAL_SENDER_ID) {
+                                    fallbackSender
+                                } else {
+                                    resolveLiveDisplayName(msg.senderId, fallbackSender)
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

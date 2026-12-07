@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +67,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +100,13 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+
+@Stable
+fun interface ProfileViewRecorder {
+    fun recordProfileView(targetUserId: String)
+}
+
+val LocalProfileViewRecorder = compositionLocalOf<ProfileViewRecorder?> { null }
 
 /**
  * Builds a [UserStoryGroup] for a single target user from the active 24-hour stories list,
@@ -178,11 +190,18 @@ fun ProfilePeekBottomSheet(
     onAcceptFriendRequest: ((Friendship) -> Unit)? = null,
     onMessageUser: (() -> Unit)? = null,
     onOpenFullProfile: (() -> Unit)? = null,
+    onOpenStaffAdminMenu: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val profileViewRecorder = LocalProfileViewRecorder.current
     LaunchedEffect(currentUserId) {
         UserFavoritesPrefs.ensureLoaded(context, currentUserId)
+    }
+    LaunchedEffect(targetUserId, currentUserId, profileViewRecorder) {
+        if (targetUserId.isNotBlank() && targetUserId != currentUserId) {
+            profileViewRecorder?.recordProfileView(targetUserId)
+        }
     }
     val favoriteFriendIds by UserFavoritesPrefs.favoriteFriendIds.collectAsStateWithLifecycle()
     val isFavorite = favoriteFriendIds.contains(targetUserId)
@@ -553,6 +572,7 @@ fun ProfilePeekBottomSheet(
             }
 
             // Recent Post Quick Preview Card
+            val miniUserPostsController = LocalMiniUserPostsController.current
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -578,18 +598,32 @@ fun ProfilePeekBottomSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    if (loadedUserPosts.size > 1 && onOpenFullProfile != null) {
+                    val hasAnyPostsToView = loadedUserPosts.isNotEmpty() || (directoryEntry?.postCount ?: 0L) > 0L
+                    if (hasAnyPostsToView && (miniUserPostsController != null || onOpenFullProfile != null)) {
                         Text(
-                            text = "See all →",
+                            text = "View all posts",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     onDismiss()
-                                    onOpenFullProfile()
+                                    if (miniUserPostsController != null) {
+                                        miniUserPostsController.openUserPosts(
+                                            MiniUserPostsTarget(
+                                                userId = targetUserId,
+                                                displayName = resolvedName,
+                                                colorHex = resolvedColorHex,
+                                                photoBase64 = resolvedPhoto,
+                                                tier = resolvedTier,
+                                                initialPosts = loadedUserPosts
+                                            )
+                                        )
+                                    } else {
+                                        onOpenFullProfile?.invoke()
+                                    }
                                 }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
                                 .testTag("profile_peek_recent_posts_see_all")
                         )
                     }
@@ -643,12 +677,24 @@ fun ProfilePeekBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = onOpenPost != null || onOpenFullProfile != null) {
+                                .clickable(enabled = miniUserPostsController != null || onOpenPost != null || onOpenFullProfile != null) {
                                     onDismiss()
-                                    if (onOpenPost != null) {
-                                        onOpenPost(latestPost)
-                                    } else {
-                                        onOpenFullProfile?.invoke()
+                                    when {
+                                        miniUserPostsController != null -> {
+                                            miniUserPostsController.openUserPosts(
+                                                MiniUserPostsTarget(
+                                                    userId = targetUserId,
+                                                    displayName = resolvedName,
+                                                    colorHex = resolvedColorHex,
+                                                    photoBase64 = resolvedPhoto,
+                                                    tier = resolvedTier,
+                                                    initialPosts = loadedUserPosts,
+                                                    initialSelectedPostId = latestPost.id
+                                                )
+                                            )
+                                        }
+                                        onOpenPost != null -> onOpenPost(latestPost)
+                                        else -> onOpenFullProfile?.invoke()
                                     }
                                 }
                                 .testTag("profile_peek_recent_post_card")
@@ -894,163 +940,257 @@ fun ProfilePeekBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            // Action Buttons Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Action Buttons (balanced 2-column layout so every button fits cleanly without clipping)
+            val giftController = LocalMinutePackGiftController.current
+            val actionButtons = buildList<@Composable RowScope.() -> Unit> {
                 if (!isSelf && (onAddFriend != null || onAcceptFriendRequest != null)) {
-                    val friendLabel = when {
-                        friendAccepted -> "Friends"
-                        friendIncoming -> "Accept"
-                        friendOutgoing -> "Sent"
-                        else -> "Add Friend"
-                    }
-                    val friendIcon = when {
-                        friendAccepted -> Icons.Rounded.CheckCircle
-                        friendOutgoing -> Icons.Rounded.HowToReg
-                        else -> Icons.Rounded.PersonAdd
-                    }
-                    val friendEnabled = !friendAccepted && !friendOutgoing
-                    Button(
-                        onClick = {
-                            if (friendIncoming && friendship != null) {
-                                onAcceptFriendRequest?.invoke(friendship)
-                            } else if (!friendAccepted && !friendOutgoing) {
-                                val entry = directoryEntry ?: DirectoryEntry(
-                                    userId = targetUserId,
-                                    displayName = resolvedName,
-                                    avatarColorHex = resolvedColorHex,
-                                    photoBase64 = resolvedPhoto,
-                                    staffTier = resolvedTier.name
-                                )
-                                onAddFriend?.invoke(entry)
-                            }
-                        },
-                        enabled = friendEnabled,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SafetyEmerald,
-                            contentColor = Color.White,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledContentColor = if (friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("profile_peek_friend_button")
-                    ) {
-                        Icon(
-                            imageVector = friendIcon,
-                            contentDescription = friendLabel,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = friendLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    add {
+                        val friendLabel = when {
+                            friendAccepted -> "Friends"
+                            friendIncoming -> "Accept"
+                            friendOutgoing -> "Sent"
+                            else -> "Add Friend"
+                        }
+                        val friendIcon = when {
+                            friendAccepted -> Icons.Rounded.CheckCircle
+                            friendOutgoing -> Icons.Rounded.HowToReg
+                            else -> Icons.Rounded.PersonAdd
+                        }
+                        val friendEnabled = !friendAccepted && !friendOutgoing
+                        Button(
+                            onClick = {
+                                if (friendIncoming && friendship != null) {
+                                    onAcceptFriendRequest?.invoke(friendship)
+                                } else if (!friendAccepted && !friendOutgoing) {
+                                    val entry = directoryEntry ?: DirectoryEntry(
+                                        userId = targetUserId,
+                                        displayName = resolvedName,
+                                        avatarColorHex = resolvedColorHex,
+                                        photoBase64 = resolvedPhoto,
+                                        staffTier = resolvedTier.name
+                                    )
+                                    onAddFriend?.invoke(entry)
+                                }
+                            },
+                            enabled = friendEnabled,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafetyEmerald,
+                                contentColor = Color.White,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                disabledContentColor = if (friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_peek_friend_button")
+                        ) {
+                            Icon(
+                                imageVector = friendIcon,
+                                contentDescription = friendLabel,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = friendLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
                 if (!isSelf && showMessageButton && onMessageUser != null) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onMessageUser()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SnapBlue,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("profile_peek_message_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mail,
-                            contentDescription = "Message $resolvedName",
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Message",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1
-                        )
+                    add {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onMessageUser()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SnapBlue,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_peek_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mail,
+                                contentDescription = "Message $resolvedName",
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Message",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
-                val giftController = LocalMinutePackGiftController.current
                 if (!isSelf && giftController != null && targetUserId.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            giftController.onOpenGiftForUser(
-                                MinutePackGiftTarget(
-                                    userId = targetUserId,
-                                    displayName = resolvedName,
-                                    handle = resolvedHandle
+                    add {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                giftController.onOpenGiftForUser(
+                                    MinutePackGiftTarget(
+                                        userId = targetUserId,
+                                        displayName = resolvedName,
+                                        handle = resolvedHandle
+                                    )
                                 )
+                            },
+                            border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ModAmber),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_peek_gift_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CardGiftcard,
+                                contentDescription = "Gift minutes to $resolvedName",
+                                modifier = Modifier.size(17.dp)
                             )
-                        },
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ModAmber),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .heightIn(min = 48.dp)
-                            .testTag("profile_peek_gift_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CardGiftcard,
-                            contentDescription = "Gift minutes to $resolvedName",
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Gift",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Gift",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
                 if (onOpenFullProfile != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenFullProfile()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("profile_peek_full_profile_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isSelf) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open full profile",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Full Profile",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    add {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenFullProfile()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_peek_full_profile_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isSelf) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open full profile",
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Full Profile",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                }
+            }
+
+            if (actionButtons.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    actionButtons.chunked(2).forEach { rowButtons ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            rowButtons.forEach { buttonContent ->
+                                buttonContent()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Staff / Admin quick access button for elevated controls
+            val staffQuickActions = LocalStaffUserQuickActions.current
+            val canOpenStaffAdminMenu = !isSelf &&
+                targetUserId.isNotBlank() &&
+                ((staffQuickActions != null && staffQuickActions.isStaff) ||
+                    (isViewerStaff && onOpenStaffAdminMenu != null))
+            if (canOpenStaffAdminMenu) {
+                val isViewerAdmin = staffQuickActions?.isAdmin == true
+                val menuLabel = if (isViewerAdmin) "Admin Menu" else "Staff Menu"
+                val menuIcon = if (isViewerAdmin) {
+                    Icons.Rounded.AdminPanelSettings
+                } else {
+                    Icons.Rounded.SupportAgent
+                }
+                val menuAccent = if (isViewerAdmin) {
+                    usernameColor(StaffTier.ADMIN)
+                } else {
+                    usernameColor(StaffTier.SUPPORT)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        if (onOpenStaffAdminMenu != null) {
+                            onOpenStaffAdminMenu()
+                        } else {
+                            staffQuickActions?.openQuickMenu(
+                                StaffQuickMenuTarget(
+                                    userId = targetUserId,
+                                    displayName = resolvedName,
+                                    colorHex = resolvedColorHex,
+                                    photoBase64 = resolvedPhoto,
+                                    tier = resolvedTier,
+                                    roleSubtitle = roleSubtitle,
+                                    lastSeenLabel = lastSeenLabel
+                                )
+                            )
+                        }
+                    },
+                    border = BorderStroke(1.25.dp, menuAccent.copy(alpha = 0.72f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = menuAccent.copy(alpha = 0.12f),
+                        contentColor = menuAccent
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_peek_staff_admin_menu_button")
+                ) {
+                    Icon(
+                        imageVector = menuIcon,
+                        contentDescription = menuLabel,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = menuLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

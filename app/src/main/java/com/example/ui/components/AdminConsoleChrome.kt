@@ -100,7 +100,7 @@ enum class AdminConsoleDomain(
     COMMS(
         label = "Comms",
         icon = Icons.Rounded.Campaign,
-        tabIds = listOf(3), // Alerts & Broadcasts
+        tabIds = listOf(3, 10), // Alerts & Broadcasts, Support Desk
         testTag = "admin_domain_comms"
     ),
     SYSTEM(
@@ -176,6 +176,7 @@ fun AdminConsoleCommandChrome(
     businessCount: Int,
     reportsTabBadge: Int,
     alertsTabBadge: Int,
+    supportTicketsBadge: Int = 0,
     todayUniqueLimitUsers: Int,
     totalAdminNeedsAttention: Int,
     attentionShortcuts: List<AdminAttentionShortcutItem>,
@@ -192,7 +193,7 @@ fun AdminConsoleCommandChrome(
         when (domain) {
             AdminConsoleDomain.PEOPLE -> 0
             AdminConsoleDomain.SAFETY -> reportsTabBadge
-            AdminConsoleDomain.COMMS -> alertsTabBadge
+            AdminConsoleDomain.COMMS -> alertsTabBadge + supportTicketsBadge
             AdminConsoleDomain.SYSTEM -> 0
         }
     }
@@ -204,7 +205,8 @@ fun AdminConsoleCommandChrome(
         businessCount,
         reportsTabBadge,
         todayUniqueLimitUsers,
-        alertsTabBadge
+        alertsTabBadge,
+        supportTicketsBadge
     ) {
         when (activeDomain) {
             AdminConsoleDomain.PEOPLE -> listOf(
@@ -217,7 +219,8 @@ fun AdminConsoleCommandChrome(
                 AdminSubTabMeta(9, "Audit Log", Icons.Rounded.History, 0, "admin_tab_audit_log")
             )
             AdminConsoleDomain.COMMS -> listOf(
-                AdminSubTabMeta(3, "Alerts & Broadcasts", Icons.Rounded.NotificationsActive, alertsTabBadge, "admin_tab_alerts")
+                AdminSubTabMeta(3, "Alerts", Icons.Rounded.NotificationsActive, alertsTabBadge, "admin_tab_alerts"),
+                AdminSubTabMeta(10, "Support", Icons.Rounded.SupportAgent, supportTicketsBadge, "admin_tab_support_desk")
             )
             AdminConsoleDomain.SYSTEM -> listOf(
                 AdminSubTabMeta(4, "Billing", Icons.Rounded.Verified, 0, "admin_tab_billing"),

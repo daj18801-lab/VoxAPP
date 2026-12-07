@@ -429,7 +429,10 @@ fun GroupDmAdminControlsSheet(
                 )
             } else {
                 manageableMembers.forEach { memberUid ->
-                    val name = thread.participantNamesById[memberUid]?.takeIf { it.isNotBlank() } ?: "Member"
+                    val fallbackName = directoryByUid[memberUid]?.effectiveDisplayName()?.takeIf { it.isNotBlank() }
+                        ?: thread.participantNamesById[memberUid]?.takeIf { it.isNotBlank() }
+                        ?: "Member"
+                    val name = resolveLiveDisplayName(memberUid, fallbackName)
                     val isMuted = thread.isMutedInGroup(memberUid)
                     val isBounced = thread.isBouncedInGroup(memberUid, nowMs)
                     val isBanned = thread.isBannedInGroup(memberUid)

@@ -743,18 +743,16 @@ class DirectChatViewModel(
 
     fun purgeExpiredSentMessages(
         messages: List<DirectMessage>,
-        pinnedMessageId: String = "",
+        pinnedMessageIds: Set<String> = emptySet(),
         isAdmin: Boolean = false,
         nowMs: Long
     ) {
-        // Never purge expired messages until the thread metadata (including pinnedMessageId) has loaded.
+        // Never purge expired messages until the thread metadata (including pinnedMessageIds) has loaded.
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        val effectivePinnedId = thread.pinnedMessageId.ifBlank { pinnedMessageId }
+        val effectivePinnedIds = (thread.allPinnedMessageIds() + pinnedMessageIds).toSet()
         val isOfficial = thread.voxOfficial
         val expiredDeletable = messages.filter { msg ->
-            val isPinned = (effectivePinnedId.isNotBlank() && msg.id == effectivePinnedId) ||
-                (pinnedMessageId.isNotBlank() && msg.id == pinnedMessageId)
-            if (isPinned) return@filter false
+            if (effectivePinnedIds.contains(msg.id)) return@filter false
             val canDelete = isAdmin ||
                 (!isOfficial && currentUserId in msg.participantIds) ||
                 (msg.senderId == currentUserId && msg.senderTierEnum() != StaffTier.ADMIN) ||
@@ -826,9 +824,12 @@ class DirectChatViewModel(
                     repository.completeReferralBonusOnFirstPttClip(senderName)
                         .onSuccess { award ->
                             if (award != null) {
-                                _snackbarEvents.tryEmit(
-                                    "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} points!"
-                                )
+                                val msg = if (award.inviterReceivedPoint) {
+                                    "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} point!"
+                                } else {
+                                    "Invite bonus unlocked! You earned +${award.bonusPointsEach} point!"
+                                }
+                                _snackbarEvents.tryEmit(msg)
                             }
                         }
                 }
@@ -856,7 +857,7 @@ class DirectChatViewModel(
     fun deleteMessageForMe(message: DirectMessage) {
         if (message.id.isBlank()) return
         val thread = (threadState.value as? UiState.Success)?.data
-        if (thread != null && thread.pinnedMessageId.isNotBlank() && thread.pinnedMessageId == message.id) {
+        if (thread != null && thread.isMessagePinned(message.id)) {
             _snackbarEvents.tryEmit("Pinned messages cannot be deleted until unpinned.")
             return
         }
@@ -879,7 +880,7 @@ class DirectChatViewModel(
             return
         }
         val thread = (threadState.value as? UiState.Success)?.data
-        if (thread != null && thread.pinnedMessageId.isNotBlank() && thread.pinnedMessageId == message.id) {
+        if (thread != null && thread.isMessagePinned(message.id)) {
             _snackbarEvents.tryEmit("Unpin this message before deleting it.")
             return
         }
@@ -889,11 +890,16 @@ class DirectChatViewModel(
                 messageId = message.id
             ).onSuccess {
                 _snackbarEvents.tryEmit("Your message was deleted.")
-            }.onFailure {
-                // Fallback to hiding locally if delete is restricted
-                repository.hideDirectMessageForSelf(threadId = threadId, messageId = message.id)
-                    .onSuccess { _snackbarEvents.tryEmit("Message deleted on your end.") }
-                    .onFailure { err -> _snackbarEvents.tryEmit(err.message ?: "Could not delete message") }
+            }.onFailure { err ->
+                val msg = err.message.orEmpty()
+                if (msg.contains("unpin", ignoreCase = true) || msg.contains("pinned", ignoreCase = true)) {
+                    _snackbarEvents.tryEmit(msg)
+                } else {
+                    // Fallback to hiding locally if delete is restricted
+                    repository.hideDirectMessageForSelf(threadId = threadId, messageId = message.id)
+                        .onSuccess { _snackbarEvents.tryEmit("Message deleted on your end.") }
+                        .onFailure { hideErr -> _snackbarEvents.tryEmit(hideErr.message ?: "Could not delete message") }
+                }
             }
         }
     }
@@ -1075,28 +1081,48 @@ class DirectChatViewModel(
 
     fun pinMessage(message: DirectMessage, pinnedByName: String) {
         if (message.id.isBlank() || message.isSystemNotice()) return
+        val thread = (threadState.value as? UiState.Success)?.data
+        if (thread != null &&
+            !thread.isMessagePinned(message.id) &&
+            thread.pinnedMessageCount() >= DirectThread.MAX_PINNED_MESSAGES
+        ) {
+            _snackbarEvents.tryEmit(
+                "Pin limit reached (${DirectThread.MAX_PINNED_MESSAGES}/${DirectThread.MAX_PINNED_MESSAGES}). Unpin a message first."
+            )
+            return
+        }
         viewModelScope.launch {
             repository.pinDirectMessage(
                 threadId = threadId,
                 message = message,
                 pinnedByName = pinnedByName
-            ).onSuccess {
-                _snackbarEvents.tryEmit("Message pinned to the top of this chat.")
+            ).onSuccess { totalPinned ->
+                if (totalPinned > 1) {
+                    _snackbarEvents.tryEmit("Message pinned ($totalPinned/${DirectThread.MAX_PINNED_MESSAGES}). Tap 📌 to view all pinned messages.")
+                } else {
+                    _snackbarEvents.tryEmit("Message pinned to the top of this chat.")
+                }
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not pin message")
             }
         }
     }
 
-    fun unpinMessage() {
+    fun unpinMessage(messageId: String = "", actorName: String = "") {
         viewModelScope.launch {
-            repository.unpinDirectMessage(threadId)
-                .onSuccess {
+            repository.unpinDirectMessage(
+                threadId = threadId,
+                messageId = messageId,
+                actorName = actorName
+            ).onSuccess { remainingCount ->
+                if (remainingCount > 0) {
+                    _snackbarEvents.tryEmit("Message unpinned ($remainingCount/${DirectThread.MAX_PINNED_MESSAGES} still pinned).")
+                } else {
                     _snackbarEvents.tryEmit("Pinned message removed.")
                 }
-                .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not unpin message")
-                }
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not unpin message")
+            }
         }
     }
 
@@ -1238,6 +1264,7 @@ class DirectChatViewModel(
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (enabled) {
+            LivePttSessionManager.markUserOptedInPttForThread(threadId)
             LivePttSessionManager.clearPendingDisableForThread(threadId)
             // Uncheck PTT Voice-to-Text and Do Not Disturb on both the DM screen and lockscreen
             // immediately when connecting PTT Live.
@@ -1256,6 +1283,8 @@ class DirectChatViewModel(
                     targetThreadId = threadId
                 )
             }
+        } else {
+            LivePttSessionManager.clearUserOptedInPttForThread(threadId)
         }
         val peerName = thread.displayTitle(currentUserId).ifBlank { "this chat" }
         val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
@@ -1344,6 +1373,12 @@ class DirectChatViewModel(
 
     fun setPttListenOnly(enabled: Boolean) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (enabled) {
+            LivePttSessionManager.markUserOptedInPttForThread(threadId)
+            LivePttSessionManager.clearPendingDisableForThread(threadId)
+        } else {
+            LivePttSessionManager.clearUserOptedInPttForThread(threadId)
+        }
         viewModelScope.launch {
             repository.setDirectThreadPttListenOnly(thread = thread, enabled = enabled)
                 .onSuccess {
@@ -1368,6 +1403,30 @@ class DirectChatViewModel(
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update Live Audio setting")
                 }
+        }
+    }
+
+    /**
+     * Silently removes stale Firestore PTT / Listen-Only enrollment for the current user when
+     * opening a DM they have not explicitly opted into PTT Live for during this session.
+     */
+    fun clearStalePttEnrollmentIfNeeded() {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (LivePttSessionManager.isUserOptedInPttForThread(threadId)) return
+        val hasStalePtt = thread.isPttEnabledFor(currentUserId)
+        val hasStaleListen = thread.isPttListenOnlyEnabledFor(currentUserId)
+        if (!hasStalePtt && !hasStaleListen) return
+        viewModelScope.launch {
+            if (hasStalePtt) {
+                runCatching {
+                    repository.setDirectThreadPttEnabled(thread = thread, enabled = false)
+                }
+            }
+            if (hasStaleListen) {
+                runCatching {
+                    repository.setDirectThreadPttListenOnly(thread = thread, enabled = false)
+                }
+            }
         }
     }
 

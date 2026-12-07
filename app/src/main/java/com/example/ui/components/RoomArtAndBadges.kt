@@ -145,6 +145,21 @@ val LocalOpenReportedUserIds = compositionLocalOf<Set<String>> { emptySet() }
 val LocalOpenSafetyReportsByUserId = compositionLocalOf<Map<String, List<SafetyReport>>> { emptyMap() }
 
 /**
+ * App-wide CompositionLocal mapping userId -> latest live display name from userDirectory
+ * (+ current UserProfile / allUsers) so Compose UI surfaces recompose immediately when any
+ * user changes their display name.
+ */
+val LocalLiveDisplayNamesByUserId = compositionLocalOf<Map<String, String>> { emptyMap() }
+
+@Composable
+fun resolveLiveDisplayName(userId: String?, fallback: String): String {
+    if (userId.isNullOrBlank()) return fallback
+    val live = LocalLiveDisplayNamesByUserId.current[userId]?.trim()
+        ?: com.example.data.LiveDisplayNameRegistry.resolveOrNull(userId)
+    return if (!live.isNullOrBlank()) live else fallback
+}
+
+/**
  * Draws a crisp red borderline around a username ONLY when:
  * 1) The signed-in viewer is Support Staff or App Admin (`LocalViewerIsStaff.current == true`), AND
  * 2) That user currently has at least one OPEN safety report (`userId in LocalOpenReportedUserIds.current`).

@@ -163,7 +163,8 @@ class PrivateCallForegroundService : Service() {
                 }
                 if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
                 if (action == Intent.ACTION_SCREEN_OFF) {
-                    // User turned screen off again — re-arm lock screen PTT for this lock cycle
+                    // User turned screen off again — dismiss any floating Vol- VTT banner and re-arm lock screen PTT
+                    com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
                     LockScreenPttActivity.dismissedUntilNextScreenOff = false
                 }
                 if (!isPttMode) return
@@ -235,6 +236,11 @@ class PrivateCallForegroundService : Service() {
                     overlayDismissedByUserForBackgroundCycle = false
                     removeCloseConfirmOverlay()
                     removeFloatingOverlay()
+                    val hasLiveSession = !LivePttSessionManager.activeThreadId.value.isNullOrBlank() &&
+                        (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value)
+                    if (!hasLiveSession) {
+                        removeFloatingBannerOverlay()
+                    }
                     syncOverlaysNow()
                 }
                 return START_NOT_STICKY
@@ -447,10 +453,16 @@ class PrivateCallForegroundService : Service() {
         if (pttMode) {
             if (!showFloatingOverlay) {
                 overlayDismissedByUserForBackgroundCycle = false
+                if (currentThreadId.isBlank()) {
+                    removeCloseConfirmOverlay()
+                    removeFloatingBannerOverlay()
+                    removeFloatingOverlay()
+                }
             }
             syncOverlaysNow()
         } else {
             overlayDismissedByUserForBackgroundCycle = false
+            removeCloseConfirmOverlay()
             removeFloatingBannerOverlay()
             removeFloatingOverlay()
         }

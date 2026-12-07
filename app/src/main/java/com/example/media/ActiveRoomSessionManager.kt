@@ -47,8 +47,15 @@ object ActiveRoomSessionManager {
     private val _isForegroundRoomCamActive = MutableStateFlow(false)
     val isForegroundRoomCamActive: StateFlow<Boolean> = _isForegroundRoomCamActive.asStateFlow()
 
+    private val _isForegroundRoomViewingLiveVideo = MutableStateFlow(false)
+    val isForegroundRoomViewingLiveVideo: StateFlow<Boolean> = _isForegroundRoomViewingLiveVideo.asStateFlow()
+
     fun setForegroundRoomCamActive(active: Boolean) {
         _isForegroundRoomCamActive.value = active
+    }
+
+    fun setForegroundRoomViewingLiveVideo(viewing: Boolean) {
+        _isForegroundRoomViewingLiveVideo.value = viewing
     }
 
     @Volatile
@@ -220,6 +227,7 @@ object ActiveRoomSessionManager {
         _remoteActiveSpeakerName.value = null
         _isConnected.value = false
         _isForegroundRoomCamActive.value = false
+        _isForegroundRoomViewingLiveVideo.value = false
         UsageQuotaManager.setRoomMicActive(false)
         if (mgr != null) {
             Log.d(TAG, "Disconnecting held minimized room manager for shutdown")

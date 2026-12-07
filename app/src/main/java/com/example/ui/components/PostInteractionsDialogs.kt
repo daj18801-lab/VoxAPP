@@ -287,13 +287,14 @@ fun PostCommentsDialog(
                                     )
                                     .testTag("comment_item_${comment.id}")
                             ) {
+                                val liveCommentAuthorName = resolveLiveDisplayName(comment.authorId, comment.authorName)
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.Top
                                     ) {
                                         SpeakingAvatarCircle(
-                                            displayName = comment.authorName,
+                                            displayName = liveCommentAuthorName,
                                             colorHex = comment.authorColorHex,
                                             speakingLevel = 0f,
                                             micActive = false,
@@ -317,7 +318,7 @@ fun PostCommentsDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Text(
-                                                    text = comment.authorName,
+                                                    text = liveCommentAuthorName,
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                     color = usernameColor(tier),
                                                     maxLines = 1,
@@ -1083,7 +1084,7 @@ fun SharePostDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Share ${post.authorName}'s Post",
+                text = "Share ${resolveLiveDisplayName(post.authorId, post.authorName)}'s Post",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
