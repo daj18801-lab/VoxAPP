@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdminUserPerkEdits
 import com.example.data.AlertSeverity
 import com.example.data.AutoModEvaluation
 import com.example.data.ChatMessage
@@ -1193,7 +1194,8 @@ class RoomViewModel(
         actorName: String,
         pointsBalance: Long? = null,
         proLifetime: Boolean? = null,
-        disableMessaging: Boolean = false
+        disableMessaging: Boolean = false,
+        perkEdits: AdminUserPerkEdits = AdminUserPerkEdits()
     ) {
         viewModelScope.launch {
             repository.adminEditUserProfileAndRestrictions(
@@ -1212,7 +1214,8 @@ class RoomViewModel(
                 roomId = roomId,
                 pointsBalance = pointsBalance,
                 proLifetime = proLifetime,
-                disableMessaging = disableMessaging
+                disableMessaging = disableMessaging,
+                perkEdits = perkEdits
             ).onSuccess {
                 _events.tryEmit("Updated user $displayName")
             }.onFailure { err ->

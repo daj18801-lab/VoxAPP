@@ -225,26 +225,29 @@ fun LazyListScope.usageLimitHitsAdminSection(
 
                     Button(
                         onClick = onOpenGrantUnlimitedPass,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SafetyEmerald,
                             contentColor = Color.Black
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .height(34.dp)
                             .testTag("admin_grant_unlimited_pass_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AllInclusive,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Grant Unlimited PTT / Voice / Video or Pro Trial",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)
+                            text = "Grant Unlimited Pass or Pro Trial",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         )
                     }
                 }
@@ -296,7 +299,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
+                                    .height(36.dp)
                                     .testTag("admin_limits_cat_${cat.name.lowercase()}")
                             ) {
                                 Column(
@@ -304,13 +307,13 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                     verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                        .padding(horizontal = 3.dp, vertical = 3.dp)
                                 ) {
                                     Text(
                                         text = shortLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.onPrimary
@@ -325,7 +328,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                     Text(
                                         text = "$count",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
+                                            fontSize = 9.5.sp,
                                             fontWeight = if (isSelected || count > 0) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = when {
@@ -344,23 +347,23 @@ fun LazyListScope.usageLimitHitsAdminSection(
                 }
             }
 
-            // Full-width equal-weight timeframe filter buttons: Today | 7 Days | All Time
+            // Compact equal-weight timeframe filter pills: Today | 7 Days | All Time
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 LimitHitRangeFilter.entries.forEach { range ->
                     val isSelected = selectedRange == range
                     Surface(
                         onClick = { onSelectRange(range) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.secondaryContainer
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
                         border = BorderStroke(
-                            width = if (isSelected) 1.25.dp else 1.dp,
+                            width = if (isSelected) 1.dp else 0.75.dp,
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -369,19 +372,20 @@ fun LazyListScope.usageLimitHitsAdminSection(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .height(30.dp)
                             .testTag("admin_limits_range_${range.name.lowercase()}")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .padding(horizontal = 5.dp)
                         ) {
                             Text(
                                 text = range.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.onSecondaryContainer
@@ -644,7 +648,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
             }
         }
     } else {
-        items(unlimitedPassGrants.take(100), key = { "unlimited_grant_${it.id}" }) { grant ->
+        items(unlimitedPassGrants, key = { "unlimited_grant_${it.id}" }) { grant ->
             UnlimitedPassGrantLogRow(
                 grant = grant,
                 onTapTargetProfile = {
@@ -821,14 +825,14 @@ private fun UsageLimitHitRowCard(
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(34.dp)
                     .testTag("admin_limit_hit_delete_${hit.id}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Delete limit hit log",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

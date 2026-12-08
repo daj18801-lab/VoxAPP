@@ -776,6 +776,8 @@ internal fun SupportTicketLongPressMenuDialog(
         null
     }
 
+    val ticketPopupScrollState = rememberScrollState()
+    if (staffQuickActions?.hasActiveSubWindow != true) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -790,7 +792,7 @@ internal fun SupportTicketLongPressMenuDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(ticketPopupScrollState)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1003,6 +1005,7 @@ internal fun SupportTicketLongPressMenuDialog(
                 }
             }
         }
+    }
     }
 }
 

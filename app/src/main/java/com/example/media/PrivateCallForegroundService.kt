@@ -112,6 +112,19 @@ class PrivateCallForegroundService : Service() {
     private var bannerSavedY: Int? = null
     private var bannerHoldRunnable: Runnable? = null
     private var isBannerHoldingTx: Boolean = false
+    private var voiceBannerRootView: View? = null
+    private var voiceBannerLayoutParams: WindowManager.LayoutParams? = null
+    private var voiceBannerLeadIcon: ImageView? = null
+    private var voiceBannerLeadBadgeBg: GradientDrawable? = null
+    private var voiceBannerTitleView: TextView? = null
+    private var voiceBannerTimerView: TextView? = null
+    private var voiceBannerSubtitleView: TextView? = null
+    private var voiceBannerSpeakerMuteBtn: ImageView? = null
+    private var voiceBannerCardBg: GradientDrawable? = null
+    private var voiceBannerStateJob: Job? = null
+    private var voiceBannerTimerJob: Job? = null
+    private var voiceBannerSavedX: Int? = null
+    private var voiceBannerSavedY: Int? = null
     private var isOverlayKeyVolumeDownHeld: Boolean = false
     private var overlayFocusYieldedForUserInput: Boolean = false
     private var overlayFocusReclaimRunnable: Runnable? = null
@@ -158,7 +171,7 @@ class PrivateCallForegroundService : Service() {
                 syncOverlaysNow()
                 if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
                     if (volumePttReceiverRegistered) {
-                        reassertBackgroundVolumeMediaSession()
+                        reassertBackgroundVolumeMediaSession(forcePromote = true)
                     }
                 }
                 if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
@@ -445,12 +458,14 @@ class PrivateCallForegroundService : Service() {
             startBackgroundVolumePttObserver()
             startOverlayPolicyObserver()
         } else {
-            stopOverlayPolicyObserver()
             stopBackgroundVolumePttObserver()
-            unregisterScreenOffReceiver()
+            isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
+            registerScreenOffReceiver()
+            startOverlayPolicyObserver()
         }
 
         if (pttMode) {
+            removeFloatingVoiceCallBannerOverlay()
             if (!showFloatingOverlay) {
                 overlayDismissedByUserForBackgroundCycle = false
                 if (currentThreadId.isBlank()) {
@@ -465,6 +480,7 @@ class PrivateCallForegroundService : Service() {
             removeCloseConfirmOverlay()
             removeFloatingBannerOverlay()
             removeFloatingOverlay()
+            syncOverlaysNow()
         }
 
         return START_NOT_STICKY
@@ -473,6 +489,7 @@ class PrivateCallForegroundService : Service() {
     private fun cleanupAndStopForTimeoutOrReset() {
         runCatching { removeCloseConfirmOverlay() }
         runCatching { removeFloatingBannerOverlay() }
+        runCatching { removeFloatingVoiceCallBannerOverlay() }
         runCatching { removeFloatingOverlay() }
         runCatching { stopOverlayPolicyObserver() }
         runCatching { stopBackgroundVolumePttObserver() }
@@ -678,7 +695,7 @@ class PrivateCallForegroundService : Service() {
                     }
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
-                reassertBackgroundVolumeMediaSession()
+                reassertBackgroundVolumeMediaSession(forcePromote = true)
                 if (nowMs - lastVolumeDownPulseMs >= 30L || !isBackgroundVolumeDownPttHeld) {
                     lastVolumeDownPulseMs = nowMs
                     handleBackgroundVolumeDownPulse()
@@ -861,20 +878,20 @@ class PrivateCallForegroundService : Service() {
 
             // Synchronously switch to MODE_NORMAL & clear any communication device BEFORE
             // activating MediaSession so Android's MediaSessionStack immediately accepts our
-            // remote VolumeProvider as the top hardware volume handler.
+            // remote VolumeProvider as the top hardware volume handler — including during active
+            // Loudspeaker / Bluetooth Live PTT sessions (using AudioType.MediaAudioType).
             val currentRoute = AudioOutputRouteManager.currentRoute.value
-            val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
-            LivePttSessionManager.suppressInCommModeForBgVolumePtt =
-                !hasLivePttAudio && currentRoute != AudioOutputRoute.BLUETOOTH
-            if (LivePttSessionManager.suppressInCommModeForBgVolumePtt) {
+            val preferNormal = shouldPreferNormalModeForBgVolumePtt(currentRoute)
+            LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
+            if (preferNormal) {
                 enforceNormalAudioModeNow(currentRoute)
             } else {
                 LivePttSessionManager.reapplyAudioRouteIfConnected()
             }
 
             requestBackgroundVolumeAudioFocus()
-            primeMediaSessionStackWithSilentAudioTrack()
             startBackgroundVolumeMediaSession()
+            primeMediaSessionStackWithSilentAudioTrack()
             startBackgroundVolumeModeCoordinator()
             registerBackgroundAudioModeGuard()
 
@@ -917,7 +934,7 @@ class PrivateCallForegroundService : Service() {
                 for (delayMs in longArrayOf(120L, 420L, 1_000L)) {
                     delay(delayMs)
                     if (!volumePttReceiverRegistered) break
-                    reassertBackgroundVolumeMediaSession()
+                    reassertBackgroundVolumeMediaSession(forcePromote = true)
                 }
             }
             volumeSessionKeepAliveJob?.cancel()
@@ -927,7 +944,7 @@ class PrivateCallForegroundService : Service() {
                     delay(12_000L)
                     if (!volumePttReceiverRegistered) break
                     if (!isBackgroundVolumeDownPttHeld && powerManager?.isInteractive != false) {
-                        reassertBackgroundVolumeMediaSession()
+                        reassertBackgroundVolumeMediaSession(forcePromote = false)
                     }
                 }
             }
@@ -941,7 +958,7 @@ class PrivateCallForegroundService : Service() {
             val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return@runCatching
             val listener = AudioManager.OnAudioFocusChangeListener { focusChange ->
                 if (focusChange == AudioManager.AUDIOFOCUS_GAIN && volumePttReceiverRegistered) {
-                    mainHandler.post { reassertBackgroundVolumeMediaSession() }
+                    mainHandler.post { reassertBackgroundVolumeMediaSession(forcePromote = true) }
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1050,6 +1067,23 @@ class PrivateCallForegroundService : Service() {
             .build()
     }
 
+    private fun buildPausedPlaybackState(): PlaybackState {
+        return PlaybackState.Builder()
+            .setActions(
+                PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_STOP
+            )
+            .setState(
+                PlaybackState.STATE_PAUSED,
+                PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                0f,
+                SystemClock.elapsedRealtime()
+            )
+            .build()
+    }
+
     private fun startBackgroundVolumeMediaSession() {
         releaseBackgroundVolumeMediaSession()
         runCatching {
@@ -1127,28 +1161,51 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
-    private fun reassertBackgroundVolumeMediaSession() {
+    private fun shouldPreferNormalModeForBgVolumePtt(
+        route: AudioOutputRoute = AudioOutputRouteManager.currentRoute.value
+    ): Boolean {
+        if (PrivateVoiceCallSessionManager.isVoiceCallActive.value) return false
+        if (!LivePttSessionManager.isAppInBackground.value) return false
+        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return false
+        if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return false
+        if (route == AudioOutputRoute.EARPIECE) return false
+        return LivePttSessionManager.isActiveSessionUsingMediaAudioType()
+    }
+
+    private fun reassertBackgroundVolumeMediaSession(forcePromote: Boolean = false) {
         if (!volumePttReceiverRegistered) return
         val route = AudioOutputRouteManager.currentRoute.value
-        val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
-        if (!hasLivePttAudio && route != AudioOutputRoute.BLUETOOTH) {
-            LivePttSessionManager.suppressInCommModeForBgVolumePtt = true
+        val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
+        LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
+        if (preferNormal) {
             enforceNormalAudioModeNow(route)
-        } else {
-            LivePttSessionManager.suppressInCommModeForBgVolumePtt = false
         }
         val session = backgroundVolumeMediaSession
         if (session == null) {
             startBackgroundVolumeMediaSession()
+            if (forcePromote) {
+                primeMediaSessionStackWithSilentAudioTrack()
+            }
             return
         }
         runCatching {
             if (!session.isActive) {
                 session.isActive = true
             }
+            if (forcePromote) {
+                // Transitioning PAUSED -> PLAYING triggers MediaSessionStack.onPlaybackStateChanged
+                // to re-promote VOX's remote VolumeProvider session to index 0 priority.
+                session.setPlaybackState(buildPausedPlaybackState())
+            }
             session.setPlaybackState(buildPlayingPlaybackState())
+            if (forcePromote) {
+                primeMediaSessionStackWithSilentAudioTrack()
+            }
         }.onFailure {
             startBackgroundVolumeMediaSession()
+            if (forcePromote) {
+                primeMediaSessionStackWithSilentAudioTrack()
+            }
         }
     }
 
@@ -1171,10 +1228,10 @@ class PrivateCallForegroundService : Service() {
                     LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
                 ) {
                     val route = AudioOutputRouteManager.currentRoute.value
-                    if (route != AudioOutputRoute.BLUETOOTH) {
+                    if (route != AudioOutputRoute.EARPIECE) {
                         mainHandler.post {
                             enforceNormalAudioModeNow(route)
-                            reassertBackgroundVolumeMediaSession()
+                            reassertBackgroundVolumeMediaSession(forcePromote = true)
                         }
                     }
                 }
@@ -1204,22 +1261,22 @@ class PrivateCallForegroundService : Service() {
                 LivePttSessionManager.isConnected,
                 LivePttSessionManager.isConnecting,
                 LivePttSessionManager.isTransmitting
-            ) { route, isConnected, isConnecting, _ ->
-                // Only hold MODE_NORMAL during background Volume Down standby when no live PTT
-                // WebRTC audio stream is active; during live PTT keep MODE_IN_COMMUNICATION +
-                // setCommunicationDevice so Loudspeaker/Earpiece/Bluetooth routing stays rock-solid.
-                val preferNormal = !isConnected && !isConnecting && route != AudioOutputRoute.BLUETOOTH
+            ) { route, _, _, _ ->
+                // Hold MODE_NORMAL for Loudspeaker & Bluetooth A2DP (MediaAudioType) during both
+                // standby AND active Live PTT sessions so Android routes hardware Volume Down to
+                // our MediaSession VolumeProvider without lowering phone volume or breaking IMEs.
+                val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
                 preferNormal to route
             }.collect { (preferNormal, route) ->
                 LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
                 if (preferNormal) {
                     enforceNormalAudioModeNow(route)
-                    reassertBackgroundVolumeMediaSession()
+                    reassertBackgroundVolumeMediaSession(forcePromote = true)
                     for (settleDelay in longArrayOf(60L, 180L, 420L)) {
                         delay(settleDelay)
                         if (!LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) break
                         enforceNormalAudioModeNow(AudioOutputRouteManager.currentRoute.value)
-                        reassertBackgroundVolumeMediaSession()
+                        reassertBackgroundVolumeMediaSession(forcePromote = false)
                     }
                 } else {
                     LivePttSessionManager.reapplyAudioRouteIfConnected()
@@ -1230,7 +1287,7 @@ class PrivateCallForegroundService : Service() {
 
     private fun enforceNormalAudioModeNow(route: AudioOutputRoute = AudioOutputRouteManager.currentRoute.value) = runCatching {
         if (!LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()) return@runCatching
-        if (route == AudioOutputRoute.BLUETOOTH) return@runCatching
+        if (route == AudioOutputRoute.EARPIECE) return@runCatching
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = this,
             route = route,
@@ -1307,9 +1364,7 @@ class PrivateCallForegroundService : Service() {
         val wasHeld = isBackgroundVolumeDownPttHeld
         if (!wasHeld) {
             isBackgroundVolumeDownHeldFlow.value = true
-            val hasLivePttAudio = LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value
-            LivePttSessionManager.suppressInCommModeForBgVolumePtt =
-                !hasLivePttAudio && AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.BLUETOOTH
+            LivePttSessionManager.suppressInCommModeForBgVolumePtt = shouldPreferNormalModeForBgVolumePtt()
             enforceNormalAudioModeNow()
             val started = LivePttSessionManager.handleHardwarePttKey(this, pressed = true)
             if (!started) {
@@ -1469,7 +1524,11 @@ class PrivateCallForegroundService : Service() {
             ) { tid, volDown, floatingEnabled, dockedTid, listenOnly ->
                 listOf(tid, volDown, floatingEnabled, dockedTid, listenOnly)
             }
-            combine(appStateFlow, pttControlFlow) { a, b -> a to b }.collect {
+            val voiceCallFlow = combine(
+                PrivateVoiceCallSessionManager.isVoiceCallActive,
+                PrivateVoiceCallSessionManager.activeThreadId
+            ) { voiceActive, voiceTid -> voiceActive to voiceTid }
+            combine(appStateFlow, pttControlFlow, voiceCallFlow) { a, b, c -> Triple(a, b, c) }.collect {
                 syncOverlaysNow()
             }
         }
@@ -1491,9 +1550,22 @@ class PrivateCallForegroundService : Service() {
 
         if (isLocked) {
             removeFloatingBannerOverlay()
+            removeFloatingVoiceCallBannerOverlay()
             removeFloatingOverlay()
             removeCloseConfirmOverlay()
             return
+        }
+
+        val activeVoiceTid = PrivateVoiceCallSessionManager.activeThreadId.value.orEmpty()
+        val showVoiceCallBanner = !isPttModeFlow.value &&
+            activeVoiceTid.isNotBlank() &&
+            PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
+            LivePttSessionManager.isAppInBackground.value &&
+            canDraw
+        if (showVoiceCallBanner) {
+            showOrUpdateFloatingVoiceCallBannerOverlay()
+        } else {
+            removeFloatingVoiceCallBannerOverlay()
         }
 
         val showBanner = LivePttSessionManager.shouldShowBackgroundLivePttBanner(
@@ -2158,6 +2230,421 @@ class PrivateCallForegroundService : Service() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
+    private fun showOrUpdateFloatingVoiceCallBannerOverlay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return
+        }
+        val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as? WindowManager).also {
+            windowManager = it
+        } ?: return
+
+        if (voiceBannerRootView != null) {
+            val activePeer = PrivateVoiceCallSessionManager.activePeerName.value.ifBlank { currentPeerName }
+            voiceBannerTitleView?.text = activePeer.ifBlank { "Voice Call" }
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+        val screenWidthPx = resources.displayMetrics.widthPixels
+        val bannerWidthPx = (screenWidthPx - dp(20)).coerceAtMost(dp(460)).coerceAtLeast(dp(260))
+
+        val cardBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(0xF20E1624.toInt())
+            setStroke((1.5f * density).toInt().coerceAtLeast(2), COLOR_STANDBY_EMERALD)
+        }
+        voiceBannerCardBg = cardBg
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(8), dp(6))
+            elevation = dp(12).toFloat()
+            background = cardBg
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
+
+        val bodyContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(6), dp(2))
+        }
+
+        val leadBadgeBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x3810B981)
+        }
+        voiceBannerLeadBadgeBg = leadBadgeBg
+        val leadIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_overlay_phone_call)
+            setColorFilter(COLOR_STANDBY_EMERALD)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = leadBadgeBg
+            contentDescription = "Active voice call banner"
+        }
+        voiceBannerLeadIcon = leadIcon
+        bodyContainer.addView(leadIcon, LinearLayout.LayoutParams(dp(34), dp(34)))
+
+        val textColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleView = TextView(this).apply {
+            text = PrivateVoiceCallSessionManager.activePeerName.value
+                .ifBlank { currentPeerName }
+                .ifBlank { "Voice Call" }
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        voiceBannerTitleView = titleView
+        val timerView = TextView(this).apply {
+            text = ""
+            setTextColor(COLOR_STANDBY_EMERALD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+        }
+        voiceBannerTimerView = timerView
+        titleRow.addView(
+            titleView,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        titleRow.addView(
+            timerView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+        )
+
+        val subtitleView = TextView(this).apply {
+            text = "Voice call · Tap to return"
+            setTextColor(0xC8FFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        voiceBannerSubtitleView = subtitleView
+
+        textColumn.addView(titleRow)
+        textColumn.addView(subtitleView)
+        bodyContainer.addView(
+            textColumn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            }
+        )
+        root.addView(
+            bodyContainer,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        // 1. Add person to voice call (+)
+        val addUserBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_overlay_add_user)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            contentDescription = "Add person to voice call"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x3810B981)
+            }
+            setOnClickListener {
+                triggerShortHaptic()
+                val tid = PrivateVoiceCallSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
+                    ?: currentThreadId
+                val addIntent = Intent(this@PrivateCallForegroundService, MainActivity::class.java).apply {
+                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (tid.isNotBlank()) {
+                        putExtra(EXTRA_ADD_USER_VOICE_CALL_THREAD_ID, tid)
+                    }
+                }
+                runCatching { startActivity(addIntent) }
+            }
+        }
+        root.addView(
+            addUserBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+        )
+
+        // 2. Speaker icon with Mute toggle (tap = mute/unmute & notify users; long-press = cycle audio route)
+        val speakerMuteBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_overlay_speaker_on)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            contentDescription = "Mute or unmute call audio"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_STANDBY_EMERALD)
+            }
+            setOnClickListener {
+                triggerShortHaptic()
+                PrivateVoiceCallSessionManager.toggleCallSpeakerMute(this@PrivateCallForegroundService)
+            }
+            setOnLongClickListener {
+                triggerShortHaptic()
+                AudioOutputRouteManager.cycleRoute(this@PrivateCallForegroundService)
+                true
+            }
+        }
+        voiceBannerSpeakerMuteBtn = speakerMuteBtn
+        root.addView(
+            speakerMuteBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+        )
+
+        // 3. Hang Up button
+        val hangUpBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_overlay_call_end)
+            setColorFilter(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            contentDescription = "End voice call"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_LIVE_CORAL)
+            }
+            setOnClickListener {
+                triggerShortHaptic()
+                val tid = PrivateVoiceCallSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
+                    ?: currentThreadId
+                if (tid.isNotBlank()) {
+                    _endCallEvents.tryEmit(tid)
+                }
+                PrivateVoiceCallSessionManager.endAnyActiveCall(this@PrivateCallForegroundService)
+                removeFloatingVoiceCallBannerOverlay()
+            }
+        }
+        root.addView(
+            hangUpBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+        )
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val defaultX = ((screenWidthPx - bannerWidthPx) / 2).coerceAtLeast(0)
+        val params = WindowManager.LayoutParams(
+            bannerWidthPx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            computeBannerOverlayFlags(focusable = false),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (voiceBannerSavedX ?: defaultX).coerceIn(0, (screenWidthPx - bannerWidthPx).coerceAtLeast(0))
+            y = (voiceBannerSavedY ?: dp(46)).coerceAtLeast(dp(16))
+        }
+
+        val dragThresholdPx = dp(12)
+        val screenHeightPx = resources.displayMetrics.heightPixels
+        var initialX = 0
+        var initialY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+        var isDragging = false
+
+        bodyContainer.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    isDragging = false
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - initialTouchX).toInt()
+                    val dy = (event.rawY - initialTouchY).toInt()
+                    if (!isDragging && (abs(dx) > dragThresholdPx || abs(dy) > dragThresholdPx)) {
+                        isDragging = true
+                    }
+                    if (isDragging) {
+                        val maxX = (screenWidthPx - bannerWidthPx).coerceAtLeast(0)
+                        val maxY = (screenHeightPx - dp(72)).coerceAtLeast(dp(48))
+                        params.x = (initialX + dx).coerceIn(0, maxX)
+                        params.y = (initialY + dy).coerceIn(dp(16), maxY)
+                        voiceBannerSavedX = params.x
+                        voiceBannerSavedY = params.y
+                        runCatching { wm.updateViewLayout(root, params) }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!isDragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                        val tid = PrivateVoiceCallSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
+                            ?: currentThreadId
+                        val openIntent = Intent(this@PrivateCallForegroundService, MainActivity::class.java).apply {
+                            this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            if (tid.isNotBlank()) {
+                                putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, tid)
+                            }
+                        }
+                        runCatching { startActivity(openIntent) }
+                    }
+                    isDragging = false
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        try {
+            wm.addView(root, params)
+            voiceBannerRootView = root
+            voiceBannerLayoutParams = params
+            startObservingVoiceCallBannerState()
+        } catch (err: Exception) {
+            Log.w(TAG, "Unable to attach background floating voice call banner", err)
+        }
+    }
+
+    private fun startObservingVoiceCallBannerState() {
+        voiceBannerStateJob?.cancel()
+        voiceBannerTimerJob?.cancel()
+
+        voiceBannerTimerJob = serviceScope.launch {
+            while (isActive && voiceBannerRootView != null) {
+                val startedAt = PrivateVoiceCallSessionManager.sessionStartedAtMillis.value
+                if (startedAt > 0L) {
+                    val sec = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
+                    voiceBannerTimerView?.text = "%d:%02d".format(sec / 60L, sec % 60L)
+                } else {
+                    voiceBannerTimerView?.text = ""
+                }
+                delay(1_000L)
+            }
+        }
+
+        voiceBannerStateJob = serviceScope.launch {
+            val streamA = combine(
+                PrivateVoiceCallSessionManager.activePeerName,
+                PrivateVoiceCallSessionManager.isSpeakerMuted,
+                PrivateVoiceCallSessionManager.isMicActive,
+                PrivateVoiceCallSessionManager.remoteActiveSpeakerName
+            ) { peer, speakerMuted, micOn, remoteSpeaker ->
+                arrayOf<Any?>(peer, speakerMuted, micOn, remoteSpeaker)
+            }
+            val streamB = combine(
+                PrivateVoiceCallSessionManager.remoteMutedParticipantNames,
+                AudioOutputRouteManager.currentRoute
+            ) { remoteMuted, route ->
+                remoteMuted to route
+            }
+            combine(streamA, streamB) { a, b -> a to b }.collect { (a, b) ->
+                val peer = a[0] as String
+                val speakerMuted = a[1] as Boolean
+                val micOn = a[2] as Boolean
+                val remoteSpeaker = a[3] as String?
+                val remoteMutedNames = b.first
+                val audioRoute = b.second
+
+                val isLocallyMuted = speakerMuted || !micOn
+                val accentColor = when {
+                    isLocallyMuted -> 0xFFF59E0B.toInt()
+                    remoteMutedNames.isNotEmpty() -> 0xFFF59E0B.toInt()
+                    else -> COLOR_STANDBY_EMERALD
+                }
+                val density = resources.displayMetrics.density
+                val strokePx = (1.5f * density).toInt().coerceAtLeast(2)
+
+                voiceBannerCardBg?.setStroke(strokePx, accentColor)
+                voiceBannerLeadBadgeBg?.setColor((accentColor and 0x00FFFFFF) or 0x38000000)
+                voiceBannerLeadIcon?.setColorFilter(accentColor)
+                voiceBannerTimerView?.setTextColor(accentColor)
+                voiceBannerTitleView?.text = peer.ifBlank { currentPeerName }.ifBlank { "Voice Call" }
+
+                voiceBannerSubtitleView?.apply {
+                    text = when {
+                        speakerMuted -> "Muted · Others notified · Tap speaker"
+                        !micOn -> "Mic muted · Others notified"
+                        remoteMutedNames.isNotEmpty() -> "🔇 ${remoteMutedNames.joinToString(", ")} muted"
+                        !remoteSpeaker.isNullOrBlank() -> "$remoteSpeaker talking · Tap to return"
+                        else -> "Voice call · Tap to return"
+                    }
+                    setTextColor(
+                        if (isLocallyMuted || remoteMutedNames.isNotEmpty()) 0xFFFCD34D.toInt()
+                        else 0xC8FFFFFF.toInt()
+                    )
+                }
+
+                voiceBannerSpeakerMuteBtn?.apply {
+                    if (speakerMuted) {
+                        setImageResource(R.drawable.ic_overlay_volume_off)
+                        setColorFilter(0xFFF59E0B.toInt())
+                        (background as? GradientDrawable)?.setColor(0x47F59E0B)
+                        contentDescription = "Unmute voice call"
+                    } else {
+                        setColorFilter(Color.WHITE)
+                        when (audioRoute) {
+                            AudioOutputRoute.SPEAKER -> {
+                                setImageResource(R.drawable.ic_overlay_speaker_on)
+                                (background as? GradientDrawable)?.setColor(COLOR_STANDBY_EMERALD)
+                                contentDescription = "Mute voice call (long-press to switch audio output)"
+                            }
+                            AudioOutputRoute.EARPIECE -> {
+                                setImageResource(R.drawable.ic_overlay_earpiece)
+                                (background as? GradientDrawable)?.setColor(0x38FFFFFF)
+                                contentDescription = "Mute voice call (long-press to switch audio output)"
+                            }
+                            AudioOutputRoute.BLUETOOTH -> {
+                                setImageResource(R.drawable.ic_overlay_bluetooth)
+                                (background as? GradientDrawable)?.setColor(COLOR_INCOMING_BLUE)
+                                contentDescription = "Mute voice call (long-press to switch audio output)"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun removeFloatingVoiceCallBannerOverlay() {
+        voiceBannerStateJob?.cancel()
+        voiceBannerStateJob = null
+        voiceBannerTimerJob?.cancel()
+        voiceBannerTimerJob = null
+        val root = voiceBannerRootView
+        voiceBannerRootView = null
+        voiceBannerLayoutParams = null
+        voiceBannerLeadIcon = null
+        voiceBannerLeadBadgeBg = null
+        voiceBannerTitleView = null
+        voiceBannerTimerView = null
+        voiceBannerSubtitleView = null
+        voiceBannerSpeakerMuteBtn = null
+        voiceBannerCardBg = null
+        if (root != null) {
+            runCatching { windowManager?.removeView(root) }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun showOrUpdateFloatingOverlay() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return
@@ -2607,6 +3094,7 @@ class PrivateCallForegroundService : Service() {
         releaseKeepAwakeLocks()
         removeCloseConfirmOverlay()
         removeFloatingBannerOverlay()
+        removeFloatingVoiceCallBannerOverlay()
         removeFloatingOverlay()
         serviceScope.cancel()
         isRunning = false
@@ -2648,6 +3136,7 @@ class PrivateCallForegroundService : Service() {
         private const val EXTRA_PTT_TRANSMITTING = "extra_ptt_transmitting"
         private const val EXTRA_SHOW_FLOATING_OVERLAY = "extra_show_floating_overlay"
         const val EXTRA_ADD_USER_PTT_THREAD_ID = "extra_add_user_ptt_thread_id"
+        const val EXTRA_ADD_USER_VOICE_CALL_THREAD_ID = "extra_add_user_voice_call_thread_id"
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"

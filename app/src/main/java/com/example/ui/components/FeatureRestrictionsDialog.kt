@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.RestrictableFeature
 import com.example.data.UserProfile
 import com.example.ui.theme.LiveCoral
@@ -124,206 +125,216 @@ fun FeatureRestrictionsDialog(
         mutableStateOf(targetProfile?.suspensionReason.orEmpty())
     }
 
-    AlertDialog(
+    val dialogAccent = if (isAdmin) LiveCoral else ModAmber
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = if (isAdmin) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Schedule,
-                contentDescription = "Feature Restrictions",
-                tint = if (isAdmin) LiveCoral else ModAmber,
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = {
-            Text(
-                text = if (isAdmin) "Feature Restrictions · $targetName" else "Timed Suspensions · $targetName",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
-            )
-        },
-        text = {
-            if (isLoadingProfile) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+        maxWidth = 372.dp,
+        widthFraction = 0.90f,
+        accentBorderColor = dialogAccent
+    ) {
+        VoxCompactDialogHeader(
+            title = if (isAdmin) "Feature Restrictions" else "Timed Suspensions",
+            subtitle = targetName,
+            icon = if (isAdmin) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Schedule,
+            accentColor = dialogAccent,
+            onDismiss = onDismiss
+        )
+
+        if (isLoadingProfile) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 22.dp, horizontal = 14.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = VoiceCyan)
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("Loading restrictions…", style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = dialogAccent.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, dialogAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = VoiceCyan)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text("Loading current restrictions…", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = if (isAdmin) {
+                            "App Admin: Permanently disable or apply a timed suspension per feature."
+                        } else {
+                            "Support Staff: Apply a timed suspension per feature (permanent lock requires Admin)."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
                 }
-            } else {
-                Column(
+
+                OutlinedTextField(
+                    value = reasonDraft,
+                    onValueChange = { reasonDraft = it.take(240) },
+                    label = { Text("Moderation Reason", style = MaterialTheme.typography.labelMedium) },
+                    placeholder = { Text("e.g., Spamming rooms, PTT abuse…", style = MaterialTheme.typography.bodySmall) },
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                        .testTag("feature_restrictions_reason_input")
+                )
+
+                RestrictableFeature.entries.forEach { feature ->
+                    val isPerm = permanentMap[feature] == true
+                    val untilMs = suspensionUntilMap[feature] ?: 0L
+                    val isTimed = untilMs > System.currentTimeMillis()
+                    val chosenPreset = selectedPresetMinutes[feature]
+
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isAdmin) LiveCoral.copy(alpha = 0.10f) else ModAmber.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(11.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(
                             1.dp,
-                            if (isAdmin) LiveCoral.copy(alpha = 0.4f) else ModAmber.copy(alpha = 0.5f)
+                            when {
+                                isPerm -> LiveCoral.copy(alpha = 0.55f)
+                                isTimed -> ModAmber.copy(alpha = 0.55f)
+                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            }
                         ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (isAdmin) {
-                                "App Admin Controls: Permanently disable OR set a timed suspension for any individual VOX feature below."
-                            } else {
-                                "Support Staff Controls: You can temporarily suspend any feature for a chosen duration. Permanent disables require an App Admin."
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = reasonDraft,
-                        onValueChange = { reasonDraft = it.take(240) },
-                        label = { Text("Moderation Reason (Shown to user)") },
-                        placeholder = { Text("e.g., Spamming rooms, PTT abuse, harassment…") },
-                        maxLines = 2,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("feature_restrictions_reason_input")
-                    )
-
-                    RestrictableFeature.entries.forEach { feature ->
-                        val isPerm = permanentMap[feature] == true
-                        val untilMs = suspensionUntilMap[feature] ?: 0L
-                        val isTimed = untilMs > System.currentTimeMillis()
-                        val chosenPreset = selectedPresetMinutes[feature]
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    isPerm -> LiveCoral.copy(alpha = 0.65f)
-                                    isTimed -> ModAmber.copy(alpha = 0.65f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("feature_restriction_card_${feature.key}")
+                            .testTag("feature_restriction_card_${feature.key}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = feature.label,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        val statusText = when {
-                                            isPerm -> "PERMANENTLY DISABLED"
-                                            isTimed -> {
-                                                val minsLeft = ((untilMs - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L
-                                                val label = when {
-                                                    minsLeft >= 1440L -> "${minsLeft / 1440L}d ${(minsLeft % 1440L) / 60L}h"
-                                                    minsLeft >= 60L -> "${minsLeft / 60L}h ${minsLeft % 60L}m"
-                                                    else -> "${minsLeft}m"
-                                                }
-                                                "SUSPENDED · $label remaining"
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = feature.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val statusText = when {
+                                        isPerm -> "PERMANENTLY DISABLED"
+                                        isTimed -> {
+                                            val minsLeft = ((untilMs - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L
+                                            val label = when {
+                                                minsLeft >= 1440L -> "${minsLeft / 1440L}d ${(minsLeft % 1440L) / 60L}h"
+                                                minsLeft >= 60L -> "${minsLeft / 60L}h ${minsLeft % 60L}m"
+                                                else -> "${minsLeft}m"
                                             }
-                                            else -> "Active"
+                                            "SUSPENDED · $label left"
                                         }
-                                        Text(
-                                            text = statusText,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = when {
-                                                isPerm -> LiveCoral
-                                                isTimed -> ModAmber
-                                                else -> SafetyEmerald
-                                            }
-                                        )
+                                        else -> "Active"
                                     }
-
-                                    if (isAdmin) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "Perm",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isPerm) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Switch(
-                                                checked = isPerm,
-                                                onCheckedChange = { checked ->
-                                                    permanentMap[feature] = checked
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = LiveCoral
-                                                ),
-                                                modifier = Modifier.testTag("restrict_perm_${feature.key}")
-                                            )
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = when {
+                                            isPerm -> LiveCoral
+                                            isTimed -> ModAmber
+                                            else -> SafetyEmerald
                                         }
-                                    } else if (isPerm) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = LiveCoral.copy(alpha = 0.16f)
-                                        ) {
-                                            Text(
-                                                text = "ADMIN LOCK",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = LiveCoral,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
 
-                                // Timed suspension duration chips (available to both Admin and Support Staff)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SUSPENSION_DURATION_OPTIONS.forEach { option ->
-                                        val isSelected = if (chosenPreset != null) {
-                                            chosenPreset == option.minutes
-                                        } else {
-                                            option.minutes == 0L && !isTimed
-                                        }
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = {
-                                                selectedPresetMinutes[feature] = option.minutes
-                                                suspensionUntilMap[feature] = if (option.minutes <= 0L) {
-                                                    0L
-                                                } else {
-                                                    System.currentTimeMillis() + (option.minutes * 60_000L)
-                                                }
+                                if (isAdmin) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Perm",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isPerm) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Switch(
+                                            checked = isPerm,
+                                            onCheckedChange = { checked ->
+                                                permanentMap[feature] = checked
                                             },
-                                            label = {
-                                                Text(
-                                                    text = option.label,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                                                )
-                                            },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = if (option.minutes == 0L) SafetyEmerald else ModAmber,
-                                                selectedLabelColor = if (option.minutes == 0L) Color.White else Color.Black
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = Color.White,
+                                                checkedTrackColor = LiveCoral
                                             ),
-                                            modifier = Modifier.testTag("restrict_timer_${feature.key}_${option.minutes}")
+                                            modifier = Modifier.testTag("restrict_perm_${feature.key}")
+                                        )
+                                    }
+                                } else if (isPerm) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = LiveCoral.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "ADMIN LOCK",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.5.sp
+                                            ),
+                                            color = LiveCoral,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Compact timed suspension duration pills
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                SUSPENSION_DURATION_OPTIONS.forEach { option ->
+                                    val isSelected = if (chosenPreset != null) {
+                                        chosenPreset == option.minutes
+                                    } else {
+                                        option.minutes == 0L && !isTimed
+                                    }
+                                    val selectedBg = if (option.minutes == 0L) SafetyEmerald else ModAmber
+                                    val selectedFg = if (option.minutes == 0L) Color.White else Color.Black
+                                    Surface(
+                                        onClick = {
+                                            selectedPresetMinutes[feature] = option.minutes
+                                            suspensionUntilMap[feature] = if (option.minutes <= 0L) {
+                                                0L
+                                            } else {
+                                                System.currentTimeMillis() + (option.minutes * 60_000L)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (isSelected) selectedBg else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) selectedBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier.testTag("restrict_timer_${feature.key}_${option.minutes}")
+                                    ) {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = if (isSelected) selectedFg else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -332,47 +343,37 @@ fun FeatureRestrictionsDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val nowSave = System.currentTimeMillis()
-                    val permList = if (isAdmin) {
-                        RestrictableFeature.entries
-                            .filter { permanentMap[it] == true }
-                            .map { it.key }
-                    } else {
-                        null
-                    }
-                    val timedMap = buildMap<String, Long> {
-                        RestrictableFeature.entries.forEach { feature ->
-                            val until = suspensionUntilMap[feature] ?: 0L
-                            if (until > nowSave) {
-                                put(feature.key, until)
-                            }
+        }
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = if (isAdmin) "Save Restrictions" else "Save Suspensions",
+            confirmEnabled = !isLoadingProfile,
+            confirmContainerColor = dialogAccent,
+            confirmContentColor = if (isAdmin) Color.White else Color.Black,
+            confirmTestTag = "save_feature_restrictions_button",
+            onConfirm = {
+                val nowSave = System.currentTimeMillis()
+                val permList = if (isAdmin) {
+                    RestrictableFeature.entries
+                        .filter { permanentMap[it] == true }
+                        .map { it.key }
+                } else {
+                    null
+                }
+                val timedMap = buildMap<String, Long> {
+                    RestrictableFeature.entries.forEach { feature ->
+                        val until = suspensionUntilMap[feature] ?: 0L
+                        if (until > nowSave) {
+                            put(feature.key, until)
                         }
                     }
-                    onSave(permList, timedMap, reasonDraft.trim())
-                },
-                enabled = !isLoadingProfile,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isAdmin) LiveCoral else ModAmber,
-                    contentColor = if (isAdmin) Color.White else Color.Black
-                ),
-                modifier = Modifier.testTag("save_feature_restrictions_button")
-            ) {
-                Text(
-                    text = if (isAdmin) "Save Restrictions" else "Save Timed Suspensions",
-                    fontWeight = FontWeight.Bold
-                )
+                }
+                onSave(permList, timedMap, reasonDraft.trim())
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
+        )
+    }
 }
 
 /**

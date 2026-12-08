@@ -104,16 +104,16 @@ fun AdminMonthlyRevenueSectionCard(
     val contentVisible = !collapsible || expanded
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SafetyEmerald.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.40f)),
+        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag(cardTestTag)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 10.dp else 0.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 8.dp else 0.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -121,8 +121,8 @@ fun AdminMonthlyRevenueSectionCard(
                     .then(
                         if (collapsible) {
                             Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onToggleExpanded)
                                 .testTag("admin_revenue_section_header")
                         } else {
@@ -134,13 +134,13 @@ fun AdminMonthlyRevenueSectionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = SafetyEmerald.copy(alpha = 0.16f),
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,
@@ -150,23 +150,26 @@ fun AdminMonthlyRevenueSectionCard(
                                 imageVector = Icons.Rounded.AttachMoney,
                                 contentDescription = "Total monthly revenue",
                                 tint = SafetyEmerald,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                     Column {
                         Text(
-                            text = "Total Monthly Revenue",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            text = "Monthly Revenue",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (contentVisible) {
-                                "$totalPaidCount active paid ${if (totalPaidCount == 1) "member" else "members"} · Tap a tier to view list"
+                                "$totalPaidCount paid · Tap tier to filter"
                             } else {
-                                "$totalPaidCount paid · $freeCount free · Tap to view breakdown"
+                                "$totalPaidCount paid · $freeCount free"
                             },
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -175,7 +178,7 @@ fun AdminMonthlyRevenueSectionCard(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -184,9 +187,12 @@ fun AdminMonthlyRevenueSectionCard(
                     ) {
                         Text(
                             text = "${formatMonthlyRevenueUsd(totalMonthlyCents)}/mo",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
                             color = Color(0xFF00261A),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                     if (collapsible) {
@@ -194,7 +200,7 @@ fun AdminMonthlyRevenueSectionCard(
                             imageVector = if (contentVisible) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = if (contentVisible) "Collapse monthly revenue" else "Expand monthly revenue",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -347,32 +353,33 @@ fun AdminMembershipFilterBar(
             }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = if (selected) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface,
+                color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
-                    width = if (selected) 1.5.dp else 1.dp,
+                    width = if (selected) 1.dp else 0.75.dp,
                     color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
                 ),
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 28.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable { onSelectFilter(filter) }
                     .testTag("admin_users_filter_${filter.name.lowercase()}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = filter.label,
                         tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = if (selected) accent else MaterialTheme.colorScheme.onSurface
                     )

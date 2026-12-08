@@ -254,6 +254,7 @@ import com.example.ui.components.LocalProfileViewRecorder
 import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
+import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.ProfileViewRecorder
 import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.ThemedInAppNotificationDialog
@@ -287,6 +288,7 @@ import com.example.viewmodel.DmVideoJoinMode
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.PendingDmVideoJoinRequest
 import com.example.viewmodel.PendingDmVideoJoinStore
+import com.example.viewmodel.PendingDmVoiceCallStore
 import com.example.viewmodel.RoomViewModel
 import com.example.viewmodel.UserProfileViewModel
 import com.google.firebase.Firebase
@@ -373,6 +375,10 @@ class MainActivity : ComponentActivity() {
     private val pendingRoomId = _pendingRoomId.asStateFlow()
     private val _pendingAddUserPttThreadId = MutableStateFlow<String?>(null)
     private val pendingAddUserPttThreadId = _pendingAddUserPttThreadId.asStateFlow()
+    private val _pendingAddUserVoiceCallThreadId = MutableStateFlow<String?>(null)
+    private val pendingAddUserVoiceCallThreadId = _pendingAddUserVoiceCallThreadId.asStateFlow()
+    private val _pendingAcceptVoiceCallThreadId = MutableStateFlow<String?>(null)
+    private val pendingAcceptVoiceCallThreadId = _pendingAcceptVoiceCallThreadId.asStateFlow()
     private val _isInPipMode = MutableStateFlow(false)
     val isInPipMode = _isInPipMode.asStateFlow()
     private var isVolumeDownPttHeld = false
@@ -622,6 +628,8 @@ class MainActivity : ComponentActivity() {
             val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
             val targetRoomId by pendingRoomId.collectAsStateWithLifecycle()
             val targetAddUserPttThreadId by pendingAddUserPttThreadId.collectAsStateWithLifecycle()
+            val targetAddUserVoiceCallThreadId by pendingAddUserVoiceCallThreadId.collectAsStateWithLifecycle()
+            val targetAcceptVoiceCallThreadId by pendingAcceptVoiceCallThreadId.collectAsStateWithLifecycle()
             val pipMode by isInPipMode.collectAsStateWithLifecycle()
             VoxStageRoot(
                 pendingDmThreadId = targetDmThreadId,
@@ -632,6 +640,10 @@ class MainActivity : ComponentActivity() {
                 onConsumePendingRoom = { _pendingRoomId.value = null },
                 pendingAddUserPttThreadId = targetAddUserPttThreadId,
                 onConsumePendingAddUserPttThread = { _pendingAddUserPttThreadId.value = null },
+                pendingAddUserVoiceCallThreadId = targetAddUserVoiceCallThreadId,
+                onConsumePendingAddUserVoiceCallThread = { _pendingAddUserVoiceCallThreadId.value = null },
+                pendingAcceptVoiceCallThreadId = targetAcceptVoiceCallThreadId,
+                onConsumePendingAcceptVoiceCallThread = { _pendingAcceptVoiceCallThreadId.value = null },
                 isInPipMode = pipMode,
                 onEnterPipMode = { enterFloatingVideoPipMode() }
             )
@@ -790,6 +802,16 @@ class MainActivity : ComponentActivity() {
             _pendingAddUserPttThreadId.value = addUserPttThreadId
             intent.removeExtra(PrivateCallForegroundService.EXTRA_ADD_USER_PTT_THREAD_ID)
         }
+        val addUserVoiceCallThreadId = intent?.getStringExtra(PrivateCallForegroundService.EXTRA_ADD_USER_VOICE_CALL_THREAD_ID)
+        if (!addUserVoiceCallThreadId.isNullOrBlank()) {
+            _pendingAddUserVoiceCallThreadId.value = addUserVoiceCallThreadId
+            intent.removeExtra(PrivateCallForegroundService.EXTRA_ADD_USER_VOICE_CALL_THREAD_ID)
+        }
+        val acceptVoiceCallThreadId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_VOICE_CALL_THREAD_ID)
+        if (!acceptVoiceCallThreadId.isNullOrBlank()) {
+            _pendingAcceptVoiceCallThreadId.value = acceptVoiceCallThreadId
+            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_VOICE_CALL_THREAD_ID)
+        }
     }
 }
 
@@ -803,6 +825,10 @@ fun VoxStageRoot(
     onConsumePendingRoom: () -> Unit = {},
     pendingAddUserPttThreadId: String? = null,
     onConsumePendingAddUserPttThread: () -> Unit = {},
+    pendingAddUserVoiceCallThreadId: String? = null,
+    onConsumePendingAddUserVoiceCallThread: () -> Unit = {},
+    pendingAcceptVoiceCallThreadId: String? = null,
+    onConsumePendingAcceptVoiceCallThread: () -> Unit = {},
     isInPipMode: Boolean = false,
     onEnterPipMode: () -> Unit = {}
 ) {
@@ -950,6 +976,10 @@ fun VoxStageRoot(
                 onConsumePendingRoom = onConsumePendingRoom,
                 pendingAddUserPttThreadId = pendingAddUserPttThreadId,
                 onConsumePendingAddUserPttThread = onConsumePendingAddUserPttThread,
+                pendingAddUserVoiceCallThreadId = pendingAddUserVoiceCallThreadId,
+                onConsumePendingAddUserVoiceCallThread = onConsumePendingAddUserVoiceCallThread,
+                pendingAcceptVoiceCallThreadId = pendingAcceptVoiceCallThreadId,
+                onConsumePendingAcceptVoiceCallThread = onConsumePendingAcceptVoiceCallThread,
                 isInPipMode = isInPipMode,
                 onEnterPipMode = onEnterPipMode,
                 onRequestAdminRelogin = {
@@ -1041,6 +1071,10 @@ private fun AuthenticatedVoxStageApp(
     onConsumePendingRoom: () -> Unit = {},
     pendingAddUserPttThreadId: String? = null,
     onConsumePendingAddUserPttThread: () -> Unit = {},
+    pendingAddUserVoiceCallThreadId: String? = null,
+    onConsumePendingAddUserVoiceCallThread: () -> Unit = {},
+    pendingAcceptVoiceCallThreadId: String? = null,
+    onConsumePendingAcceptVoiceCallThread: () -> Unit = {},
     isInPipMode: Boolean = false,
     onEnterPipMode: () -> Unit = {},
     onRequestAdminRelogin: () -> Unit = {}
@@ -1214,7 +1248,9 @@ private fun AuthenticatedVoxStageApp(
     var notifViewerOpenComments by remember(currentUserId) { mutableStateOf(false) }
     var notifViewerStory by remember(currentUserId) { mutableStateOf<ProfilePost?>(null) }
     var notifViewerStoryOpenComments by remember(currentUserId) { mutableStateOf(false) }
+    var globalProfilePeekUserId by remember(currentUserId) { mutableStateOf<String?>(null) }
     var addUserToPttThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
+    var addUserToVoiceCallThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
     var showAgeVerificationDialog by remember(currentUserId) { mutableStateOf(false) }
     val isNewAccountSession by mainViewModel.isNewAccountSession.collectAsStateWithLifecycle()
     var dismissedQuickPermissionsThisSession by remember(currentUserId) { mutableStateOf(false) }
@@ -1348,7 +1384,9 @@ private fun AuthenticatedVoxStageApp(
     val activeMinimizedRoomSpeaker by ActiveRoomSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
     val activePrivateCallPeerName by PrivateVoiceCallSessionManager.activePeerName.collectAsStateWithLifecycle()
     val activePrivateCallMicOn by PrivateVoiceCallSessionManager.isMicActive.collectAsStateWithLifecycle()
+    val activePrivateCallSpeakerMuted by PrivateVoiceCallSessionManager.isSpeakerMuted.collectAsStateWithLifecycle()
     val activePrivateCallRemoteSpeaker by PrivateVoiceCallSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
+    val activePrivateCallRemoteMutedNames by PrivateVoiceCallSessionManager.remoteMutedParticipantNames.collectAsStateWithLifecycle()
     LaunchedEffect(context) {
         try {
             LivePttSessionManager.syncAudioPrefs(context)
@@ -1740,6 +1778,7 @@ private fun AuthenticatedVoxStageApp(
         mainViewModel.observeBannedDevice(deviceHash)
     }.collectAsStateWithLifecycle(initialValue = null)
     val spamWarningMessage by MessageSpamTracker.spamWarningDialogMessage.collectAsStateWithLifecycle()
+    val priorityChirpWarning by com.example.security.PriorityChirpRateLimiter.warningNotice.collectAsStateWithLifecycle()
 
     LaunchedEffect(currentUserId, deviceHash) {
         mainViewModel.registerDeviceId(deviceHash)
@@ -2139,6 +2178,18 @@ private fun AuthenticatedVoxStageApp(
         onConsumePendingAddUserPttThread()
     }
 
+    LaunchedEffect(pendingAddUserVoiceCallThreadId, directThreadsState) {
+        val targetThreadId = pendingAddUserVoiceCallThreadId ?: return@LaunchedEffect
+        val loadedThreads = (directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val matched = loadedThreads.firstOrNull {
+            it.id == targetThreadId && !it.voxOfficial && !it.hasAnyBlock()
+        }
+        if (matched != null) {
+            addUserToVoiceCallThreadTarget = matched
+        }
+        onConsumePendingAddUserVoiceCallThread()
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     val foregroundSessionStartMs = remember(currentUserId) { AtomicLong(0L) }
 
@@ -2240,6 +2291,7 @@ private fun AuthenticatedVoxStageApp(
         directThreadsState,
         userProfile,
         staffCapabilities.isAdmin,
+        realStaffCapabilities.isStaff,
         isSuspendedNow,
         isCompanySubAccountLockedOut,
         isSubPttBlocked,
@@ -2306,7 +2358,35 @@ private fun AuthenticatedVoxStageApp(
             return@LaunchedEffect
         }
         val pttQuotaAllowed = com.example.media.UsageQuotaManager.canUsePttLive().first
-        if (targetBroadcastThread != null && pttQuotaAllowed) {
+        if (realStaffCapabilities.isStaff && pttQuotaAllowed && (broadcastThreads.isNotEmpty() || listenOnlyThreads.isNotEmpty())) {
+            val desiredMap = LinkedHashMap<String, LivePttSessionManager.DesiredPttSession>()
+            broadcastThreads.forEach { t ->
+                desiredMap[t.id] = LivePttSessionManager.DesiredPttSession(
+                    threadId = t.id,
+                    peerName = t.displayTitle(currentUserId),
+                    listenOnly = false
+                )
+            }
+            listenOnlyThreads.forEach { t ->
+                if (!desiredMap.containsKey(t.id)) {
+                    desiredMap[t.id] = LivePttSessionManager.DesiredPttSession(
+                        threadId = t.id,
+                        peerName = t.displayTitle(currentUserId),
+                        listenOnly = true
+                    )
+                }
+            }
+            try {
+                LivePttSessionManager.syncStaffMultiPttSessions(
+                    context = context,
+                    desiredSessions = desiredMap.values.toList(),
+                    myUserId = currentUserId,
+                    myDisplayName = myName.ifBlank { "Member" }
+                )
+            } catch (e: Exception) {
+                Log.e("VoxStagePTT", "Multi-session Staff/Admin PTT sync skipped", e)
+            }
+        } else if (targetBroadcastThread != null && pttQuotaAllowed) {
             try {
                 LivePttSessionManager.ensureConnected(
                     context = context,
@@ -2510,6 +2590,7 @@ private fun AuthenticatedVoxStageApp(
             return
         }
         CallRingtoneEngine.stopIncomingRing()
+        DirectMessageNotificationHelper.cancelIncomingVoiceCall(context, targetThread.id)
         val myName = userProfile?.effectiveDisplayName()?.ifBlank { initialDisplayName } ?: initialDisplayName
         val peerTitle = targetThread.displayTitle(currentUserId).ifBlank { "Private Chat" }
         val callId = targetThread.voiceCallId
@@ -2583,6 +2664,17 @@ private fun AuthenticatedVoxStageApp(
         } else {
             pendingAcceptIncomingThread = targetThread
             incomingCallMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(pendingAcceptVoiceCallThreadId, allDirectThreads) {
+        val targetThreadId = pendingAcceptVoiceCallThreadId ?: return@LaunchedEffect
+        val matched = allDirectThreads.firstOrNull { it.id == targetThreadId } ?: return@LaunchedEffect
+        onConsumePendingAcceptVoiceCallThread()
+        if (matched.isIncomingVoiceCallRingingFor(currentUserId, nowClockMs) ||
+            matched.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
+        ) {
+            requestAcceptIncomingCall(matched)
         }
     }
 
@@ -4004,6 +4096,11 @@ private fun AuthenticatedVoxStageApp(
                                          onDisconnectPttForThread = { thread ->
                                              mainViewModel.disconnectPttForDirectThread(context, thread)
                                          },
+                                         onStartVoiceCallForThread = { thread ->
+                                             LivePttSessionManager.clearVolumeDownVttTarget()
+                                             PendingDmVoiceCallStore.request(thread.id)
+                                             navigateForward("dm/${thread.id}")
+                                         },
                                          onEndVoiceCall = { thread ->
                                              mainViewModel.endVoiceCallSignal(thread)
                                          },
@@ -5360,6 +5457,66 @@ private fun AuthenticatedVoxStageApp(
                     )
                 }
 
+                val chirpWarning = priorityChirpWarning
+                if (chirpWarning != null) {
+                    val remainingCooldownMs = (chirpWarning.cooldownUntilMillis - nowClockMs).coerceAtLeast(0L)
+                    com.example.ui.components.VoxCompactDialog(
+                        onDismissRequest = { com.example.security.PriorityChirpRateLimiter.dismissWarning() },
+                        maxWidth = 336.dp,
+                        accentBorderColor = LiveCoral
+                    ) {
+                        com.example.ui.components.VoxCompactDialogHeader(
+                            title = chirpWarning.title,
+                            subtitle = if (remainingCooldownMs > 0L) {
+                                "Cooldown: ${com.example.security.PriorityChirpRateLimiter.formatDurationShort(remainingCooldownMs)} remaining"
+                            } else {
+                                "3 Priority Chirps per hour limit"
+                            },
+                            icon = Icons.Rounded.Warning,
+                            accentColor = LiveCoral,
+                            onDismiss = { com.example.security.PriorityChirpRateLimiter.dismissWarning() }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = chirpWarning.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = LiveCoral.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (remainingCooldownMs > 0L) {
+                                        "Wait ${com.example.security.PriorityChirpRateLimiter.formatDurationShort(remainingCooldownMs)} before trying again — continuing will result in a 15-minute suspension."
+                                    } else {
+                                        "Continuing to spam Priority Chirps will result in a 15-minute suspension."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = LiveCoral,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        com.example.ui.components.VoxCompactDialogFooter(
+                            dismissLabel = null,
+                            onDismiss = null,
+                            confirmLabel = "I Understand",
+                            confirmContainerColor = LiveCoral,
+                            confirmContentColor = Color.White,
+                            confirmTestTag = "priority_chirp_warning_ok_button",
+                            onConfirm = { com.example.security.PriorityChirpRateLimiter.dismissWarning() }
+                        )
+                    }
+                }
+
                 val familyReq = pendingFamilyFriendAccept
                 if (familyReq != null) {
                     val requesterName = familyReq.otherName(currentUserId).ifBlank { "This member" }
@@ -5623,6 +5780,7 @@ private fun AuthenticatedVoxStageApp(
                 } else {
                     null
                 }
+                val pttActiveSessions by LivePttSessionManager.activePttSessions.collectAsStateWithLifecycle()
                 val persistentPillState: PersistentSessionPillState? = remember(
                     isSuspendedNow,
                     isReturningDeviceFlagged,
@@ -5633,7 +5791,9 @@ private fun AuthenticatedVoxStageApp(
                     activePrivateCallThreadId,
                     activePrivateCallPeerName,
                     activePrivateCallMicOn,
+                    activePrivateCallSpeakerMuted,
                     activePrivateCallRemoteSpeaker,
+                    activePrivateCallRemoteMutedNames,
                     isAnyPrivateVoiceCallActive,
                     isAnyPrivateCamActive,
                     isAnyPrivateSessionConnected,
@@ -5650,6 +5810,7 @@ private fun AuthenticatedVoxStageApp(
                     pttSilentMode,
                     pttThreadDndActiveForMe,
                     pttVolumeDownEnabled,
+                    pttActiveSessions,
                     allDirectThreads,
                     currentUserId
                 ) {
@@ -5657,9 +5818,10 @@ private fun AuthenticatedVoxStageApp(
                         null
                     } else {
                         val callTid = activePrivateCallThreadId
-                        val hasLiveDmCall = !callTid.isNullOrBlank() &&
-                            (isAnyPrivateVoiceCallActive || isAnyPrivateCamActive || isAnyPrivateSessionConnected) &&
-                            currentViewedDmThreadId != callTid
+                        val hasLiveDmCall = !callTid.isNullOrBlank() && (
+                            isAnyPrivateVoiceCallActive ||
+                                ((isAnyPrivateCamActive || isAnyPrivateSessionConnected) && currentViewedDmThreadId != callTid)
+                            )
                         val minRoom = activeMinimizedRoom
                         val hasMinimizedRoom = minRoom != null && currentViewedRoomId != minRoom.roomId
                         val pttTid = pttActiveThreadId
@@ -5677,24 +5839,32 @@ private fun AuthenticatedVoxStageApp(
                                         fallbackName = t.otherName(currentUserId).ifBlank { activePrivateCallPeerName }
                                     )
                                 }?.ifBlank { null } ?: activePrivateCallPeerName.ifBlank { "Active Call" }
+                                val isViewingThisDm = currentViewedDmThreadId == callTid
+                                val returnHint = if (isViewingThisDm) "Drag to float" else "Tap to return"
                                 val subtitle = when {
-                                    !activePrivateCallRemoteSpeaker.isNullOrBlank() ->
-                                        "$activePrivateCallRemoteSpeaker talking · Tap to return"
+                                    activePrivateCallSpeakerMuted ->
+                                        "Muted · Others notified · Tap speaker"
                                     !activePrivateCallMicOn ->
-                                        "Mic muted · Tap to return"
+                                        "Mic muted · Others notified"
+                                    activePrivateCallRemoteMutedNames.isNotEmpty() ->
+                                        "🔇 ${activePrivateCallRemoteMutedNames.joinToString(", ")} muted"
+                                    !activePrivateCallRemoteSpeaker.isNullOrBlank() ->
+                                        "$activePrivateCallRemoteSpeaker talking · $returnHint"
                                     isAnyPrivateCamActive ->
-                                        "Video call live · Tap to return"
+                                        "Video call live · $returnHint"
                                     else ->
-                                        "Voice call live · Tap to return"
+                                        "Voice call live · $returnHint"
                                 }
                                 PersistentSessionPillState(
                                     kind = ActiveSessionPillKind.DM_CALL,
                                     title = title,
                                     subtitle = subtitle,
-                                    isSpeakingOrLive = !activePrivateCallRemoteSpeaker.isNullOrBlank() ||
-                                        activePrivateCallMicOn ||
-                                        isAnyPrivateCamActive,
-                                    isMuted = !activePrivateCallMicOn,
+                                    isSpeakingOrLive = !activePrivateCallSpeakerMuted && (
+                                        !activePrivateCallRemoteSpeaker.isNullOrBlank() ||
+                                            activePrivateCallMicOn ||
+                                            isAnyPrivateCamActive
+                                        ),
+                                    isMuted = !activePrivateCallMicOn || activePrivateCallSpeakerMuted,
                                     isMicControl = true,
                                     isVideoActive = isAnyPrivateCamActive,
                                     startedAtMillis = activeSessionStartedAtMillis,
@@ -5735,13 +5905,20 @@ private fun AuthenticatedVoxStageApp(
                                     )
                                 }?.ifBlank { null } ?: pttPeerName.ifBlank { "PTT Live" }
                                 val effectivePttMuted = pttSilentMode || pttThreadDndActiveForMe
+                                val secondarySpeakingSession = pttActiveSessions.firstOrNull {
+                                    !it.isPrimary && !it.remoteSpeakerName.isNullOrBlank()
+                                }
+                                val multiPttCount = pttActiveSessions.size
                                 val subtitle = when {
                                     pttIsTransmitting -> "LIVE TRANSMITTING · Release to stop"
                                     !pttRemoteSpeakerName.isNullOrBlank() ->
                                         "$pttRemoteSpeakerName talking · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
+                                    secondarySpeakingSession != null ->
+                                        "${secondarySpeakingSession.remoteSpeakerName} talking (${secondarySpeakingSession.peerName})"
                                     effectivePttMuted ->
                                         "Muted · Voice-to-Text only · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
                                     pttIsListenOnly -> "Listening live · Tap to open"
+                                    multiPttCount > 1 -> "Multi-PTT ($multiPttCount live) · Tap chip to switch"
                                     !pttVolumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
                                     else -> "PTT Live · Vol Down · Tap to open"
                                 }
@@ -5749,13 +5926,16 @@ private fun AuthenticatedVoxStageApp(
                                     kind = ActiveSessionPillKind.PTT_LIVE,
                                     title = title,
                                     subtitle = subtitle,
-                                    isSpeakingOrLive = pttIsTransmitting || !pttRemoteSpeakerName.isNullOrBlank(),
+                                    isSpeakingOrLive = pttIsTransmitting ||
+                                        !pttRemoteSpeakerName.isNullOrBlank() ||
+                                        secondarySpeakingSession != null,
                                     isMuted = effectivePttMuted,
                                     isMicControl = false,
                                     isTransmitting = pttIsTransmitting,
                                     isVideoActive = false,
                                     startedAtMillis = 0L,
-                                    targetRoute = dmRoute(pttTid)
+                                    targetRoute = dmRoute(pttTid),
+                                    badgeLabel = if (multiPttCount > 1) "$multiPttCount PTT ⇄" else null
                                 )
                             }
                             else -> null
@@ -5772,6 +5952,12 @@ private fun AuthenticatedVoxStageApp(
                         if (currentPill.kind == ActiveSessionPillKind.PTT_LIVE &&
                             !pttActiveThreadId.isNullOrBlank() &&
                             currentViewedDmThreadId == pttActiveThreadId
+                        ) {
+                            return@PersistentActiveSessionPill
+                        }
+                        if (currentPill.kind == ActiveSessionPillKind.DM_CALL &&
+                            !activePrivateCallThreadId.isNullOrBlank() &&
+                            currentViewedDmThreadId == activePrivateCallThreadId
                         ) {
                             return@PersistentActiveSessionPill
                         }
@@ -5792,6 +5978,9 @@ private fun AuthenticatedVoxStageApp(
                                         peerName = activePrivateCallPeerName.ifBlank { currentPill.title },
                                         enabled = nextMic,
                                         markExplicitVoiceCall = false
+                                    )
+                                    snackbarHostState.showTopMessage(
+                                        if (nextMic) "Mic unmuted — others notified." else "Mic muted — others notified."
                                     )
                                 }
                             }
@@ -5860,21 +6049,71 @@ private fun AuthenticatedVoxStageApp(
                     },
                     showSpeakerToggle = persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE ||
                         persistentPillState?.kind == ActiveSessionPillKind.DM_CALL,
-                    onAddUser = if (persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE) {
+                    isSpeakerMuted = activePrivateCallSpeakerMuted,
+                    onToggleSpeakerMute = if (persistentPillState?.kind == ActiveSessionPillKind.DM_CALL) {
                         {
-                            val pttTid = pttActiveThreadId
-                            val matched = if (!pttTid.isNullOrBlank()) {
-                                allDirectThreads.firstOrNull {
-                                    it.id == pttTid && !it.voxOfficial && !it.hasAnyBlock()
-                                }
-                            } else {
-                                null
+                            val muted = PrivateVoiceCallSessionManager.toggleCallSpeakerMute(context)
+                            scope.launch {
+                                snackbarHostState.showTopMessage(
+                                    if (muted) "Call muted — others notified." else "Call unmuted — others notified."
+                                )
                             }
-                            if (matched != null) {
-                                addUserToPttThreadTarget = matched
-                            } else {
+                        }
+                    } else {
+                        null
+                    },
+                    onCycleAudioRoute = { routeLabel ->
+                        scope.launch {
+                            snackbarHostState.showTopMessage("Audio output: $routeLabel")
+                        }
+                    },
+                    onAddUser = when (persistentPillState?.kind) {
+                        ActiveSessionPillKind.PTT_LIVE -> {
+                            {
+                                val pttTid = pttActiveThreadId
+                                val matched = if (!pttTid.isNullOrBlank()) {
+                                    allDirectThreads.firstOrNull {
+                                        it.id == pttTid && !it.voxOfficial && !it.hasAnyBlock()
+                                    }
+                                } else {
+                                    null
+                                }
+                                if (matched != null) {
+                                    addUserToPttThreadTarget = matched
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showTopMessage("Unable to add users to this PTT session.")
+                                    }
+                                }
+                            }
+                        }
+                        ActiveSessionPillKind.DM_CALL -> {
+                            {
+                                val callTid = activePrivateCallThreadId
+                                val matched = if (!callTid.isNullOrBlank()) {
+                                    allDirectThreads.firstOrNull {
+                                        it.id == callTid && !it.voxOfficial && !it.hasAnyBlock()
+                                    }
+                                } else {
+                                    null
+                                }
+                                if (matched != null) {
+                                    addUserToVoiceCallThreadTarget = matched
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showTopMessage("Unable to add users to this call.")
+                                    }
+                                }
+                            }
+                        }
+                        else -> null
+                    },
+                    onBadgeClick = if (persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE && pttActiveSessions.size > 1) {
+                        {
+                            val nextPeer = LivePttSessionManager.cycleActivePttSession(context)
+                            if (!nextPeer.isNullOrBlank()) {
                                 scope.launch {
-                                    snackbarHostState.showTopMessage("Unable to add users to this PTT session.")
+                                    snackbarHostState.showTopMessage("PTT focus switched to $nextPeer (${pttActiveSessions.size} active)")
                                 }
                             }
                         }
@@ -5899,6 +6138,11 @@ private fun AuthenticatedVoxStageApp(
                 val latestViewedDmForVttToast by rememberUpdatedState(currentViewedDmThreadId)
                 val latestThreadsForVttToast by rememberUpdatedState(allDirectThreads)
                 val latestPinnedPeerForVttToast by rememberUpdatedState(pttVolumeDownVttTargetPeerName)
+                LaunchedEffect(currentUserId) {
+                    PrivateVoiceCallSessionManager.remoteMuteNoticeEvents.collect { notice ->
+                        snackbarHostState.showTopMessage(notice)
+                    }
+                }
                 LaunchedEffect(currentUserId) {
                     LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, spokenText) ->
                         if (sentThreadId.isNotBlank() && latestViewedDmForVttToast != sentThreadId) {
@@ -6311,42 +6555,42 @@ private fun AuthenticatedVoxStageApp(
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(28.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.5.dp, SafetyEmerald.copy(alpha = 0.4f + 0.55f * pulseScale)),
-                            tonalElevation = 10.dp,
-                            shadowElevation = 18.dp,
+                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f + 0.5f * pulseScale)),
+                            tonalElevation = 8.dp,
+                            shadowElevation = 16.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 420.dp)
+                                .widthIn(max = 350.dp)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                                    .padding(horizontal = 18.dp, vertical = 20.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(92.dp)
+                                    modifier = Modifier.size(64.dp)
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = SafetyEmerald.copy(alpha = 0.14f + 0.22f * pulseScale),
-                                        modifier = Modifier.size(92.dp)
+                                        color = SafetyEmerald.copy(alpha = 0.10f + 0.18f * pulseScale),
+                                        modifier = Modifier.size(64.dp)
                                     ) {}
                                     Surface(
                                         shape = CircleShape,
                                         color = SafetyEmerald,
-                                        modifier = Modifier.size(66.dp)
+                                        modifier = Modifier.size(46.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Call,
                                                 contentDescription = "Incoming voice call",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
                                     }
@@ -6354,11 +6598,14 @@ private fun AuthenticatedVoxStageApp(
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
-                                        text = callSubtitle,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        text = callSubtitle.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.7.sp
+                                        ),
                                         color = SafetyEmerald,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
@@ -6366,29 +6613,30 @@ private fun AuthenticatedVoxStageApp(
                                     )
                                     Text(
                                         text = callerDisplay,
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Active Push-to-Talk connections pause during the call and turn back on automatically after.",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "Active PTT sessions pause and resume after the call.",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Button(
                                         onClick = {
                                             CallRingtoneEngine.stopIncomingRing()
+                                            DirectMessageNotificationHelper.cancelIncomingVoiceCall(context, ringingThread.id)
                                             mainViewModel.rejectIncomingVoiceCallSignal(ringingThread)
                                             scope.launch {
                                                 snackbarHostState.showTopMessage("Voice call declined.")
@@ -6398,21 +6646,22 @@ private fun AuthenticatedVoxStageApp(
                                             containerColor = LiveCoral,
                                             contentColor = Color.White
                                         ),
-                                        shape = RoundedCornerShape(28.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 56.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("incoming_call_reject_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.CallEnd,
                                             contentDescription = "Reject voice call",
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Reject",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                     }
 
@@ -6422,21 +6671,22 @@ private fun AuthenticatedVoxStageApp(
                                             containerColor = SafetyEmerald,
                                             contentColor = Color.White
                                         ),
-                                        shape = RoundedCornerShape(28.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 56.dp)
+                                            .heightIn(min = 48.dp)
                                             .testTag("incoming_call_accept_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Call,
                                             contentDescription = "Accept voice call",
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Accept",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                     }
                                 }
@@ -6775,7 +7025,9 @@ private fun AuthenticatedVoxStageApp(
                         staffCapabilities = staffCapabilities,
                         isProcessingWallet = isWalletBusy,
                         initialOpenComments = notifViewerOpenComments,
-                        onOpenUserProfile = ::openUserProfile,
+                        onOpenUserProfile = { uid ->
+                            if (uid.isNotBlank()) globalProfilePeekUserId = uid
+                        },
                         onToggleLikePost = { p ->
                             mainViewModel.toggleLikePost(p)
                             if (myPostsList.none { it.id == p.id } && recentPostsList.none { it.id == p.id }) {
@@ -6838,7 +7090,9 @@ private fun AuthenticatedVoxStageApp(
                             mainViewModel.fetchRecentPostsForUser(uid, limit = 10)
                         },
                         onFetchPostById = mainViewModel::fetchProfilePostById,
-                        onOpenUserProfile = ::openUserProfile,
+                        onOpenUserProfile = { uid ->
+                            if (uid.isNotBlank()) globalProfilePeekUserId = uid
+                        },
                         onToggleLikePost = mainViewModel::toggleLikePost,
                         onTogglePostReaction = mainViewModel::togglePostReaction,
                         onObservePostComments = mainViewModel::observePostComments,
@@ -6926,7 +7180,7 @@ private fun AuthenticatedVoxStageApp(
                         onOpenAuthorProfile = { uid ->
                             notifViewerStory = null
                             notifViewerStoryOpenComments = false
-                            openUserProfile(uid)
+                            if (uid.isNotBlank()) globalProfilePeekUserId = uid
                         },
                         onDismiss = {
                             notifViewerStory = null
@@ -6960,6 +7214,94 @@ private fun AuthenticatedVoxStageApp(
                     )
                 }
 
+                globalProfilePeekUserId?.let { peekUid ->
+                    val peekEntry = remember(visibleDirectoryEntries, peekUid) {
+                        visibleDirectoryEntries.firstOrNull { it.userId == peekUid }
+                    }
+                    val peekFriendship = remember(friendships, peekUid, currentUserId) {
+                        friendships.firstOrNull { it.otherUserId(currentUserId) == peekUid }
+                    }
+                    val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
+                    val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
+                    val combinedPostsPool = remember(myPostsList, recentPostsList) {
+                        (myPostsList + recentPostsList).distinctBy { it.id }
+                    }
+                    val postFallback = remember(peekUid, combinedPostsPool) {
+                        combinedPostsPool.firstOrNull { it.authorId == peekUid }
+                    }
+                    val isPeekingSelf = peekUid == currentUserId
+                    val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
+                        ?: (if (isPeekingSelf) userProfile?.effectiveDisplayName()?.ifBlank { null } else null)
+                        ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
+                        ?: postFallback?.authorName?.ifBlank { null }
+                        ?: "Member"
+                    val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
+                        ?: (if (isPeekingSelf) userProfile?.avatarColorHex?.ifBlank { null } else null)
+                        ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
+                        ?: postFallback?.authorColorHex?.ifBlank { null }
+                        ?: "#0088FF"
+                    val fallbackPhoto = peekEntry?.photoBase64?.ifBlank { null }
+                        ?: (if (isPeekingSelf) userProfile?.photoBase64?.ifBlank { null } else null)
+                        ?: postFallback?.authorPhotoBase64?.ifBlank { null }
+                        ?: ""
+                    val fallbackTier = peekEntry?.tierEnum()
+                        ?: (if (isPeekingSelf) staffCapabilities.tier else null)
+                        ?: peekFriendship?.otherTier(currentUserId)
+                        ?: postFallback?.authorTierEnum()
+                        ?: StaffTier.USER
+                    ProfilePeekBottomSheet(
+                        targetUserId = peekUid,
+                        directoryEntry = peekEntry,
+                        fallbackDisplayName = fallbackName,
+                        fallbackColorHex = fallbackColor,
+                        fallbackPhotoBase64 = fallbackPhoto,
+                        fallbackTier = fallbackTier,
+                        currentUserId = currentUserId,
+                        isViewerStaff = staffCapabilities.isStaff,
+                        friendship = peekFriendship,
+                        activeStories = activeStories,
+                        recentPosts = combinedPostsPool,
+                        onLoadRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                        onOpenPost = { post ->
+                            globalProfilePeekUserId = null
+                            notifViewerStory = null
+                            notifViewerStoryOpenComments = false
+                            notifViewerOpenComments = false
+                            notifViewerPost = post
+                        },
+                        showMessageButton = !isPeekingSelf,
+                        onWatchStory = { group ->
+                            globalProfilePeekUserId = null
+                            val firstStory = group.stories.firstOrNull()
+                            if (firstStory != null) {
+                                notifViewerStoryOpenComments = false
+                                notifViewerStory = firstStory
+                            } else {
+                                openUserProfile(peekUid)
+                            }
+                        },
+                        onAddFriend = { entry -> mainViewModel.sendFriendRequest(entry) },
+                        onAcceptFriendRequest = { f -> handleAcceptFriendRequest(f) },
+                        onMessageUser = {
+                            globalProfilePeekUserId = null
+                            mainViewModel.startPrivateChat(
+                                otherUserId = peekUid,
+                                otherName = fallbackName,
+                                otherColorHex = fallbackColor,
+                                otherTier = fallbackTier,
+                                onThreadReady = { threadId ->
+                                    navigateForward("dm/$threadId")
+                                }
+                            )
+                        },
+                        onOpenFullProfile = {
+                            globalProfilePeekUserId = null
+                            openUserProfile(peekUid)
+                        },
+                        onDismiss = { globalProfilePeekUserId = null }
+                    )
+                }
+
                 addUserToPttThreadTarget?.let { targetThread ->
                     AddUserToDirectThreadDialog(
                         thread = targetThread,
@@ -6972,6 +7314,29 @@ private fun AuthenticatedVoxStageApp(
                                 currentThread = targetThread,
                                 addedUser = candidate,
                                 preservePttSession = true,
+                                appContext = context,
+                                onOpenThread = { nextThreadId ->
+                                    navController.navigate(dmRoute(nextThreadId)) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+
+                addUserToVoiceCallThreadTarget?.let { targetThread ->
+                    AddUserToDirectThreadDialog(
+                        thread = targetThread,
+                        currentUserId = currentUserId,
+                        directoryUsers = visibleDirectoryEntries,
+                        onDismiss = { addUserToVoiceCallThreadTarget = null },
+                        onSelectUser = { candidate ->
+                            addUserToVoiceCallThreadTarget = null
+                            mainViewModel.addUserToPrivateChat(
+                                currentThread = targetThread,
+                                addedUser = candidate,
+                                preserveVoiceCall = true,
                                 appContext = context,
                                 onOpenThread = { nextThreadId ->
                                     navController.navigate(dmRoute(nextThreadId)) {

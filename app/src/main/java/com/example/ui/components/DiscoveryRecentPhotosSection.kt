@@ -201,6 +201,7 @@ fun DiscoveryPhotoGridRow(
     subscribedCreatorIds: Set<String>,
     viewerIsAdultVerified: Boolean,
     onSelectPost: (ProfilePost) -> Unit,
+    onAuthorClick: ((String) -> Unit)? = null,
     onReportPhoto: ((ProfilePost) -> Unit)? = null
 ) {
     Row(
@@ -220,6 +221,11 @@ fun DiscoveryPhotoGridRow(
                 currentUserId = currentUserId,
                 isUnlocked = unlocked,
                 onClick = { onSelectPost(post) },
+                onAuthorClick = if (onAuthorClick != null && post.authorId.isNotBlank()) {
+                    { onAuthorClick(post.authorId) }
+                } else {
+                    null
+                },
                 onLongClickReport = if (post.authorId != currentUserId && onReportPhoto != null) {
                     { onReportPhoto(post) }
                 } else {
@@ -242,6 +248,7 @@ private fun DiscoveryPhotoTileCard(
     currentUserId: String,
     isUnlocked: Boolean,
     onClick: () -> Unit,
+    onAuthorClick: (() -> Unit)? = null,
     onLongClickReport: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -366,15 +373,27 @@ private fun DiscoveryPhotoTileCard(
                 }
             }
 
+            val liveAuthorName = resolveLiveDisplayName(post.authorId, post.authorName)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .then(
+                        if (onAuthorClick != null) {
+                            Modifier.clickable(
+                                onClickLabel = "View $liveAuthorName's mini profile",
+                                onClick = onAuthorClick
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("discover_recent_photo_author_${post.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 SpeakingAvatarCircle(
-                    displayName = post.authorName,
+                    displayName = liveAuthorName,
                     colorHex = post.authorColorHex,
                     speakingLevel = 0f,
                     micActive = false,
@@ -384,9 +403,9 @@ private fun DiscoveryPhotoTileCard(
                     userId = post.authorId
                 )
                 Text(
-                    text = post.authorName,
+                    text = liveAuthorName,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = usernameColor(tier),
+                    color = usernameColor(tier, userId = post.authorId),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

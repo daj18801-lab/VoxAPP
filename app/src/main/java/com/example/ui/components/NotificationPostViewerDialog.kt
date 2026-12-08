@@ -173,7 +173,7 @@ fun NotificationPostViewerDialog(
                         latestAuthorPhotoBase64 = latestAuthorPhoto,
                         viewerIsAdultVerified = userProfile?.isAdult18Plus() == true,
                         isProcessingUnlock = isProcessingWallet,
-                        onAuthorClick = if (post.authorId != currentUserId && post.authorId.isNotBlank()) {
+                        onAuthorClick = if (post.authorId.isNotBlank()) {
                             {
                                 onDismiss()
                                 onOpenUserProfile(post.authorId)

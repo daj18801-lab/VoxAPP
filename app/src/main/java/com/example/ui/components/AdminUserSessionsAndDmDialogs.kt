@@ -726,7 +726,7 @@ fun OwnerInvisibleDmHistoryDialog(
         .ifBlank { if (thread.isGroup) "Group DM" else "Direct Message" }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onBackToThreads,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(

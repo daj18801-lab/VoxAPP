@@ -114,8 +114,41 @@ object LivePttSessionManager {
         val listenOnly: Boolean
     )
 
+    data class ActivePttSessionInfo(
+        val threadId: String,
+        val peerName: String,
+        val isConnected: Boolean,
+        val isConnecting: Boolean,
+        val isListenOnly: Boolean,
+        val isPrimary: Boolean,
+        val remoteSpeakerName: String? = null
+    )
+
+    data class DesiredPttSession(
+        val threadId: String,
+        val peerName: String,
+        val listenOnly: Boolean
+    )
+
+    private class SecondaryPttConnection(
+        val threadId: String,
+        @Volatile var peerName: String,
+        @Volatile var listenOnly: Boolean,
+        val manager: LiveKitRoomManager,
+        @Volatile var isConnected: Boolean = false,
+        @Volatile var isConnecting: Boolean = true,
+        @Volatile var remoteSpeakerName: String? = null,
+        var speakerJob: Job? = null,
+        var connectedJob: Job? = null
+    )
+
+    private val secondaryConnections = ConcurrentHashMap<String, SecondaryPttConnection>()
+
+    private val _activePttSessions = MutableStateFlow<List<ActivePttSessionInfo>>(emptyList())
+    val activePttSessions: StateFlow<List<ActivePttSessionInfo>> = _activePttSessions.asStateFlow()
+
     @Volatile
-    private var pausedPttSnapshot: SavedPttSessionSnapshot? = null
+    private var pausedPttSnapshots: List<SavedPttSessionSnapshot> = emptyList()
 
     /**
      * Thread IDs currently having their PTT disabled in Firestore (e.g. after ending PTT from a Chat Room).
@@ -383,10 +416,105 @@ object LivePttSessionManager {
      */
     fun hasStaffUnlimitedPtt(): Boolean = isStaffOrAdminUnlimitedPtt || isPttSpamExemptAdmin
 
+    fun isThreadActiveOrConnected(threadId: String): Boolean {
+        if (threadId.isBlank()) return false
+        if (_activeThreadId.value == threadId && (_isConnected.value || _isConnecting.value)) return true
+        return secondaryConnections.containsKey(threadId)
+    }
+
+    fun isThreadConnected(threadId: String): Boolean {
+        if (threadId.isBlank()) return false
+        if (_activeThreadId.value == threadId && _isConnected.value) return true
+        return secondaryConnections[threadId]?.isConnected == true
+    }
+
+    fun isThreadConnecting(threadId: String): Boolean {
+        if (threadId.isBlank()) return false
+        if (_activeThreadId.value == threadId && _isConnecting.value) return true
+        return secondaryConnections[threadId]?.isConnecting == true
+    }
+
+    fun remoteSpeakerForThread(threadId: String): String? {
+        if (threadId.isBlank()) return null
+        if (_activeThreadId.value == threadId) return _remoteSpeakingName.value
+        return secondaryConnections[threadId]?.remoteSpeakerName
+    }
+
+    private fun refreshActivePttSessionsState() {
+        val list = mutableListOf<ActivePttSessionInfo>()
+        val primaryTid = _activeThreadId.value
+        if (!primaryTid.isNullOrBlank() && (_isConnected.value || _isConnecting.value)) {
+            list += ActivePttSessionInfo(
+                threadId = primaryTid,
+                peerName = _activePeerName.value.ifBlank {
+                    threadPeerNameById[primaryTid].orEmpty().ifBlank { "Private Chat" }
+                },
+                isConnected = _isConnected.value,
+                isConnecting = _isConnecting.value,
+                isListenOnly = _isListenOnlyMode.value,
+                isPrimary = true,
+                remoteSpeakerName = _remoteSpeakingName.value
+            )
+        }
+        secondaryConnections.values
+            .filter { it.threadId != primaryTid && (it.isConnected || it.isConnecting) }
+            .sortedBy { it.peerName.lowercase(Locale.US) }
+            .forEach { sec ->
+                list += ActivePttSessionInfo(
+                    threadId = sec.threadId,
+                    peerName = sec.peerName.ifBlank {
+                        threadPeerNameById[sec.threadId].orEmpty().ifBlank { "Private Chat" }
+                    },
+                    isConnected = sec.isConnected,
+                    isConnecting = sec.isConnecting,
+                    isListenOnly = sec.listenOnly,
+                    isPrimary = false,
+                    remoteSpeakerName = sec.remoteSpeakerName
+                )
+            }
+        _activePttSessions.value = list
+    }
+
     fun hasAnotherActivePttSession(targetThreadId: String): Boolean {
         val activeTid = _activeThreadId.value
         val active = _isConnected.value || _isConnecting.value
-        return active && !activeTid.isNullOrBlank() && activeTid != targetThreadId
+        if (active && !activeTid.isNullOrBlank() && activeTid != targetThreadId) {
+            return true
+        }
+        if (secondaryConnections.keys.any { it.isNotBlank() && it != targetThreadId }) {
+            return true
+        }
+        val otherOptedIn = _userOptedInPttThreadIds.value.any { tid ->
+            tid.isNotBlank() &&
+                tid != targetThreadId &&
+                tid !in _pendingDisablePttThreadIds.value
+        }
+        if (otherOptedIn) return true
+        return hasActiveLivePttSession(excludeThreadId = targetThreadId)
+    }
+
+    fun activePttConflictPeerName(excludeThreadId: String): String {
+        val activeTid = _activeThreadId.value
+        if ((_isConnected.value || _isConnecting.value) && !activeTid.isNullOrBlank() && activeTid != excludeThreadId) {
+            return _activePeerName.value.ifBlank {
+                threadPeerNameById[activeTid].orEmpty().ifBlank { "another chat" }
+            }
+        }
+        val otherSecondary = secondaryConnections.values.firstOrNull { it.threadId != excludeThreadId }
+        if (otherSecondary != null) {
+            return otherSecondary.peerName.ifBlank {
+                threadPeerNameById[otherSecondary.threadId].orEmpty().ifBlank { "another chat" }
+            }
+        }
+        val otherOptedInId = _userOptedInPttThreadIds.value.firstOrNull { tid ->
+            tid.isNotBlank() &&
+                tid != excludeThreadId &&
+                tid !in _pendingDisablePttThreadIds.value
+        }
+        if (!otherOptedInId.isNullOrBlank()) {
+            return threadPeerNameById[otherOptedInId].orEmpty().ifBlank { "another chat" }
+        }
+        return resolveActiveLivePttSession(excludeThreadId)?.second?.ifBlank { "another chat" } ?: "another chat"
     }
 
     fun syncPttRestrictionState(
@@ -399,6 +527,10 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         isPttSpamExemptAdmin = isAdmin
         isStaffOrAdminUnlimitedPtt = isStaffOrAdmin || isAdmin
+        if (!hasStaffUnlimitedPtt() && secondaryConnections.isNotEmpty()) {
+            disconnectAllSecondaryConnectionsInternal()
+            refreshActivePttSessionsState()
+        }
         if (isAdmin) {
             _pttSuspendedUntilMillis.value = 0L
             lastObservedServerPttSuspensionUntil = 0L
@@ -698,14 +830,19 @@ object LivePttSessionManager {
     @Volatile
     var suppressInCommModeForBgVolumePtt: Boolean = false
 
+    fun isActiveSessionUsingMediaAudioType(): Boolean {
+        if (!_isConnected.value && !_isConnecting.value) return true
+        return liveKitManager?.isUsingMediaAudioType != false
+    }
+
     fun shouldUseNormalModeForBackgroundVolumePtt(): Boolean =
         suppressInCommModeForBgVolumePtt &&
             _isAppInBackground.value &&
             _isVolumeDownPttEnabled.value &&
             !_isLockScreenVolumeAdjustActive.value &&
-            !_isConnected.value &&
-            !_isConnecting.value &&
-            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+            !PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
+            AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.EARPIECE &&
+            isActiveSessionUsingMediaAudioType()
 
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
         _isLockScreenVolumeAdjustActive.value = active
@@ -999,6 +1136,10 @@ object LivePttSessionManager {
     private fun recomputeRemoteAudioMute() {
         val shouldMute = _isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value
         liveKitManager?.setRemoteAudioMuted(shouldMute)
+        secondaryConnections.values.forEach { sec ->
+            val secDnd = threadPttPolicyById[sec.threadId]?.myDndActive == true
+            sec.manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || secDnd)
+        }
     }
 
     fun syncAudioPrefs(context: Context) {
@@ -1028,6 +1169,7 @@ object LivePttSessionManager {
         _isVolumeDownPttEnabled.value = volumeDownPttEnabled
         _isVolVttBannerHidden.value = volVttBannerHidden
         liveKitManager?.setAudioOutputRoute(activeRoute)
+        secondaryConnections.values.forEach { it.manager.setAudioOutputRoute(activeRoute) }
         recomputeRemoteAudioMute()
         if (volumeDownPttEnabled && !_isAppInBackground.value) {
             ensureVolumeDownPttStandbyIfEnabled(appContext)
@@ -2426,7 +2568,11 @@ object LivePttSessionManager {
         }
         _pendingFloatingClosePrompt.value = null
         _floatingButtonDockedThreadId.value = null
-        disconnect(appContext)
+        if (disconnectAllDmThreads || primaryTid.isNullOrBlank()) {
+            disconnect(appContext)
+        } else {
+            disconnectThread(appContext, primaryTid)
+        }
 
         scope.launch(Dispatchers.IO) {
             val trackedDisableIds = linkedSetOf<String>()
@@ -2817,6 +2963,12 @@ object LivePttSessionManager {
                 handled = true
             }
         }
+        secondaryConnections.values.forEach { sec ->
+            sec.manager.setAudioOutputRoute(route)
+            if (sec.isConnected || sec.isConnecting) {
+                handled = true
+            }
+        }
         return handled
     }
 
@@ -2827,14 +2979,17 @@ object LivePttSessionManager {
     fun setRemoteAudioVolumeGain(gain: Double) {
         remoteAudioVolumeGain = gain.coerceIn(0.0, 1.0)
         liveKitManager?.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
+        secondaryConnections.values.forEach { it.manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain) }
     }
 
     fun ensureActiveAudioOutputRoute() {
         liveKitManager?.reapplyCurrentAudioOutputRoute()
+        secondaryConnections.values.forEach { it.manager.reapplyCurrentAudioOutputRoute() }
     }
 
     fun reapplyAudioRouteIfConnected() {
         liveKitManager?.reapplyCurrentAudioOutputRoute()
+        secondaryConnections.values.forEach { it.manager.reapplyCurrentAudioOutputRoute() }
     }
 
     fun setPttSilentMode(context: Context, silent: Boolean) {
@@ -3028,62 +3183,92 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         val currentTid = _activeThreadId.value
         val wasLive = !currentTid.isNullOrBlank() && (_isConnected.value || _isConnecting.value)
-        if (wasLive && pausedPttSnapshot == null) {
+        if ((wasLive || secondaryConnections.isNotEmpty()) && pausedPttSnapshots.isEmpty()) {
             val uid = cachedMyUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
             if (uid.isNotBlank()) {
-                pausedPttSnapshot = SavedPttSessionSnapshot(
-                    threadId = currentTid!!,
-                    peerName = _activePeerName.value.ifBlank { getSavedLastPeerName(appContext) }.ifBlank { "Private Chat" },
-                    myUserId = uid,
-                    myDisplayName = cachedMyDisplayName.ifBlank { "Member" },
-                    listenOnly = _isListenOnlyMode.value
-                )
+                val snaps = mutableListOf<SavedPttSessionSnapshot>()
+                if (wasLive && !currentTid.isNullOrBlank()) {
+                    snaps += SavedPttSessionSnapshot(
+                        threadId = currentTid,
+                        peerName = _activePeerName.value.ifBlank { getSavedLastPeerName(appContext) }.ifBlank { "Private Chat" },
+                        myUserId = uid,
+                        myDisplayName = cachedMyDisplayName.ifBlank { "Member" },
+                        listenOnly = _isListenOnlyMode.value
+                    )
+                }
+                secondaryConnections.values.forEach { sec ->
+                    if (sec.threadId != currentTid && (sec.isConnected || sec.isConnecting)) {
+                        snaps += SavedPttSessionSnapshot(
+                            threadId = sec.threadId,
+                            peerName = sec.peerName.ifBlank { "Private Chat" },
+                            myUserId = uid,
+                            myDisplayName = cachedMyDisplayName.ifBlank { "Member" },
+                            listenOnly = sec.listenOnly
+                        )
+                    }
+                }
+                pausedPttSnapshots = snaps
             }
         }
         _isAllPttPausedForVoiceCall.value = true
         clearVolumeDownVttTarget()
+        disconnectAllSecondaryConnectionsInternal()
         if (!currentTid.isNullOrBlank() || _isConnected.value || _isConnecting.value) {
             disconnectInternal(appContext, stopService = false)
+        } else {
+            refreshActivePttSessionsState()
         }
     }
 
     /**
      * Re-enables PTT after a Private Voice/Video Call finishes and automatically restores
-     * the live PTT connection that was connected before the call.
-     *
-     * @return true if an active PTT connection was paused for the call and is now being restored,
-     *   false if the user had no active PTT connections before the call.
+     * all live PTT connections that were connected before the call.
      */
     fun resumePausedPttAfterVoiceCall(context: Context): Boolean {
         val appContext = context.applicationContext
         _isAllPttPausedForVoiceCall.value = false
         _suppressedForCallThreadId.value = null
-        val snapshot = pausedPttSnapshot
-        pausedPttSnapshot = null
-        if (snapshot != null &&
-            isUserOptedInPttForThread(snapshot.threadId) &&
-            snapshot.threadId !in _pendingDisablePttThreadIds.value
-        ) {
-            if (snapshot.listenOnly) {
-                ensureConnectedListenOnly(
-                    context = appContext,
-                    threadId = snapshot.threadId,
-                    peerName = snapshot.peerName,
-                    myUserId = snapshot.myUserId,
-                    myDisplayName = snapshot.myDisplayName
-                )
-            } else {
-                ensureConnected(
-                    context = appContext,
-                    threadId = snapshot.threadId,
-                    peerName = snapshot.peerName,
-                    myUserId = snapshot.myUserId,
-                    myDisplayName = snapshot.myDisplayName
+        val snapshots = pausedPttSnapshots
+        pausedPttSnapshots = emptyList()
+        val eligible = snapshots.filter { snap ->
+            isUserOptedInPttForThread(snap.threadId) &&
+                snap.threadId !in _pendingDisablePttThreadIds.value
+        }
+        if (eligible.isEmpty()) return false
+        val primarySnap = eligible.first()
+        if (primarySnap.listenOnly) {
+            ensureConnectedListenOnly(
+                context = appContext,
+                threadId = primarySnap.threadId,
+                peerName = primarySnap.peerName,
+                myUserId = primarySnap.myUserId,
+                myDisplayName = primarySnap.myDisplayName
+            )
+        } else {
+            ensureConnected(
+                context = appContext,
+                threadId = primarySnap.threadId,
+                peerName = primarySnap.peerName,
+                myUserId = primarySnap.myUserId,
+                myDisplayName = primarySnap.myDisplayName
+            )
+        }
+        if (hasStaffUnlimitedPtt() && eligible.size > 1) {
+            val desired = eligible.map {
+                DesiredPttSession(
+                    threadId = it.threadId,
+                    peerName = it.peerName,
+                    listenOnly = it.listenOnly
                 )
             }
-            return true
+            syncStaffMultiPttSessions(
+                context = appContext,
+                desiredSessions = desired,
+                myUserId = primarySnap.myUserId,
+                myDisplayName = primarySnap.myDisplayName
+            )
         }
-        return false
+        return true
     }
 
     /**
@@ -3567,6 +3752,8 @@ object LivePttSessionManager {
                 isTransmitting = _isTransmitting.value,
                 showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
             )
+        } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value) {
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         } else if (_isLockScreenPttEnabled.value) {
             ensureLockScreenStandbyIfEnabled(appContext)
         }
@@ -3577,7 +3764,7 @@ object LivePttSessionManager {
         if (_isLockScreenOpen.value) {
             // LockScreenPttActivity is currently covering MainActivity; do not treat the app as
             // backgrounded or attempt a new microphone FGS start from MainActivity.onStop().
-            if (PrivateCallForegroundService.isPttMode) {
+            if (PrivateCallForegroundService.isPttMode || PrivateVoiceCallSessionManager.isVoiceCallActive.value) {
                 PrivateCallForegroundService.refreshOverlayVisibility(appContext)
             }
             return@runCatching
@@ -3602,6 +3789,8 @@ object LivePttSessionManager {
                     showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
                 )
             }
+        } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value && PrivateCallForegroundService.isRunning) {
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         } else if (PrivateCallForegroundService.isRunning) {
             ensureLockScreenStandbyIfEnabled(appContext)
         }
@@ -3697,6 +3886,14 @@ object LivePttSessionManager {
             Log.d(TAG, "PTT Live connect blocked: account has an active PTT Live suspension")
             return
         }
+        if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(threadId)) {
+            val activeLabel = activePttConflictPeerName(threadId)
+            Log.d(TAG, "Blocked second PTT Live connect ($threadId) for regular user already in $activeLabel")
+            _limitReachedEvents.tryEmit(
+                "You are already in a PTT session ($activeLabel). Disconnect it first — regular users can only be in 1 PTT session at a time."
+            )
+            return
+        }
         val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive()
         if (!pttAllowed) {
             Log.d(TAG, "PTT Live blocked by monthly quota: $pttLimitReason")
@@ -3712,13 +3909,14 @@ object LivePttSessionManager {
 
         val cleanPeer = peerName.ifBlank { "Private Chat" }
         threadPeerNameById[threadId] = cleanPeer
-        _activePeerName.value = cleanPeer
-        saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
 
         if ((_activeThreadId.value == threadId || connectingThreadId == threadId) &&
             (_isConnected.value || _isConnecting.value)
         ) {
+            _activePeerName.value = cleanPeer
             _isListenOnlyMode.value = false
+            saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
+            refreshActivePttSessionsState()
             PrivateCallForegroundService.startPtt(
                 context = appContext,
                 threadId = threadId,
@@ -3739,12 +3937,15 @@ object LivePttSessionManager {
             return
         }
 
-        // Mark connecting synchronously before launching coroutine so parallel callers
-        // (MainActivity + DirectChatScreen) cannot spawn duplicate LiveKit connections.
         clearVolumeDownVttTarget()
         connectingThreadId = threadId
-        _activeThreadId.value = threadId
-        _isConnecting.value = true
+        if (!hasStaffUnlimitedPtt() || _activeThreadId.value.isNullOrBlank()) {
+            _activeThreadId.value = threadId
+            _activePeerName.value = cleanPeer
+            _isConnecting.value = true
+            refreshActivePttSessionsState()
+        }
+        saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
 
         scope.launch {
             connectInternal(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName, listenOnly = false)
@@ -3769,6 +3970,14 @@ object LivePttSessionManager {
             Log.d(TAG, "Blocked unrequested Listen-Only PTT connect for $threadId (user has not opted in)")
             return
         }
+        if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(threadId)) {
+            val activeLabel = activePttConflictPeerName(threadId)
+            Log.d(TAG, "Blocked second Listen-Only PTT connect ($threadId) for regular user already in $activeLabel")
+            _limitReachedEvents.tryEmit(
+                "You are already in a PTT session ($activeLabel). Disconnect it first — regular users can only be in 1 PTT session at a time."
+            )
+            return
+        }
         val (pttAllowed, _) = UsageQuotaManager.canUsePttLive()
         if (!pttAllowed) {
             return
@@ -3781,21 +3990,475 @@ object LivePttSessionManager {
         cachedMyUserId = myUserId
         cachedMyDisplayName = myDisplayName.ifBlank { "Member" }
         val cleanPeer = peerName.ifBlank { "Private Chat" }
-        _activePeerName.value = cleanPeer
+        threadPeerNameById[threadId] = cleanPeer
 
         if ((_activeThreadId.value == threadId || connectingThreadId == threadId) &&
             (_isConnected.value || _isConnecting.value)
         ) {
+            _activePeerName.value = cleanPeer
+            refreshActivePttSessionsState()
             return
         }
 
         clearVolumeDownVttTarget()
         connectingThreadId = threadId
-        _activeThreadId.value = threadId
-        _isConnecting.value = true
+        if (!hasStaffUnlimitedPtt() || _activeThreadId.value.isNullOrBlank()) {
+            _activeThreadId.value = threadId
+            _activePeerName.value = cleanPeer
+            _isConnecting.value = true
+            refreshActivePttSessionsState()
+        }
 
         scope.launch {
             connectInternal(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName, listenOnly = true)
+        }
+    }
+
+    /**
+     * Synchronizes multiple concurrent PTT sessions for Admins & Staff (`hasStaffUnlimitedPtt()`).
+     * Keeps the primary transmit target connected and connects any additional enabled PTT threads
+     * in concurrent LiveKit standby rooms so Admins/Staff can listen to and switch between multiple
+     * active PTT sessions simultaneously.
+     */
+    fun syncStaffMultiPttSessions(
+        context: Context,
+        desiredSessions: List<DesiredPttSession>,
+        myUserId: String,
+        myDisplayName: String
+    ) {
+        val appContext = context.applicationContext
+        if (myUserId.isBlank()) return
+        if (!hasStaffUnlimitedPtt()) {
+            if (secondaryConnections.isNotEmpty()) {
+                disconnectAllSecondaryConnectionsInternal()
+                refreshActivePttSessionsState()
+            }
+            return
+        }
+        if (_isAllPttPausedForVoiceCall.value) return
+        val desiredById = desiredSessions
+            .filter { it.threadId.isNotBlank() && isUserOptedInPttForThread(it.threadId) && it.threadId !in _pendingDisablePttThreadIds.value }
+            .associateBy { it.threadId }
+
+        // Tear down secondary sessions that are no longer opted in / active
+        val staleSecondaryIds = secondaryConnections.keys.filter { it !in desiredById }
+        staleSecondaryIds.forEach { tid ->
+            disconnectSecondaryConnectionInternal(tid)
+        }
+
+        val activeTid = _activeThreadId.value
+        val cleanName = myDisplayName.ifBlank { "Member" }
+        cachedMyUserId = myUserId
+        cachedMyDisplayName = cleanName
+
+        if (desiredById.isEmpty()) {
+            refreshActivePttSessionsState()
+            return
+        }
+
+        // Ensure primary session is connected to a desired thread
+        val primaryTarget = (activeTid?.let { desiredById[it] }) ?: desiredSessions.firstOrNull { it.threadId in desiredById }
+        if (primaryTarget != null) {
+            if (primaryTarget.listenOnly) {
+                ensureConnectedListenOnly(appContext, primaryTarget.threadId, primaryTarget.peerName, myUserId, cleanName)
+            } else {
+                ensureConnected(appContext, primaryTarget.threadId, primaryTarget.peerName, myUserId, cleanName)
+            }
+        }
+
+        // Connect every other desired thread concurrently as a live secondary PTT session
+        desiredById.values.forEach { session ->
+            if (session.threadId == primaryTarget?.threadId) return@forEach
+            val existing = secondaryConnections[session.threadId]
+            if (existing != null) {
+                existing.peerName = session.peerName.ifBlank { "Private Chat" }
+                existing.listenOnly = session.listenOnly
+                threadPeerNameById[session.threadId] = existing.peerName
+            } else {
+                scope.launch {
+                    connectSecondaryInternal(
+                        appContext = appContext,
+                        threadId = session.threadId,
+                        peerName = session.peerName.ifBlank { "Private Chat" },
+                        myUserId = myUserId,
+                        myDisplayName = cleanName,
+                        listenOnly = session.listenOnly
+                    )
+                }
+            }
+        }
+        refreshActivePttSessionsState()
+    }
+
+    /**
+     * Switches the primary active PTT session (transmit target) to [threadId] for Admins & Staff
+     * who have multiple concurrent PTT sessions active, keeping the previous primary session live
+     * in the background listener pool.
+     */
+    fun focusPttSession(context: Context, threadId: String): String? {
+        if (threadId.isBlank()) return null
+        val appContext = context.applicationContext
+        if (_activeThreadId.value == threadId && (_isConnected.value || _isConnecting.value)) {
+            return _activePeerName.value.ifBlank { threadPeerNameById[threadId] ?: "Private Chat" }
+        }
+        val targetSec = secondaryConnections[threadId] ?: return null
+        val targetPeer = targetSec.peerName.ifBlank { threadPeerNameById[threadId] ?: "Private Chat" }
+        scope.launch {
+            pttConnectMutex.withLock {
+                promoteSecondaryToPrimaryLocked(appContext, threadId)
+            }
+        }
+        return targetPeer
+    }
+
+    /**
+     * Cycles primary PTT transmit focus to the next concurrent active PTT session (for Admins & Staff).
+     */
+    fun cycleActivePttSession(context: Context): String? {
+        val sessions = _activePttSessions.value
+        if (sessions.size <= 1) return null
+        val next = sessions.firstOrNull { !it.isPrimary } ?: return null
+        return focusPttSession(context, next.threadId)
+    }
+
+    private fun attachSecondaryCollectors(
+        appContext: Context,
+        sec: SecondaryPttConnection,
+        myUserId: String
+    ) {
+        sec.speakerJob?.cancel()
+        sec.speakerJob = scope.launch {
+            var prevSpeakerKey: String? = null
+            var lastChimeAtMs = 0L
+            sec.manager.remoteActiveSpeakerName.collect { speaker ->
+                val speakerUidRaw = sec.manager.remoteActiveSpeakerId.value
+                    ?.removeSuffix("_vid")
+                    ?.takeIf { it.isNotBlank() && it != myUserId }
+                val inferredPeerUid = speakerUidRaw ?: sec.threadId.split("_")
+                    .takeIf { it.size == 2 }
+                    ?.firstOrNull { it.isNotBlank() && it != myUserId }
+                    .orEmpty()
+                val resolvedSpeaker = if (!speaker.isNullOrBlank() && inferredPeerUid.isNotBlank()) {
+                    com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                        context = appContext,
+                        friendUserId = inferredPeerUid,
+                        fallbackName = speaker
+                    )
+                } else {
+                    speaker
+                }
+                sec.remoteSpeakerName = resolvedSpeaker
+                refreshActivePttSessionsState()
+                val nowMs = System.currentTimeMillis()
+                val secDnd = threadPttPolicyById[sec.threadId]?.myDndActive == true
+                if (prevSpeakerKey.isNullOrBlank() && !speaker.isNullOrBlank() &&
+                    inferredPeerUid.isNotBlank() &&
+                    (nowMs - lastChimeAtMs) > 1_800L &&
+                    !_isPttSilentMode.value &&
+                    !_isLockScreenDndEnabled.value &&
+                    !secDnd
+                ) {
+                    val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
+                        appContext,
+                        inferredPeerUid
+                    )
+                    if (customChime != com.example.notifications.FriendAlertSound.DEFAULT) {
+                        lastChimeAtMs = nowMs
+                        PttChirpSoundEngine.playFriendAlertChime(customChime)
+                    }
+                }
+                prevSpeakerKey = speaker
+            }
+        }
+        sec.connectedJob?.cancel()
+        sec.connectedJob = scope.launch {
+            sec.manager.isConnected.collect { connected ->
+                sec.isConnected = connected
+                if (connected) sec.isConnecting = false
+                refreshActivePttSessionsState()
+            }
+        }
+    }
+
+    private suspend fun connectSecondaryInternal(
+        appContext: Context,
+        threadId: String,
+        peerName: String,
+        myUserId: String,
+        myDisplayName: String,
+        listenOnly: Boolean
+    ) {
+        if (!hasStaffUnlimitedPtt() || _isAllPttPausedForVoiceCall.value) return
+        if (_activeThreadId.value == threadId || secondaryConnections.containsKey(threadId)) return
+        if (!isUserOptedInPttForThread(threadId) || threadId in _pendingDisablePttThreadIds.value) return
+
+        val activeRoute = AudioOutputRouteManager.currentRoute.value
+        val manager = LiveKitRoomManager(
+            appContext = appContext,
+            forceLoudspeaker = (activeRoute == AudioOutputRoute.SPEAKER),
+            useMediaAudioType = (activeRoute != AudioOutputRoute.EARPIECE)
+        )
+        manager.setAudioOutputRoute(activeRoute)
+        manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
+        val secDnd = threadPttPolicyById[threadId]?.myDndActive == true
+        manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || secDnd)
+
+        val sec = SecondaryPttConnection(
+            threadId = threadId,
+            peerName = peerName,
+            listenOnly = listenOnly,
+            manager = manager,
+            isConnected = false,
+            isConnecting = true
+        )
+        if (secondaryConnections.putIfAbsent(threadId, sec) != null) {
+            runCatching { manager.disconnect() }
+            return
+        }
+        threadPeerNameById[threadId] = peerName
+        attachSecondaryCollectors(appContext, sec, myUserId)
+        refreshActivePttSessionsState()
+
+        val result = manager.connectToRoom(
+            roomName = "dm_$threadId",
+            participantIdentity = myUserId,
+            participantName = myDisplayName
+        )
+        if (secondaryConnections[threadId] !== sec) {
+            // Was promoted to primary or disconnected while connecting
+            return
+        }
+        result.fold(
+            onSuccess = {
+                sec.isConnecting = false
+                sec.isConnected = true
+                runCatching { manager.setMicEnabled(false) }
+                manager.setAudioOutputRoute(AudioOutputRouteManager.currentRoute.value)
+                recomputeRemoteAudioMute()
+                refreshActivePttSessionsState()
+            },
+            onFailure = { err ->
+                Log.w(TAG, "Secondary Staff/Admin PTT LiveKit connection failed for $threadId", err)
+                disconnectSecondaryConnectionInternal(threadId)
+                refreshActivePttSessionsState()
+            }
+        )
+    }
+
+    private fun demotePrimaryToSecondaryLocked(appContext: Context, myUserId: String) {
+        val oldTid = _activeThreadId.value ?: return
+        val oldManager = liveKitManager ?: return
+        if (!hasStaffUnlimitedPtt() ||
+            !isUserOptedInPttForThread(oldTid) ||
+            oldTid in _pendingDisablePttThreadIds.value
+        ) {
+            return
+        }
+        val oldPeer = _activePeerName.value.ifBlank {
+            threadPeerNameById[oldTid].orEmpty().ifBlank { "Private Chat" }
+        }
+        val oldListenOnly = _isListenOnlyMode.value
+        val oldConnected = _isConnected.value || oldManager.isConnected.value
+        val oldSpeaker = _remoteSpeakingName.value
+
+        transmitLimitJob?.cancel()
+        transmitLimitJob = null
+        speakerCollectorJob?.cancel()
+        speakerCollectorJob = null
+        connectedCollectorJob?.cancel()
+        connectedCollectorJob = null
+        remoteParticipantCollectorJob?.cancel()
+        remoteParticipantCollectorJob = null
+        soloDisconnectGraceJob?.cancel()
+        soloDisconnectGraceJob = null
+        if (_isTransmitting.value) {
+            _isTransmitting.value = false
+            _transmittingElapsedSec.value = 0
+            onTransmittingStateChanged?.invoke(oldTid, false)
+            scope.launch { runCatching { oldManager.setMicEnabled(false) } }
+        }
+        liveKitManager = null
+
+        val sec = SecondaryPttConnection(
+            threadId = oldTid,
+            peerName = oldPeer,
+            listenOnly = oldListenOnly,
+            manager = oldManager,
+            isConnected = oldConnected,
+            isConnecting = !oldConnected,
+            remoteSpeakerName = oldSpeaker
+        )
+        secondaryConnections[oldTid] = sec
+        attachSecondaryCollectors(appContext, sec, myUserId)
+    }
+
+    private fun attachPrimaryCollectors(
+        appContext: Context,
+        manager: LiveKitRoomManager,
+        threadId: String,
+        myUserId: String
+    ) {
+        speakerCollectorJob?.cancel()
+        speakerCollectorJob = scope.launch {
+            var prevSpeakerKey: String? = null
+            var lastChimeAtMs = 0L
+            manager.remoteActiveSpeakerName.collect { speaker ->
+                val speakerUidRaw = manager.remoteActiveSpeakerId.value
+                    ?.removeSuffix("_vid")
+                    ?.takeIf { it.isNotBlank() && it != myUserId }
+                val inferredPeerUid = speakerUidRaw ?: threadId.split("_")
+                    .takeIf { it.size == 2 }
+                    ?.firstOrNull { it.isNotBlank() && it != myUserId }
+                    .orEmpty()
+                val resolvedSpeakerName = if (!speaker.isNullOrBlank() && inferredPeerUid.isNotBlank()) {
+                    com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                        context = appContext,
+                        friendUserId = inferredPeerUid,
+                        fallbackName = speaker
+                    )
+                } else {
+                    speaker
+                }
+                _remoteSpeakingName.value = resolvedSpeakerName
+                refreshActivePttSessionsState()
+                val nowMs = System.currentTimeMillis()
+                if (prevSpeakerKey.isNullOrBlank() && !speaker.isNullOrBlank() &&
+                    inferredPeerUid.isNotBlank() &&
+                    (nowMs - lastChimeAtMs) > 1_800L &&
+                    !_isPttSilentMode.value &&
+                    !_isLockScreenDndEnabled.value &&
+                    !_threadDndActiveForMe.value
+                ) {
+                    val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
+                        appContext,
+                        inferredPeerUid
+                    )
+                    if (customChime != com.example.notifications.FriendAlertSound.DEFAULT) {
+                        lastChimeAtMs = nowMs
+                        PttChirpSoundEngine.playFriendAlertChime(customChime)
+                    }
+                }
+                prevSpeakerKey = speaker
+            }
+        }
+        connectedCollectorJob?.cancel()
+        connectedCollectorJob = scope.launch {
+            manager.isConnected.collect { connected ->
+                _isConnected.value = connected
+                if (!connected) {
+                    _isTransmitting.value = false
+                }
+                refreshActivePttSessionsState()
+            }
+        }
+        remoteParticipantCollectorJob?.cancel()
+        remoteParticipantCollectorJob = scope.launch {
+            manager.remoteParticipantCount.collect { remoteCount ->
+                if (_activeThreadId.value != threadId) return@collect
+                if (remoteCount > 0) {
+                    activeSessionHadOtherParticipant = true
+                    soloDisconnectGraceJob?.cancel()
+                    soloDisconnectGraceJob = null
+                } else if (activeSessionHadOtherParticipant && _isConnected.value) {
+                    val firestoreOthers = threadPttPolicyById[threadId]?.otherActivePttCount ?: 0
+                    if (firestoreOthers <= 0) {
+                        triggerSoloSessionAutoEnd(appContext, threadId, "livekit_last_peer_left")
+                    } else {
+                        soloDisconnectGraceJob?.cancel()
+                        soloDisconnectGraceJob = scope.launch {
+                            delay(2_500L)
+                            if (_activeThreadId.value == threadId &&
+                                _isConnected.value &&
+                                activeSessionHadOtherParticipant &&
+                                manager.remoteParticipantCount.value == 0
+                            ) {
+                                triggerSoloSessionAutoEnd(appContext, threadId, "livekit_peer_dropped_timeout")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun promoteSecondaryToPrimaryLocked(
+        appContext: Context,
+        threadId: String,
+        overrideListenOnly: Boolean? = null
+    ): Boolean {
+        val sec = secondaryConnections.remove(threadId) ?: return false
+        sec.speakerJob?.cancel()
+        sec.speakerJob = null
+        sec.connectedJob?.cancel()
+        sec.connectedJob = null
+
+        val uid = cachedMyUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        val prevTid = _activeThreadId.value
+        if (!prevTid.isNullOrBlank() && prevTid != threadId && liveKitManager != null) {
+            if (hasStaffUnlimitedPtt() &&
+                isUserOptedInPttForThread(prevTid) &&
+                prevTid !in _pendingDisablePttThreadIds.value
+            ) {
+                demotePrimaryToSecondaryLocked(appContext, uid)
+            } else {
+                disconnectInternal(appContext, stopService = false, keepSecondarySessions = true)
+            }
+        }
+
+        val cleanPeer = sec.peerName.ifBlank {
+            threadPeerNameById[threadId].orEmpty().ifBlank { "Private Chat" }
+        }
+        val effectiveListenOnly = overrideListenOnly ?: sec.listenOnly
+        liveKitManager = sec.manager
+        _activeThreadId.value = threadId
+        _activePeerName.value = cleanPeer
+        _isConnected.value = sec.manager.isConnected.value || sec.isConnected
+        _isConnecting.value = !_isConnected.value && sec.isConnecting
+        _isListenOnlyMode.value = effectiveListenOnly
+        _isTransmitting.value = false
+        _remoteSpeakingName.value = sec.remoteSpeakerName
+
+        val threadPolicy = threadPttPolicyById[threadId]
+        activeSessionHadOtherParticipant = (threadPolicy?.otherActivePttCount ?: 0) > 0
+        if (threadPolicy != null) {
+            _threadRequiresVoiceToText.value = threadPolicy.anyNeedsVtt
+            _threadDndActiveForMe.value = threadPolicy.myDndActive
+            _activeThreadHasLiveListener.value = threadPolicy.hasAnyLiveListener
+            _activeThreadSenderSelfVttOn.value = threadPolicy.senderSelfVttOn
+            allOtherRecipientsInDnd = threadPolicy.allOthersInDnd
+        } else {
+            _activeThreadHasLiveListener.value = !effectiveListenOnly
+            _activeThreadSenderSelfVttOn.value = false
+        }
+
+        attachPrimaryCollectors(appContext, sec.manager, threadId, uid)
+        recomputeRemoteAudioMute()
+        saveLastSession(appContext, threadId, cleanPeer, uid, cachedMyDisplayName.ifBlank { "Member" })
+        refreshActivePttSessionsState()
+        PrivateCallForegroundService.startPtt(
+            context = appContext,
+            threadId = threadId,
+            peerName = cleanPeer,
+            isTransmitting = false,
+            showFloatingOverlay = !effectiveListenOnly && shouldShowFloatingOverlayFor(threadId)
+        )
+        VoxPttWidgetProvider.requestUpdate(appContext)
+        return true
+    }
+
+    private fun disconnectSecondaryConnectionInternal(threadId: String) {
+        val sec = secondaryConnections.remove(threadId) ?: return
+        sec.speakerJob?.cancel()
+        sec.speakerJob = null
+        sec.connectedJob?.cancel()
+        sec.connectedJob = null
+        runCatching { sec.manager.disconnect() }
+    }
+
+    private fun disconnectAllSecondaryConnectionsInternal() {
+        val keys = secondaryConnections.keys.toList()
+        keys.forEach { tid ->
+            disconnectSecondaryConnectionInternal(tid)
         }
     }
 
@@ -3808,9 +4471,36 @@ object LivePttSessionManager {
         listenOnly: Boolean = false
     ): Boolean = pttConnectMutex.withLock {
         try {
-            // Disconnect any previous thread cleanly
-            if (_activeThreadId.value != null && _activeThreadId.value != threadId) {
-                disconnectInternal(appContext, stopService = false)
+            if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(threadId)) {
+                return@withLock false
+            }
+
+            // If this thread is already connected as a concurrent Staff/Admin secondary session, promote it instantly!
+            if (secondaryConnections.containsKey(threadId)) {
+                val promoted = promoteSecondaryToPrimaryLocked(
+                    appContext = appContext,
+                    threadId = threadId,
+                    overrideListenOnly = listenOnly
+                )
+                if (promoted && _isConnected.value) {
+                    return@withLock true
+                }
+            }
+
+            // Handle any previous primary thread cleanly:
+            // - For Admins & Staff with another opted-in session: demote to concurrent secondary listener!
+            // - For regular users (or non-opted-in threads): disconnect previous primary.
+            val prevTid = _activeThreadId.value
+            if (prevTid != null && prevTid != threadId) {
+                if (hasStaffUnlimitedPtt() &&
+                    liveKitManager != null &&
+                    isUserOptedInPttForThread(prevTid) &&
+                    prevTid !in _pendingDisablePttThreadIds.value
+                ) {
+                    demotePrimaryToSecondaryLocked(appContext, myUserId)
+                } else {
+                    disconnectInternal(appContext, stopService = false, keepSecondarySessions = hasStaffUnlimitedPtt())
+                }
             }
 
             val existing = liveKitManager
@@ -3818,6 +4508,7 @@ object LivePttSessionManager {
                 _isConnected.value = true
                 _isConnecting.value = false
                 _isListenOnlyMode.value = listenOnly
+                refreshActivePttSessionsState()
                 return@withLock true
             }
             if (existing != null) {
@@ -3842,6 +4533,7 @@ object LivePttSessionManager {
             soloAutoEndTriggeredForThreadId = null
             soloDisconnectGraceJob?.cancel()
             soloDisconnectGraceJob = null
+            refreshActivePttSessionsState()
 
             // Sync thread-scoped policy flags immediately for this active thread
             val threadPolicy = threadPttPolicyById[threadId]
@@ -3869,93 +4561,14 @@ object LivePttSessionManager {
             val manager = LiveKitRoomManager(
                 appContext = appContext,
                 forceLoudspeaker = (activeRoute == AudioOutputRoute.SPEAKER),
-                useMediaAudioType = false
+                useMediaAudioType = (activeRoute != AudioOutputRoute.EARPIECE)
             )
             manager.setAudioOutputRoute(activeRoute)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
             manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
             liveKitManager = manager
 
-            speakerCollectorJob?.cancel()
-            speakerCollectorJob = scope.launch {
-                var prevSpeakerKey: String? = null
-                var lastChimeAtMs = 0L
-                manager.remoteActiveSpeakerName.collect { speaker ->
-                    val speakerUidRaw = manager.remoteActiveSpeakerId.value
-                        ?.removeSuffix("_vid")
-                        ?.takeIf { it.isNotBlank() && it != myUserId }
-                    // Also infer 1-on-1 DM peer UID from threadId (formatted "uidA_uidB") if LiveKit identity is randomized
-                    val inferredPeerUid = speakerUidRaw ?: threadId.split("_")
-                        .takeIf { it.size == 2 }
-                        ?.firstOrNull { it.isNotBlank() && it != myUserId }
-                        .orEmpty()
-                    val resolvedSpeakerName = if (!speaker.isNullOrBlank() && inferredPeerUid.isNotBlank()) {
-                        com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
-                            context = appContext,
-                            friendUserId = inferredPeerUid,
-                            fallbackName = speaker
-                        )
-                    } else {
-                        speaker
-                    }
-                    _remoteSpeakingName.value = resolvedSpeakerName
-                    val nowMs = System.currentTimeMillis()
-                    if (prevSpeakerKey.isNullOrBlank() && !speaker.isNullOrBlank() &&
-                        inferredPeerUid.isNotBlank() &&
-                        (nowMs - lastChimeAtMs) > 1_800L &&
-                        !_isPttSilentMode.value &&
-                        !_isLockScreenDndEnabled.value &&
-                        !_threadDndActiveForMe.value
-                    ) {
-                        val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
-                            appContext,
-                            inferredPeerUid
-                        )
-                        if (customChime != com.example.notifications.FriendAlertSound.DEFAULT) {
-                            lastChimeAtMs = nowMs
-                            PttChirpSoundEngine.playFriendAlertChime(customChime)
-                        }
-                    }
-                    prevSpeakerKey = speaker
-                }
-            }
-            connectedCollectorJob?.cancel()
-            connectedCollectorJob = scope.launch {
-                manager.isConnected.collect { connected ->
-                    _isConnected.value = connected
-                    if (!connected) {
-                        _isTransmitting.value = false
-                    }
-                }
-            }
-            remoteParticipantCollectorJob?.cancel()
-            remoteParticipantCollectorJob = scope.launch {
-                manager.remoteParticipantCount.collect { remoteCount ->
-                    if (_activeThreadId.value != threadId) return@collect
-                    if (remoteCount > 0) {
-                        activeSessionHadOtherParticipant = true
-                        soloDisconnectGraceJob?.cancel()
-                        soloDisconnectGraceJob = null
-                    } else if (activeSessionHadOtherParticipant && _isConnected.value) {
-                        val firestoreOthers = threadPttPolicyById[threadId]?.otherActivePttCount ?: 0
-                        if (firestoreOthers <= 0) {
-                            triggerSoloSessionAutoEnd(appContext, threadId, "livekit_last_peer_left")
-                        } else {
-                            soloDisconnectGraceJob?.cancel()
-                            soloDisconnectGraceJob = scope.launch {
-                                delay(2_500L)
-                                if (_activeThreadId.value == threadId &&
-                                    _isConnected.value &&
-                                    activeSessionHadOtherParticipant &&
-                                    manager.remoteParticipantCount.value == 0
-                                ) {
-                                    triggerSoloSessionAutoEnd(appContext, threadId, "livekit_peer_dropped_timeout")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            attachPrimaryCollectors(appContext, manager, threadId, myUserId)
 
             val result = manager.connectToRoom(
                 roomName = "dm_$threadId",
@@ -3980,6 +4593,7 @@ object LivePttSessionManager {
                         _isPttVoiceToTextEnabled.value = threadSelfVttOn
                         DirectMessageNotificationPrefs.setPttVoiceToTextEnabled(appContext, threadSelfVttOn)
                     }
+                    refreshActivePttSessionsState()
                     PrivateCallForegroundService.startPtt(
                         context = appContext,
                         threadId = threadId,
@@ -4003,6 +4617,13 @@ object LivePttSessionManager {
                     }
                     _isConnected.value = false
                     _isTransmitting.value = false
+                    // If Staff/Admin still has a secondary PTT session live, promote it back to primary
+                    val fallbackSecId = secondaryConnections.keys.firstOrNull()
+                    if (fallbackSecId != null) {
+                        promoteSecondaryToPrimaryLocked(appContext, fallbackSecId)
+                    } else {
+                        refreshActivePttSessionsState()
+                    }
                     VoxPttWidgetProvider.requestUpdate(appContext)
                     false
                 }
@@ -4012,6 +4633,7 @@ object LivePttSessionManager {
                 connectingThreadId = null
             }
             _isConnecting.value = false
+            refreshActivePttSessionsState()
         }
     }
 
@@ -4052,7 +4674,13 @@ object LivePttSessionManager {
         // Fast synchronous path for Voice-to-Text ONLY start/stop so SpeechRecognizer opens
         // immediately on press-down without waiting for coroutine dispatch or suspend mic mute calls.
         if (transmitting) {
-            if (_isListenOnlyMode.value && !forceVoiceToTextOnly) {
+            val targetIsListenOnly = if (targetThreadId == _activeThreadId.value) {
+                _isListenOnlyMode.value
+            } else {
+                secondaryConnections[targetThreadId]?.listenOnly == true ||
+                    (threadPttPolicyById[targetThreadId]?.let { it.myListenOnlyOn && !it.myPttEnabled } == true)
+            }
+            if (targetIsListenOnly && !forceVoiceToTextOnly) {
                 _limitReachedEvents.tryEmit("Live Audio is in listen-only mode for this chat.")
                 return
             }
@@ -4538,15 +5166,15 @@ object LivePttSessionManager {
                             !other.hasAnyBlock() &&
                             !other.isUserKicked(uid) &&
                             !other.groupDisabled &&
-                            other.pttEnabledUserIds.contains(uid)
+                            (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid))
                     }
                     if (conflict != null) {
                         val otherTitle = conflict.displayTitle(uid).ifBlank { "another chat" }
                         _limitReachedEvents.tryEmit(
                             "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
                         )
-                        if (_activeThreadId.value == threadId) {
-                            disconnect(appContext)
+                        if (isThreadActiveOrConnected(threadId)) {
+                            disconnectThread(appContext, threadId)
                         }
                         return@runCatching
                     }
@@ -4600,7 +5228,44 @@ object LivePttSessionManager {
     fun disconnect(context: Context) {
         val appContext = context.applicationContext
         scope.launch {
+            disconnectAllSecondaryConnectionsInternal()
             disconnectInternal(appContext, stopService = true, allowLockScreenStandby = true)
+        }
+    }
+
+    /**
+     * Disconnects ONLY [threadId]. For Admins & Staff with multiple concurrent PTT sessions,
+     * remaining sessions stay live (promoting the next secondary session to primary if the
+     * primary was disconnected).
+     */
+    fun disconnectThread(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        val appContext = context.applicationContext
+        clearUserOptedInPttForThread(threadId)
+        scope.launch {
+            pttConnectMutex.withLock {
+                if (secondaryConnections.containsKey(threadId)) {
+                    disconnectSecondaryConnectionInternal(threadId)
+                    refreshActivePttSessionsState()
+                    return@withLock
+                }
+                if (_activeThreadId.value == threadId) {
+                    val nextSecondaryId = secondaryConnections.keys.firstOrNull { it != threadId }
+                    if (nextSecondaryId != null) {
+                        disconnectInternal(
+                            appContext = appContext,
+                            stopService = false,
+                            allowLockScreenStandby = false,
+                            keepSecondarySessions = true
+                        )
+                        promoteSecondaryToPrimaryLocked(appContext, nextSecondaryId)
+                    } else {
+                        disconnectInternal(appContext, stopService = true, allowLockScreenStandby = true)
+                    }
+                } else {
+                    refreshActivePttSessionsState()
+                }
+            }
         }
     }
 
@@ -4799,19 +5464,24 @@ object LivePttSessionManager {
 
     fun disconnectAllForAppClose(context: Context) {
         val appContext = context.applicationContext
-        pausedPttSnapshot = null
+        pausedPttSnapshots = emptyList()
         clearAllUserOptedInPttThreads()
         _isAllPttPausedForVoiceCall.value = false
         _suppressedForCallThreadId.value = null
         stopOwnerInvisiblePttListenInInternal()
+        disconnectAllSecondaryConnectionsInternal()
         disconnectInternal(appContext, stopService = true, allowLockScreenStandby = false)
     }
 
     private fun disconnectInternal(
         appContext: Context,
         stopService: Boolean,
-        allowLockScreenStandby: Boolean = true
+        allowLockScreenStandby: Boolean = true,
+        keepSecondarySessions: Boolean = false
     ) {
+        if (!keepSecondarySessions) {
+            disconnectAllSecondaryConnectionsInternal()
+        }
         transmitLimitJob?.cancel()
         transmitLimitJob = null
         speakerCollectorJob?.cancel()
@@ -4886,6 +5556,7 @@ object LivePttSessionManager {
         } else if (stopService && PrivateCallForegroundService.activeThreadId == prevThread) {
             PrivateCallForegroundService.stop(appContext)
         }
+        refreshActivePttSessionsState()
         VoxPttWidgetProvider.requestUpdate(appContext)
     }
 }

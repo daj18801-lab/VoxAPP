@@ -12,8 +12,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -35,12 +37,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -69,6 +74,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -77,9 +83,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.media.AudioOutputRoute
+import com.example.media.AudioOutputRouteManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -102,7 +112,8 @@ data class PersistentSessionPillState(
     val isTransmitting: Boolean = false,
     val isVideoActive: Boolean = false,
     val startedAtMillis: Long = 0L,
-    val targetRoute: String
+    val targetRoute: String,
+    val badgeLabel: String? = null
 )
 
 /**
@@ -111,6 +122,7 @@ data class PersistentSessionPillState(
  * - For Live PTT when Volume Down PTT is NOT selected, pressing and holding the banner body transmits audio.
  * - Includes Speaker output toggle, Mute/Unmute, and Hang Up buttons.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PersistentActiveSessionPill(
     state: PersistentSessionPillState?,
@@ -120,7 +132,11 @@ fun PersistentActiveSessionPill(
     allowHoldToTransmit: Boolean = false,
     onHoldToTransmitChanged: ((Boolean) -> Unit)? = null,
     showSpeakerToggle: Boolean = false,
+    isSpeakerMuted: Boolean = false,
+    onToggleSpeakerMute: (() -> Unit)? = null,
+    onCycleAudioRoute: ((String) -> Unit)? = null,
     onAddUser: (() -> Unit)? = null,
+    onBadgeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
@@ -186,6 +202,7 @@ fun PersistentActiveSessionPill(
             val accentColor = when {
                 current.isTransmitting -> LiveCoral
                 current.isSpeakingOrLive && current.kind == ActiveSessionPillKind.PTT_LIVE -> LiveCoral
+                current.kind == ActiveSessionPillKind.DM_CALL && (isSpeakerMuted || current.isMuted) -> ModAmber
                 current.kind == ActiveSessionPillKind.DM_CALL -> SafetyEmerald
                 current.kind == ActiveSessionPillKind.LIVE_ROOM -> VoiceCyan
                 else -> SafetyEmerald
@@ -402,6 +419,34 @@ fun PersistentActiveSessionPill(
                                         color = accentColor
                                     )
                                 }
+                                if (!current.badgeLabel.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = VoiceCyan.copy(alpha = 0.24f),
+                                        border = BorderStroke(0.75.dp, VoiceCyan.copy(alpha = 0.65f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .then(
+                                                if (onBadgeClick != null) {
+                                                    Modifier.clickable(onClick = onBadgeClick)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .testTag("persistent_pill_multi_ptt_badge")
+                                    ) {
+                                        Text(
+                                            text = current.badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 9.sp
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = current.subtitle,
@@ -413,12 +458,14 @@ fun PersistentActiveSessionPill(
                         }
                     }
 
-                    // Quick Add User to PTT Session (+ icon)
-                    if (current.kind == ActiveSessionPillKind.PTT_LIVE && onAddUser != null) {
+                    // Quick Add User to PTT Session or Voice Call (+ icon)
+                    if ((current.kind == ActiveSessionPillKind.PTT_LIVE || current.kind == ActiveSessionPillKind.DM_CALL) &&
+                        onAddUser != null
+                    ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(36.dp)
+                                .width(34.dp)
                                 .height(48.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onAddUser)
@@ -433,24 +480,87 @@ fun PersistentActiveSessionPill(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Add user to PTT session",
+                                    contentDescription = if (current.kind == ActiveSessionPillKind.DM_CALL) {
+                                        "Add person to call"
+                                    } else {
+                                        "Add user to PTT session"
+                                    },
                                     tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                     }
 
-                    // Speaker / Audio output route toggle (Speaker <-> Earpiece <-> Bluetooth)
+                    // Speaker button:
+                    // - On DM_CALL: tap toggles call mute (and notifies others); long-press switches audio route (Speaker/Earpiece/Bluetooth)
+                    // - On PTT_LIVE: tap switches audio route
                     if (showSpeakerToggle) {
-                        AudioOutputSwitcherButton(
-                            testTag = "persistent_pill_speaker_button",
-                            isAudioSessionActive = true,
-                            onDarkSurface = true,
-                            circleSize = 30.dp,
-                            touchWidth = 36.dp,
-                            iconSize = 16.dp
-                        )
+                        if (current.kind == ActiveSessionPillKind.DM_CALL && onToggleSpeakerMute != null) {
+                            val speakerContext = LocalContext.current
+                            val currentRoute by AudioOutputRouteManager.currentRoute.collectAsStateWithLifecycle()
+                            LaunchedEffect(Unit) {
+                                AudioOutputRouteManager.ensureInitialized(speakerContext)
+                                AudioOutputRouteManager.refreshAvailableDevices(speakerContext)
+                            }
+                            val speakerIcon = when {
+                                isSpeakerMuted -> Icons.AutoMirrored.Rounded.VolumeOff
+                                currentRoute == AudioOutputRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+                                currentRoute == AudioOutputRoute.EARPIECE -> Icons.Rounded.PhoneInTalk
+                                else -> Icons.AutoMirrored.Rounded.VolumeUp
+                            }
+                            val speakerBg = when {
+                                isSpeakerMuted -> ModAmber.copy(alpha = 0.30f)
+                                currentRoute == AudioOutputRoute.BLUETOOTH -> SnapBlue
+                                currentRoute == AudioOutputRoute.SPEAKER -> SafetyEmerald
+                                else -> Color.White.copy(alpha = 0.22f)
+                            }
+                            val speakerTint = if (isSpeakerMuted) ModAmber else Color.White
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = { onToggleSpeakerMute() },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val switched = AudioOutputRouteManager.cycleRoute(speakerContext)
+                                            onCycleAudioRoute?.invoke(switched.label)
+                                        }
+                                    )
+                                    .testTag("persistent_pill_speaker_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(speakerBg)
+                                ) {
+                                    Icon(
+                                        imageVector = speakerIcon,
+                                        contentDescription = if (isSpeakerMuted) {
+                                            "Call muted. Tap to unmute, hold to switch audio output"
+                                        } else {
+                                            "Speaker on (${currentRoute.label}). Tap to mute call, hold to switch audio output"
+                                        },
+                                        tint = speakerTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            AudioOutputSwitcherButton(
+                                testTag = "persistent_pill_speaker_button",
+                                isAudioSessionActive = true,
+                                onDarkSurface = true,
+                                circleSize = 30.dp,
+                                touchWidth = 36.dp,
+                                iconSize = 16.dp
+                            )
+                        }
                     }
 
                     // Quick Mute / Unmute button (48dp touch height)

@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AdminUserHistoryBundle
+import com.example.data.AdminUserPerkEdits
 import com.example.data.AlertSeverity
 import com.example.data.AppPerkType
 import com.example.data.BusinessApprovalAction
@@ -162,7 +164,8 @@ class StaffUserQuickController(
         suspensionReason: String,
         pointsBalance: Long?,
         proLifetime: Boolean?,
-        disableMessaging: Boolean
+        disableMessaging: Boolean,
+        perkEdits: AdminUserPerkEdits
     ) -> Unit,
     val onSetUserStaffTier: (
         targetUserId: String,
@@ -272,6 +275,29 @@ class StaffUserQuickController(
     internal var sessionsInspectTarget by mutableStateOf<UserProfile?>(null)
     internal var invisibleDmListTarget by mutableStateOf<UserProfile?>(null)
     internal var invisibleDmHistorySelection by mutableStateOf<Pair<UserProfile, DirectThread>?>(null)
+
+    internal val lastSelectedTabByUserId = mutableStateMapOf<String, String>()
+
+    val hasActiveSubWindow: Boolean
+        get() = activeNotesFile != null ||
+            resolvingInvestigationFile != null ||
+            editingTarget != null ||
+            featureRestrictionsTarget != null ||
+            suspendingTarget != null ||
+            alertingTarget != null ||
+            sendingToRoomTarget != null ||
+            sendingToSupportTarget != null ||
+            revokingBusinessTarget != null ||
+            requestingSuspensionTarget != null ||
+            requestingBusinessApprovalTarget != null ||
+            grantingPassTarget != null ||
+            forceDisconnectTarget != null ||
+            adminHistoryTarget != null ||
+            activityPeekTarget != null ||
+            sessionsInspectTarget != null ||
+            invisibleDmListTarget != null ||
+            invisibleDmHistorySelection != null ||
+            quickMenuReportsTarget != null
 
     fun resolveSnapshot(
         targetUserId: String,
@@ -620,7 +646,8 @@ fun rememberStaffUserQuickController(
         suspensionReason: String,
         pointsBalance: Long?,
         proLifetime: Boolean?,
-        disableMessaging: Boolean
+        disableMessaging: Boolean,
+        perkEdits: AdminUserPerkEdits
     ) -> Unit,
     onSetUserStaffTier: (
         targetUserId: String,
@@ -810,7 +837,10 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                     controller.resolvingInvestigationFile = null
                 }
             },
-            onDismiss = { controller.resolvingInvestigationFile = null }
+            onDismiss = {
+                controller.resolvingInvestigationFile = null
+                controller.activeNotesFile = file
+            }
         )
     }
 
@@ -847,7 +877,7 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
         } else {
             EditUserAdminDialog(
                 profile = profile,
-                onSave = { name, handle, bio, banned, noCreate, noEnter, noMic, noVideo, suspUntil, suspReason, pts, lifetimePro, noMsg ->
+                onSave = { name, handle, bio, banned, noCreate, noEnter, noMic, noVideo, suspUntil, suspReason, pts, lifetimePro, noMsg, perkEdits ->
                     controller.onAdminEditUser(
                         profile.userId,
                         name,
@@ -862,7 +892,8 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                         suspReason,
                         pts,
                         lifetimePro,
-                        noMsg
+                        noMsg,
+                        perkEdits
                     )
                     controller.editingTarget = null
                     controller.editingLoadedProfile = null
@@ -1340,7 +1371,6 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                         badgeText = if (openReportCount > 0) "$openReportCount" else null,
                         testTag = "staff_quick_menu_view_reports",
                         onClick = {
-                            controller.quickMenuTarget = null
                             controller.quickMenuReportsTarget = target.userId to staffSnapshot.displayName
                         }
                     )
@@ -1366,11 +1396,13 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                 )
             }
 
-            Dialog(
-                onDismissRequest = { controller.quickMenuTarget = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                EnableVolumeDownPttInDialog()
+            val quickMenuScrollState = rememberScrollState()
+            if (!controller.hasActiveSubWindow) {
+                Dialog(
+                    onDismissRequest = { controller.quickMenuTarget = null },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    EnableVolumeDownPttInDialog()
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -1489,12 +1521,14 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
                             staffSnapshot = staffSnapshot,
                             onDismissParent = { controller.quickMenuTarget = null },
                             compact = true,
+                            scrollState = quickMenuScrollState,
                             leadingTabTitle = "Safety",
                             leadingTabBadgeCount = openReportCount,
                             leadingTabActions = safetyActions
                         )
                     }
                 }
+            }
             }
         }
     }

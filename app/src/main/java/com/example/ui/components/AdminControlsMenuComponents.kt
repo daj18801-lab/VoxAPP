@@ -117,16 +117,16 @@ fun AdminControlCategoryBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(11.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             val onSelectedAccent = accentColor.contrastingForeground()
             tabs.forEach { tab ->
@@ -145,19 +145,19 @@ fun AdminControlCategoryBar(
                 )
                 Surface(
                     onClick = { onSelectTab(tab.id) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = bgColor,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 38.dp)
                         .testTag(tab.testTag)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .padding(horizontal = 3.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -167,21 +167,21 @@ fun AdminControlCategoryBar(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
                                 tint = contentColor,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             if (tab.badgeCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) onSelectedAccent.copy(alpha = 0.20f) else LiveCoral
+                                    color = if (selected) onSelectedAccent.copy(alpha = 0.22f) else LiveCoral
                                 ) {
                                     Text(
                                         text = if (tab.badgeCount > 99) "99+" else "${tab.badgeCount}",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
+                                            fontSize = 8.5.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         ),
                                         color = if (selected) onSelectedAccent else Color.White,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
                                     )
                                 }
                             }
@@ -189,7 +189,7 @@ fun AdminControlCategoryBar(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = contentColor,
@@ -224,34 +224,34 @@ fun AdminControlActionRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(11.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(11.dp))
             .clickable(enabled = item.enabled, onClick = item.onClick)
             .testTag(item.testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 9.dp),
+                .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = item.tint.copy(alpha = if (item.enabled) 0.14f else 0.08f),
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(28.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = item.icon,
                         contentDescription = item.label,
                         tint = if (item.enabled) item.tint else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -263,6 +263,7 @@ fun AdminControlActionRow(
                 Text(
                     text = item.label,
                     style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = when {
@@ -276,7 +277,7 @@ fun AdminControlActionRow(
                 if (item.subtitle.isNotBlank()) {
                     Text(
                         text = item.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -288,16 +289,16 @@ fun AdminControlActionRow(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = item.tint.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, item.tint.copy(alpha = 0.4f))
+                    border = BorderStroke(0.8.dp, item.tint.copy(alpha = 0.38f))
                 ) {
                     Text(
                         text = item.badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = item.tint,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                     )
                 }
             }
@@ -305,8 +306,8 @@ fun AdminControlActionRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.size(18.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -324,23 +325,23 @@ fun AdminUserStatusPillsRow(
     if (pills.isEmpty()) return
     FlowRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         pills.forEach { (label, color) ->
             Surface(
-                shape = RoundedCornerShape(7.dp),
+                shape = RoundedCornerShape(6.dp),
                 color = color.copy(alpha = 0.13f),
-                border = BorderStroke(1.dp, color.copy(alpha = 0.42f))
+                border = BorderStroke(0.8.dp, color.copy(alpha = 0.40f))
             ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = color,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
         }
@@ -683,50 +684,51 @@ fun AdminUserStaffControlsSheetDialog(
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            shadowElevation = 18.dp,
+            shadowElevation = 14.dp,
             border = BorderStroke(1.dp, adminAccent.copy(alpha = 0.28f)),
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 440.dp)
-                .padding(vertical = 12.dp)
+                .fillMaxWidth(0.89f)
+                .widthIn(max = 372.dp)
+                .padding(vertical = 8.dp)
                 .testTag("admin_user_staff_controls_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Executive User Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SpeakingAvatarCircle(
                         displayName = profile.displayName.ifBlank { "User" },
                         colorHex = profile.avatarColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 42.dp,
+                        size = 34.dp,
                         photoBase64 = profile.photoBase64,
                         userId = profile.userId
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             PresenceStatusDot(status = displayedStatus)
                             Text(
                                 text = profile.displayName.ifBlank { "User" },
-                                style = MaterialTheme.typography.titleMedium.copy(
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = usernameColor(tier = tier, isBusiness = isBusinessAccount),
@@ -750,7 +752,7 @@ fun AdminUserStaffControlsSheetDialog(
                                 }
                                 append(" · ${profile.formattedTimeSpent()}")
                             },
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = when (displayedStatus) {
                                 PresenceStatus.ONLINE -> PresenceOnlineGreen
                                 PresenceStatus.IDLE -> ModAmber
@@ -763,20 +765,20 @@ fun AdminUserStaffControlsSheetDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(36.dp)
                             .testTag("admin_user_staff_controls_close_icon")
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Close admin controls",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -799,9 +801,9 @@ fun AdminUserStaffControlsSheetDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 160.dp, max = 340.dp)
+                        .heightIn(min = 140.dp, max = 310.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val activeActions = when (selectedTab) {
                         "inspect" -> inspectActions
@@ -825,7 +827,7 @@ fun AdminUserStaffControlsSheetDialog(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -834,16 +836,17 @@ fun AdminUserStaffControlsSheetDialog(
                 ) {
                     Text(
                         text = "Admin Controls",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     TextButton(
                         onClick = onDismiss,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 32.dp)
                             .testTag("admin_user_staff_controls_close")
                     ) {
-                        Text("Done", fontWeight = FontWeight.Bold)
+                        Text("Done", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                     }
                 }
             }

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AdminNotification
 import com.example.data.AdminPreviewMode
 import com.example.data.AdminUserHistoryBundle
+import com.example.data.AdminUserPerkEdits
 import com.example.data.AlertSeverity
 import com.example.data.AppBroadcast
 import com.example.data.AppConfig
@@ -1311,6 +1312,7 @@ class MainViewModel(
         currentThread: DirectThread,
         addedUser: DirectoryEntry,
         preservePttSession: Boolean = false,
+        preserveVoiceCall: Boolean = false,
         appContext: android.content.Context? = null,
         onOpenThread: (String) -> Unit
     ) {
@@ -1324,9 +1326,9 @@ class MainViewModel(
                 addedUser = addedUser,
                 preservePttSession = preservePttSession
             ).onSuccess { nextThreadId ->
+                val myName = myProfile.effectiveDisplayName().ifBlank { "Member" }
+                val newTitle = "${myName.take(20)}, ${currentThread.otherName(currentUserId).take(20)} & ${addedUser.effectiveDisplayName().take(20)}"
                 if (preservePttSession && appContext != null && nextThreadId != currentThread.id) {
-                    val myName = myProfile.effectiveDisplayName().ifBlank { "Member" }
-                    val newTitle = "${myName.take(20)}, ${currentThread.otherName(currentUserId).take(20)} & ${addedUser.effectiveDisplayName().take(20)}"
                     if (currentThread.isPttEnabledFor(currentUserId)) {
                         runCatching {
                             repository.setDirectThreadPttEnabled(
@@ -1344,8 +1346,50 @@ class MainViewModel(
                         myUserId = currentUserId,
                         myDisplayName = myName
                     )
+                } else if (preserveVoiceCall && appContext != null && nextThreadId != currentThread.id) {
+                    // Upgraded a 1-on-1 DM voice call into a new Group DM call:
+                    // end the old 1-on-1 signal, ring the new group thread, and move LiveKit audio over.
+                    runCatching {
+                        repository.endDirectThreadVoiceCall(
+                            thread = currentThread,
+                            endedByName = myName,
+                            forceEndSession = true
+                        )
+                    }
+                    val newGroupThread = DirectThread(
+                        id = nextThreadId,
+                        isGroup = true
+                    )
+                    val newCallId = repository.startDirectThreadVoiceCallRing(
+                        thread = newGroupThread,
+                        callerName = myName
+                    ).getOrNull()
+                    com.example.media.PrivateVoiceCallSessionManager.setActiveVoiceCallId(newCallId)
+                    com.example.media.PrivateVoiceCallSessionManager.connectForThread(
+                        context = appContext,
+                        threadId = nextThreadId,
+                        peerName = newTitle,
+                        userId = currentUserId,
+                        displayName = myName,
+                        markAsVoiceCall = true,
+                        isExplicitVoiceCall = true,
+                        isListenOnly = false,
+                        startForegroundService = true
+                    )
+                    com.example.media.PrivateVoiceCallSessionManager.setRemoteAudioMuted(appContext, false)
+                    com.example.media.PrivateVoiceCallSessionManager.setMicEnabled(
+                        context = appContext,
+                        threadId = nextThreadId,
+                        peerName = newTitle,
+                        enabled = true,
+                        markExplicitVoiceCall = true
+                    )
                 }
                 val verb = when {
+                    preserveVoiceCall && currentThread.isGroup ->
+                        "Added ${addedUser.displayName} to the voice call"
+                    preserveVoiceCall ->
+                        "Added ${addedUser.displayName} — starting group voice call!"
                     preservePttSession && currentThread.isGroup ->
                         "Added ${addedUser.displayName} to PTT session"
                     preservePttSession ->
@@ -1448,7 +1492,7 @@ class MainViewModel(
                     !other.hasAnyBlock() &&
                     !other.isUserKicked(currentUserId) &&
                     !other.groupDisabled &&
-                    other.isPttEnabledFor(currentUserId)
+                    (other.isPttEnabledFor(currentUserId) || other.isPttListenOnlyEnabledFor(currentUserId))
             }
             if (activeElsewhere != null) {
                 val otherTitle = activeElsewhere.displayTitle(currentUserId).ifBlank { "another chat" }
@@ -1458,7 +1502,7 @@ class MainViewModel(
                 return
             }
             if (com.example.media.LivePttSessionManager.hasAnotherActivePttSession(thread.id)) {
-                val activeTitle = com.example.media.LivePttSessionManager.activePeerName.value.ifBlank { "another chat" }
+                val activeTitle = com.example.media.LivePttSessionManager.activePttConflictPeerName(thread.id)
                 _snackbarEvents.tryEmit(
                     "You are already in a PTT session ($activeTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
                 )
@@ -1503,8 +1547,8 @@ class MainViewModel(
         val title = thread.displayTitle(currentUserId)
         com.example.media.LivePttSessionManager.clearUserOptedInPttForThread(thread.id)
         viewModelScope.launch {
-            if (com.example.media.LivePttSessionManager.activeThreadId.value == thread.id) {
-                com.example.media.LivePttSessionManager.disconnect(context)
+            if (com.example.media.LivePttSessionManager.isThreadActiveOrConnected(thread.id)) {
+                com.example.media.LivePttSessionManager.disconnectThread(context, thread.id)
             }
             repository.setDirectThreadPttEnabled(
                 thread = thread,
@@ -2696,7 +2740,8 @@ class MainViewModel(
         suspensionReason: String,
         pointsBalance: Long? = null,
         proLifetime: Boolean? = null,
-        disableMessaging: Boolean = false
+        disableMessaging: Boolean = false,
+        perkEdits: AdminUserPerkEdits = AdminUserPerkEdits()
     ) {
         viewModelScope.launch {
             repository.adminEditUserProfileAndRestrictions(
@@ -2714,7 +2759,8 @@ class MainViewModel(
                 actorName = currentActorName(),
                 pointsBalance = pointsBalance,
                 proLifetime = proLifetime,
-                disableMessaging = disableMessaging
+                disableMessaging = disableMessaging,
+                perkEdits = perkEdits
             ).onSuccess {
                 _snackbarEvents.tryEmit("Saved changes for $displayName")
             }.onFailure { err ->

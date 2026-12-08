@@ -660,10 +660,14 @@ fun ProfileStaffCommandsPopupDialog(
         snapshot.isBusinessAccount
 
     fun runCommand(action: () -> Unit) {
-        onDismiss()
         action()
+        if (!controller.hasActiveSubWindow) {
+            onDismiss()
+        }
     }
 
+    val popupScrollState = rememberScrollState()
+    if (!controller.hasActiveSubWindow) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -799,7 +803,7 @@ fun ProfileStaffCommandsPopupDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(popupScrollState),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     if (hasStatusPills) {
@@ -1109,6 +1113,7 @@ fun ProfileStaffCommandsPopupDialog(
                 }
             }
         }
+    }
     }
 }
 

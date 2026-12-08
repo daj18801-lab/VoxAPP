@@ -22,6 +22,7 @@ import io.livekit.android.room.participant.AudioTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.participant.VideoTrackPublishOptions
 import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.DataPublishReliability
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.RemoteAudioTrack
@@ -35,8 +36,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,7 +62,17 @@ class LiveKitRoomManager(
     private val useMediaAudioType: Boolean = false
 ) {
 
+    val isUsingMediaAudioType: Boolean
+        get() = useMediaAudioType
+
     private val audioHandler = AudioSwitchHandler(appContext).apply {
+        if (useMediaAudioType) {
+            audioMode = AudioManager.MODE_NORMAL
+            audioStreamType = AudioManager.STREAM_MUSIC
+            audioAttributeUsageType = android.media.AudioAttributes.USAGE_MEDIA
+            audioAttributeContentType = android.media.AudioAttributes.CONTENT_TYPE_SPEECH
+            manageAudioFocus = false
+        }
         preferredDeviceList = if (forceLoudspeaker) {
             listOf(
                 AudioDevice.Speakerphone::class.java,
@@ -122,6 +136,14 @@ class LiveKitRoomManager(
     private val _remoteParticipantCount = MutableStateFlow(0)
     val remoteParticipantCount: StateFlow<Int> = _remoteParticipantCount.asStateFlow()
 
+    /** Remote participants who have explicitly muted their call audio or mic (identity -> displayName). */
+    private val _remoteMutedParticipants = MutableStateFlow<Map<String, String>>(emptyMap())
+    val remoteMutedParticipants: StateFlow<Map<String, String>> = _remoteMutedParticipants.asStateFlow()
+
+    /** Emits (displayName, isMuted) whenever a remote participant toggles mute during a call. */
+    private val _remoteMuteChangeEvents = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 16)
+    val remoteMuteChangeEvents: SharedFlow<Pair<String, Boolean>> = _remoteMuteChangeEvents.asSharedFlow()
+
     @Volatile
     private var audioOutputRoute: AudioOutputRoute = if (forceLoudspeaker) {
         AudioOutputRoute.SPEAKER
@@ -147,23 +169,31 @@ class LiveKitRoomManager(
     @Volatile
     private var reconcilingAudioDevice: Boolean = false
 
+    private fun shouldKeepNormalMediaModeForCurrentRoute(): Boolean {
+        if (audioOutputRoute == AudioOutputRoute.EARPIECE) return false
+        return useMediaAudioType || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+    }
+
     init {
         audioHandler.audioDeviceChangeListener = { devices, selected ->
             if (!reconcilingAudioDevice && _isConnected.value && audioRoutingEnabled && !audioPausedForSpeech) {
                 reconcilingAudioDevice = true
                 try {
-                    val targetDevice = when (audioOutputRoute) {
-                        AudioOutputRoute.SPEAKER -> devices.firstOrNull { it is AudioDevice.Speakerphone }
-                        AudioOutputRoute.EARPIECE -> devices.firstOrNull { it is AudioDevice.Earpiece }
-                        AudioOutputRoute.BLUETOOTH -> devices.firstOrNull { it is AudioDevice.BluetoothHeadset }
-                    }
-                    if (targetDevice != null && selected != targetDevice) {
-                        runCatching { audioHandler.selectDevice(targetDevice) }
+                    val keepNormalMode = shouldKeepNormalMediaModeForCurrentRoute()
+                    if (!keepNormalMode) {
+                        val targetDevice = when (audioOutputRoute) {
+                            AudioOutputRoute.SPEAKER -> devices.firstOrNull { it is AudioDevice.Speakerphone }
+                            AudioOutputRoute.EARPIECE -> devices.firstOrNull { it is AudioDevice.Earpiece }
+                            AudioOutputRoute.BLUETOOTH -> devices.firstOrNull { it is AudioDevice.BluetoothHeadset }
+                        }
+                        if (targetDevice != null && selected != targetDevice) {
+                            runCatching { audioHandler.selectDevice(targetDevice) }
+                        }
                     }
                     AudioOutputRouteManager.applyRouteToAudioManager(
                         context = appContext,
                         route = audioOutputRoute,
-                        forceInCommunicationMode = true
+                        forceInCommunicationMode = !keepNormalMode
                     )
                 } finally {
                     reconcilingAudioDevice = false
@@ -385,6 +415,28 @@ class LiveKitRoomManager(
     }
 
     /**
+     * Broadcasts the local user's voice call mute state to all other participants in the room
+     * via LiveKit's real-time data channel so everyone immediately sees when someone mutes/unmutes.
+     */
+    suspend fun broadcastCallMuteState(muted: Boolean, displayName: String) {
+        if (!_isConnected.value || room.state != Room.State.CONNECTED) return
+        val safeName = displayName.trim().ifBlank { lastParticipantName ?: "Member" }.take(40)
+        runCatching {
+            val payload = JSONObject().apply {
+                put("type", "VOX_CALL_MUTE")
+                put("muted", muted)
+                put("name", safeName)
+            }.toString().toByteArray(Charsets.UTF_8)
+            room.localParticipant.publishData(
+                data = payload,
+                reliability = DataPublishReliability.RELIABLE
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to broadcast call mute state: ${err.message}")
+        }
+    }
+
+    /**
      * Scales incoming remote LiveKit audio track gain (0.0..1.0) so loudspeaker volume
      * controls lower live PTT audio smoothly even below Android's hardware VOICE_CALL floor.
      */
@@ -431,21 +483,24 @@ class LiveKitRoomManager(
     }.let { Unit }
 
     private fun enforceBluetoothRoute() {
-        runCatching {
-            val btDevice = audioHandler.availableAudioDevices.firstOrNull {
-                it is AudioDevice.BluetoothHeadset
+        val keepNormalMode = shouldKeepNormalMediaModeForCurrentRoute()
+        if (!keepNormalMode) {
+            runCatching {
+                val btDevice = audioHandler.availableAudioDevices.firstOrNull {
+                    it is AudioDevice.BluetoothHeadset
+                }
+                if (btDevice != null) {
+                    audioHandler.selectDevice(btDevice)
+                }
+            }.onFailure {
+                Log.w(TAG, "AudioSwitchHandler Bluetooth selection failed: ${it.message}")
             }
-            if (btDevice != null) {
-                audioHandler.selectDevice(btDevice)
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioSwitchHandler Bluetooth selection failed: ${it.message}")
         }
 
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = appContext,
             route = AudioOutputRoute.BLUETOOTH,
-            forceInCommunicationMode = true
+            forceInCommunicationMode = !keepNormalMode
         )
     }
 
@@ -473,21 +528,24 @@ class LiveKitRoomManager(
      * Essential for walkie-talkie Push-to-Talk sessions.
      */
     fun enforceLoudspeakerRoute() {
-        runCatching {
-            val speakerDevice = audioHandler.availableAudioDevices.firstOrNull {
-                it is AudioDevice.Speakerphone
+        val keepNormalMode = shouldKeepNormalMediaModeForCurrentRoute()
+        if (!keepNormalMode) {
+            runCatching {
+                val speakerDevice = audioHandler.availableAudioDevices.firstOrNull {
+                    it is AudioDevice.Speakerphone
+                }
+                if (speakerDevice != null) {
+                    audioHandler.selectDevice(speakerDevice)
+                }
+            }.onFailure {
+                Log.w(TAG, "AudioSwitchHandler speaker selection failed: ${it.message}")
             }
-            if (speakerDevice != null) {
-                audioHandler.selectDevice(speakerDevice)
-            }
-        }.onFailure {
-            Log.w(TAG, "AudioSwitchHandler speaker selection failed: ${it.message}")
         }
 
         AudioOutputRouteManager.applyRouteToAudioManager(
             context = appContext,
             route = AudioOutputRoute.SPEAKER,
-            forceInCommunicationMode = true
+            forceInCommunicationMode = !keepNormalMode
         )
     }
 
@@ -663,11 +721,60 @@ class LiveKitRoomManager(
                     is RoomEvent.TrackUnmuted -> {
                         syncRemoteVideoTracksFromRoom()
                         syncRemoteAudioTrackPresence()
+                        val pub = when (event) {
+                            is RoomEvent.TrackMuted -> event.publication
+                            is RoomEvent.TrackUnmuted -> event.publication
+                            else -> null
+                        }
+                        val participant = when (event) {
+                            is RoomEvent.TrackMuted -> event.participant
+                            is RoomEvent.TrackUnmuted -> event.participant
+                            else -> null
+                        }
+                        if (pub?.kind == Track.Kind.AUDIO &&
+                            participant != null &&
+                            participant != room.localParticipant
+                        ) {
+                            val remoteId = participant.identity?.value.orEmpty()
+                            val remoteName = participant.name?.takeIf { it.isNotBlank() } ?: remoteId.ifBlank { "Partner" }
+                            val isMutedNow = event is RoomEvent.TrackMuted
+                            if (remoteId.isNotBlank()) {
+                                val wasMuted = _remoteMutedParticipants.value.containsKey(remoteId)
+                                _remoteMutedParticipants.update { current ->
+                                    if (isMutedNow) current + (remoteId to remoteName) else current - remoteId
+                                }
+                                if (wasMuted != isMutedNow) {
+                                    _remoteMuteChangeEvents.tryEmit(remoteName to isMutedNow)
+                                }
+                            }
+                        }
                         if (event is RoomEvent.TrackUnmuted &&
                             event.publication.kind == Track.Kind.AUDIO &&
                             audioRoutingEnabled
                         ) {
                             applyCurrentAudioOutputRoute()
+                        }
+                    }
+                    is RoomEvent.DataReceived -> {
+                        val raw = runCatching { event.data.toString(Charsets.UTF_8) }.getOrNull().orEmpty()
+                        if (raw.startsWith("{") && raw.contains("VOX_CALL_MUTE")) {
+                            runCatching {
+                                val obj = JSONObject(raw)
+                                if (obj.optString("type") == "VOX_CALL_MUTE") {
+                                    val isMutedNow = obj.optBoolean("muted", false)
+                                    val senderId = event.participant?.identity?.value.orEmpty()
+                                        .ifBlank { obj.optString("name", "remote") }
+                                    val senderName = obj.optString("name", "").trim()
+                                        .ifBlank { event.participant?.name?.takeIf { it.isNotBlank() } ?: "Partner" }
+                                    val wasMuted = _remoteMutedParticipants.value.containsKey(senderId)
+                                    _remoteMutedParticipants.update { current ->
+                                        if (isMutedNow) current + (senderId to senderName) else current - senderId
+                                    }
+                                    if (wasMuted != isMutedNow) {
+                                        _remoteMuteChangeEvents.tryEmit(senderName to isMutedNow)
+                                    }
+                                }
+                            }
                         }
                     }
                     is RoomEvent.ParticipantConnected -> {
@@ -679,6 +786,10 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.ParticipantDisconnected -> {
+                        val leftId = event.participant.identity?.value.orEmpty()
+                        if (leftId.isNotBlank()) {
+                            _remoteMutedParticipants.update { it - leftId }
+                        }
                         syncRemoteParticipantCount()
                         syncRemoteVideoTracksFromRoom()
                         syncRemoteAudioTrackPresence()
@@ -716,6 +827,7 @@ class LiveKitRoomManager(
                         _isConnected.value = false
                         _hasRemoteAudioTrack.value = false
                         _remoteParticipantCount.value = 0
+                        _remoteMutedParticipants.value = emptyMap()
                         _localVideoTrack.value = null
                         _remoteVideoTracks.value = emptyMap()
                         _remoteVideoStreams.value = emptyList()

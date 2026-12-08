@@ -1567,116 +1567,126 @@ fun PendingSuspensionRequestsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                requests.take(20).forEach { req ->
-                    val st = req.statusEnum()
-                    val isBizReq = req.isBusinessApprovalRequest() || isBusinessGoldForStaff(req.targetUserId)
-                    val statusColor = when (st) {
-                        SuspensionRequestStatus.PENDING -> if (isBizReq) businessGold else LiveCoral
-                        SuspensionRequestStatus.APPROVED_BAN -> LiveCoral
-                        SuspensionRequestStatus.APPROVED_TIMED -> ModAmber
-                        SuspensionRequestStatus.APPROVED_ACTION -> SafetyEmerald
-                        SuspensionRequestStatus.DISMISSED_LIFTED -> SafetyEmerald
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            width = if (isBizReq) 1.2.dp else 1.dp,
-                            color = (if (isBizReq) businessGold else statusColor).copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 90.dp, max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(requests, key = { "susp_req_${it.id}" }) { req ->
+                        val st = req.statusEnum()
+                        val isBizReq = req.isBusinessApprovalRequest() || isBusinessGoldForStaff(req.targetUserId)
+                        val statusColor = when (st) {
+                            SuspensionRequestStatus.PENDING -> if (isBizReq) businessGold else LiveCoral
+                            SuspensionRequestStatus.APPROVED_BAN -> LiveCoral
+                            SuspensionRequestStatus.APPROVED_TIMED -> ModAmber
+                            SuspensionRequestStatus.APPROVED_ACTION -> SafetyEmerald
+                            SuspensionRequestStatus.DISMISSED_LIFTED -> SafetyEmerald
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (isBizReq) 1.dp else 0.75.dp,
+                                color = (if (isBizReq) businessGold else statusColor).copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = req.targetName.ifBlank { req.targetUserId.take(12) },
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = if (isBizReq) FontWeight.ExtraBold else FontWeight.Bold,
-                                            color = if (isBizReq) businessGold else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (isBizReq) {
-                                            BusinessAccountBadge()
-                                        }
-                                    }
-                                    val isBanReq = req.isBanRequest()
-                                    if (isBanReq) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = LiveCoral.copy(alpha = 0.16f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "BAN REQUEST · ADMIN APPROVAL NEEDED",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = LiveCoral,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                text = req.targetName.ifBlank { req.targetUserId.take(12) },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (isBizReq) FontWeight.ExtraBold else FontWeight.Bold,
+                                                color = if (isBizReq) businessGold else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                            if (isBizReq) {
+                                                BusinessAccountBadge()
+                                            }
                                         }
+                                        val isBanReq = req.isBanRequest()
+                                        if (isBanReq) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = LiveCoral.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "BAN REQUEST · ADMIN APPROVAL",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = LiveCoral,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "By ${req.requestedByName.ifBlank { "Support" }} · ${formatTimestampShort(req.createdAt)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                    Text(
-                                        text = "Requested by ${req.requestedByName.ifBlank { "Support" }} · ${formatTimestampShort(req.createdAt)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = statusColor.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = st.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = statusColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = statusColor.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = st.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
 
-                            Text(
-                                text = "Reason: ${req.reason}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-
-                            if (st != SuspensionRequestStatus.PENDING && req.adminDecisionNote.isNotBlank()) {
                                 Text(
-                                    text = "Admin (${req.reviewedByAdminName.ifBlank { "Admin" }}): ${req.adminDecisionNote}",
+                                    text = "Reason: ${req.reason}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = statusColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                            }
 
-                            if (isAdmin && st == SuspensionRequestStatus.PENDING) {
-                                Button(
-                                    onClick = { onReviewRequest(req) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isBizReq) ModAmber else LiveCoral,
-                                        contentColor = if (isBizReq) Color.Black else Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("admin_review_suspension_${req.id}")
-                                ) {
+                                if (st != SuspensionRequestStatus.PENDING && req.adminDecisionNote.isNotBlank()) {
                                     Text(
-                                        text = if (req.isBanRequest()) "Review Ban Request" else "Review Suspension Request",
-                                        fontWeight = FontWeight.Bold
+                                        text = "Admin (${req.reviewedByAdminName.ifBlank { "Admin" }}): ${req.adminDecisionNote}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = statusColor
                                     )
+                                }
+
+                                if (isAdmin && st == SuspensionRequestStatus.PENDING) {
+                                    Button(
+                                        onClick = { onReviewRequest(req) },
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isBizReq) ModAmber else LiveCoral,
+                                            contentColor = if (isBizReq) Color.Black else Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                            .testTag("admin_review_suspension_${req.id}")
+                                    ) {
+                                        Text(
+                                            text = if (req.isBanRequest()) "Review Ban Request" else "Review Suspension",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1706,7 +1716,6 @@ fun SupportRequestSuspensionCard(
                     entry.displayName.contains(q, ignoreCase = true) ||
                     entry.handle.contains(q, ignoreCase = true)
             }
-            .take(8)
     }
 
     Surface(
@@ -1765,62 +1774,71 @@ fun SupportRequestSuspensionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                eligibleUsers.forEach { entry ->
-                    val isBiz = entry.isBusinessAccount()
-                    val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = if (isBiz) BorderStroke(1.dp, bizGold.copy(alpha = 0.45f)) else null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(eligibleUsers, key = { "support_susp_pick_${it.userId}" }) { entry ->
+                        val isBiz = entry.isBusinessAccount()
+                        val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = if (isBiz) BorderStroke(1.dp, bizGold.copy(alpha = 0.45f)) else null,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = entry.displayName.ifBlank { entry.userId.take(10) },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = if (isBiz) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (isBiz) {
-                                        BusinessAccountBadge()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.displayName.ifBlank { entry.userId.take(10) },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isBiz) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isBiz) {
+                                            BusinessAccountBadge()
+                                        }
+                                    }
+                                    if (entry.handle.isNotBlank()) {
+                                        Text(
+                                            text = "@${entry.handle}${if (isBiz) " · Admin Approval" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
-                                if (entry.handle.isNotBlank()) {
+                                Button(
+                                    onClick = { onSelectTarget(entry) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isBiz) ModAmber else LiveCoral,
+                                        contentColor = if (isBiz) Color.Black else Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .testTag("support_request_suspend_${entry.userId}")
+                                ) {
                                     Text(
-                                        text = "@${entry.handle}${if (isBiz) " · Requires Admin Approval" else ""}",
+                                        text = if (isBiz) "Req. Admin" else "Suspend",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isBiz) bizGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                            }
-                            Button(
-                                onClick = { onSelectTarget(entry) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isBiz) ModAmber else LiveCoral,
-                                    contentColor = if (isBiz) Color.Black else Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("support_request_suspend_${entry.userId}")
-                            ) {
-                                Text(
-                                    text = if (isBiz) "Req. Admin" else "Suspend",
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }

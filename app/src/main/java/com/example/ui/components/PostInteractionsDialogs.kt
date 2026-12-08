@@ -199,10 +199,11 @@ fun PostCommentsDialog(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        val livePostAuthorName = resolveLiveDisplayName(post.authorId, post.authorName)
                         val sub = buildString {
                             append(if (post.isStory()) "Story" else "Post")
                             append(" by ")
-                            append(post.authorName)
+                            append(livePostAuthorName)
                             if (comments.isNotEmpty()) {
                                 append(" · Long-press comment for options")
                             }
@@ -212,7 +213,22 @@ fun PostCommentsDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(
+                                    if (onAuthorClick != null && post.authorId.isNotBlank()) {
+                                        Modifier.clickable(
+                                            onClickLabel = "View $livePostAuthorName's mini profile"
+                                        ) {
+                                            onDismiss()
+                                            onAuthorClick(post.authorId)
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("comments_post_author_${post.id}")
                         )
                     }
                     IconButton(
@@ -300,9 +316,12 @@ fun PostCommentsDialog(
                                             micActive = false,
                                             size = 34.dp,
                                             photoBase64 = comment.authorPhotoBase64,
+                                            userId = comment.authorId,
                                             modifier = Modifier.then(
-                                                if (onAuthorClick != null) {
-                                                    Modifier.clickable {
+                                                if (onAuthorClick != null && comment.authorId.isNotBlank()) {
+                                                    Modifier.clickable(
+                                                        onClickLabel = "View $liveCommentAuthorName's mini profile"
+                                                    ) {
                                                         onDismiss()
                                                         onAuthorClick(comment.authorId)
                                                     }
@@ -317,14 +336,37 @@ fun PostCommentsDialog(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
-                                                Text(
-                                                    text = liveCommentAuthorName,
-                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                    color = usernameColor(tier),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                StaffTierBadge(tier = tier)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f, fill = false)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .then(
+                                                            if (onAuthorClick != null && comment.authorId.isNotBlank()) {
+                                                                Modifier.clickable(
+                                                                    onClickLabel = "View $liveCommentAuthorName's mini profile"
+                                                                ) {
+                                                                    onDismiss()
+                                                                    onAuthorClick(comment.authorId)
+                                                                }
+                                                            } else {
+                                                                Modifier
+                                                            }
+                                                        )
+                                                        .padding(vertical = 1.dp)
+                                                        .testTag("comment_author_name_${comment.id}")
+                                                ) {
+                                                    Text(
+                                                        text = liveCommentAuthorName,
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                        color = usernameColor(tier, userId = comment.authorId),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    StaffTierBadge(tier = tier, userId = comment.authorId)
+                                                }
                                                 Text(
                                                     text = formatPostDateTime(comment.createdAt),
                                                     style = MaterialTheme.typography.labelSmall,
@@ -343,6 +385,10 @@ fun PostCommentsDialog(
                                             }
 
                                             if (comment.hasReplyTarget()) {
+                                                val liveReplyTargetName = resolveLiveDisplayName(
+                                                    comment.replyToAuthorId,
+                                                    comment.replyToAuthorName.ifBlank { "Member" }
+                                                )
                                                 Surface(
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
@@ -356,11 +402,25 @@ fun PostCommentsDialog(
                                                 ) {
                                                     Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                                                         Text(
-                                                            text = "Replying to ${comment.replyToAuthorName.ifBlank { "Member" }}",
+                                                            text = "Replying to $liveReplyTargetName",
                                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                             color = MaterialTheme.colorScheme.primary,
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(4.dp))
+                                                                .then(
+                                                                    if (onAuthorClick != null && comment.replyToAuthorId.isNotBlank()) {
+                                                                        Modifier.clickable(
+                                                                            onClickLabel = "View $liveReplyTargetName's mini profile"
+                                                                        ) {
+                                                                            onDismiss()
+                                                                            onAuthorClick(comment.replyToAuthorId)
+                                                                        }
+                                                                    } else {
+                                                                        Modifier
+                                                                    }
+                                                                )
                                                         )
                                                         if (comment.replyToText.isNotBlank()) {
                                                             Text(

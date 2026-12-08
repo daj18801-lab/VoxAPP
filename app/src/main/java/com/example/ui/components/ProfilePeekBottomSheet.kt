@@ -306,7 +306,7 @@ fun ProfilePeekBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         modifier = Modifier.testTag("profile_peek_bottom_sheet")
     ) {
         EnableVolumeDownPttInDialog()
@@ -315,20 +315,20 @@ fun ProfilePeekBottomSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Header row: Avatar (with animated 24h Story ring if active) + Identity + Favorite Star + Close
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(56.dp)
                         .then(
                             if (storyGroup != null) {
                                 val ringBrush = if (hasUnseenStory) {
@@ -357,7 +357,7 @@ fun ProfilePeekBottomSheet(
                         colorHex = resolvedColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = if (storyGroup != null) 56.dp else 60.dp,
+                        size = if (storyGroup != null) 46.dp else 50.dp,
                         photoBase64 = resolvedPhoto,
                         userId = targetUserId
                     )
@@ -444,26 +444,28 @@ fun ProfilePeekBottomSheet(
                     IconButton(
                         onClick = { UserFavoritesPrefs.toggleFavoriteFriend(context, currentUserId, targetUserId) },
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(38.dp)
                             .testTag("profile_peek_favorite_button")
                     ) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                             contentDescription = if (isFavorite) "Remove favorite" else "Star favorite",
-                            tint = if (isFavorite) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isFavorite) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(38.dp)
                         .testTag("profile_peek_close_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close profile preview",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -979,22 +981,22 @@ fun ProfilePeekBottomSheet(
                                 disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 disabledContentColor = if (friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                             ),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("profile_peek_friend_button")
                         ) {
                             Icon(
                                 imageVector = friendIcon,
                                 contentDescription = friendLabel,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = friendLabel,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -1014,22 +1016,22 @@ fun ProfilePeekBottomSheet(
                                 containerColor = SnapBlue,
                                 contentColor = Color.White
                             ),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("profile_peek_message_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Mail,
                                 contentDescription = "Message $resolvedName",
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Message",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -1053,22 +1055,22 @@ fun ProfilePeekBottomSheet(
                             },
                             border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = ModAmber),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("profile_peek_gift_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CardGiftcard,
                                 contentDescription = "Gift minutes to $resolvedName",
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Gift",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -1084,22 +1086,22 @@ fun ProfilePeekBottomSheet(
                                 onDismiss()
                                 onOpenFullProfile()
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("profile_peek_full_profile_button")
                         ) {
                             Icon(
                                 imageVector = if (isSelf) Icons.Rounded.Person else Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = "Open full profile",
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Full Profile",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -1112,12 +1114,12 @@ fun ProfilePeekBottomSheet(
             if (actionButtons.isNotEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     actionButtons.chunked(2).forEach { rowButtons ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             rowButtons.forEach { buttonContent ->
@@ -1166,27 +1168,27 @@ fun ProfilePeekBottomSheet(
                             )
                         }
                     },
-                    border = BorderStroke(1.25.dp, menuAccent.copy(alpha = 0.72f)),
+                    border = BorderStroke(1.dp, menuAccent.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = menuAccent.copy(alpha = 0.12f),
+                        containerColor = menuAccent.copy(alpha = 0.10f),
                         contentColor = menuAccent
                     ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 38.dp)
                         .testTag("profile_peek_staff_admin_menu_button")
                 ) {
                     Icon(
                         imageVector = menuIcon,
                         contentDescription = menuLabel,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = menuLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis

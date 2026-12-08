@@ -1210,6 +1210,7 @@ fun DiscoverUsersScreen(
                                         subscribedCreatorIds = subscribedCreatorIds,
                                         viewerIsAdultVerified = viewerIsAdultVerified,
                                         onSelectPost = { selected -> previewPhotoPostId = selected.id },
+                                        onAuthorClick = { uid -> profilePeekUserId = uid },
                                         onReportPhoto = onReportContent?.let {
                                             { reportedPost ->
                                                 reportTarget = ReportContentTarget(
@@ -1487,7 +1488,7 @@ fun DiscoverUsersScreen(
                                     viewerIsStaff = staffCapabilities.isStaff,
                                     nowMillis = nowMillis
                                 ),
-                                onClickProfile = { onOpenUserProfile(suggestion.entry.userId) },
+                                onClickProfile = { profilePeekUserId = suggestion.entry.userId },
                                 onSendFriendRequest = { onSendFriendRequest(suggestion.entry) },
                                 onMessageUser = {
                                     onMessageUser(
@@ -2262,7 +2263,7 @@ fun DiscoverUsersScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             DiscoverChatStylePill(
-                                label = "Most Followed",
+                                label = "Followed",
                                 selected = selectedTop10Mode == 0,
                                 icon = Icons.Rounded.Group,
                                 selectedColor = ModAmber,
@@ -2273,7 +2274,7 @@ fun DiscoverUsersScreen(
                                     .testTag("discover_top10_btn_followed")
                             )
                             DiscoverChatStylePill(
-                                label = "PTT Minutes",
+                                label = "PTT Time",
                                 selected = selectedTop10Mode == 1,
                                 icon = Icons.Rounded.Mic,
                                 selectedColor = VoiceCyan,
@@ -2284,7 +2285,7 @@ fun DiscoverUsersScreen(
                                     .testTag("discover_top10_btn_ptt")
                             )
                             DiscoverChatStylePill(
-                                label = "Newest Users",
+                                label = "Newest",
                                 selected = selectedTop10Mode == 2,
                                 icon = Icons.Rounded.PersonAdd,
                                 selectedColor = SafetyEmerald,
@@ -2435,53 +2436,81 @@ fun DiscoverUsersScreen(
                                     .testTag("discover_top10_card_$rank")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = rankBadgeColor,
-                                        modifier = Modifier.size(34.dp)
+                                    // Avatar with overlaid rank pill (#1..#10) & presence dot so usernames
+                                    // keep generous horizontal width even when the Side Rail layout is active.
+                                    Box(
+                                        modifier = Modifier.size(50.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "#$rank",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = Color.White
+                                        SpeakingAvatarCircle(
+                                            displayName = entry.effectiveDisplayName(),
+                                            colorHex = entry.avatarColorHex,
+                                            speakingLevel = 0f,
+                                            micActive = false,
+                                            size = 44.dp,
+                                            photoBase64 = entry.photoBase64,
+                                            userId = entry.userId
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = rankBadgeColor,
+                                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .height(20.dp)
+                                                .widthIn(min = 22.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "#$rank",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    ),
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(2.dp)
+                                        ) {
+                                            PresenceStatusDot(
+                                                status = presenceStatus,
+                                                size = 9.dp,
+                                                modifier = Modifier.testTag("discover_top10_presence_${entry.userId}")
                                             )
                                         }
                                     }
 
-                                    SpeakingAvatarCircle(
-                                        displayName = entry.effectiveDisplayName(),
-                                        colorHex = entry.avatarColorHex,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 48.dp,
-                                        photoBase64 = entry.photoBase64,
-                                        userId = entry.userId
-                                    )
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PresenceStatusDot(
-                                                status = presenceStatus,
-                                                modifier = Modifier.testTag("discover_top10_presence_${entry.userId}")
-                                            )
-                                            Text(
-                                                text = entry.effectiveDisplayName(),
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            StaffTierBadge(tier = tier, userId = entry.userId)
-                                        }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.effectiveDisplayName(),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("discover_top10_name_${entry.userId}")
+                                        )
                                         val handleLine = buildList {
                                             if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
                                                 add("@${entry.handle}")
@@ -2490,22 +2519,30 @@ fun DiscoverUsersScreen(
                                                 add("You")
                                             }
                                         }.joinToString(" · ")
-                                        if (handleLine.isNotBlank()) {
-                                            Text(
-                                                text = handleLine,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            StaffTierBadge(tier = tier, userId = entry.userId)
+                                            if (handleLine.isNotBlank()) {
+                                                Text(
+                                                    text = handleLine,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                            }
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
                                             color = rankBadgeColor.copy(alpha = 0.14f)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
@@ -2513,11 +2550,14 @@ fun DiscoverUsersScreen(
                                                     imageVector = metricIcon,
                                                     contentDescription = null,
                                                     tint = rankBadgeColor,
-                                                    modifier = Modifier.size(13.dp)
+                                                    modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = metricText,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    ),
                                                     color = rankBadgeColor,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -2527,10 +2567,7 @@ fun DiscoverUsersScreen(
                                     }
 
                                     if (entry.userId != currentUserId) {
-                                        DiscoverChatStylePill(
-                                            label = "Chat",
-                                            selected = true,
-                                            icon = Icons.Rounded.ChatBubble,
+                                        Surface(
                                             onClick = {
                                                 onMessageUser(
                                                     entry.userId,
@@ -2539,8 +2576,21 @@ fun DiscoverUsersScreen(
                                                     tier
                                                 )
                                             },
-                                            modifier = Modifier.testTag("discover_top10_chat_${entry.userId}")
-                                        )
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .testTag("discover_top10_chat_${entry.userId}")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ChatBubble,
+                                                    contentDescription = "Chat with ${entry.effectiveDisplayName()}",
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3088,7 +3138,8 @@ fun DiscoverUsersScreen(
         ModalBottomSheet(
             onDismissRequest = { showAddStorySheet = false },
             sheetState = addStorySheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
         ) {
             QuickCreatePostSheet(
                 isPublishingPost = isPublishingPost,
@@ -3174,31 +3225,51 @@ fun DiscoverUsersScreen(
     profilePeekUserId?.let { peekUid ->
         val peekEntry = directoryByUid[peekUid]
         val peekFriendship = friendshipByOtherUid[peekUid]
+        val peekPostFallback = remember(peekUid, allRecentPosts) {
+            allRecentPosts.firstOrNull { it.authorId == peekUid }
+        }
+        val peekStoryFallback = remember(peekUid, discoveryStoryGroups) {
+            discoveryStoryGroups.firstOrNull { it.authorId == peekUid }
+        }
+        val isPeekingSelf = peekUid == currentUserId
         val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
+            ?: (if (isPeekingSelf) myUserProfile?.effectiveDisplayName()?.ifBlank { null } else null)
             ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
-            ?: allRecentPosts.firstOrNull { it.authorId == peekUid }?.authorName?.ifBlank { null }
-            ?: discoveryStoryGroups.firstOrNull { it.authorId == peekUid }?.authorName?.ifBlank { null }
+            ?: peekPostFallback?.authorName?.ifBlank { null }
+            ?: peekStoryFallback?.authorName?.ifBlank { null }
             ?: "Member"
         val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
+            ?: (if (isPeekingSelf) myUserProfile?.avatarColorHex?.ifBlank { null } else null)
             ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
+            ?: peekPostFallback?.authorColorHex?.ifBlank { null }
+            ?: peekStoryFallback?.authorColorHex?.ifBlank { null }
             ?: "#0088FF"
+        val fallbackPhoto = peekEntry?.photoBase64?.ifBlank { null }
+            ?: (if (isPeekingSelf) myUserProfile?.photoBase64?.ifBlank { null } else null)
+            ?: peekPostFallback?.authorPhotoBase64?.ifBlank { null }
+            ?: peekStoryFallback?.authorPhotoBase64?.ifBlank { null }
+            ?: ""
         val fallbackTier = peekEntry?.tierEnum()
+            ?: (if (isPeekingSelf) staffCapabilities.tier else null)
             ?: peekFriendship?.otherTier(currentUserId)
+            ?: peekPostFallback?.authorTierEnum()
+            ?: peekStoryFallback?.authorTier
             ?: StaffTier.USER
         ProfilePeekBottomSheet(
             targetUserId = peekUid,
             directoryEntry = peekEntry,
             fallbackDisplayName = fallbackName,
             fallbackColorHex = fallbackColor,
-            fallbackPhotoBase64 = peekEntry?.photoBase64.orEmpty(),
+            fallbackPhotoBase64 = fallbackPhoto,
             fallbackTier = fallbackTier,
             currentUserId = currentUserId,
             isViewerStaff = staffCapabilities.isStaff,
             friendship = peekFriendship,
             activeStories = activeStories,
+            recentPosts = allRecentPosts,
             onLoadRecentPosts = onLoadUserRecentPosts,
             onOpenPost = onOpenPost,
-            showMessageButton = true,
+            showMessageButton = !isPeekingSelf,
             onWatchStory = { group ->
                 profilePeekUserId = null
                 val groupIdx = discoveryStoryGroups.indexOfFirst { it.authorId == group.authorId }

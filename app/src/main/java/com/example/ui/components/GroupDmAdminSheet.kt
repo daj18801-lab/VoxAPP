@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -119,14 +120,15 @@ fun GroupDmAdminControlsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         modifier = Modifier.testTag("group_dm_admin_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -135,12 +137,13 @@ fun GroupDmAdminControlsSheet(
                 Icon(
                     imageVector = if (canFullModerate) Icons.Rounded.AdminPanelSettings else Icons.Rounded.SupportAgent,
                     contentDescription = if (isAppStaff) "VOX Staff Group Controls" else if (isGroupAdminOrAppAdmin) "Group DM Administrator" else "Group DM Support Staff",
-                    tint = if (isAppStaff) LiveCoral else if (isGroupAdminOrAppAdmin) VoiceCyan else SafetyEmerald
+                    tint = if (isAppStaff) LiveCoral else if (isGroupAdminOrAppAdmin) VoiceCyan else SafetyEmerald,
+                    modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
-                            isAppStaff -> "VOX Staff Group DM Controls"
+                            isAppStaff -> "VOX Staff Group Controls"
                             isGroupAdminOrAppAdmin -> "Group DM Admin Controls"
                             else -> "Group DM Support Controls"
                         },
@@ -149,11 +152,11 @@ fun GroupDmAdminControlsSheet(
                     )
                     Text(
                         text = when {
-                            isAppStaff -> "Edit group name, mute, remove or ban members, or disable this Group DM for violations."
-                            isGroupAdminOrAppAdmin -> "Mute, bounce (24h), ban, appoint Support Staff, or manage PTT speakers."
-                            else -> "Group DM Support Staff can mute or bounce (24h) regular members."
+                            isAppStaff -> "Edit name, mute, remove, ban, or disable this Group DM."
+                            isGroupAdminOrAppAdmin -> "Mute, bounce (24h), ban, appoint Support, or manage PTT speakers."
+                            else -> "Support Staff can mute or bounce (24h) regular members."
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -162,34 +165,34 @@ fun GroupDmAdminControlsSheet(
             if (canFullModerate) {
                 // Urgent Group Alert — Sends high-priority phone notification to every member
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LiveCoral.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = LiveCoral.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.42f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
                                 contentDescription = "Urgent Group Alert",
                                 tint = LiveCoral,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Urgent Group Alert (All Phones)",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = LiveCoral
                             )
                         }
                         Text(
-                            text = "Send a high-priority urgent alert message that pushes a loud phone notification with vibration to everyone in this Group DM.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Pushes a high-priority phone notification with sound & vibration to everyone in this Group DM.",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
@@ -197,21 +200,27 @@ fun GroupDmAdminControlsSheet(
                                 onDismiss()
                                 onOpenSendGroupAlert()
                             },
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = LiveCoral,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 34.dp)
                                 .testTag("group_dm_admin_send_alert_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Send Urgent Alert to Group", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                "Send Urgent Alert",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                            )
                         }
                     }
                 }

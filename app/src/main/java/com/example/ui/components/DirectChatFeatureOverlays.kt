@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Campaign
@@ -62,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DmBannerColor
@@ -167,76 +171,93 @@ fun DmBannerAuthorOptionsDialog(
     onCloseBanner: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("dm_banner_author_options_dialog"),
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Campaign,
-                contentDescription = "Manage your banner",
-                tint = SnapBlue,
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = { Text("Manage Your Banner") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        maxWidth = 336.dp,
+        accentBorderColor = SnapBlue,
+        modifier = Modifier.testTag("dm_banner_author_options_dialog")
+    ) {
+        VoxCompactDialogHeader(
+            title = "Manage Banner",
+            subtitle = remainingLabel,
+            icon = Icons.Rounded.Campaign,
+            accentColor = SnapBlue,
+            onDismiss = onDismiss
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    text = "\"$bannerText\" ($remainingLabel)",
+                    text = "\"$bannerText\"",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                 )
-
-                Button(
-                    onClick = onEdit,
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dm_banner_option_edit")
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Edit Banner")
-                }
-
-                OutlinedButton(
-                    onClick = onCloseBanner,
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dm_banner_option_close")
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Close Banner")
-                }
-
-                Button(
-                    onClick = onDelete,
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LiveCoral,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dm_banner_option_delete")
-                ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Delete Banner")
-                }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+
+            Button(
+                onClick = onEdit,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .testTag("dm_banner_option_edit")
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Edit Banner", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+            }
+
+            OutlinedButton(
+                onClick = onCloseBanner,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .testTag("dm_banner_option_close")
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Close Banner", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+            }
+
+            Button(
+                onClick = onDelete,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LiveCoral,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .testTag("dm_banner_option_delete")
+            ) {
+                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Delete Banner", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
             }
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss
+        )
+    }
 }
 
 /**
@@ -266,141 +287,143 @@ fun PurchaseDmBannerDialog(
     val hasEnoughPoints = isEditMode || isStaffFreePerks || pointsBalance >= 1L
     val chatTargetLabel = if (isGroup) "this Group DM" else "this chat"
 
-    AlertDialog(
+    val bannerAccent = parseAccentHex(selectedColor.hex, SnapBlue)
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Campaign,
-                contentDescription = if (isGroup) "Group DM Scrolling Banner" else "DM Scrolling Banner",
-                tint = parseAccentHex(selectedColor.hex, SnapBlue),
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = {
+        maxWidth = 356.dp,
+        accentBorderColor = bannerAccent
+    ) {
+        VoxCompactDialogHeader(
+            title = when {
+                isEditMode -> "Edit Scrolling Banner"
+                isGroup -> "24h Group DM Banner"
+                else -> "24h Scrolling Banner"
+            },
+            subtitle = when {
+                isEditMode -> "Free edit · keeps remaining time"
+                isStaffFreePerks -> "FREE Staff Perk · 0 pts"
+                else -> "1 point · Balance: $pointsBalance pts"
+            },
+            icon = Icons.Rounded.Campaign,
+            accentColor = bannerAccent,
+            onDismiss = onDismiss
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Text(
-                when {
-                    isEditMode -> "Edit Scrolling Banner"
-                    isGroup -> "24-Hour Group DM Scrolling Banner"
-                    else -> "24-Hour Scrolling DM Banner"
-                }
+                text = when {
+                    isEditMode -> "Update your active scrolling banner text or color in $chatTargetLabel."
+                    else -> "Pin a scrolling marquee banner at the top of $chatTargetLabel for 24 hours."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = when {
-                        isEditMode -> "Update your active scrolling banner text or color in $chatTargetLabel (free, keeps remaining time)."
-                        isStaffFreePerks -> "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. FREE Staff Perk (0 pts)."
-                        else -> "Pin a glowing scrolling marquee banner at the top of $chatTargetLabel for 24 hours. Costs 1 point (Balance: $pointsBalance pts)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
-                OutlinedTextField(
-                    value = bannerDraft,
-                    onValueChange = { bannerDraft = it.take(140) },
-                    label = { Text("Banner Message") },
-                    placeholder = { Text("e.g., Party tonight at 9PM! Jump on PTT 🔥") },
-                    supportingText = { Text("${bannerDraft.length}/140 characters") },
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dm_banner_message_input")
-                )
+            OutlinedTextField(
+                value = bannerDraft,
+                onValueChange = { bannerDraft = it.take(140) },
+                label = { Text("Banner Message", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("e.g., Party tonight at 9PM!", style = MaterialTheme.typography.bodySmall) },
+                supportingText = { Text("${bannerDraft.length}/140", style = MaterialTheme.typography.labelSmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dm_banner_message_input")
+            )
 
-                Text(
-                    text = "Banner Color",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
+            Text(
+                text = "BANNER COLOR",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DmBannerColor.entries.forEach { option ->
-                        val swatchColor = parseAccentHex(option.hex, SnapBlue)
-                        val isSelected = selectedColor == option
-                        Box(
-                            modifier = Modifier
-                                .size(if (isSelected) 38.dp else 32.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor)
-                                .border(
-                                    width = if (isSelected) 3.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.6f),
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedColor = option }
-                                .testTag("dm_banner_color_${option.name.lowercase()}")
-                        )
-                    }
-                }
-
-                if (!hasEnoughPoints) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ModAmber.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "You need 1 point to set a banner.",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DmBannerColor.entries.forEach { option ->
+                    val swatchColor = parseAccentHex(option.hex, SnapBlue)
+                    val isSelected = selectedColor == option
+                    Box(
+                        modifier = Modifier
+                            .size(if (isSelected) 32.dp else 27.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.6f),
+                                shape = CircleShape
                             )
-                            TextButton(
-                                onClick = {
-                                    onDismiss()
-                                    onGoBuyPoints()
-                                },
-                                modifier = Modifier.testTag("dm_banner_buy_points_button")
-                            ) {
-                                Text("Buy Points", fontWeight = FontWeight.ExtraBold)
-                            }
+                            .clickable { selectedColor = option }
+                            .testTag("dm_banner_color_${option.name.lowercase()}")
+                    )
+                }
+            }
+
+            if (!hasEnoughPoints) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Need 1 point to launch.",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onGoBuyPoints()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .heightIn(min = 30.dp)
+                                .testTag("dm_banner_buy_points_button")
+                        ) {
+                            Text("Buy Points", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (hasEnoughPoints && bannerDraft.trim().isNotEmpty()) {
-                        onBuyBanner(bannerDraft.trim(), selectedColor.hex)
-                    }
-                },
-                enabled = hasEnoughPoints && bannerDraft.trim().isNotEmpty() && !isSending,
-                modifier = Modifier.testTag("confirm_dm_banner_button")
-            ) {
-                Icon(
-                    if (isEditMode) Icons.Rounded.Edit else Icons.Rounded.Stars,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    when {
-                        isEditMode -> "Save Changes"
-                        isStaffFreePerks -> "Launch (FREE Staff)"
-                        else -> "Launch (1 pt)"
-                    }
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = when {
+                isEditMode -> "Save"
+                isStaffFreePerks -> "Launch (FREE)"
+                else -> "Launch (1 pt)"
+            },
+            confirmEnabled = hasEnoughPoints && bannerDraft.trim().isNotEmpty() && !isSending,
+            confirmContainerColor = bannerAccent,
+            confirmContentColor = Color.White,
+            confirmTestTag = "confirm_dm_banner_button",
+            onConfirm = {
+                if (hasEnoughPoints && bannerDraft.trim().isNotEmpty()) {
+                    onBuyBanner(bannerDraft.trim(), selectedColor.hex)
+                }
+            }
+        )
+    }
 }
 
 /**
@@ -416,6 +439,7 @@ fun PriorityBreakInChirpDialog(
     pointsBalance: Long,
     isSending: Boolean,
     isStaffFreePerks: Boolean = false,
+    quotaStatus: com.example.security.PriorityChirpQuotaStatus? = null,
     onToggleMyThreadOptIn: (Boolean) -> Unit,
     onSendPriorityChirp: (message: String, pointsCost: Int) -> Unit,
     onGoBuyPoints: () -> Unit,
@@ -425,194 +449,246 @@ fun PriorityBreakInChirpDialog(
     var alertDraft by remember { mutableStateOf("") }
     val hasEnoughPoints = isStaffFreePerks || pointsBalance >= selectedCost.toLong()
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = "Priority Break-In Chirp",
-                tint = LiveCoral,
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = { Text("Priority Break-In Chirp") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Send a distinct two-tone radio alert that stands out at the top of $recipientName's Chats inbox until they open it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        maxWidth = 358.dp,
+        accentBorderColor = if (selectedCost >= 2) LiveCoral else ModAmber
+    ) {
+        VoxCompactDialogHeader(
+            title = "Priority Break-In Chirp",
+            subtitle = "To $recipientName · Two-tone inbox alert",
+            icon = Icons.Rounded.NotificationsActive,
+            accentColor = LiveCoral,
+            onDismiss = onDismiss
+        )
 
-                // Recipient opt-in status banner
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (recipientOptedIn) LiveCoral.copy(alpha = 0.10f) else ModAmber.copy(alpha = 0.13f),
+                border = BorderStroke(
+                    1.dp,
+                    if (recipientOptedIn) LiveCoral.copy(alpha = 0.36f) else ModAmber.copy(alpha = 0.42f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (recipientOptedIn) {
+                        "$recipientName has opted in to Priority Break-In Chirps."
+                    } else {
+                        "$recipientName hasn't opted in yet. Ask them to enable Priority Chirps in this chat or Profile Settings."
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+
+            if (quotaStatus != null) {
+                val isCooldown = quotaStatus.cooldownRemainingMs > 0L
+                val isAtLimit = quotaStatus.remainingInHour == 0
+                val bannerAccent = when {
+                    isCooldown -> LiveCoral
+                    isAtLimit -> ModAmber
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                val quotaText = when {
+                    isCooldown ->
+                        "Cooldown active (${com.example.security.PriorityChirpRateLimiter.formatDurationShort(quotaStatus.cooldownRemainingMs)}) · Continuing will trigger a 15-min suspension."
+                    isAtLimit ->
+                        "Limit reached (${quotaStatus.sentInLastHour}/${quotaStatus.maxPerHour} per hour) · Next in ${com.example.security.PriorityChirpRateLimiter.formatDurationShort(quotaStatus.nextSlotInMs)}. Rapid retries trigger cooldown & warning."
+                    else ->
+                        "Limit: ${quotaStatus.remainingInHour} of ${quotaStatus.maxPerHour} Priority Chirps left this hour"
+                }
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (recipientOptedIn) LiveCoral.copy(alpha = 0.12f) else ModAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (recipientOptedIn) LiveCoral.copy(alpha = 0.45f) else ModAmber.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(9.dp),
+                    color = bannerAccent.copy(alpha = if (isCooldown || isAtLimit) 0.14f else 0.08f),
+                    border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.36f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("priority_chirp_quota_banner")
                 ) {
                     Text(
-                        text = if (recipientOptedIn) {
-                            "$recipientName has opted in to Priority Break-In Chirps."
-                        } else {
-                            "$recipientName hasn't opted in yet. Ask them to turn on Priority Chirps in this chat or Profile Settings."
-                        },
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-
-                // Tier selector: 1 pt vs 2 pts
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedCost == 1,
-                        onClick = { selectedCost = 1 },
-                        label = { Text("Priority · 1 pt") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ModAmber,
-                            selectedLabelColor = Color(0xFF1F1600)
+                        text = quotaText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isCooldown || isAtLimit) FontWeight.Bold else FontWeight.Medium
                         ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("priority_chirp_tier_1pt")
-                    )
-                    FilterChip(
-                        selected = selectedCost == 2,
-                        onClick = { selectedCost = 2 },
-                        label = { Text("Urgent · 2 pts") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = LiveCoral,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("priority_chirp_tier_2pt")
+                        color = if (isCooldown) LiveCoral else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
+            }
 
-                OutlinedButton(
-                    onClick = {
-                        PttChirpSoundEngine.playPriorityBreakInChirp(urgent = selectedCost >= 2)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            // Compact tier selector: 1 pt vs 2 pts
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                val tier1Selected = selectedCost == 1
+                Surface(
+                    onClick = { selectedCost = 1 },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (tier1Selected) ModAmber else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (tier1Selected) ModAmber else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("preview_priority_chirp_tone_button")
+                        .weight(1f)
+                        .heightIn(min = 32.dp)
+                        .testTag("priority_chirp_tier_1pt")
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (selectedCost >= 2) "Preview Urgent Two-Tone Alert" else "Preview Priority Radio Chirp")
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "Priority · 1 pt",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (tier1Selected) Color(0xFF1F1600) else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
-
-                OutlinedTextField(
-                    value = alertDraft,
-                    onValueChange = { alertDraft = it.take(160) },
-                    label = { Text("Break-In Alert Message") },
-                    placeholder = { Text("e.g., Need you on PTT ASAP!") },
-                    maxLines = 2,
+                val tier2Selected = selectedCost == 2
+                Surface(
+                    onClick = { selectedCost = 2 },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (tier2Selected) LiveCoral else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (tier2Selected) LiveCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("priority_chirp_message_input")
+                        .weight(1f)
+                        .heightIn(min = 32.dp)
+                        .testTag("priority_chirp_tier_2pt")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = "Urgent · 2 pts",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (tier2Selected) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    PttChirpSoundEngine.playPriorityBreakInChirp(urgent = selectedCost >= 2)
+                },
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp)
+                    .testTag("preview_priority_chirp_tone_button")
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (selectedCost >= 2) "Preview Urgent Tone" else "Preview Priority Chirp",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                 )
+            }
 
-                if (!hasEnoughPoints) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ModAmber.copy(alpha = 0.16f),
-                        modifier = Modifier.fillMaxWidth()
+            OutlinedTextField(
+                value = alertDraft,
+                onValueChange = { alertDraft = it.take(160) },
+                label = { Text("Break-In Message", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("e.g., Need you on PTT ASAP!", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("priority_chirp_message_input")
+            )
+
+            if (!hasEnoughPoints) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Text(
+                            text = "Balance: $pointsBalance pts (need $selectedCost)",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onGoBuyPoints()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.heightIn(min = 28.dp)
                         ) {
-                            Text(
-                                text = "Balance: $pointsBalance pts (need $selectedCost)",
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    onDismiss()
-                                    onGoBuyPoints()
-                                }
-                            ) {
-                                Text("Buy Points", fontWeight = FontWeight.ExtraBold)
-                            }
+                            Text("Buy Points", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         }
                     }
                 }
+            }
 
-                HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // Own opt-in switch for this chat
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Allow $recipientName to break in",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = if (myGlobalOptIn) {
-                                "Global opt-in is also ON in Profile Settings (all close friends can reach you)"
-                            } else {
-                                "Let them send you Priority Chirps in this chat"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = myThreadOptIn,
-                        onCheckedChange = onToggleMyThreadOptIn,
-                        modifier = Modifier.testTag("dm_priority_chirp_opt_in_switch")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Allow $recipientName to break in",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = if (myGlobalOptIn) {
+                            "Global opt-in is also ON in Profile Settings"
+                        } else {
+                            "Receive Priority Chirps in this chat"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (recipientOptedIn && hasEnoughPoints) {
-                        PttChirpSoundEngine.playPriorityBreakInChirp(urgent = selectedCost >= 2)
-                        onSendPriorityChirp(alertDraft.trim(), selectedCost)
-                        onDismiss()
-                    }
-                },
-                enabled = recipientOptedIn && hasEnoughPoints && !isSending,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (selectedCost >= 2) LiveCoral else ModAmber,
-                    contentColor = if (selectedCost >= 2) Color.White else Color(0xFF1F1600)
-                ),
-                modifier = Modifier.testTag("confirm_send_priority_chirp_button")
-            ) {
-                Text(
-                    if (isStaffFreePerks) {
-                        "Send (FREE Staff)"
-                    } else {
-                        "Send (${selectedCost} pt${if (selectedCost == 1) "" else "s"})"
-                    }
+                Switch(
+                    checked = myThreadOptIn,
+                    onCheckedChange = onToggleMyThreadOptIn,
+                    modifier = Modifier.testTag("dm_priority_chirp_opt_in_switch")
                 )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Close",
+            onDismiss = onDismiss,
+            confirmLabel = if (isStaffFreePerks) {
+                "Send (FREE)"
+            } else {
+                "Send ($selectedCost pt${if (selectedCost == 1) "" else "s"})"
+            },
+            confirmEnabled = recipientOptedIn && hasEnoughPoints && !isSending,
+            confirmContainerColor = if (selectedCost >= 2) LiveCoral else ModAmber,
+            confirmContentColor = if (selectedCost >= 2) Color.White else Color(0xFF1F1600),
+            confirmTestTag = "confirm_send_priority_chirp_button",
+            onConfirm = {
+                if (recipientOptedIn && hasEnoughPoints) {
+                    onSendPriorityChirp(alertDraft.trim(), selectedCost)
+                }
+            }
+        )
+    }
 }
 
 /**
@@ -1015,84 +1091,75 @@ fun SendGroupUrgentAlertDialog(
     var titleDraft by remember { mutableStateOf("Urgent Group Alert") }
     var messageDraft by remember { mutableStateOf("") }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = { if (!isSending) onDismiss() },
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = "Send Urgent Group Alert",
-                tint = LiveCoral,
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = {
+        maxWidth = 354.dp,
+        accentBorderColor = LiveCoral
+    ) {
+        VoxCompactDialogHeader(
+            title = "Urgent Group Alert",
+            subtitle = "$groupTitle · $recipientCount member${if (recipientCount == 1) "" else "s"}",
+            icon = Icons.Rounded.NotificationsActive,
+            accentColor = LiveCoral,
+            onDismiss = if (!isSending) onDismiss else null
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
             Text(
-                text = "Send Urgent Group Alert",
-                fontWeight = FontWeight.ExtraBold
+                text = "Sends a high-priority phone notification with sound & vibration and pins an alert banner in the chat.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Sends a high-priority phone notification with sound & vibration to all $recipientCount member${if (recipientCount == 1) "" else "s"} in \"$groupTitle\" and posts an urgent alert banner in the chat.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
-                OutlinedTextField(
-                    value = titleDraft,
-                    onValueChange = { titleDraft = it.take(80) },
-                    label = { Text("Alert Title") },
-                    placeholder = { Text("Urgent Group Alert") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("group_urgent_alert_title_input")
-                )
+            OutlinedTextField(
+                value = titleDraft,
+                onValueChange = { titleDraft = it.take(80) },
+                label = { Text("Alert Title", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("Urgent Group Alert", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("group_urgent_alert_title_input")
+            )
 
-                OutlinedTextField(
-                    value = messageDraft,
-                    onValueChange = { messageDraft = it.take(300) },
-                    label = { Text("Urgent Alert Message") },
-                    placeholder = { Text("e.g., Everyone jump on PTT right now — important update!") },
-                    supportingText = { Text("${messageDraft.length}/300 characters") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("group_urgent_alert_message_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val cleanMsg = messageDraft.trim()
-                    if (cleanMsg.isNotEmpty()) {
-                        onSendAlert(titleDraft.trim().ifBlank { "Urgent Group Alert" }, cleanMsg)
-                    }
-                },
-                enabled = !isSending && messageDraft.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LiveCoral,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.testTag("confirm_send_group_urgent_alert_button")
-            ) {
-                Text(
-                    text = if (isSending) "Sending…" else "Send Alert to Phones",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSending,
-                modifier = Modifier.testTag("cancel_send_group_urgent_alert_button")
-            ) {
-                Text("Cancel")
-            }
+            OutlinedTextField(
+                value = messageDraft,
+                onValueChange = { messageDraft = it.take(300) },
+                label = { Text("Urgent Message", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("e.g., Everyone jump on PTT right now!", style = MaterialTheme.typography.bodySmall) },
+                supportingText = { Text("${messageDraft.length}/300", style = MaterialTheme.typography.labelSmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                minLines = 2,
+                maxLines = 3,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("group_urgent_alert_message_input")
+            )
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            dismissTestTag = "cancel_send_group_urgent_alert_button",
+            onDismiss = { if (!isSending) onDismiss() },
+            confirmLabel = if (isSending) "Sending…" else "Send Alert",
+            confirmEnabled = !isSending && messageDraft.trim().isNotEmpty(),
+            confirmContainerColor = LiveCoral,
+            confirmContentColor = Color.White,
+            confirmTestTag = "confirm_send_group_urgent_alert_button",
+            onConfirm = {
+                val cleanMsg = messageDraft.trim()
+                if (cleanMsg.isNotEmpty()) {
+                    onSendAlert(titleDraft.trim().ifBlank { "Urgent Group Alert" }, cleanMsg)
+                }
+            }
+        )
+    }
 }

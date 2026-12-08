@@ -1881,22 +1881,39 @@ data class DirectThread(
     fun otherTier(myUid: String): StaffTier = StaffTier.fromRaw(
         if (userAId == myUid) userBTier else userATier
     )
+    fun activeLiveActivities(
+        myUid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Pair<String, DmLiveActivityType>> = typingByUserId.entries
+        .mapNotNull { (uid, rawVal) ->
+            if (uid.isBlank() || uid == myUid) return@mapNotNull null
+            val (type, expiresAt) = decodeLiveActivityEntry(rawVal)
+            if (expiresAt > nowMs) Triple(uid, type, expiresAt) else null
+        }
+        .sortedBy { it.third }
+        .map { it.first to it.second }
+
     fun activeTypingUserIds(
         myUid: String,
         nowMs: Long = System.currentTimeMillis()
-    ): List<String> = typingByUserId.entries
-        .filter { (uid, expiresAt) -> uid.isNotBlank() && uid != myUid && expiresAt > nowMs }
-        .sortedBy { it.value }
-        .map { it.key }
+    ): List<String> = activeLiveActivities(myUid = myUid, nowMs = nowMs).map { it.first }
 
-    fun formatTypingLabel(
+    fun formatLiveActivity(
         myUid: String,
         nowMs: Long = System.currentTimeMillis(),
         nameLookup: (String) -> String? = { null }
-    ): String? {
-        val activeUids = activeTypingUserIds(myUid = myUid, nowMs = nowMs)
-        if (activeUids.isEmpty()) return null
-        val names = activeUids.map { uid ->
+    ): DmLiveActivity? {
+        val active = activeLiveActivities(myUid = myUid, nowMs = nowMs)
+        if (active.isEmpty()) return null
+        val dominantType = when {
+            active.any { it.second == DmLiveActivityType.RECORDING_PTT } -> DmLiveActivityType.RECORDING_PTT
+            active.any { it.second == DmLiveActivityType.LISTENING_CLIP } -> DmLiveActivityType.LISTENING_CLIP
+            else -> DmLiveActivityType.TYPING
+        }
+        val matchingUids = active
+            .filter { it.second == dominantType }
+            .map { it.first }
+        val names = matchingUids.map { uid ->
             nameLookup(uid)?.takeIf { it.isNotBlank() }
                 ?: LiveDisplayNameRegistry.resolveOrNull(uid)
                 ?: participantNamesById[uid]?.takeIf { it.isNotBlank() }
@@ -1907,13 +1924,38 @@ data class DirectThread(
                 }
                 ?: "Someone"
         }.distinct()
-        return when (names.size) {
-            0 -> null
-            1 -> "${names[0]} is typing..."
-            2 -> "${names[0]} and ${names[1]} are typing..."
-            else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are typing..."
-        }
+        val label = when (dominantType) {
+            DmLiveActivityType.RECORDING_PTT -> when (names.size) {
+                0 -> null
+                1 -> "${names[0]} is recording PTT..."
+                2 -> "${names[0]} and ${names[1]} are recording PTT..."
+                else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are recording PTT..."
+            }
+            DmLiveActivityType.LISTENING_CLIP -> when (names.size) {
+                0 -> null
+                1 -> "${names[0]} is listening to your clip..."
+                2 -> "${names[0]} and ${names[1]} are listening to your clip..."
+                else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are listening..."
+            }
+            DmLiveActivityType.TYPING -> when (names.size) {
+                0 -> null
+                1 -> "${names[0]} is typing..."
+                2 -> "${names[0]} and ${names[1]} are typing..."
+                else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are typing..."
+            }
+        } ?: return null
+        return DmLiveActivity(type = dominantType, label = label)
     }
+
+    fun formatTypingLabel(
+        myUid: String,
+        nowMs: Long = System.currentTimeMillis(),
+        nameLookup: (String) -> String? = { null }
+    ): String? = formatLiveActivity(
+        myUid = myUid,
+        nowMs = nowMs,
+        nameLookup = nameLookup
+    )?.label
     fun isUnreadFor(myUid: String): Boolean = unreadByUserIds.contains(myUid)
     fun isBroadcastingVideo(uid: String): Boolean = videoBroadcasterIds.contains(uid)
     fun isUserKicked(uid: String): Boolean = kickedUserIds.contains(uid)
@@ -2151,7 +2193,90 @@ data class DirectThread(
         const val VOICE_CALL_REJECTED = "REJECTED"
         const val VOICE_CALL_ENDED = "ENDED"
         const val VOICE_CALL_RING_TIMEOUT_MS = 50_000L
+
+        const val ACTIVITY_OFFSET_RECORDING_PTT = 100_000_000_000_000L
+        const val ACTIVITY_OFFSET_LISTENING_CLIP = 200_000_000_000_000L
+
+        fun encodeLiveActivityValue(
+            type: DmLiveActivityType,
+            expiresAtMillis: Long
+        ): Long = when (type) {
+            DmLiveActivityType.TYPING -> expiresAtMillis
+            DmLiveActivityType.RECORDING_PTT -> expiresAtMillis + ACTIVITY_OFFSET_RECORDING_PTT
+            DmLiveActivityType.LISTENING_CLIP -> expiresAtMillis + ACTIVITY_OFFSET_LISTENING_CLIP
+        }
+
+        fun decodeLiveActivityEntry(rawValue: Long): Pair<DmLiveActivityType, Long> = when {
+            rawValue >= ACTIVITY_OFFSET_LISTENING_CLIP ->
+                DmLiveActivityType.LISTENING_CLIP to (rawValue - ACTIVITY_OFFSET_LISTENING_CLIP)
+            rawValue >= ACTIVITY_OFFSET_RECORDING_PTT ->
+                DmLiveActivityType.RECORDING_PTT to (rawValue - ACTIVITY_OFFSET_RECORDING_PTT)
+            else ->
+                DmLiveActivityType.TYPING to rawValue
+        }
     }
+}
+
+enum class DmLiveActivityType {
+    TYPING,
+    RECORDING_PTT,
+    LISTENING_CLIP
+}
+
+data class DmLiveActivity(
+    val type: DmLiveActivityType,
+    val label: String
+)
+
+enum class AdminMembershipEditAction {
+    KEEP,
+    VOX_PRO,
+    VIP_PRO,
+    REMOVE
+}
+
+enum class AdminTimedPerkAction {
+    KEEP,
+    GRANT,
+    REMOVE
+}
+
+data class AdminUserPerkEdits(
+    val bonusPttMinutes: Long? = null,
+    val bonusVoiceMinutes: Long? = null,
+    val membershipAction: AdminMembershipEditAction = AdminMembershipEditAction.KEEP,
+    val membershipDays: Int = 30,
+    val membershipHours: Int? = null,
+    val membershipLifetime: Boolean = false,
+    val unlimitedPassAction: AdminTimedPerkAction = AdminTimedPerkAction.KEEP,
+    val unlimitedPtt: Boolean = true,
+    val unlimitedVoice: Boolean = true,
+    val unlimitedVideo: Boolean = false,
+    val unlimitedPassDays: Int = 7,
+    val unlimitedPassForever: Boolean = false,
+    // Null = Keep unchanged, 0 = Remove/Clear, >0 = Grant for N hours from now
+    val tempVipBadgeHours: Int? = null,
+    val tempNameColorHours: Int? = null,
+    val spotlightFrameHours: Int? = null,
+    val spotlightFrameColorHex: String? = null,
+    val profileBoostHours: Int? = null,
+    val profileViewersHours: Int? = null,
+    // Null = Keep unchanged, "ALL" = unlock all, or specific PttThemeStyle / PttChirpStyle id
+    val grantPttThemeId: String? = null,
+    val grantPttChirpId: String? = null
+) {
+    val hasAnyChange: Boolean
+        get() = bonusPttMinutes != null ||
+            bonusVoiceMinutes != null ||
+            membershipAction != AdminMembershipEditAction.KEEP ||
+            unlimitedPassAction != AdminTimedPerkAction.KEEP ||
+            tempVipBadgeHours != null ||
+            tempNameColorHours != null ||
+            spotlightFrameHours != null ||
+            profileBoostHours != null ||
+            profileViewersHours != null ||
+            !grantPttThemeId.isNullOrBlank() ||
+            !grantPttChirpId.isNullOrBlank()
 }
 
 @Keep
@@ -2202,8 +2327,10 @@ data class DirectMessage(
     }
     fun isNameHiddenFor(viewerUid: String): Boolean = hideSenderName && senderId != viewerUid
     fun isHiddenFor(viewerUid: String): Boolean = viewerUid.isNotBlank() && hiddenByUserIds.contains(viewerUid)
-    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank() && !isQuickVideo()
     fun isViewOnceSnap(): Boolean = imageBase64.isNotBlank() && text.trim().startsWith(VIEW_ONCE_SNAP_MARKER)
+    fun isQuickVideo(): Boolean = imageBase64.isNotBlank() && text.trim().startsWith(QUICK_VIDEO_MARKER)
+    fun quickVideoBase64(): String = if (isQuickVideo()) imageBase64 + audioBase64 else ""
     fun viewOnceCaption(): String = if (isViewOnceSnap()) text.trim().removePrefix(VIEW_ONCE_SNAP_MARKER).trim() else text
     fun isViewOnceConsumedForSender(isGroup: Boolean): Boolean {
         if (!isViewOnceSnap()) return false
@@ -2267,6 +2394,7 @@ data class DirectMessage(
         const val TYPE_PRIORITY_CHIRP = "PRIORITY_CHIRP"
         const val TYPE_GROUP_URGENT_ALERT = "GROUP_URGENT_ALERT"
         const val VIEW_ONCE_SNAP_MARKER = "[[VOX_VIEW_ONCE_SNAP]]"
+        const val QUICK_VIDEO_MARKER = "[[VOX_DM_VIDEO]]"
         val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
         val ALLOWED_REACTIONS = listOf(
             "❤️", "👍", "😂", "😮", "😢", "🔥",

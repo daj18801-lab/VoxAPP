@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
@@ -28,6 +29,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -76,6 +78,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.material.icons.Icons
@@ -110,6 +113,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -212,6 +216,8 @@ import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.DmAccessPass
+import com.example.data.DmLiveActivity
+import com.example.data.DmLiveActivityType
 import com.example.data.DmPolicy
 import com.example.data.Friendship
 import com.example.data.PostComment
@@ -279,6 +285,7 @@ import com.example.ui.theme.VoiceCyan
 import com.example.viewmodel.DirectChatViewModel
 import com.example.viewmodel.DmVideoJoinMode
 import com.example.viewmodel.PendingDmVideoJoinStore
+import com.example.viewmodel.PendingDmVoiceCallStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -374,6 +381,7 @@ fun DirectChatScreen(
     var pendingPreJoinVideoChoice by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     var pendingPreJoinMicRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val pendingExternalJoinReq by PendingDmVideoJoinStore.pending.collectAsStateWithLifecycle()
+    val pendingExternalVoiceCallThreadId by PendingDmVoiceCallStore.pendingThreadId.collectAsStateWithLifecycle()
     var dmStageExpanded by remember(viewModel.threadId) { mutableStateOf(false) }
     var dmViewedCameraUserIds by remember(viewModel.threadId) { mutableStateOf<List<String>>(emptyList()) }
 
@@ -391,6 +399,7 @@ fun DirectChatScreen(
     var fullScreenPhotoBase64 by remember { mutableStateOf<String?>(null) }
     var showQuickSnapCameraMenu by remember { mutableStateOf(false) }
     var activeViewOnceSnapMessage by remember { mutableStateOf<DirectMessage?>(null) }
+    var activeQuickVideoMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var pendingCameraAction by remember { mutableStateOf<String?>(null) } // "VIDEO_CALL" or "SNAP_PHOTO"
     var pendingMicAction by remember { mutableStateOf<String?>(null) } // "VOICE_CALL", "VOICE_NOTE", or "PTT"
     var showAddPersonSheet by remember { mutableStateOf(false) }
@@ -445,6 +454,7 @@ fun DirectChatScreen(
             photoLongPressMessage != null -> photoLongPressMessage = null
             showQuickVolumeControl -> showQuickVolumeControl = false
             activeViewOnceSnapMessage != null -> activeViewOnceSnapMessage = null
+            activeQuickVideoMessage != null -> activeQuickVideoMessage = null
             showQuickSnapCameraMenu -> showQuickSnapCameraMenu = false
             fullScreenPhotoBase64 != null -> fullScreenPhotoBase64 = null
             showUserListDrawer -> showUserListDrawer = false
@@ -496,16 +506,26 @@ fun DirectChatScreen(
             LivePttSessionManager.clearPttTranscriptFeedback()
         }
     }
+    val pttActiveSessions by LivePttSessionManager.activePttSessions.collectAsStateWithLifecycle()
+    val thisThreadPttSession = remember(pttActiveSessions, viewModel.threadId) {
+        pttActiveSessions.firstOrNull { it.threadId == viewModel.threadId }
+    }
     val myEffectiveName = userProfile.effectiveDisplayName().ifBlank { "Member" }
     val myDisplayedStaffTier = userProfile.displayedStaffTier(myStaffTier)
     val myMaxPttSeconds = userProfile.pttMaxDurationSeconds(myStaffTier)
-    val isThisThreadLivePttConnected = pttActiveThreadId == viewModel.threadId && pttIsConnected
-    val isThisThreadLivePttConnecting = pttActiveThreadId == viewModel.threadId && pttIsConnecting
+    val isThisThreadLivePttConnected = (pttActiveThreadId == viewModel.threadId && pttIsConnected) ||
+        (thisThreadPttSession?.isConnected == true)
+    val isThisThreadLivePttConnecting = (pttActiveThreadId == viewModel.threadId && pttIsConnecting) ||
+        (thisThreadPttSession?.isConnecting == true)
     val isThisThreadTransmitting = pttIsTransmitting &&
         (pttActiveThreadId == viewModel.threadId || pttVttTargetThreadId == viewModel.threadId)
     val isThisThreadVttFinalizing = isVttFinalizing &&
         (pttVttTargetThreadId == viewModel.threadId || pttActiveThreadId == viewModel.threadId)
-    val thisThreadRemoteSpeaker = if (pttActiveThreadId == viewModel.threadId) pttRemoteSpeaker else null
+    val thisThreadRemoteSpeaker = if (pttActiveThreadId == viewModel.threadId) {
+        pttRemoteSpeaker
+    } else {
+        thisThreadPttSession?.remoteSpeakerName
+    }
 
     var canDrawFloatingOverlay by remember {
         mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context))
@@ -1149,7 +1169,24 @@ fun DirectChatScreen(
     val isMyChatReadReceiptsEnabled = globalReadReceiptsEnabled &&
         (thread?.isReadReceiptsEnabledFor(viewModel.currentUserId) != false)
 
-    LaunchedEffect(thread?.id, thread?.unreadByUserIds, thread?.updatedAt, isMyChatReadReceiptsEnabled) {
+    LaunchedEffect(
+        thread?.id,
+        thread?.unreadByUserIds,
+        thread?.updatedAt,
+        thread?.lastPriorityChirpAtMillis,
+        thread?.lastPriorityChirpAcknowledgedBy,
+        thread?.lastAlertAtMillis,
+        thread?.lastBeepAtMillis,
+        thread?.lastGroupAlertAtMillis,
+        isMyChatReadReceiptsEnabled
+    ) {
+        if (thread != null) {
+            DirectMessageNotificationHelper.clearChirpForThread(
+                context = context,
+                userId = viewModel.currentUserId,
+                thread = thread
+            )
+        }
         viewModel.markReadIfNeeded(thread, sendReadReceipt = isMyChatReadReceiptsEnabled)
     }
 
@@ -1585,6 +1622,16 @@ fun DirectChatScreen(
         }
     }
 
+    LaunchedEffect(viewModel.threadId, pendingExternalVoiceCallThreadId, threadState) {
+        if (pendingExternalVoiceCallThreadId != viewModel.threadId) return@LaunchedEffect
+        if (threadState !is UiState.Success) return@LaunchedEffect
+        if (!PendingDmVoiceCallStore.consumeForThread(viewModel.threadId)) return@LaunchedEffect
+        LivePttSessionManager.clearVolumeDownVttTarget()
+        if (!PrivateVoiceCallSessionManager.isVoiceCallActiveFor(viewModel.threadId) && !isOutgoingRinging) {
+            requestMicCallToggle()
+        }
+    }
+
     fun toggleDmVideoForUser(uid: String, displayName: String, fromUserList: Boolean = false) {
         val isMiniOpen = uid in dmViewedCameraUserIds
         val isFloating = dmFloatingCameraUserId == uid
@@ -1712,8 +1759,9 @@ fun DirectChatScreen(
         val latestVideoNotice = messages.lastOrNull { msg ->
             msg.isSystemNotice() &&
                 msg.senderId != viewModel.currentUserId && (
-                msg.text.contains("broadcasting live video", ignoreCase = true) ||
-                    (msg.text.contains("is viewing", ignoreCase = true) && msg.text.contains("live video", ignoreCase = true))
+                msg.text.contains("started live video", ignoreCase = true) ||
+                    msg.text.contains("stopped live video", ignoreCase = true) ||
+                    msg.text.contains("broadcasting live video", ignoreCase = true)
                 )
         }
         if (!videoNoticeInitialized) {
@@ -1762,6 +1810,23 @@ fun DirectChatScreen(
             viewModel.leaveVisibleStaffSessionIfNeeded(useExternalScope = true)
         }
     }
+    LaunchedEffect(isThisThreadTransmitting, isRecordingVoiceNote, suppressTypingBroadcast) {
+        viewModel.setRecordingPttActivity(
+            active = isThisThreadTransmitting || isRecordingVoiceNote,
+            suppressed = suppressTypingBroadcast
+        )
+    }
+    LaunchedEffect(playingVoiceMessageId, messages, suppressTypingBroadcast) {
+        val activeMsgId = playingVoiceMessageId
+        val isListeningToPeerClip = !activeMsgId.isNullOrBlank() &&
+            messages.firstOrNull { it.id == activeMsgId }?.let { msg ->
+                msg.senderId.isNotBlank() && msg.senderId != viewModel.currentUserId
+            } == true
+        viewModel.setListeningClipActivity(
+            active = isListeningToPeerClip,
+            suppressed = suppressTypingBroadcast
+        )
+    }
     val hasRemoteTypingEntry = thread?.typingByUserId?.any { (uid, _) ->
         uid.isNotBlank() && uid != viewModel.currentUserId
     } == true
@@ -1774,11 +1839,21 @@ fun DirectChatScreen(
             typingClockMs = System.currentTimeMillis()
         }
     }
-    val typingIndicatorLabel = thread?.formatTypingLabel(
+    val remoteSpeakerActivity = thisThreadRemoteSpeaker
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { speaker ->
+            DmLiveActivity(
+                type = DmLiveActivityType.RECORDING_PTT,
+                label = "$speaker is recording PTT..."
+            )
+        }
+    val liveHeaderActivity: DmLiveActivity? = remoteSpeakerActivity ?: thread?.formatLiveActivity(
         myUid = viewModel.currentUserId,
         nowMs = typingClockMs,
         nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
     )
+    val typingIndicatorLabel = liveHeaderActivity?.label
 
     LaunchedEffect(
         thread?.id,
@@ -1981,7 +2056,7 @@ fun DirectChatScreen(
         if (next) {
             val isUnlimitedStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
             if (!isUnlimitedStaffOrAdmin && LivePttSessionManager.hasAnotherActivePttSession(viewModel.threadId)) {
-                val activeLabel = LivePttSessionManager.activePeerName.value.ifBlank { "another chat" }
+                val activeLabel = LivePttSessionManager.activePttConflictPeerName(viewModel.threadId)
                 scope.launch {
                     snackbarHostState.showTopMessage(
                         "You are already in a PTT session ($activeLabel). Disconnect it first — regular users can only be in 1 PTT session at a time."
@@ -2121,6 +2196,7 @@ fun DirectChatScreen(
                             canUseGroupPtt = canUseGroupPtt,
                             isThisThreadTransmitting = isThisThreadTransmitting,
                             isVolumeDownPttEnabled = isVolumeDownPttEnabled,
+                            liveActivity = liveHeaderActivity,
                             showTopActionsPanel = showTopActionsPanel,
                             showQuickVolumeControl = showQuickVolumeControl,
                             onBack = { handleDmBack() },
@@ -2311,6 +2387,7 @@ fun DirectChatScreen(
                     subPttDisabled = subPttDisabled,
                     subMicDisabled = subMicDisabled,
                     typingIndicatorLabel = typingIndicatorLabel,
+                    liveActivity = liveHeaderActivity,
                     suppressTypingBroadcast = suppressTypingBroadcast,
                     isKeyboardOpen = isKeyboardOpen,
                     requiresGroupPttSelection = requiresGroupPttSelection,
@@ -2412,8 +2489,12 @@ fun DirectChatScreen(
                     )
                 }
 
-                // COMPACT LIVE VOICE CALL BAR (shown when voice call is live, listen-only, or connecting)
-                if (isInCall || isMicActive || isListenOnlyVoiceCall || (isConnectingCall && !isCamActive && watchingVideoUserId == null)) {
+                // COMPACT LIVE CALL BAR (only for video calls or initial connecting; active voice calls float in PersistentActiveSessionPill)
+                val showFloatingVoiceCallPillForThisDm = isAnyAppVoiceCallActive &&
+                    PrivateVoiceCallSessionManager.isVoiceCallActiveFor(viewModel.threadId)
+                if (!showFloatingVoiceCallPillForThisDm &&
+                    (isInCall || isMicActive || isListenOnlyVoiceCall || (isConnectingCall && !isCamActive && watchingVideoUserId == null))
+                ) {
                     DmCompactLiveCallBar(
                         otherName = otherName,
                         otherColorHex = otherColorHex,
@@ -2546,6 +2627,9 @@ fun DirectChatScreen(
                     },
                     onOpenViewOnceSnap = { snapMsg ->
                         activeViewOnceSnapMessage = snapMsg
+                    },
+                    onOpenQuickVideo = { videoMsg ->
+                        activeQuickVideoMessage = videoMsg
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -2709,6 +2793,18 @@ fun DirectChatScreen(
                     displayedSenderTier = myDisplayedStaffTier
                 )
             },
+            onSendQuickVideo = { chunk1, chunk2, durationSec ->
+                showQuickSnapCameraMenu = false
+                viewModel.sendQuickVideo(
+                    senderName = myEffectiveName,
+                    senderTier = myStaffTier,
+                    videoChunk1Base64 = chunk1,
+                    videoChunk2Base64 = chunk2,
+                    durationSec = durationSec,
+                    hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true),
+                    displayedSenderTier = myDisplayedStaffTier
+                )
+            },
             onDismiss = { showQuickSnapCameraMenu = false }
         )
     }
@@ -2727,6 +2823,13 @@ fun DirectChatScreen(
                     hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true)
                 )
             }
+        )
+    }
+
+    activeQuickVideoMessage?.let { videoMsg ->
+        com.example.ui.components.DmQuickVideoPlayerDialog(
+            message = videoMsg,
+            onDismiss = { activeQuickVideoMessage = null }
         )
     }
 
@@ -3319,11 +3422,11 @@ private fun DmChatPttSyncEffects(
                 hasOtherLiveListener = hasOtherLiveListener,
                 senderSelfVttOn = isMyPttVttOn || !isMyPttEnabled
             )
-        } else if (LivePttSessionManager.activeThreadId.value == currentThread.id &&
+        } else if (LivePttSessionManager.isThreadActiveOrConnected(currentThread.id) &&
             LivePttSessionManager.isListenOnlyMode.value &&
             !isMyLiveAudioListenOn
         ) {
-            LivePttSessionManager.disconnect(context)
+            LivePttSessionManager.disconnectThread(context, currentThread.id)
         }
     }
 
@@ -3674,6 +3777,7 @@ private fun DmChatModalsPartOne(
                     onSetReportTargetUser(targetUid to lpMember.displayName)
                 }
             } else null,
+            hasExternalSubWindowOpen = viewReportTarget != null || warningTarget != null,
             onDismiss = onDismissLongPressDmMember
         )
     }
@@ -4202,6 +4306,31 @@ private fun DmChatModalsPartTwo(
     }
 
     if (showPriorityChirpDialog && thread != null && !isGroup) {
+        val chirpContext = LocalContext.current
+        val chirpLimiterVersion by com.example.security.PriorityChirpRateLimiter.stateVersion.collectAsStateWithLifecycle()
+        var chirpClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(showPriorityChirpDialog) {
+            if (myStaffTier != StaffTier.ADMIN) {
+                viewModel.syncPriorityChirpQuota()
+            }
+            while (true) {
+                chirpClockMs = System.currentTimeMillis()
+                kotlinx.coroutines.delay(1000L)
+            }
+        }
+        val chirpQuotaStatus = remember(
+            myStaffTier,
+            viewModel.currentUserId,
+            chirpLimiterVersion,
+            chirpClockMs
+        ) {
+            if (myStaffTier == StaffTier.ADMIN) null
+            else com.example.security.PriorityChirpRateLimiter.getQuotaStatus(
+                context = chirpContext,
+                uid = viewModel.currentUserId,
+                nowMs = chirpClockMs
+            )
+        }
         val recipientDirEntry = directoryEntries.firstOrNull { it.userId == otherUid }
         val recipientOptedIn = thread.isPriorityChirpOptedIn(otherUid) ||
             (recipientDirEntry?.priorityChirpOptIn == true)
@@ -4213,6 +4342,7 @@ private fun DmChatModalsPartTwo(
             pointsBalance = userProfile.pointsBalance,
             isSending = isSending,
             isStaffFreePerks = myStaffTier.isStaff(),
+            quotaStatus = chirpQuotaStatus,
             onToggleMyThreadOptIn = { optIn -> viewModel.setPriorityChirpOptIn(optIn) },
             onSendPriorityChirp = { msg, cost ->
                 viewModel.sendPriorityBreakInChirp(
@@ -4221,7 +4351,8 @@ private fun DmChatModalsPartTwo(
                     messageText = msg,
                     pointsCost = cost,
                     displayedSenderTier = myDisplayedStaffTier,
-                    onInsufficientPoints = onOpenBuyPoints
+                    onInsufficientPoints = onOpenBuyPoints,
+                    onCloseDialog = onDismissPriorityChirp
                 )
             },
             onGoBuyPoints = onOpenBuyPoints,
@@ -4748,6 +4879,7 @@ private fun DmChatTopHeaderBar(
     canUseGroupPtt: Boolean,
     isThisThreadTransmitting: Boolean,
     isVolumeDownPttEnabled: Boolean,
+    liveActivity: DmLiveActivity? = null,
     showTopActionsPanel: Boolean,
     showQuickVolumeControl: Boolean,
     onBack: () -> Unit,
@@ -4885,70 +5017,85 @@ private fun DmChatTopHeaderBar(
                         .openReportUsernameBorder(if (!isGroup && !isVoxOfficial) otherUid else null)
                         .testTag("dm_header_username")
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (isVoxOfficial) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = SnapBlue.copy(alpha = 0.16f)
+                AnimatedContent(
+                    targetState = liveActivity,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                    },
+                    label = "dm_header_live_activity_transition"
+                ) { activeStatus ->
+                    if (activeStatus != null) {
+                        DmLiveActivityHeaderMicroBadge(
+                            activity = activeStatus,
+                            modifier = Modifier.testTag("dm_header_live_activity_badge")
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            if (isVoxOfficial) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = SnapBlue.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "OFFICIAL",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = SnapBlue,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            } else if (!isGroup && (otherTier == StaffTier.ADMIN || otherTier == StaffTier.SUPPORT)) {
+                                val roleTint = usernameColor(otherTier)
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = roleTint.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.8.dp, roleTint.copy(alpha = 0.45f)),
+                                    modifier = Modifier.testTag("dm_header_role_badge")
+                                ) {
+                                    Text(
+                                        text = if (otherTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = roleTint,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            val showOutgoingRingState = isOutgoingRinging ||
+                                (thread?.isOutgoingVoiceCallRingingFor(currentUserId) == true)
                             Text(
-                                text = "OFFICIAL",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                color = SnapBlue,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    } else if (!isGroup && (otherTier == StaffTier.ADMIN || otherTier == StaffTier.SUPPORT)) {
-                        val roleTint = usernameColor(otherTier)
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = roleTint.copy(alpha = 0.16f),
-                            border = BorderStroke(0.8.dp, roleTint.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("dm_header_role_badge")
-                        ) {
-                            Text(
-                                text = if (otherTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                color = roleTint,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                text = when {
+                                    isVoxOfficial && isAppStaff -> "Staff can chime in"
+                                    isVoxOfficial -> "Announcements"
+                                    showOutgoingRingState -> "Ringing…"
+                                    isListenOnlyVoiceCall -> "Live Call · Listen Only"
+                                    isInCall -> "Live Call"
+                                    isMutualPttActive -> "Live PTT"
+                                    isGroup -> "${thread?.participantIds?.size ?: 0} members"
+                                    otherHidingTrueOnline -> "Online"
+                                    else -> otherDisplayedStatus.label
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                color = when {
+                                    isVoxOfficial -> SnapBlue
+                                    showOutgoingRingState -> ModAmber
+                                    isInCall || isListenOnlyVoiceCall || isMutualPttActive -> SafetyEmerald
+                                    !isGroup && otherDisplayedStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                    !isGroup && otherDisplayedStatus == PresenceStatus.IDLE -> ModAmber
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    val showOutgoingRingState = isOutgoingRinging ||
-                        (thread?.isOutgoingVoiceCallRingingFor(currentUserId) == true)
-                    Text(
-                        text = when {
-                            isVoxOfficial && isAppStaff -> "Staff can chime in"
-                            isVoxOfficial -> "Announcements"
-                            showOutgoingRingState -> "Ringing…"
-                            isListenOnlyVoiceCall -> "Live Call · Listen Only"
-                            isInCall -> "Live Call"
-                            isMutualPttActive -> "Live PTT"
-                            isGroup -> "${thread?.participantIds?.size ?: 0} members"
-                            otherHidingTrueOnline -> "Online"
-                            else -> otherDisplayedStatus.label
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = when {
-                            isVoxOfficial -> SnapBlue
-                            showOutgoingRingState -> ModAmber
-                            isInCall || isListenOnlyVoiceCall || isMutualPttActive -> SafetyEmerald
-                            !isGroup && otherDisplayedStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
-                            !isGroup && otherDisplayedStatus == PresenceStatus.IDLE -> ModAmber
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -5291,6 +5438,7 @@ private fun DmMessagesAreaBox(
     canOpenQuickSnapCamera: Boolean = false,
     onOpenQuickSnapCamera: () -> Unit = {},
     onOpenViewOnceSnap: (DirectMessage) -> Unit = {},
+    onOpenQuickVideo: (DirectMessage) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -5632,8 +5780,9 @@ private fun DmMessagesAreaBox(
                                         },
                                         onOpenPhoto = onOpenPhoto,
                                         onOpenViewOnceSnap = { onOpenViewOnceSnap(msg) },
+                                        onOpenQuickVideo = { onOpenQuickVideo(msg) },
                                         onLongPressPhoto = {
-                                            if (!msg.isSystemNotice() && !msg.isViewOnceSnap() && msg.imageBase64.isNotBlank()) {
+                                            if (!msg.isSystemNotice() && !msg.isViewOnceSnap() && !msg.isQuickVideo() && msg.imageBase64.isNotBlank()) {
                                                 onLongPressPhoto(msg)
                                             }
                                         },
@@ -6074,7 +6223,10 @@ private fun DmChatTopBannersAndPanel(
                     viewModel.setPttVoiceToText(next)
                 },
                 onToggleLiveAudio = { next ->
-                    viewModel.setPttListenOnly(next)
+                    viewModel.setPttListenOnly(
+                        enabled = next,
+                        isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                    )
                 },
                 onToggleGroupDnd = { next ->
                     viewModel.setGroupPttDnd(next)
@@ -6866,6 +7018,7 @@ private fun DmChatBottomBar(
     subPttDisabled: Boolean,
     subMicDisabled: Boolean,
     typingIndicatorLabel: String?,
+    liveActivity: DmLiveActivity? = null,
     suppressTypingBroadcast: Boolean,
     isKeyboardOpen: Boolean,
     requiresGroupPttSelection: Boolean,
@@ -6941,20 +7094,44 @@ private fun DmChatBottomBar(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
+                val activityAccent = when (liveActivity?.type) {
+                    DmLiveActivityType.RECORDING_PTT -> LiveCoral
+                    DmLiveActivityType.LISTENING_CLIP -> VoiceCyan
+                    DmLiveActivityType.TYPING, null -> MaterialTheme.colorScheme.primary
+                }
+                val activityBg = when (liveActivity?.type) {
+                    DmLiveActivityType.RECORDING_PTT -> LiveCoral.copy(alpha = 0.14f)
+                    DmLiveActivityType.LISTENING_CLIP -> VoiceCyan.copy(alpha = 0.14f)
+                    DmLiveActivityType.TYPING, null -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
+                        .background(activityBg)
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag("dm_typing_indicator"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TypingIndicatorDots(color = MaterialTheme.colorScheme.primary)
+                    when (liveActivity?.type) {
+                        DmLiveActivityType.RECORDING_PTT -> Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Recording PTT",
+                            tint = activityAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        DmLiveActivityType.LISTENING_CLIP -> Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = "Listening to clip",
+                            tint = activityAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        DmLiveActivityType.TYPING, null -> TypingIndicatorDots(color = activityAccent)
+                    }
                     Text(
                         text = typingIndicatorLabel.orEmpty(),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = activityAccent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -7358,7 +7535,7 @@ private fun DmChatBottomBar(
                 )
 
                 val isStandaloneVttOnlyActive = thread != null &&
-                    !isMyPttEnabled &&
+                    (!isMyPttEnabled || isVolumeDownPttEnabled) &&
                     !isThisThreadLivePttConnected &&
                     !isThisThreadLivePttConnecting &&
                     ((isThisThreadTransmitting && isVoiceToTextOnlyTransmitting) || isThisThreadVttFinalizing)
@@ -7727,6 +7904,7 @@ private fun DmChatBottomBar(
                             }
                             val replyPreview = when {
                                 replyTarget.isViewOnceSnap() -> "View-once snap"
+                                replyTarget.isQuickVideo() -> "Video (${replyTarget.audioDurationSec.coerceIn(1L, 15L)}s)"
                                 replyTarget.text.isNotBlank() -> replyTarget.text.replace(Regex("\\s+"), " ").trim()
                                 replyTarget.hasVoiceNote() -> "Voice note (${replyTarget.audioDurationSec}s)"
                                 replyTarget.imageBase64.isNotBlank() -> "Photo"
@@ -7934,6 +8112,7 @@ private fun DmChatBottomBar(
                                             }
                                             val rSnippet = when {
                                                 activeReply.isViewOnceSnap() -> "View-once snap"
+                                                activeReply.isQuickVideo() -> "Video (${activeReply.audioDurationSec.coerceIn(1L, 15L)}s)"
                                                 activeReply.text.isNotBlank() -> activeReply.text.replace(Regex("\\s+"), " ").trim().take(48)
                                                 activeReply.hasVoiceNote() -> "Voice note"
                                                 activeReply.imageBase64.isNotBlank() -> "Photo"
@@ -8205,6 +8384,16 @@ private fun DmBottomPttControlsSection(
                         )
                         Button(
                             onClick = {
+                                val isUnlimitedStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                                if (!isUnlimitedStaffOrAdmin && LivePttSessionManager.hasAnotherActivePttSession(viewModel.threadId)) {
+                                    val activeLabel = LivePttSessionManager.activePttConflictPeerName(viewModel.threadId)
+                                    scope.launch {
+                                        snackbarHostState.showTopMessage(
+                                            "You are already in a PTT session ($activeLabel). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                                        )
+                                    }
+                                    return@Button
+                                }
                                 val micGranted = ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.RECORD_AUDIO
@@ -8212,7 +8401,11 @@ private fun DmBottomPttControlsSection(
                                 if (!micGranted) {
                                     onRequestMicPermissionFor("PTT")
                                 }
-                                viewModel.setPttEnabled(true, isAdmin = myStaffTier == StaffTier.ADMIN)
+                                viewModel.setPttEnabled(
+                                    enabled = true,
+                                    isAdmin = myStaffTier == StaffTier.ADMIN,
+                                    isStaffOrAdmin = isUnlimitedStaffOrAdmin
+                                )
                             },
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -8260,7 +8453,12 @@ private fun DmBottomPttControlsSection(
                             modifier = Modifier.weight(1f)
                         )
                         Button(
-                            onClick = { viewModel.setPttListenOnly(!isMyLiveAudioListenOn) },
+                            onClick = {
+                                viewModel.setPttListenOnly(
+                                    enabled = !isMyLiveAudioListenOn,
+                                    isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                                )
+                            },
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -8316,10 +8514,7 @@ private fun DmBottomPttControlsSection(
                     isMyPttEnabled &&
                     !isVttOnlyPttMode &&
                     (isThisThreadLivePttConnected || isThisThreadLivePttConnecting)
-                val hideBottomPttForVolumeDown = isVolumeDownPttEnabled &&
-                    isMyPttEnabled &&
-                    !isVttOnlyPttMode &&
-                    (isMutualPttActive || isThisThreadLivePttConnected || isThisThreadLivePttConnecting || isInCall)
+                val hideBottomPttForVolumeDown = isVolumeDownPttEnabled && isMyPttEnabled
                 val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
                 val showLiveVttTranscript = !isVolumeDownPttEnabled &&
                     (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
@@ -10255,6 +10450,7 @@ private fun DmMessageOptionsDialog(
 ) {
     val shareableText = when {
         targetMsg.isViewOnceSnap() -> "View-once snap from ${targetMsg.senderName}"
+        targetMsg.isQuickVideo() -> "Video (${targetMsg.audioDurationSec.coerceIn(1L, 15L)}s) from ${targetMsg.senderName}"
         targetMsg.text.isNotBlank() -> targetMsg.text.trim()
         targetMsg.hasVoiceNote() -> "Voice clip (${formatVoiceDuration(targetMsg.audioDurationSec)}) from ${targetMsg.senderName}"
         targetMsg.imageBase64.isNotBlank() -> "Photo message from ${targetMsg.senderName}"
@@ -10780,6 +10976,7 @@ private fun SnapChatMessageBlock(
     onToggleVoicePlay: () -> Unit,
     onOpenPhoto: (String) -> Unit,
     onOpenViewOnceSnap: () -> Unit = {},
+    onOpenQuickVideo: () -> Unit = {},
     onLongPressPhoto: () -> Unit = {},
     onTapSenderAvatar: (() -> Unit)? = null,
     isReactStripOpen: Boolean = false,
@@ -10813,7 +11010,9 @@ private fun SnapChatMessageBlock(
         val isScreenshot = message.isScreenshotNotice()
         val lowerText = message.text.lowercase()
         val isMissedVoiceCall = lowerText.contains("missed voice call")
-        val isVideoBroadcastNotice = lowerText.contains("broadcasting live video")
+        val isVideoBroadcastNotice = lowerText.contains("broadcasting live video") ||
+            lowerText.contains("started live video")
+        val isVideoStoppedNotice = lowerText.contains("stopped live video")
         val isVideoViewingNotice = lowerText.contains("is viewing") && lowerText.contains("live video")
         val isPttDisconnect = lowerText.contains("disconnected from push-to-talk")
         val isEntered = lowerText.endsWith("entered the chat")
@@ -10828,6 +11027,7 @@ private fun SnapChatMessageBlock(
             isMissedVoiceCall -> LiveCoral
             isScreenshot -> LiveCoral
             isVideoBroadcastNotice -> LiveCoral
+            isVideoStoppedNotice -> MaterialTheme.colorScheme.onSurfaceVariant
             isVideoViewingNotice -> VoiceCyan
             isPttDisconnect -> ModAmber
             isEntered -> SafetyEmerald
@@ -10839,6 +11039,7 @@ private fun SnapChatMessageBlock(
             isMissedVoiceCall -> Icons.Rounded.PhoneMissed
             isScreenshot -> Icons.Rounded.Screenshot
             isVideoBroadcastNotice -> Icons.Rounded.Videocam
+            isVideoStoppedNotice -> Icons.Rounded.VideocamOff
             isVideoViewingNotice -> Icons.Rounded.Visibility
             isPttDisconnect -> Icons.Rounded.RecordVoiceOver
             isEntered -> Icons.AutoMirrored.Rounded.Login
@@ -10850,6 +11051,7 @@ private fun SnapChatMessageBlock(
             isMissedVoiceCall -> "Missed voice call"
             isScreenshot -> "Screenshot taken"
             isVideoBroadcastNotice -> "Live video broadcast started"
+            isVideoStoppedNotice -> "Live video broadcast stopped"
             isVideoViewingNotice -> "Live video viewer notification"
             isPttDisconnect -> "Push-to-Talk disconnected"
             isEntered -> "Entered chat"
@@ -10995,7 +11197,8 @@ private fun SnapChatMessageBlock(
         usernameColor(tier, userId = message.senderId)
     }
     val isViewOnceSnap = message.isViewOnceSnap()
-    val snapBitmap = if (isViewOnceSnap) null else rememberBase64ImageBitmap(message.imageBase64)
+    val isQuickVideo = message.isQuickVideo()
+    val snapBitmap = if (isViewOnceSnap || isQuickVideo) null else rememberBase64ImageBitmap(message.imageBase64)
     val hasVoice = message.hasVoiceNote()
     val isStandaloneThumbsUp = message.isStandaloneThumbsUp()
     val groupedReactions = remember(message.reactionsByUserId) { message.groupedReactions() }
@@ -11401,6 +11604,82 @@ private fun SnapChatMessageBlock(
                                 }
                             }
                         }
+                    } else if (isQuickVideo) {
+                        val bubbleCtx = LocalContext.current
+                        var videoThumb by remember(message.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                        LaunchedEffect(message.id) {
+                            videoThumb = com.example.media.DmQuickVideoHelper.loadVideoThumbnail(
+                                context = bubbleCtx,
+                                cacheKey = message.id.ifBlank { "vid_${message.imageBase64.hashCode()}" },
+                                base64Payload = message.quickVideoBase64()
+                            )
+                        }
+                        val durSec = message.audioDurationSec.coerceIn(1L, 15L)
+                        Box(
+                            modifier = Modifier
+                                .width(196.dp)
+                                .height(146.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF10131C))
+                                .clickable(onClick = onOpenQuickVideo)
+                                .testTag("dm_quick_video_card_${message.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val thumb = videoThumb
+                            if (thumb != null) {
+                                Image(
+                                    bitmap = thumb.asImageBitmap(),
+                                    contentDescription = "Video thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.28f))
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.65f),
+                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.88f)),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = SnapBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "0:%02d".format(durSec),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     } else if (snapBitmap != null) {
                         Box(
                             modifier = Modifier
@@ -11579,7 +11858,7 @@ private fun SnapChatMessageBlock(
                             text = message.text.trim(),
                             fontSize = 36.sp
                         )
-                    } else if (!isViewOnceSnap && message.text.isNotBlank()) {
+                    } else if (!isViewOnceSnap && !isQuickVideo && message.text.isNotBlank()) {
                         val isVttPrefixed = message.text.startsWith("🎙️ ") || message.text.startsWith("🎙 ")
                         if (isVttPrefixed) {
                             val cleanVttBody = message.text
@@ -11966,15 +12245,80 @@ private fun DmEmojiReactStrip(
 }
 
 @Composable
+private fun DmLiveActivityHeaderMicroBadge(
+    activity: DmLiveActivity,
+    modifier: Modifier = Modifier
+) {
+    val accent = when (activity.type) {
+        DmLiveActivityType.RECORDING_PTT -> LiveCoral
+        DmLiveActivityType.LISTENING_CLIP -> VoiceCyan
+        DmLiveActivityType.TYPING -> SafetyEmerald
+    }
+    val pulseTransition = rememberInfiniteTransition(label = "dm_header_activity_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 620),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dm_header_activity_alpha"
+    )
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.42f)),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            when (activity.type) {
+                DmLiveActivityType.RECORDING_PTT -> Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Recording PTT",
+                    tint = accent.copy(alpha = pulseAlpha),
+                    modifier = Modifier.size(11.dp)
+                )
+                DmLiveActivityType.LISTENING_CLIP -> Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = "Listening to clip",
+                    tint = accent.copy(alpha = pulseAlpha),
+                    modifier = Modifier.size(11.dp)
+                )
+                DmLiveActivityType.TYPING -> TypingIndicatorDots(
+                    color = accent,
+                    dotSizeDp = 3.5f
+                )
+            }
+            Text(
+                text = activity.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp
+                ),
+                color = accent,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun TypingIndicatorDots(
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    dotSizeDp: Float = 6f
 ) {
     val transition = rememberInfiniteTransition(label = "dm_typing_dots")
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (dotSizeDp < 5f) 2.dp else 3.dp)
     ) {
         repeat(3) { index ->
             val dotAlpha by transition.animateFloat(
@@ -11989,7 +12333,7 @@ private fun TypingIndicatorDots(
             )
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(dotSizeDp.dp)
                     .clip(CircleShape)
                     .background(color.copy(alpha = dotAlpha))
             )

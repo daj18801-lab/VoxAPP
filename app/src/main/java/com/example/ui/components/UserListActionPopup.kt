@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -225,6 +226,7 @@ fun UserListLongPressMenuDialog(
     isTargetBlocked: Boolean = false,
     onBlockToggle: (() -> Unit)? = null,
     onReportUser: (() -> Unit)? = null,
+    hasExternalSubWindowOpen: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val staffQuickActions = LocalStaffUserQuickActions.current
@@ -257,7 +259,7 @@ fun UserListLongPressMenuDialog(
                     badgeText = if (openReportCount > 0) "$openReportCount" else null,
                     testTag = "user_list_popup_view_report",
                     onClick = {
-                        onDismiss()
+                        if (!showFullStaffControls) onDismiss()
                         onViewReport()
                     }
                 )
@@ -272,7 +274,7 @@ fun UserListLongPressMenuDialog(
                     tint = ModAmber,
                     testTag = "user_list_popup_send_warning",
                     onClick = {
-                        onDismiss()
+                        if (!showFullStaffControls) onDismiss()
                         onSendWarning()
                     }
                 )
@@ -370,31 +372,35 @@ fun UserListLongPressMenuDialog(
         }
     }
 
+    val adminScrollState = rememberScrollState()
+    val isSubWindowOpen = hasExternalSubWindowOpen || (staffQuickActions?.hasActiveSubWindow == true)
+
+    if (!isSubWindowOpen) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            shadowElevation = 18.dp,
+            shadowElevation = 14.dp,
             border = BorderStroke(
                 1.dp,
-                panelAccent.copy(alpha = 0.30f)
+                panelAccent.copy(alpha = 0.28f)
             ),
             modifier = Modifier
-                .fillMaxWidth(if (hasElevatedPanel) 0.92f else 0.86f)
-                .widthIn(max = if (hasElevatedPanel) 420.dp else 340.dp)
-                .padding(vertical = 10.dp)
+                .fillMaxWidth(if (hasElevatedPanel) 0.89f else 0.84f)
+                .widthIn(max = if (hasElevatedPanel) 370.dp else 318.dp)
+                .padding(vertical = 8.dp)
                 .testTag("user_list_long_press_popup")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 // Header: Avatar + Colored Username + Role/Last-Seen + Close Button
                 Row(
@@ -406,23 +412,25 @@ fun UserListLongPressMenuDialog(
                         colorHex = targetColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 38.dp,
+                        size = 34.dp,
                         photoBase64 = targetPhotoBase64,
                         userId = targetUserId
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = targetDisplayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 color = usernameColor(
                                     targetTier,
                                     isRoomLeader = isTargetRoomLeader,
@@ -443,7 +451,7 @@ fun UserListLongPressMenuDialog(
                             ).joinToString(" · ")
                             Text(
                                 text = combinedSubtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -453,20 +461,20 @@ fun UserListLongPressMenuDialog(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(36.dp)
                             .testTag("user_list_popup_close_button")
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Close user menu",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -493,70 +501,83 @@ fun UserListLongPressMenuDialog(
                     else -> Icons.Rounded.PersonAdd
                 }
                 val friendEnabled = !friendAccepted && !friendOutgoing
-                Row(
+                val giftController = LocalMinutePackGiftController.current
+                val showGiftAction = giftController != null &&
+                    targetUserId.isNotBlank() &&
+                    targetUserId != currentUserId
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    UserListPopupCompactTile(
-                        icon = friendIcon,
-                        label = friendLabel,
-                        tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                        enabled = friendEnabled,
-                        testTag = "user_list_popup_add_friend",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            if (friendIncoming && friendship != null) {
-                                onAcceptFriendRequest(friendship)
-                            } else if (!friendAccepted && !friendOutgoing) {
-                                onAddFriend()
-                            }
-                            onDismiss()
-                        }
-                    )
-                    UserListPopupCompactTile(
-                        icon = Icons.Rounded.Mail,
-                        label = "Message",
-                        tint = VoiceCyan,
-                        enabled = true,
-                        testTag = "user_list_popup_private_message",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onPrivateMessage()
-                        }
-                    )
-                    val giftController = LocalMinutePackGiftController.current
-                    if (giftController != null && targetUserId.isNotBlank() && targetUserId != currentUserId) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         UserListPopupCompactTile(
-                            icon = Icons.Rounded.CardGiftcard,
-                            label = "Gift",
-                            tint = ModAmber,
+                            icon = friendIcon,
+                            label = friendLabel,
+                            tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            enabled = friendEnabled,
+                            testTag = "user_list_popup_add_friend",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                if (friendIncoming && friendship != null) {
+                                    onAcceptFriendRequest(friendship)
+                                } else if (!friendAccepted && !friendOutgoing) {
+                                    onAddFriend()
+                                }
+                                onDismiss()
+                            }
+                        )
+                        UserListPopupCompactTile(
+                            icon = Icons.Rounded.Mail,
+                            label = "Message",
+                            tint = VoiceCyan,
                             enabled = true,
-                            testTag = "user_list_popup_gift_user",
+                            testTag = "user_list_popup_private_message",
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 onDismiss()
-                                giftController.onOpenGiftForUser(
-                                    MinutePackGiftTarget(
-                                        userId = targetUserId,
-                                        displayName = targetDisplayName
-                                    )
-                                )
+                                onPrivateMessage()
                             }
                         )
                     }
-                    UserListPopupCompactTile(
-                        icon = Icons.Rounded.Person,
-                        label = "Profile",
-                        tint = MaterialTheme.colorScheme.primary,
-                        enabled = true,
-                        testTag = "user_list_popup_view_profile",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onViewProfile()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (showGiftAction) {
+                            UserListPopupCompactTile(
+                                icon = Icons.Rounded.CardGiftcard,
+                                label = "Gift",
+                                tint = ModAmber,
+                                enabled = true,
+                                testTag = "user_list_popup_gift_user",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onDismiss()
+                                    giftController.onOpenGiftForUser(
+                                        MinutePackGiftTarget(
+                                            userId = targetUserId,
+                                            displayName = targetDisplayName
+                                        )
+                                    )
+                                }
+                            )
                         }
-                    )
+                        UserListPopupCompactTile(
+                            icon = Icons.Rounded.Person,
+                            label = "Profile",
+                            tint = MaterialTheme.colorScheme.primary,
+                            enabled = true,
+                            testTag = "user_list_popup_view_profile",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onDismiss()
+                                onViewProfile()
+                            }
+                        )
+                    }
                 }
 
                 // Elevated Controls Section: Unified Segmented Tabs for Admin/Staff, or Clean List for Room Admin
@@ -567,6 +588,7 @@ fun UserListLongPressMenuDialog(
                         staffSnapshot = staffSnapshot,
                         onDismissParent = onDismiss,
                         compact = true,
+                        scrollState = adminScrollState,
                         leadingTabTitle = if (hasModControls) "Room" else null,
                         leadingTabBadgeCount = openReportCount,
                         leadingTabActions = roomModActionItems
@@ -617,6 +639,7 @@ fun UserListLongPressMenuDialog(
                         Text(
                             text = "SAFETY",
                             style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp
                             ),
@@ -624,49 +647,43 @@ fun UserListLongPressMenuDialog(
                             modifier = Modifier.padding(start = 2.dp)
                         )
                     }
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (onReportUser != null) {
-                            AdminControlActionRow(
-                                item = AdminControlActionItem(
-                                    label = "Report User",
-                                    subtitle = "Report harassment, spam, or rule violations",
-                                    icon = Icons.Rounded.Flag,
-                                    tint = ModAmber,
-                                    testTag = "user_list_popup_report_user",
-                                    onClick = {
-                                        onDismiss()
-                                        onReportUser()
-                                    }
-                                )
+                            UserListPopupCompactTile(
+                                icon = Icons.Rounded.Flag,
+                                label = "Report User",
+                                tint = ModAmber,
+                                enabled = true,
+                                testTag = "user_list_popup_report_user",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onDismiss()
+                                    onReportUser()
+                                }
                             )
                         }
                         if (effectiveBlockToggle != null) {
-                            AdminControlActionRow(
-                                item = AdminControlActionItem(
-                                    label = if (effectiveIsTargetBlocked) "Unblock User" else "Block User",
-                                    subtitle = if (effectiveIsTargetBlocked) {
-                                        "Allow messages from this member again"
-                                    } else {
-                                        "Hide messages and block private chats"
-                                    },
-                                    icon = Icons.Rounded.Block,
-                                    tint = if (effectiveIsTargetBlocked) SafetyEmerald else LiveCoral,
-                                    isDestructive = !effectiveIsTargetBlocked,
-                                    testTag = "user_list_popup_block",
-                                    onClick = {
-                                        onDismiss()
-                                        effectiveBlockToggle()
-                                    }
-                                )
+                            UserListPopupCompactTile(
+                                icon = Icons.Rounded.Block,
+                                label = if (effectiveIsTargetBlocked) "Unblock User" else "Block User",
+                                tint = if (effectiveIsTargetBlocked) SafetyEmerald else LiveCoral,
+                                enabled = true,
+                                testTag = "user_list_popup_block",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onDismiss()
+                                    effectiveBlockToggle()
+                                }
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -677,10 +694,18 @@ fun StaffUserQuickControlsSection(
     onDismissParent: () -> Unit,
     sectionTitle: String? = null,
     compact: Boolean = false,
+    scrollState: ScrollState = rememberScrollState(),
+    preserveParentOnSubWindow: Boolean = true,
     leadingTabTitle: String? = null,
     leadingTabBadgeCount: Int = 0,
     leadingTabActions: List<AdminControlActionItem> = emptyList()
 ) {
+    fun openSubWindow(action: () -> Unit) {
+        if (!preserveParentOnSubWindow) {
+            onDismissParent()
+        }
+        action()
+    }
     val isAdmin = staffQuickActions.isAdmin
     val sectionAccent = if (isAdmin) {
         usernameColor(StaffTier.ADMIN)
@@ -698,8 +723,7 @@ fun StaffUserQuickControlsSection(
                 badgeText = if (staffSnapshot.fileReportCount > 0) "${staffSnapshot.fileReportCount}" else null,
                 testTag = "user_list_popup_notes",
                 onClick = {
-                    onDismissParent()
-                    staffQuickActions.openUserFileNotes(staffSnapshot)
+                    openSubWindow { staffQuickActions.openUserFileNotes(staffSnapshot) }
                 }
             )
         )
@@ -711,8 +735,7 @@ fun StaffUserQuickControlsSection(
                 tint = VoiceCyan,
                 testTag = "user_list_popup_activity_peek",
                 onClick = {
-                    onDismissParent()
-                    staffQuickActions.openActivityLimitPeek(staffSnapshot)
+                    openSubWindow { staffQuickActions.openActivityLimitPeek(staffSnapshot) }
                 }
             )
         )
@@ -725,8 +748,7 @@ fun StaffUserQuickControlsSection(
                     tint = SafetyEmerald,
                     testTag = "user_list_popup_current_sessions",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openUserCurrentSessions(staffSnapshot)
+                        openSubWindow { staffQuickActions.openUserCurrentSessions(staffSnapshot) }
                     }
                 )
             )
@@ -738,8 +760,7 @@ fun StaffUserQuickControlsSection(
                     tint = VoiceCyan,
                     testTag = "user_list_popup_view_dms_invisible",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openInvisibleUserDms(staffSnapshot)
+                        openSubWindow { staffQuickActions.openInvisibleUserDms(staffSnapshot) }
                     }
                 )
             )
@@ -751,8 +772,7 @@ fun StaffUserQuickControlsSection(
                     tint = usernameColor(StaffTier.ADMIN),
                     testTag = "user_list_popup_admin_history_lookup",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openAdminHistoryLookup(staffSnapshot)
+                        openSubWindow { staffQuickActions.openAdminHistoryLookup(staffSnapshot) }
                     }
                 )
             )
@@ -770,8 +790,7 @@ fun StaffUserQuickControlsSection(
                         tint = ModAmber,
                         testTag = "user_list_popup_features_timers",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                            openSubWindow { staffQuickActions.openFeatureRestrictions(staffSnapshot) }
                         }
                     )
                 )
@@ -799,8 +818,7 @@ fun StaffUserQuickControlsSection(
                     tint = ModAmber,
                     testTag = "user_list_popup_send_alert",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSendAlert(staffSnapshot)
+                        openSubWindow { staffQuickActions.openSendAlert(staffSnapshot) }
                     }
                 )
             )
@@ -814,8 +832,7 @@ fun StaffUserQuickControlsSection(
                         isDestructive = true,
                         testTag = "user_list_popup_force_disconnect",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                            openSubWindow { staffQuickActions.openForceDisconnectSession(staffSnapshot) }
                         }
                     )
                 )
@@ -830,8 +847,7 @@ fun StaffUserQuickControlsSection(
                         tint = ModAmber,
                         testTag = "user_list_popup_request_biz_approval",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openSupportBusinessApproval(staffSnapshot)
+                            openSubWindow { staffQuickActions.openSupportBusinessApproval(staffSnapshot) }
                         }
                     )
                 )
@@ -844,8 +860,7 @@ fun StaffUserQuickControlsSection(
                         tint = ModAmber,
                         testTag = "user_list_popup_features_timers",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openFeatureRestrictions(staffSnapshot)
+                            openSubWindow { staffQuickActions.openFeatureRestrictions(staffSnapshot) }
                         }
                     )
                 )
@@ -876,8 +891,7 @@ fun StaffUserQuickControlsSection(
                         isDestructive = true,
                         testTag = "user_list_popup_request_suspend",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openSupportRequestSuspension(staffSnapshot)
+                            openSubWindow { staffQuickActions.openSupportRequestSuspension(staffSnapshot) }
                         }
                     )
                 )
@@ -892,8 +906,7 @@ fun StaffUserQuickControlsSection(
                         isDestructive = true,
                         testTag = "user_list_popup_force_disconnect",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openForceDisconnectSession(staffSnapshot)
+                            openSubWindow { staffQuickActions.openForceDisconnectSession(staffSnapshot) }
                         }
                     )
                 )
@@ -906,8 +919,7 @@ fun StaffUserQuickControlsSection(
                     tint = VoiceCyan,
                     testTag = "user_list_popup_send_to_room",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSendToRoom(staffSnapshot)
+                        openSubWindow { staffQuickActions.openSendToRoom(staffSnapshot) }
                     }
                 )
             )
@@ -924,8 +936,7 @@ fun StaffUserQuickControlsSection(
                     tint = MaterialTheme.colorScheme.primary,
                     testTag = "user_list_popup_rename_edit",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openEditUser(staffSnapshot)
+                        openSubWindow { staffQuickActions.openEditUser(staffSnapshot) }
                     }
                 )
             )
@@ -937,8 +948,7 @@ fun StaffUserQuickControlsSection(
                     tint = VoiceCyan,
                     testTag = "user_list_popup_send_to_room",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSendToRoom(staffSnapshot)
+                        openSubWindow { staffQuickActions.openSendToRoom(staffSnapshot) }
                     }
                 )
             )
@@ -950,8 +960,7 @@ fun StaffUserQuickControlsSection(
                     tint = SafetyEmerald,
                     testTag = "user_list_popup_send_to_support",
                     onClick = {
-                        onDismissParent()
-                        staffQuickActions.openSendToSupport(staffSnapshot)
+                        openSubWindow { staffQuickActions.openSendToSupport(staffSnapshot) }
                     }
                 )
             )
@@ -1001,8 +1010,7 @@ fun StaffUserQuickControlsSection(
                         isDestructive = true,
                         testTag = "user_list_popup_remove_business",
                         onClick = {
-                            onDismissParent()
-                            staffQuickActions.openRevokeBusiness(staffSnapshot)
+                            openSubWindow { staffQuickActions.openRevokeBusiness(staffSnapshot) }
                         }
                     )
                 )
@@ -1066,7 +1074,12 @@ fun StaffUserQuickControlsSection(
     }
 
     val defaultTabId = if (hasLeadingTab) "room" else "inspect"
-    var selectedTabId by remember(staffSnapshot.userId, hasLeadingTab) { mutableStateOf(defaultTabId) }
+    val storedTabId = staffQuickActions.lastSelectedTabByUserId[staffSnapshot.userId]
+    var selectedTabId by remember(staffSnapshot.userId, hasLeadingTab) {
+        mutableStateOf(
+            if (storedTabId != null && tabs.any { it.id == storedTabId }) storedTabId else defaultTabId
+        )
+    }
     if (tabs.none { it.id == selectedTabId }) {
         selectedTabId = tabs.first().id
     }
@@ -1111,7 +1124,10 @@ fun StaffUserQuickControlsSection(
             tabs = tabs,
             selectedTabId = selectedTabId,
             accentColor = sectionAccent,
-            onSelectTab = { selectedTabId = it }
+            onSelectTab = { nextTab ->
+                selectedTabId = nextTab
+                staffQuickActions.lastSelectedTabByUserId[staffSnapshot.userId] = nextTab
+            }
         )
 
         val displayedActions = when (selectedTabId) {
@@ -1126,7 +1142,7 @@ fun StaffUserQuickControlsSection(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 128.dp, max = 285.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
         } else {
             Modifier.fillMaxWidth()
         }
@@ -1151,59 +1167,52 @@ fun StaffUserReportsDialog(
     reports: List<SafetyReport>,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    val reportAccent = if (reports.isNotEmpty()) LiveCoral else ModAmber
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            EnableVolumeDownPttInDialog()
-            Icon(
-                imageVector = Icons.Rounded.Flag,
-                contentDescription = "Open safety reports",
-                tint = if (reports.isNotEmpty()) LiveCoral else ModAmber
-            )
-        },
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Open Reports · $targetName",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (reports.isEmpty()) {
-                        "No open safety reports"
-                    } else {
-                        "${reports.size} open report${if (reports.size == 1) "" else "s"} pending review"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (reports.isNotEmpty()) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
+        maxWidth = 356.dp,
+        accentBorderColor = reportAccent
+    ) {
+        VoxCompactDialogHeader(
+            title = "Open Reports · $targetName",
+            subtitle = if (reports.isEmpty()) {
+                "No open safety reports"
+            } else {
+                "${reports.size} open report${if (reports.size == 1) "" else "s"} pending review"
+            },
+            icon = Icons.Rounded.Flag,
+            accentColor = reportAccent,
+            onDismiss = onDismiss
+        )
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
             if (reports.isEmpty()) {
                 Text(
                     text = "$targetName does not currently have any open safety reports.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp)
+                        .heightIn(max = 290.dp)
                         .testTag("staff_user_open_reports_list"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(reports, key = { it.id.ifBlank { "${it.reporterId}_${it.createdAt?.seconds ?: 0L}" } }) { report ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = LiveCoral.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1213,7 +1222,7 @@ fun StaffUserReportsDialog(
                                     Text(
                                         text = report.categoryEnum().label,
                                         style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontWeight = FontWeight.Bold,
                                         color = LiveCoral
                                     )
                                     Text(
@@ -1240,16 +1249,14 @@ fun StaffUserReportsDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("staff_user_reports_close_button")
-            ) {
-                Text("Close")
-            }
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = null,
+            confirmLabel = "Close",
+            confirmTestTag = "staff_user_reports_close_button",
+            onConfirm = onDismiss
+        )
+    }
 }
 
 private val QUICK_WARNING_PRESETS = listOf(
@@ -1270,88 +1277,94 @@ fun StaffSendWarningDialog(
 ) {
     var messageDraft by remember { mutableStateOf("") }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            EnableVolumeDownPttInDialog()
-            Icon(
-                imageVector = Icons.Rounded.Warning,
-                contentDescription = "Send official warning",
-                tint = ModAmber
-            )
-        },
-        title = {
-            Text(
-                text = "Send Warning to $targetName",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "This sends an official warning banner directly to $targetName.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        "Respectful" to QUICK_WARNING_PRESETS[0],
-                        "Harassment" to QUICK_WARNING_PRESETS[1],
-                        "No Spam" to QUICK_WARNING_PRESETS[2],
-                        "Final Warning" to QUICK_WARNING_PRESETS[3]
-                    ).forEach { (chipLabel, presetText) ->
-                        FilterChip(
-                            selected = messageDraft == presetText,
-                            onClick = { messageDraft = presetText },
-                            label = { Text(chipLabel) },
-                            modifier = Modifier.testTag("warning_preset_${chipLabel.lowercase().replace(" ", "_")}")
-                        )
+        maxWidth = 356.dp,
+        accentBorderColor = ModAmber
+    ) {
+        VoxCompactDialogHeader(
+            title = "Warn · $targetName",
+            subtitle = "Sends an official warning banner directly to user",
+            icon = Icons.Rounded.Warning,
+            accentColor = ModAmber,
+            onDismiss = onDismiss
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                listOf(
+                    "Respectful" to QUICK_WARNING_PRESETS[0],
+                    "Harassment" to QUICK_WARNING_PRESETS[1],
+                    "No Spam" to QUICK_WARNING_PRESETS[2],
+                    "Final Warning" to QUICK_WARNING_PRESETS[3]
+                ).forEach { (chipLabel, presetText) ->
+                    val picked = messageDraft == presetText
+                    Surface(
+                        onClick = { messageDraft = presetText },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (picked) ModAmber.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            if (picked) ModAmber else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .testTag("warning_preset_${chipLabel.lowercase().replace(" ", "_")}")
+                    ) {
+                        androidx.compose.foundation.layout.Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (picked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-                OutlinedTextField(
-                    value = messageDraft,
-                    onValueChange = { messageDraft = it.take(360) },
-                    label = { Text("Warning Message") },
-                    placeholder = { Text("Enter the warning message for $targetName…") },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("staff_send_warning_input")
-                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val clean = messageDraft.trim()
-                    if (clean.isNotEmpty()) {
-                        onSendWarning(clean)
-                        onDismiss()
-                    }
-                },
-                enabled = messageDraft.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ModAmber,
-                    contentColor = Color.Black
-                ),
-                modifier = Modifier.testTag("staff_confirm_send_warning_button")
-            ) {
-                Text("Send Warning", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            OutlinedTextField(
+                value = messageDraft,
+                onValueChange = { messageDraft = it.take(360) },
+                label = { Text("Warning Message", fontSize = 11.5.sp) },
+                placeholder = { Text("Enter the warning message for $targetName…", fontSize = 12.sp) },
+                minLines = 2,
+                maxLines = 4,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("staff_send_warning_input")
+            )
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = "Send Warning",
+            confirmEnabled = messageDraft.trim().isNotEmpty(),
+            confirmContainerColor = ModAmber,
+            confirmContentColor = Color.Black,
+            confirmTestTag = "staff_confirm_send_warning_button",
+            onConfirm = {
+                val clean = messageDraft.trim()
+                if (clean.isNotEmpty()) {
+                    onSendWarning(clean)
+                    onDismiss()
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1365,7 +1378,7 @@ private fun UserListPopupCompactTile(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(9.dp),
         color = if (enabled) {
             tint.copy(alpha = 0.10f)
         } else {
@@ -1376,15 +1389,15 @@ private fun UserListPopupCompactTile(
             if (enabled) tint.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         ),
         modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1392,19 +1405,22 @@ private fun UserListPopupCompactTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

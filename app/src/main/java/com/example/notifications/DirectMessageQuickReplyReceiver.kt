@@ -37,6 +37,11 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
             return
         }
 
+        if (intent.action == DirectMessageNotificationHelper.ACTION_REJECT_INCOMING_VOICE_CALL) {
+            handleRejectIncomingVoiceCall(context, threadId)
+            return
+        }
+
         val remoteInput = RemoteInput.getResultsFromIntent(intent) ?: return
         val replyText = remoteInput.getCharSequence(DirectMessageNotificationHelper.KEY_QUICK_REPLY_TEXT)
             ?.toString()
@@ -192,6 +197,36 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 }
             } catch (err: Throwable) {
                 Log.w(TAG, "Failed to dismiss & mark read for thread $threadId", err)
+            } finally {
+                runCatching { pendingResult.finish() }
+            }
+        }
+    }
+
+    private fun handleRejectIncomingVoiceCall(context: Context, threadId: String) {
+        val appContext = context.applicationContext
+        runCatching { com.example.media.CallRingtoneEngine.stopIncomingRing() }
+        DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, threadId)
+
+        val pendingResult = goAsync()
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Suppressed incoming voice call reject error", throwable)
+            runCatching { pendingResult.finish() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
+            try {
+                withTimeoutOrNull(8_000L) {
+                    val uid = Firebase.auth.currentUser?.uid
+                    if (uid.isNullOrBlank()) return@withTimeoutOrNull
+                    val databaseId = appContext.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    val snap = db.collection("directThreads").document(threadId).get().await()
+                    val thread = snap.toObject(DirectThread::class.java)?.copy(id = snap.id)
+                        ?: return@withTimeoutOrNull
+                    com.example.data.VoxStageRepository(appContext).rejectDirectThreadVoiceCall(thread)
+                }
+            } catch (err: Throwable) {
+                Log.w(TAG, "Failed to reject incoming voice call for thread $threadId", err)
             } finally {
                 runCatching { pendingResult.finish() }
             }

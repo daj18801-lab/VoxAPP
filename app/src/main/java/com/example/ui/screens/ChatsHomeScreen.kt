@@ -307,6 +307,7 @@ fun ChatsHomeScreen(
     onRemoveDirectThread: (DirectThread) -> Unit = {},
     onConnectPttForThread: (DirectThread) -> Unit = {},
     onDisconnectPttForThread: (DirectThread) -> Unit = {},
+    onStartVoiceCallForThread: (DirectThread) -> Unit = {},
     onEndVoiceCall: (DirectThread) -> Unit = {},
     openSafetyReports: List<SafetyReport> = emptyList(),
     pendingBanRequestUserIds: Set<String> = emptySet(),
@@ -463,11 +464,14 @@ fun ChatsHomeScreen(
         .collectAsStateWithLifecycle()
     val unreadPostActivityCount by com.example.notifications.DirectMessageNotificationHelper.unreadPostActivityCount
         .collectAsStateWithLifecycle()
+    val clearedChirpsByThreadId by com.example.notifications.DirectMessageNotificationHelper.clearedChirpsByThreadId
+        .collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         StoryViewTracker.load(context)
     }
     LaunchedEffect(currentUserId) {
         com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
+        com.example.notifications.DirectMessageNotificationHelper.loadClearedChirpsForUser(context, currentUserId)
     }
     LaunchedEffect(showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
         if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
@@ -495,6 +499,7 @@ fun ChatsHomeScreen(
     var confirmRemoveDmThread by remember { mutableStateOf<DirectThread?>(null) }
     var swipedOpenThreadId by remember { mutableStateOf<String?>(null) }
     var pendingPttMicThread by remember { mutableStateOf<DirectThread?>(null) }
+    var pendingVoiceCallMicThread by remember { mutableStateOf<DirectThread?>(null) }
     // Support Desk state & dialogs (moved from Discovery into main Chat tab)
     var supportSubFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Open, 2=Resolved, 3=Staff
     var showCreateTicketDialog by remember { mutableStateOf(false) }
@@ -636,12 +641,17 @@ fun ChatsHomeScreen(
         pendingPttMicThread = null
         val pendingVtt = pendingVolumeVttMicThread
         pendingVolumeVttMicThread = null
+        val pendingCall = pendingVoiceCallMicThread
+        pendingVoiceCallMicThread = null
         if (granted) {
             if (pendingPtt != null) {
                 onConnectPttForThread(pendingPtt)
             }
             if (pendingVtt != null) {
                 selectThreadForVolumeDownVtt(pendingVtt)
+            }
+            if (pendingCall != null) {
+                onStartVoiceCallForThread(pendingCall)
             }
         }
     }
@@ -2143,11 +2153,16 @@ fun ChatsHomeScreen(
                             }
                         } else {
                             val voxOfficialThreads = filteredThreads.filter { it.voxOfficial }
-                            val priorityThreads = filteredThreads.filter {
-                                !it.voxOfficial && it.hasActivePriorityChirpFor(currentUserId)
-                            }
+                            fun hasActivePriorityChirpForMe(t: DirectThread): Boolean =
+                                !t.voxOfficial &&
+                                    t.hasActivePriorityChirpFor(currentUserId) &&
+                                    !com.example.notifications.DirectMessageNotificationHelper.isPriorityChirpClearedLocally(
+                                        clearedMap = clearedChirpsByThreadId,
+                                        thread = t
+                                    )
+                            val priorityThreads = filteredThreads.filter { hasActivePriorityChirpForMe(it) }
                             val regularThreads = filteredThreads.filter {
-                                !it.voxOfficial && !it.hasActivePriorityChirpFor(currentUserId)
+                                !it.voxOfficial && !hasActivePriorityChirpForMe(it)
                             }
 
                             if (voxOfficialThreads.isNotEmpty()) {
@@ -2239,6 +2254,11 @@ fun ChatsHomeScreen(
                                                 if (swipedOpenThreadId != null) {
                                                     swipedOpenThreadId = null
                                                 } else {
+                                                    com.example.notifications.DirectMessageNotificationHelper.clearChirpForThread(
+                                                        context = context,
+                                                        userId = currentUserId,
+                                                        thread = thread
+                                                    )
                                                     onOpenThread(thread.id)
                                                 }
                                             },
@@ -2289,17 +2309,14 @@ fun ChatsHomeScreen(
                                             t.isOtherPttEnabled(currentUserId)
                                         )
 
-                            fun hasThreadFreshChirp(t: DirectThread): Boolean {
-                                val latestChirpMs = maxOf(t.lastAlertAtMillis, t.lastBeepAtMillis, t.lastGroupAlertAtMillis)
-                                val senderId = when {
-                                    t.lastAlertAtMillis == latestChirpMs -> t.lastAlertSenderId
-                                    t.lastBeepAtMillis == latestChirpMs -> t.lastBeepSenderId
-                                    else -> t.lastGroupAlertSenderId
-                                }
-                                return latestChirpMs > 0L &&
-                                    senderId != currentUserId &&
-                                    (nowMillis - latestChirpMs) in 0L..freshChirpWindowMs
-                            }
+                            fun hasThreadFreshChirp(t: DirectThread): Boolean =
+                                com.example.notifications.DirectMessageNotificationHelper.hasUnacknowledgedFreshChirp(
+                                    clearedMap = clearedChirpsByThreadId,
+                                    thread = t,
+                                    currentUserId = currentUserId,
+                                    nowMillis = nowMillis,
+                                    windowMs = freshChirpWindowMs
+                                )
 
                             fun isThreadLiveOrEnergetic(t: DirectThread): Boolean {
                                 val typingActive = t.activeTypingUserIds(currentUserId, typingClockMs).isNotEmpty()
@@ -2430,6 +2447,11 @@ fun ChatsHomeScreen(
                                             if (swipedOpenThreadId != null) {
                                                 swipedOpenThreadId = null
                                             } else {
+                                                com.example.notifications.DirectMessageNotificationHelper.clearChirpForThread(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    thread = thread
+                                                )
                                                 onOpenThread(thread.id)
                                             }
                                         },
@@ -2677,7 +2699,8 @@ fun ChatsHomeScreen(
         ModalBottomSheet(
             onDismissRequest = { showQuickCreateSheet = false },
             sheetState = quickCreateSheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
         ) {
             QuickCreatePostSheet(
                 isPublishingPost = isPublishingPost,
@@ -2742,9 +2765,25 @@ fun ChatsHomeScreen(
             currentUserId = currentUserId,
             isAppAdmin = staffCapabilities.isAdmin,
             activePttThreadId = effectiveLivePttThreadId,
+            directoryByUid = directoryByUid,
+            isVoiceCallActiveOnThread = isVoiceCallActive && activeVoiceCallThreadId == freshThread.id,
             isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
             isSelectedForVolumeDownVtt = isSelectedForVolVtt,
             isVolVttBannerHidden = isVolVttBannerHidden,
+            onStartVoiceCall = {
+                longPressedThread = null
+                LivePttSessionManager.clearVolumeDownVttTarget()
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    onStartVoiceCallForThread(freshThread)
+                } else {
+                    pendingVoiceCallMicThread = freshThread
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
             onToggleVolumeDownVttTarget = {
                 longPressedThread = null
                 if (isSelectedForVolVtt) {

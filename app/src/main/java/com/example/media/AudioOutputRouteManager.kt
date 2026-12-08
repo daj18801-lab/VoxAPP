@@ -248,8 +248,10 @@ object AudioOutputRouteManager {
             val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 ?: return@runCatching
             val keepNormalModeForBgVolumePtt =
-                LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt() &&
-                    route != AudioOutputRoute.BLUETOOTH
+                route != AudioOutputRoute.EARPIECE && (
+                    !forceInCommunicationMode ||
+                        LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+                    )
             if (keepNormalModeForBgVolumePtt) {
                 if (audioManager.mode != AudioManager.MODE_NORMAL) {
                     audioManager.mode = AudioManager.MODE_NORMAL
@@ -260,9 +262,21 @@ object AudioOutputRouteManager {
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (keepNormalModeForBgVolumePtt && route == AudioOutputRoute.SPEAKER) {
-                    // Only in non-live background standby: clearing any communication device lets
-                    // MODE_NORMAL route hardware Volume Down to MediaSession VolumeProvider.
+                if (keepNormalModeForBgVolumePtt) {
+                    // Clearing any communication device in MODE_NORMAL lets USAGE_MEDIA play
+                    // cleanly over Loudspeaker or Bluetooth A2DP while Android routes hardware
+                    // Volume Down directly to our MediaSession VolumeProvider.
+                    @Suppress("DEPRECATION")
+                    if (audioManager.isBluetoothScoOn) {
+                        runCatching {
+                            audioManager.isBluetoothScoOn = false
+                            audioManager.stopBluetoothSco()
+                        }
+                    }
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = false
+                    }
                     audioManager.clearCommunicationDevice()
                 } else {
                     val devices = audioManager.availableCommunicationDevices
@@ -328,25 +342,33 @@ object AudioOutputRouteManager {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                when (route) {
-                    AudioOutputRoute.SPEAKER -> {
-                        if (audioManager.isBluetoothScoOn) {
-                            audioManager.isBluetoothScoOn = false
-                            audioManager.stopBluetoothSco()
-                        }
-                        audioManager.isSpeakerphoneOn = true
+                if (keepNormalModeForBgVolumePtt) {
+                    if (audioManager.isBluetoothScoOn) {
+                        audioManager.isBluetoothScoOn = false
+                        audioManager.stopBluetoothSco()
                     }
-                    AudioOutputRoute.EARPIECE -> {
-                        if (audioManager.isBluetoothScoOn) {
-                            audioManager.isBluetoothScoOn = false
-                            audioManager.stopBluetoothSco()
+                    audioManager.isSpeakerphoneOn = false
+                } else {
+                    when (route) {
+                        AudioOutputRoute.SPEAKER -> {
+                            if (audioManager.isBluetoothScoOn) {
+                                audioManager.isBluetoothScoOn = false
+                                audioManager.stopBluetoothSco()
+                            }
+                            audioManager.isSpeakerphoneOn = true
                         }
-                        audioManager.isSpeakerphoneOn = false
-                    }
-                    AudioOutputRoute.BLUETOOTH -> {
-                        audioManager.isSpeakerphoneOn = false
-                        audioManager.startBluetoothSco()
-                        audioManager.isBluetoothScoOn = true
+                        AudioOutputRoute.EARPIECE -> {
+                            if (audioManager.isBluetoothScoOn) {
+                                audioManager.isBluetoothScoOn = false
+                                audioManager.stopBluetoothSco()
+                            }
+                            audioManager.isSpeakerphoneOn = false
+                        }
+                        AudioOutputRoute.BLUETOOTH -> {
+                            audioManager.isSpeakerphoneOn = false
+                            audioManager.startBluetoothSco()
+                            audioManager.isBluetoothScoOn = true
+                        }
                     }
                 }
             }

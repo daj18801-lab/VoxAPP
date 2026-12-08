@@ -12,8 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -109,6 +112,24 @@ object PrivateVoiceCallSessionManager {
     private val _hasRemoteAudioTrack = MutableStateFlow(false)
     val hasRemoteAudioTrack: StateFlow<Boolean> = _hasRemoteAudioTrack.asStateFlow()
 
+    /** True when the user toggled Mute on the speaker icon during an active voice call. */
+    private val _isSpeakerMuted = MutableStateFlow(false)
+    val isSpeakerMuted: StateFlow<Boolean> = _isSpeakerMuted.asStateFlow()
+
+    /** Display names of remote participants currently muted on this voice call. */
+    private val _remoteMutedParticipantNames = MutableStateFlow<List<String>>(emptyList())
+    val remoteMutedParticipantNames: StateFlow<List<String>> = _remoteMutedParticipantNames.asStateFlow()
+
+    /** Live user-facing notice emitted when a remote participant mutes or unmutes on the call. */
+    private val _remoteMuteNoticeEvents = MutableSharedFlow<String>(extraBufferCapacity = 12)
+    val remoteMuteNoticeEvents: SharedFlow<String> = _remoteMuteNoticeEvents.asSharedFlow()
+
+    @Volatile
+    private var activeDisplayName: String = "Member"
+
+    @Volatile
+    private var micWasActiveBeforeSpeakerMute: Boolean = false
+
     /** Optional hook notified when a call ends externally (e.g., notification End Call button). */
     @Volatile
     var onCallEndedExternally: ((threadId: String) -> Unit)? = null
@@ -172,6 +193,23 @@ object PrivateVoiceCallSessionManager {
                 _hasRemoteAudioTrack.value = hasAudio
             }
         }
+        scope.launch {
+            roomManager.remoteMutedParticipants.collect { mutedMap ->
+                _remoteMutedParticipantNames.value = mutedMap.values.distinct()
+            }
+        }
+        scope.launch {
+            roomManager.remoteMuteChangeEvents.collect { (name, isMuted) ->
+                if (_isVoiceCallActive.value) {
+                    val notice = if (isMuted) {
+                        "🔇 $name muted the call"
+                    } else {
+                        "🔊 $name unmuted"
+                    }
+                    _remoteMuteNoticeEvents.tryEmit(notice)
+                }
+            }
+        }
         endCallCollectorJob?.cancel()
         endCallCollectorJob = scope.launch {
             PrivateCallForegroundService.endCallEvents.collect { endedThreadId ->
@@ -232,6 +270,7 @@ object PrivateVoiceCallSessionManager {
         val appContext = context.applicationContext
         val roomManager = ensureManager(appContext)
         val effectiveIdentity = participantIdentityOverride?.takeIf { it.isNotBlank() } ?: userId
+        activeDisplayName = displayName.trim().ifBlank { "Member" }.take(40)
 
         // Wait for any previous async disconnect to finish so it never tears down this new connection.
         pendingDisconnectJob?.let { job ->
@@ -378,6 +417,10 @@ object PrivateVoiceCallSessionManager {
         if (_activeThreadId.value == threadId) {
             _isMicActive.value = enabled
             if (enabled) {
+                if (_isSpeakerMuted.value) {
+                    _isSpeakerMuted.value = false
+                    roomManager.setRemoteAudioMuted(false)
+                }
                 _isVoiceCallActive.value = true
                 if (markExplicitVoiceCall) {
                     _isExplicitVoiceCall.value = true
@@ -388,12 +431,60 @@ object PrivateVoiceCallSessionManager {
                 }
                 startForegroundIfPermitted(appContext, threadId, _activePeerName.value.ifBlank { "Private Chat" })
             }
+            if (_isVoiceCallActive.value) {
+                val effectiveMuted = !enabled || _isSpeakerMuted.value
+                scope.launch {
+                    roomManager.broadcastCallMuteState(effectiveMuted, activeDisplayName)
+                }
+            }
+        }
+    }
+
+    /**
+     * Toggles call mute from the speaker icon: silences incoming speaker audio + pauses local mic,
+     * and notifies all participants on the call in real time so they know you muted or unmuted.
+     */
+    fun toggleCallSpeakerMute(context: Context): Boolean {
+        val nextMuted = !_isSpeakerMuted.value
+        setCallSpeakerMuted(context, nextMuted)
+        return nextMuted
+    }
+
+    fun setCallSpeakerMuted(context: Context, muted: Boolean) {
+        val appContext = context.applicationContext
+        val tid = _activeThreadId.value ?: return
+        val mgr = ensureManager(appContext)
+        _isSpeakerMuted.value = muted
+        if (muted) {
+            micWasActiveBeforeSpeakerMute = _isMicActive.value
+            mgr.setRemoteAudioMuted(true)
+            scope.launch {
+                if (_isMicActive.value) {
+                    mgr.setMicEnabled(false)
+                    _isMicActive.value = false
+                }
+                mgr.broadcastCallMuteState(muted = true, displayName = activeDisplayName)
+            }
+        } else {
+            mgr.setRemoteAudioMuted(false)
+            val restoreMic = micWasActiveBeforeSpeakerMute || _isExplicitVoiceCall.value
+            micWasActiveBeforeSpeakerMute = false
+            scope.launch {
+                if (restoreMic && !_isMicActive.value && _activeThreadId.value == tid) {
+                    mgr.setMicEnabled(true)
+                    _isMicActive.value = true
+                }
+                mgr.broadcastCallMuteState(muted = false, displayName = activeDisplayName)
+            }
         }
     }
 
     fun setRemoteAudioMuted(context: Context, muted: Boolean) {
         val mgr = ensureManager(context)
         mgr.setRemoteAudioMuted(muted)
+        if (!muted && _isSpeakerMuted.value) {
+            _isSpeakerMuted.value = false
+        }
         if (muted && !_isVoiceCallActive.value && !_isMicActive.value) {
             mgr.setAudioRoutingEnabled(false)
         }
@@ -594,5 +685,8 @@ object PrivateVoiceCallSessionManager {
         _remoteVideoStreams.value = emptyList()
         _remoteActiveSpeakerName.value = null
         _hasRemoteAudioTrack.value = false
+        _isSpeakerMuted.value = false
+        _remoteMutedParticipantNames.value = emptyList()
+        micWasActiveBeforeSpeakerMute = false
     }
 }

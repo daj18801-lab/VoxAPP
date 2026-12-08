@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.security.MessageSpamTracker
+import com.example.security.PriorityChirpAttemptResult
+import com.example.security.PriorityChirpRateLimiter
+import com.example.security.PriorityChirpWarningNotice
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -1889,7 +1892,8 @@ class VoxStageRepository(
         roomId: String? = null,
         pointsBalance: Long? = null,
         proLifetime: Boolean? = null,
-        disableMessaging: Boolean = false
+        disableMessaging: Boolean = false,
+        perkEdits: AdminUserPerkEdits = AdminUserPerkEdits()
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -1911,6 +1915,24 @@ class VoxStageRepository(
             val safeReason = suspensionReason.trim().take(200)
             require(safeHandle.length >= 2) { "Handle must be at least 2 characters." }
 
+            val nowMs = System.currentTimeMillis()
+            val safeBonusPttMin = perkEdits.bonusPttMinutes?.coerceIn(0L, 1_000_000L)
+            val safeBonusVoiceMin = perkEdits.bonusVoiceMinutes?.coerceIn(0L, 1_000_000L)
+            val safeMembershipDays = perkEdits.membershipDays.coerceIn(1, 3650)
+            val safeMembershipHours = perkEdits.membershipHours?.coerceIn(1, 87_600)
+
+            val needsExistingProfileRead = perkEdits.unlimitedPassAction == AdminTimedPerkAction.GRANT ||
+                !perkEdits.grantPttThemeId.isNullOrBlank() ||
+                !perkEdits.grantPttChirpId.isNullOrBlank()
+            val existingProfile = if (needsExistingProfileRead) {
+                runCatching {
+                    db.collection("users").document(targetUserId).get().await()
+                        .toObject(UserProfile::class.java)
+                }.getOrNull()
+            } else {
+                null
+            }
+
             val userUpdates = mutableMapOf<String, Any>(
                 "displayName" to safeName,
                 "handle" to safeHandle,
@@ -1928,12 +1950,216 @@ class VoxStageRepository(
             if (pointsBalance != null) {
                 userUpdates["pointsBalance"] = pointsBalance.coerceIn(0L, 1_000_000L)
             }
-            if (proLifetime != null) {
-                userUpdates["proLifetime"] = proLifetime
-                if (proLifetime) {
+            if (safeBonusPttMin != null) {
+                userUpdates["bonusPttSeconds"] = safeBonusPttMin * 60L
+            }
+            if (safeBonusVoiceMin != null) {
+                userUpdates["bonusVoiceSeconds"] = safeBonusVoiceMin * 60L
+            }
+
+            val dirProUpdates = mutableMapOf<String, Any>()
+            val extraPerkAuditLabels = mutableListOf<String>()
+            var membershipAuditLabel = ""
+            var membershipAuditDuration = ""
+            when (perkEdits.membershipAction) {
+                AdminMembershipEditAction.VOX_PRO, AdminMembershipEditAction.VIP_PRO -> {
+                    val targetTier = if (perkEdits.membershipAction == AdminMembershipEditAction.VIP_PRO) {
+                        ProTier.VIP_PRO
+                    } else {
+                        ProTier.PRO
+                    }
+                    val tierName = if (targetTier == ProTier.VIP_PRO) "VIP Pro" else "VOX Pro"
                     userUpdates["proMember"] = true
+                    userUpdates["proTier"] = targetTier.name
+                    dirProUpdates["proMember"] = true
+                    dirProUpdates["proTier"] = targetTier.name
+                    if (perkEdits.membershipLifetime) {
+                        userUpdates["proLifetime"] = true
+                        dirProUpdates["proLifetime"] = true
+                        membershipAuditLabel = "$tierName Lifetime"
+                        membershipAuditDuration = "Lifetime"
+                    } else if (safeMembershipHours != null) {
+                        val expiresAt = nowMs + safeMembershipHours.toLong() * 3_600_000L
+                        userUpdates["proLifetime"] = false
+                        userUpdates["proExpiresAtMillis"] = expiresAt
+                        dirProUpdates["proLifetime"] = false
+                        dirProUpdates["proExpiresAtMillis"] = expiresAt
+                        val durLabel = if (safeMembershipHours % 24 == 0 && safeMembershipHours >= 24) {
+                            "${safeMembershipHours / 24}d"
+                        } else {
+                            "${safeMembershipHours}h"
+                        }
+                        membershipAuditLabel = "$tierName ($durLabel)"
+                        membershipAuditDuration = durLabel
+                    } else {
+                        val expiresAt = nowMs + safeMembershipDays.toLong() * 86_400_000L
+                        userUpdates["proLifetime"] = false
+                        userUpdates["proExpiresAtMillis"] = expiresAt
+                        dirProUpdates["proLifetime"] = false
+                        dirProUpdates["proExpiresAtMillis"] = expiresAt
+                        membershipAuditLabel = "$tierName (${safeMembershipDays}d)"
+                        membershipAuditDuration = "${safeMembershipDays}d"
+                    }
+                }
+                AdminMembershipEditAction.REMOVE -> {
+                    userUpdates["proMember"] = false
+                    userUpdates["proLifetime"] = false
+                    userUpdates["proTier"] = ProTier.FREE.name
+                    userUpdates["proExpiresAtMillis"] = 0L
+                    dirProUpdates["proMember"] = false
+                    dirProUpdates["proLifetime"] = false
+                    dirProUpdates["proTier"] = ProTier.FREE.name
+                    dirProUpdates["proExpiresAtMillis"] = 0L
+                    membershipAuditLabel = "Removed Pro Membership"
+                }
+                AdminMembershipEditAction.KEEP -> {
+                    if (proLifetime != null) {
+                        userUpdates["proLifetime"] = proLifetime
+                        dirProUpdates["proLifetime"] = proLifetime
+                        if (proLifetime) {
+                            userUpdates["proMember"] = true
+                            dirProUpdates["proMember"] = true
+                        }
+                    }
                 }
             }
+
+            // Unlimited Media Passes (PTT Live / Voice Calls / Video Calls)
+            when (perkEdits.unlimitedPassAction) {
+                AdminTimedPerkAction.GRANT -> {
+                    val nextPasses = existingProfile?.unlimitedMediaPasses?.toMutableMap() ?: mutableMapOf()
+                    val passUntil = if (perkEdits.unlimitedPassForever) {
+                        UserProfile.UNLIMITED_MEDIA_FOREVER_MILLIS
+                    } else {
+                        nowMs + perkEdits.unlimitedPassDays.coerceIn(1, 3650).toLong() * 86_400_000L
+                    }
+                    val grantedScopes = mutableListOf<String>()
+                    if (perkEdits.unlimitedPtt) {
+                        nextPasses[UserProfile.MEDIA_KEY_PTT] = passUntil
+                        grantedScopes.add("PTT")
+                    }
+                    if (perkEdits.unlimitedVoice) {
+                        nextPasses[UserProfile.MEDIA_KEY_VOICE] = passUntil
+                        grantedScopes.add("Voice")
+                    }
+                    if (perkEdits.unlimitedVideo) {
+                        nextPasses[UserProfile.MEDIA_KEY_VIDEO] = passUntil
+                        grantedScopes.add("Video")
+                    }
+                    if (grantedScopes.isNotEmpty()) {
+                        userUpdates["unlimitedMediaPasses"] = nextPasses
+                        val durLabel = if (perkEdits.unlimitedPassForever) "Forever" else "${perkEdits.unlimitedPassDays.coerceIn(1, 3650)}d"
+                        extraPerkAuditLabels.add("Unlimited ${grantedScopes.joinToString("+")} ($durLabel)")
+                    }
+                }
+                AdminTimedPerkAction.REMOVE -> {
+                    userUpdates["unlimitedMediaPasses"] = emptyMap<String, Long>()
+                    extraPerkAuditLabels.add("Cleared Unlimited Passes")
+                }
+                AdminTimedPerkAction.KEEP -> Unit
+            }
+
+            // Timed VIP Badge
+            perkEdits.tempVipBadgeHours?.let { hours ->
+                if (hours <= 0) {
+                    userUpdates["tempVipBadgeUntilMillis"] = 0L
+                    dirProUpdates["tempVipBadgeUntilMillis"] = 0L
+                    extraPerkAuditLabels.add("Removed VIP Badge")
+                } else {
+                    val untilMs = nowMs + hours.coerceIn(1, 87_600).toLong() * 3_600_000L
+                    userUpdates["tempVipBadgeUntilMillis"] = untilMs
+                    dirProUpdates["tempVipBadgeUntilMillis"] = untilMs
+                    extraPerkAuditLabels.add("VIP Badge (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
+                }
+            }
+
+            // Timed Custom Name Color Unlock
+            perkEdits.tempNameColorHours?.let { hours ->
+                if (hours <= 0) {
+                    userUpdates["tempNameColorUntilMillis"] = 0L
+                    dirProUpdates["tempNameColorUntilMillis"] = 0L
+                    extraPerkAuditLabels.add("Removed Name Color")
+                } else {
+                    val untilMs = nowMs + hours.coerceIn(1, 87_600).toLong() * 3_600_000L
+                    userUpdates["tempNameColorUntilMillis"] = untilMs
+                    dirProUpdates["tempNameColorUntilMillis"] = untilMs
+                    extraPerkAuditLabels.add("Name Color (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
+                }
+            }
+
+            // Spotlight Avatar Frame
+            perkEdits.spotlightFrameHours?.let { hours ->
+                if (hours <= 0) {
+                    userUpdates["spotlightFrameUntilMillis"] = 0L
+                    dirProUpdates["spotlightFrameUntilMillis"] = 0L
+                    extraPerkAuditLabels.add("Removed Spotlight Frame")
+                } else {
+                    val untilMs = nowMs + hours.coerceIn(1, 87_600).toLong() * 3_600_000L
+                    val frameColor = SpotlightFrameColor.fromHex(perkEdits.spotlightFrameColorHex)
+                    userUpdates["spotlightFrameUntilMillis"] = untilMs
+                    userUpdates["spotlightFrameColorHex"] = frameColor.primaryHex
+                    dirProUpdates["spotlightFrameUntilMillis"] = untilMs
+                    dirProUpdates["spotlightFrameColorHex"] = frameColor.primaryHex
+                    extraPerkAuditLabels.add("Spotlight ${frameColor.label} (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
+                }
+            }
+
+            // Profile Boost (Top of Discovery)
+            perkEdits.profileBoostHours?.let { hours ->
+                if (hours <= 0) {
+                    userUpdates["profileBoostedUntilMillis"] = 0L
+                    dirProUpdates["profileBoostedUntilMillis"] = 0L
+                    extraPerkAuditLabels.add("Removed Profile Boost")
+                } else {
+                    val untilMs = nowMs + hours.coerceIn(1, 87_600).toLong() * 3_600_000L
+                    userUpdates["profileBoostedUntilMillis"] = untilMs
+                    dirProUpdates["profileBoostedUntilMillis"] = untilMs
+                    extraPerkAuditLabels.add("Profile Boost (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
+                }
+            }
+
+            // Who Viewed My Profile Unlock
+            perkEdits.profileViewersHours?.let { hours ->
+                if (hours <= 0) {
+                    userUpdates["profileViewersUnlockedUntilMillis"] = 0L
+                    extraPerkAuditLabels.add("Removed Profile Viewers")
+                } else {
+                    val untilMs = nowMs + hours.coerceIn(1, 87_600).toLong() * 3_600_000L
+                    userUpdates["profileViewersUnlockedUntilMillis"] = untilMs
+                    extraPerkAuditLabels.add("Profile Viewers (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
+                }
+            }
+
+            // Custom PTT Themes
+            perkEdits.grantPttThemeId?.takeIf { it.isNotBlank() }?.let { themeToken ->
+                val existingThemes = existingProfile?.ownedPttThemes.orEmpty()
+                if (themeToken.equals("ALL", ignoreCase = true)) {
+                    val allIds = (existingThemes + PttThemeStyle.entries.map { it.id }).distinct()
+                    userUpdates["ownedPttThemes"] = allIds
+                    extraPerkAuditLabels.add("Unlocked All PTT Themes")
+                } else {
+                    val style = PttThemeStyle.fromRaw(themeToken)
+                    userUpdates["ownedPttThemes"] = (existingThemes + style.id).distinct()
+                    userUpdates["selectedPttTheme"] = style.id
+                    extraPerkAuditLabels.add("PTT Theme: ${style.label}")
+                }
+            }
+
+            // Custom Walkie Chirps
+            perkEdits.grantPttChirpId?.takeIf { it.isNotBlank() }?.let { chirpToken ->
+                val existingChirps = existingProfile?.ownedPttChirps.orEmpty()
+                if (chirpToken.equals("ALL", ignoreCase = true)) {
+                    val allIds = (existingChirps + PttChirpStyle.entries.map { it.id }).distinct()
+                    userUpdates["ownedPttChirps"] = allIds
+                    extraPerkAuditLabels.add("Unlocked All Walkie Chirps")
+                } else {
+                    val chirp = PttChirpStyle.fromRaw(chirpToken)
+                    userUpdates["ownedPttChirps"] = (existingChirps + chirp.id).distinct()
+                    userUpdates["selectedPttChirp"] = chirp.id
+                    extraPerkAuditLabels.add("Walkie Chirp: ${chirp.label}")
+                }
+            }
+
             db.collection("users").document(targetUserId).update(userUpdates).await()
 
             runCatching {
@@ -1959,12 +2185,7 @@ class VoxStageRepository(
                         "disableMessaging" to disableMessaging,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    if (proLifetime != null) {
-                        dirUpdates["proLifetime"] = proLifetime
-                        if (proLifetime) {
-                            dirUpdates["proMember"] = true
-                        }
-                    }
+                    dirUpdates.putAll(dirProUpdates)
                     dirRef.update(dirUpdates).await()
                 }
             }
@@ -1984,13 +2205,14 @@ class VoxStageRepository(
             val auditDuration = when {
                 globallyBanned -> "Permanent"
                 suspendedUntilMillis > nowMsAudit -> formatDurationMinutesLabel(((suspendedUntilMillis - nowMsAudit) / 60_000L).coerceAtLeast(1L))
+                membershipAuditDuration.isNotBlank() -> membershipAuditDuration
                 proLifetime == true -> "Lifetime"
                 else -> ""
             }
             val auditCategory = when {
                 globallyBanned || suspendedUntilMillis > nowMsAudit -> StaffAuditCategory.BAN
                 disableMic || disableVideo || disableMessaging -> StaffAuditCategory.MUTE
-                proLifetime != null || pointsBalance != null -> StaffAuditCategory.PERK_TIER
+                proLifetime != null || pointsBalance != null || perkEdits.hasAnyChange -> StaffAuditCategory.PERK_TIER
                 else -> StaffAuditCategory.OTHER
             }
             val auditSummary = buildList {
@@ -1999,8 +2221,15 @@ class VoxStageRepository(
                 if (disableMic) add("Mic Off")
                 if (disableVideo) add("Video Off")
                 if (disableMessaging) add("DMs Off")
-                if (proLifetime == true) add("VOX Pro Lifetime")
+                if (membershipAuditLabel.isNotBlank()) {
+                    add(membershipAuditLabel)
+                } else if (proLifetime == true) {
+                    add("VOX Pro Lifetime")
+                }
                 if (pointsBalance != null) add("Points=$pointsBalance")
+                if (safeBonusPttMin != null) add("PTT=${safeBonusPttMin}m")
+                if (safeBonusVoiceMin != null) add("Voice=${safeBonusVoiceMin}m")
+                addAll(extraPerkAuditLabels)
             }.joinToString(", ").ifBlank { "Updated user profile & permissions" }
             recordStaffActionLog(
                 category = auditCategory,
@@ -6775,12 +7004,15 @@ class VoxStageRepository(
             if (effectiveHideName) {
                 payload["hideSenderName"] = true
             }
+            val isQuickVideoMsg = cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.QUICK_VIDEO_MARKER)
             if (cleanImage.isNotEmpty()) {
                 payload["imageBase64"] = cleanImage
             }
             if (cleanAudio.isNotEmpty()) {
                 payload["audioBase64"] = cleanAudio
                 payload["audioDurationSec"] = safeAudioDuration.coerceAtLeast(1L)
+            } else if (isQuickVideoMsg) {
+                payload["audioDurationSec"] = safeAudioDuration.coerceIn(1L, 15L)
             }
             if (thread.disappearingDurationSec > 0L && safeType == DirectMessage.TYPE_TEXT) {
                 payload["expiresAtMillis"] = System.currentTimeMillis() + (thread.disappearingDurationSec * 1000L)
@@ -6788,6 +7020,7 @@ class VoxStageRepository(
 
             val rawPreview = when {
                 safeType == DirectMessage.TYPE_SCREENSHOT -> "📸 $cleanText"
+                isQuickVideoMsg -> "🎬 Video (${safeAudioDuration.coerceIn(1L, 15L)}s)"
                 cleanAudio.isNotEmpty() && cleanText.isNotEmpty() -> "🎤 $cleanText"
                 cleanAudio.isNotEmpty() -> "🎤 Voice note (${safeAudioDuration.coerceAtLeast(1L)}s)"
                 cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.VIEW_ONCE_SNAP_MARKER) -> "🔥 View-once snap"
@@ -6829,7 +7062,7 @@ class VoxStageRepository(
             }
             batch.commit().await()
             onMessageIdCreated(msgRef.id)
-            if (cleanAudio.isNotEmpty()) {
+            if (cleanAudio.isNotEmpty() && !isQuickVideoMsg) {
                 com.example.media.UsageQuotaManager.recordPttSeconds(safeAudioDuration.coerceAtLeast(1L))
             }
             // Youth Safety Monitoring: if an 18+ user sends a private DM to an under-18 user
@@ -6867,16 +7100,24 @@ class VoxStageRepository(
         }
     }
 
-    suspend fun setDirectThreadTyping(
+    suspend fun setDirectThreadActivity(
         threadId: String,
-        isTyping: Boolean
+        activityType: DmLiveActivityType?
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         if (threadId.isBlank()) return Result.success(Unit)
         return try {
-            val value: Any = if (isTyping) {
-                System.currentTimeMillis() + DIRECT_TYPING_TTL_MS
+            val value: Any = if (activityType != null) {
+                val ttlMs = when (activityType) {
+                    DmLiveActivityType.TYPING -> DIRECT_TYPING_TTL_MS
+                    DmLiveActivityType.RECORDING_PTT,
+                    DmLiveActivityType.LISTENING_CLIP -> 12_000L
+                }
+                DirectThread.encodeLiveActivityValue(
+                    type = activityType,
+                    expiresAtMillis = System.currentTimeMillis() + ttlMs
+                )
             } else {
                 FieldValue.delete()
             }
@@ -6888,10 +7129,18 @@ class VoxStageRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.d("VoxStageRepository", "Typing indicator update skipped for $threadId: ${e.message}")
+            android.util.Log.d("VoxStageRepository", "Live activity indicator update skipped for $threadId: ${e.message}")
             Result.failure(e)
         }
     }
+
+    suspend fun setDirectThreadTyping(
+        threadId: String,
+        isTyping: Boolean
+    ): Result<Unit> = setDirectThreadActivity(
+        threadId = threadId,
+        activityType = if (isTyping) DmLiveActivityType.TYPING else null
+    )
 
     suspend fun toggleDirectMessageReaction(
         threadId: String,
@@ -9085,7 +9334,7 @@ class VoxStageRepository(
                         !other.hasAnyBlock() &&
                         !other.isUserKicked(uid) &&
                         !other.groupDisabled &&
-                        other.pttEnabledUserIds.contains(uid)
+                        (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid))
                 }
                 if (otherActive != null) {
                     val otherTitle = otherActive.displayTitle(uid).ifBlank { "another chat" }
@@ -9203,7 +9452,8 @@ class VoxStageRepository(
      */
     suspend fun setDirectThreadPttListenOnly(
         thread: DirectThread,
-        enabled: Boolean
+        enabled: Boolean,
+        isStaffOrAdmin: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -9211,6 +9461,28 @@ class VoxStageRepository(
         return try {
             require(!thread.hasAnyBlock()) { "Unavailable in a blocked chat." }
             require(!thread.isUserKicked(uid)) { "You can no longer change settings in this chat." }
+            if (enabled && !isStaffOrAdmin) {
+                val myThreads = db.collection("directThreads")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                    .toObjects(DirectThread::class.java)
+                val otherActive = myThreads.firstOrNull { other ->
+                    other.id != thread.id &&
+                        !other.hasAnyBlock() &&
+                        !other.isUserKicked(uid) &&
+                        !other.groupDisabled &&
+                        (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid))
+                }
+                if (otherActive != null) {
+                    val otherTitle = otherActive.displayTitle(uid).ifBlank { "another chat" }
+                    return Result.failure(
+                        IllegalStateException(
+                            "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
+                        )
+                    )
+                }
+            }
             val currentList = thread.pttListenOnlyUserIds
             val updatedList = if (enabled) {
                 if (currentList.contains(uid)) return Result.success(Unit)
@@ -13382,13 +13654,50 @@ class VoxStageRepository(
         }
     }
 
+    suspend fun syncPriorityChirpHistoryFromServer(appContext: Context) {
+        val uid = auth.currentUser?.uid ?: return
+        val now = System.currentTimeMillis()
+        val serverTimestamps = fetchRecentPriorityChirpTimestamps(uid, now)
+        if (serverTimestamps.isNotEmpty()) {
+            PriorityChirpRateLimiter.mergeServerSentTimestamps(
+                context = appContext,
+                uid = uid,
+                serverTimestamps = serverTimestamps,
+                nowMs = now
+            )
+        }
+    }
+
+    private suspend fun fetchRecentPriorityChirpTimestamps(
+        uid: String,
+        nowMs: Long
+    ): List<Long> {
+        val cutoff = nowMs - PriorityChirpRateLimiter.HOUR_WINDOW_MS
+        return runCatching {
+            val snap = db.collection("pointTransactions")
+                .whereEqualTo("buyerId", uid)
+                .get()
+                .await()
+            snap.documents.mapNotNull { doc ->
+                val type = doc.getString("type").orEmpty()
+                if (type != PointTransactionType.PRIORITY_CHIRP.name) return@mapNotNull null
+                val tsMs = doc.getTimestamp(
+                    "createdAt",
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.toDate()?.time ?: return@mapNotNull null
+                if (tsMs > cutoff && tsMs <= nowMs + 60_000L) tsMs else null
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun sendPriorityBreakInChirp(
         thread: DirectThread,
         senderName: String,
         senderTier: StaffTier,
         messageText: String,
         pointsCost: Int,
-        displayedSenderTier: StaffTier = senderTier
+        displayedSenderTier: StaffTier = senderTier,
+        appContext: Context? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -13404,10 +13713,68 @@ class VoxStageRepository(
             }
             val freeStaff = senderTier.isStaff()
             val userRef = db.collection("users").document(uid)
+            val now = System.currentTimeMillis()
+            val userSnap = if (!freeStaff || senderTier != StaffTier.ADMIN) {
+                userRef.get().await()
+            } else {
+                null
+            }
+
+            // Enforce 3 Priority Chirps/hour, rapid-attempt cooldown + warning, and 15-min suspension
+            if (senderTier != StaffTier.ADMIN && appContext != null) {
+                if (!freeStaff) {
+                    val serverTs = fetchRecentPriorityChirpTimestamps(uid, now)
+                    if (serverTs.isNotEmpty()) {
+                        PriorityChirpRateLimiter.mergeServerSentTimestamps(
+                            context = appContext,
+                            uid = uid,
+                            serverTimestamps = serverTs,
+                            nowMs = now
+                        )
+                    }
+                }
+                when (val gate = PriorityChirpRateLimiter.evaluateAttempt(appContext, uid, now)) {
+                    is PriorityChirpAttemptResult.Allowed -> Unit
+                    is PriorityChirpAttemptResult.HourlyLimitReached -> {
+                        return Result.failure(IllegalStateException(gate.message))
+                    }
+                    is PriorityChirpAttemptResult.CooldownWarning -> {
+                        PriorityChirpRateLimiter.postWarning(
+                            PriorityChirpWarningNotice(
+                                title = gate.title,
+                                message = gate.message,
+                                cooldownUntilMillis = gate.cooldownUntilMillis
+                            )
+                        )
+                        return Result.failure(IllegalStateException(gate.message))
+                    }
+                    is PriorityChirpAttemptResult.Suspend15Minutes -> {
+                        val existingViolations = (userSnap?.get("spamViolationTimestamps") as? List<*>)
+                            ?.mapNotNull { (it as? Number)?.toLong() }
+                            .orEmpty()
+                            .filter { it > now - MessageSpamTracker.ESCALATION_WINDOW_24H_MS && it <= now + 60_000L }
+                            .sorted()
+                        val updatedViolations = (existingViolations + now).takeLast(20)
+                        val existingSuspendedUntil = (userSnap?.get("suspendedUntilMillis") as? Number)?.toLong() ?: 0L
+                        val untilMs = maxOf(now + gate.durationMs, existingSuspendedUntil + 1_000L)
+                        runCatching {
+                            userRef.update(
+                                mapOf(
+                                    "spamViolationTimestamps" to updatedViolations,
+                                    "suspendedUntilMillis" to untilMs,
+                                    "suspensionReason" to gate.reason.take(200),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                        return Result.failure(IllegalStateException(gate.reason))
+                    }
+                }
+            }
+
             var balance = 0L
             if (!freeStaff) {
-                val userSnap = userRef.get().await()
-                balance = (userSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
+                balance = (userSnap?.get("pointsBalance") as? Number)?.toLong() ?: 0L
                 require(balance >= safeCost.toLong()) {
                     "You need $safeCost point${if (safeCost == 1) "" else "s"} to send a Priority Chirp."
                 }
@@ -13416,7 +13783,6 @@ class VoxStageRepository(
             val otherUid = thread.otherUserId(uid)
             val otherName = thread.displayTitle(uid).take(40)
             val safeSender = senderName.trim().ifBlank { "Member" }.take(40)
-            val now = System.currentTimeMillis()
             val msgRef = db.collection("directThreads").document(thread.id)
                 .collection("messages").document()
             val preview = (if (safeCost >= 2) "🚨 URGENT CHIRP: $cleanMsg" else "📡 PRIORITY CHIRP: $cleanMsg").take(300)
@@ -13480,6 +13846,9 @@ class VoxStageRepository(
                 )
             }
             batch.commit().await()
+            if (senderTier != StaffTier.ADMIN && appContext != null) {
+                PriorityChirpRateLimiter.recordSuccessfulSend(appContext, uid, now)
+            }
             if (senderTier == StaffTier.SUPPORT) {
                 logSupportSelfPerkUsage(
                     staffName = safeSender,

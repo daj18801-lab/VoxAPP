@@ -274,6 +274,22 @@ object GlobalFloatingVideoManager {
                             runCatching {
                                 repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = false)
                             }
+                            val safeStopName = session.displayName.trim()
+                                .ifBlank { session.viewerDisplayName.trim() }
+                                .ifBlank { "Member" }
+                            runCatching {
+                                val thread = repository.fetchDirectThreadOnce(threadId)
+                                if (thread != null && !thread.voxOfficial) {
+                                    repository.sendDirectMessage(
+                                        thread = thread,
+                                        senderName = safeStopName,
+                                        senderTier = session.viewerStaffTier,
+                                        text = "📹 $safeStopName stopped live video.",
+                                        messageType = DirectMessage.TYPE_SUPPORT_HANDOFF,
+                                        displayedSenderTier = session.viewerDisplayedTier
+                                    )
+                                }
+                            }
                         }
                         PrivateVoiceCallSessionManager.disconnectIfIdle(
                             context = appContext,
@@ -286,21 +302,6 @@ object GlobalFloatingVideoManager {
                             threadId = threadId,
                             isWatchingVideo = false
                         )
-                        if (repository != null && session.viewerDisplayName.isNotBlank()) {
-                            runCatching {
-                                val thread = repository.fetchDirectThreadOnce(threadId)
-                                if (thread != null && !thread.voxOfficial) {
-                                    repository.sendDirectMessage(
-                                        thread = thread,
-                                        senderName = session.viewerDisplayName,
-                                        senderTier = session.viewerStaffTier,
-                                        text = "👁️ ${session.viewerDisplayName} stopped viewing ${session.displayName}'s live video.",
-                                        messageType = DirectMessage.TYPE_SUPPORT_HANDOFF,
-                                        displayedSenderTier = session.viewerDisplayedTier
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }

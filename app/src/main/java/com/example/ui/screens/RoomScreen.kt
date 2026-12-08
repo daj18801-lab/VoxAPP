@@ -1788,6 +1788,7 @@ fun RoomScreen(
                     )
                 }
             } else null,
+            hasExternalSubWindowOpen = viewReportTarget != null || warningTarget != null,
             onDismiss = { longPressParticipant = null }
         )
     }
@@ -2805,7 +2806,7 @@ fun RoomScreen(
     editUserProfileTarget?.let { loadedProfile ->
         EditUserAdminDialog(
             profile = loadedProfile,
-            onSave = { displayName, handle, bio, globallyBanned, disableCreateRoom, disableEnterRoom, disableMic, disableVideo, suspendedUntilMillis, suspensionReason, pointsBalance, proLifetime, disableMessaging ->
+            onSave = { displayName, handle, bio, globallyBanned, disableCreateRoom, disableEnterRoom, disableMic, disableVideo, suspendedUntilMillis, suspensionReason, pointsBalance, proLifetime, disableMessaging, perkEdits ->
                 viewModel.adminEditUserInRoom(
                     targetUserId = loadedProfile.userId,
                     displayName = displayName,
@@ -2821,7 +2822,8 @@ fun RoomScreen(
                     actorName = userProfile.displayName,
                     pointsBalance = pointsBalance,
                     proLifetime = proLifetime,
-                    disableMessaging = disableMessaging
+                    disableMessaging = disableMessaging,
+                    perkEdits = perkEdits
                 )
             },
             onDismiss = { editUserProfileTarget = null }

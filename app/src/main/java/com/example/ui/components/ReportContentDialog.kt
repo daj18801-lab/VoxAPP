@@ -76,92 +76,95 @@ fun ReportContentDialog(
     var category by remember(contentTypeLabel) { mutableStateOf(defaultCategory) }
     var extraDetails by remember { mutableStateOf("") }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("report_content_dialog"),
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Flag,
-                contentDescription = "Report $contentTypeLabel",
-                tint = LiveCoral
-            )
-        },
-        title = {
-            Text(
-                text = "Report $contentTypeLabel",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "By $targetAuthorName · Choose a reason below to alert moderators immediately.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (contentPreview.isNotBlank()) {
+        maxWidth = 352.dp,
+        accentBorderColor = LiveCoral,
+        modifier = Modifier.testTag("report_content_dialog")
+    ) {
+        VoxCompactDialogHeader(
+            title = "Report $contentTypeLabel",
+            subtitle = "By $targetAuthorName · Alert moderators",
+            icon = Icons.Rounded.Flag,
+            accentColor = LiveCoral,
+            onDismiss = onDismiss
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            if (contentPreview.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = contentPreview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReportCategory.entries.forEach { cat ->
+                    val selected = category == cat
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = { category = cat },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = if (selected) 1.25.dp else 1.dp,
+                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier.testTag("report_category_${cat.name}")
                     ) {
                         Text(
-                            text = contentPreview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            text = cat.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ReportCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat.label) },
-                            modifier = Modifier.testTag("report_category_${cat.name}")
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = extraDetails,
-                    onValueChange = { extraDetails = it.take(240) },
-                    label = { Text("Extra details (optional)") },
-                    placeholder = { Text("Add context if helpful…") },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_content_details_input")
-                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmit(category, extraDetails.trim()) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LiveCoral,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.testTag("submit_content_report_button")
-            ) {
-                Text("Submit Report")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("cancel_content_report_button")
-            ) {
-                Text("Cancel")
-            }
+            OutlinedTextField(
+                value = extraDetails,
+                onValueChange = { extraDetails = it.take(240) },
+                label = { Text("Extra details (optional)", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("Add context if helpful…", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                minLines = 2,
+                maxLines = 3,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("report_content_details_input")
+            )
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            dismissTestTag = "cancel_content_report_button",
+            onDismiss = onDismiss,
+            confirmLabel = "Submit Report",
+            confirmContainerColor = LiveCoral,
+            confirmContentColor = Color.White,
+            confirmTestTag = "submit_content_report_button",
+            onConfirm = { onSubmit(category, extraDetails.trim()) }
+        )
+    }
 }

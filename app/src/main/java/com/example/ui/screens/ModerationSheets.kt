@@ -87,6 +87,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ChatMessage
 import com.example.data.ChatRoom
 import com.example.data.ModActionType
@@ -101,6 +102,9 @@ import com.example.ui.components.ConfigureRoomPinDialog
 import com.example.ui.components.RolePillBadge
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.VoxCompactDialog
+import com.example.ui.components.VoxCompactDialogFooter
+import com.example.ui.components.VoxCompactDialogHeader
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.openReportUsernameBorder
 import com.example.ui.components.usernameColor
@@ -213,23 +217,27 @@ fun ModerationCenterSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (effectiveSelectedTab) {
                 0 -> {
                     if (canEditOrClose) {
                         OutlinedButton(
                             onClick = onOpenEditRoom,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("mod_sheet_edit_room_name")
                         ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Change or Delete Room Name")
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Change or Delete Room Name",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
                         }
                     }
 
@@ -1437,24 +1445,44 @@ private fun SheetActionRow(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 44.dp)
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-            Spacer(modifier = Modifier.width(12.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = tint.copy(alpha = 0.13f),
+                modifier = Modifier.size(28.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = tint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1469,67 +1497,81 @@ fun ReportSafetyDialog(
     var category by remember { mutableStateOf(ReportCategory.HARASSMENT) }
     var details by remember { mutableStateOf("") }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Security,
-                contentDescription = "Safety report",
-                tint = ModAmber
-            )
-        },
-        title = { Text("Report $targetName") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Select the safety concern and add brief context for moderators:",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ReportCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat.label) }
+        maxWidth = 352.dp,
+        accentBorderColor = LiveCoral
+    ) {
+        VoxCompactDialogHeader(
+            title = "Report $targetName",
+            subtitle = "Select concern and add brief context",
+            icon = Icons.Rounded.Security,
+            accentColor = ModAmber,
+            onDismiss = onDismiss
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                ReportCategory.entries.forEach { cat ->
+                    val selected = category == cat
+                    Surface(
+                        onClick = { category = cat },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = if (selected) 1.25.dp else 1.dp,
+                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        )
+                    ) {
+                        Text(
+                            text = cat.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { details = it.take(400) },
-                    label = { Text("Incident Details") },
-                    placeholder = { Text("Describe what happened…") },
-                    minLines = 3,
-                    maxLines = 4,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("report_details_input")
-                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (details.trim().isNotEmpty()) {
-                        onSubmit(category, details.trim())
-                    }
-                },
-                enabled = details.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = LiveCoral, contentColor = Color.White),
-                modifier = Modifier.testTag("submit_report_button")
-            ) {
-                Text("Submit Report")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+            OutlinedTextField(
+                value = details,
+                onValueChange = { details = it.take(400) },
+                label = { Text("Incident Details", style = MaterialTheme.typography.labelMedium) },
+                placeholder = { Text("Describe what happened…", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
+                minLines = 2,
+                maxLines = 3,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("report_details_input")
+            )
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = "Submit Report",
+            confirmEnabled = details.trim().isNotEmpty(),
+            confirmContainerColor = LiveCoral,
+            confirmContentColor = Color.White,
+            confirmTestTag = "submit_report_button",
+            onConfirm = {
+                if (details.trim().isNotEmpty()) {
+                    onSubmit(category, details.trim())
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1546,93 +1588,101 @@ fun SendUserToRoomDialog(
     var selectedRoom by remember(destinationRooms) { mutableStateOf(destinationRooms.firstOrNull()) }
     var reason by remember { mutableStateOf("") }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Send $targetName to Another Room") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (destinationRooms.isEmpty()) {
-                    Text(
-                        text = "No other live rooms are currently available to move $targetName into.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Text(
-                        text = "Pick a live destination room. $targetName will be navigated there automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        destinationRooms.forEach { candidate ->
-                            val isSelected = selectedRoom?.id == candidate.id
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                },
-                                border = if (isSelected) {
-                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                } else null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedRoom = candidate }
-                                    .testTag("select_transfer_room_${candidate.id}")
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    Text(
-                                        text = candidate.displayTitle(),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Host: ${candidate.hostName} · ${candidate.participantCount} online",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+        maxWidth = 354.dp,
+        accentBorderColor = VoiceCyan
+    ) {
+        VoxCompactDialogHeader(
+            title = "Move $targetName",
+            subtitle = "Send to another live room",
+            icon = Icons.Rounded.SwapHoriz,
+            accentColor = VoiceCyan,
+            onDismiss = onDismiss
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            if (destinationRooms.isEmpty()) {
+                Text(
+                    text = "No other live rooms are currently available to move $targetName into.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    destinationRooms.forEach { candidate ->
+                        val isSelected = selectedRoom?.id == candidate.id
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.25.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedRoom = candidate }
+                                .testTag("select_transfer_room_${candidate.id}")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                Text(
+                                    text = candidate.displayTitle(),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Host: ${candidate.hostName} · ${candidate.participantCount} online",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = reason,
-                        onValueChange = { reason = it.take(160) },
-                        label = { Text("Reason (optional)") },
-                        placeholder = { Text("e.g., Moving to music lounge") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("transfer_room_reason_input")
-                    )
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val dest = selectedRoom ?: return@Button
-                    onSendToRoom(dest, reason.trim())
-                    onDismiss()
-                },
-                enabled = selectedRoom != null,
-                modifier = Modifier.testTag("confirm_send_user_to_room_button")
-            ) {
-                Text("Send to Room")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(160) },
+                    label = { Text("Reason (optional)", style = MaterialTheme.typography.labelMedium) },
+                    placeholder = { Text("e.g., Moving to music lounge", style = MaterialTheme.typography.bodySmall) },
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("transfer_room_reason_input")
+                )
             }
         }
-    )
+
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = "Send to Room",
+            confirmEnabled = selectedRoom != null,
+            confirmTestTag = "confirm_send_user_to_room_button",
+            onConfirm = {
+                val dest = selectedRoom ?: return@VoxCompactDialogFooter
+                onSendToRoom(dest, reason.trim())
+                onDismiss()
+            }
+        )
+    }
 }
 

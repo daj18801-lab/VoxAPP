@@ -12,10 +12,12 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,18 +29,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +71,7 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +82,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -93,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +113,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import com.example.data.ProfilePost
 import com.example.data.StaffTier
@@ -135,6 +148,7 @@ enum class QuickCreateMode {
     STORY
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun QuickCreatePostSheet(
     isPublishingPost: Boolean,
@@ -420,15 +434,45 @@ fun QuickCreatePostSheet(
         }
     }
 
+    val localView = LocalView.current
+    SideEffect {
+        var parent = localView.parent
+        while (parent != null) {
+            if (parent is DialogWindowProvider) {
+                @Suppress("DEPRECATION")
+                parent.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                break
+            }
+            parent = parent.parent
+        }
+    }
+
+    val scrollState = rememberScrollState()
+    val textFieldBringIntoView = remember { BringIntoViewRequester() }
+    var isTextFieldFocused by remember { mutableStateOf(false) }
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
+
+    LaunchedEffect(isKeyboardOpen, isTextFieldFocused) {
+        if (isKeyboardOpen && isTextFieldFocused) {
+            delay(100)
+            textFieldBringIntoView.bringIntoView()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -766,10 +810,10 @@ fun QuickCreatePostSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(142.dp)
+                        .height(if (isKeyboardOpen) 84.dp else 142.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(storyStyleBrush(selectedStoryBg))
-                        .padding(18.dp),
+                        .padding(if (isKeyboardOpen) 12.dp else 18.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -835,6 +879,16 @@ fun QuickCreatePostSheet(
             ),
             modifier = Modifier
                 .fillMaxWidth()
+                .bringIntoViewRequester(textFieldBringIntoView)
+                .onFocusChanged { focusState ->
+                    isTextFieldFocused = focusState.isFocused
+                    if (focusState.isFocused) {
+                        scope.launch {
+                            delay(140)
+                            textFieldBringIntoView.bringIntoView()
+                        }
+                    }
+                }
                 .testTag("quick_create_text_input")
         )
 
@@ -1271,7 +1325,16 @@ fun QuickCreatePostSheet(
                 }
             }
         }
+        }
 
+        // Pinned primary submit bar — always stays visible directly above the keyboard
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+        ) {
         Button(
             onClick = {
                 if (isStoryMode) {
@@ -1409,6 +1472,7 @@ fun QuickCreatePostSheet(
                 },
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
             )
+        }
         }
     }
 }

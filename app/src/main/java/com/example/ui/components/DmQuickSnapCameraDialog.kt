@@ -13,7 +13,12 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.MediaPlayer
+import android.net.Uri
+import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +28,14 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -30,6 +43,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +69,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -64,8 +81,10 @@ import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,16 +106,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -106,11 +128,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -123,11 +147,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.media.DmQuickVideoHelper
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SnapBlue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -234,12 +262,15 @@ private val SNAP_PALETTE_COLORS = listOf(
 )
 
 /**
- * In-app DM Quick Snap Camera + Photo Editor (Filters, Text, Paint) with 1-tap View-Once Quick Send.
+ * In-app DM Quick Snap Camera:
+ * - Tap shutter -> capture photo with Filters, Text, Paint & "Send Now" button.
+ * - Long-press & hold shutter -> record video up to 15s until finger lifts -> preview & "Send Now" button.
  */
 @Composable
 fun DmQuickSnapCameraDialog(
     peerName: String,
     onSendViewOnceSnap: (base64Jpeg: String) -> Unit,
+    onSendQuickVideo: (chunk1Base64: String, chunk2Base64: String, durationSec: Long) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -250,23 +281,37 @@ fun DmQuickSnapCameraDialog(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var permissionRequestedOnce by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
         permissionRequestedOnce = true
-        hasCameraPermission = granted
+        hasCameraPermission = grants[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        hasAudioPermission = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
     LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
+        val needed = buildList {
+            if (!hasCameraPermission) add(Manifest.permission.CAMERA)
+            if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (needed.isNotEmpty()) {
             permissionRequestedOnce = true
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+            permissionLauncher.launch(needed.toTypedArray())
         }
     }
 
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var capturedVideoFile by remember { mutableStateOf<File?>(null) }
+    var capturedVideoDurationSec by remember { mutableLongStateOf(1L) }
     var isCapturing by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -313,11 +358,17 @@ fun DmQuickSnapCameraDialog(
         )
     ) {
         BackHandler(enabled = !isExporting) {
-            if (capturedBitmap != null) {
-                capturedBitmap = null
-                resetEdits()
-            } else {
-                onDismiss()
+            when {
+                capturedBitmap != null -> {
+                    capturedBitmap = null
+                    resetEdits()
+                }
+                capturedVideoFile != null -> {
+                    runCatching { capturedVideoFile?.delete() }
+                    capturedVideoFile = null
+                    errorMessage = null
+                }
+                else -> onDismiss()
             }
         }
 
@@ -331,9 +382,51 @@ fun DmQuickSnapCameraDialog(
                     CameraPermissionFallbackPane(
                         permissionRequestedOnce = permissionRequestedOnce,
                         onRequestPermission = {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                            permissionLauncher.launch(
+                                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                            )
                         },
                         onClose = onDismiss
+                    )
+                }
+
+                capturedVideoFile != null -> {
+                    val vFile = capturedVideoFile!!
+                    QuickSnapVideoPreviewPane(
+                        videoFile = vFile,
+                        durationSec = capturedVideoDurationSec,
+                        peerName = peerName,
+                        isExporting = isExporting,
+                        errorMessage = errorMessage,
+                        onRetake = {
+                            if (!isExporting) {
+                                runCatching { vFile.delete() }
+                                capturedVideoFile = null
+                                errorMessage = null
+                            }
+                        },
+                        onSendNow = {
+                            if (isExporting) return@QuickSnapVideoPreviewPane
+                            isExporting = true
+                            errorMessage = null
+                            val dur = capturedVideoDurationSec.coerceIn(1L, 15L)
+                            scope.launch {
+                                val res = DmQuickVideoHelper.encodeVideoFileToChunks(vFile)
+                                isExporting = false
+                                res.onSuccess { (chunk1, chunk2) ->
+                                    runCatching { vFile.delete() }
+                                    onSendQuickVideo(chunk1, chunk2, dur)
+                                }.onFailure { err ->
+                                    errorMessage = err.message ?: "Could not prepare video. Please try again."
+                                }
+                            }
+                        },
+                        onClose = {
+                            if (!isExporting) {
+                                runCatching { vFile.delete() }
+                                onDismiss()
+                            }
+                        }
                     )
                 }
 
@@ -342,6 +435,7 @@ fun DmQuickSnapCameraDialog(
                         peerName = peerName,
                         lensFacing = lensFacing,
                         flashMode = flashMode,
+                        hasAudioPermission = hasAudioPermission,
                         isCapturing = isCapturing,
                         errorMessage = errorMessage,
                         onToggleLens = {
@@ -366,6 +460,12 @@ fun DmQuickSnapCameraDialog(
                             isCapturing = false
                             capturedBitmap = bmp
                             resetEdits()
+                        },
+                        onVideoCaptured = { file, durationSec ->
+                            isCapturing = false
+                            capturedVideoFile = file
+                            capturedVideoDurationSec = durationSec.coerceIn(1L, 15L)
+                            errorMessage = null
                         },
                         onCaptureError = { msg ->
                             isCapturing = false
@@ -709,22 +809,35 @@ private fun QuickSnapCameraCapturePane(
     peerName: String,
     lensFacing: Int,
     flashMode: Int,
+    hasAudioPermission: Boolean,
     isCapturing: Boolean,
     errorMessage: String?,
     onToggleLens: () -> Unit,
     onCycleFlash: () -> Unit,
     onCaptureStarted: () -> Unit,
     onPhotoCaptured: (Bitmap) -> Unit,
+    onVideoCaptured: (File, Long) -> Unit,
     onCaptureError: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val haptic = LocalHapticFeedback.current
+    val gestureScope = rememberCoroutineScope()
 
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var isRecordingVideo by remember { mutableStateOf(false) }
+    var recordingStartMs by remember { mutableLongStateOf(0L) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+
+    val latestLensFacing by rememberUpdatedState(lensFacing)
+    val latestHasAudio by rememberUpdatedState(hasAudioPermission)
+    val latestIsCapturing by rememberUpdatedState(isCapturing)
 
     fun bindCamera(provider: ProcessCameraProvider, previewView: PreviewView) {
         try {
@@ -735,19 +848,149 @@ private fun QuickSnapCameraCapturePane(
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .setFlashMode(flashMode)
                 .build()
+            val recorder = Recorder.Builder()
+                .setQualitySelector(
+                    QualitySelector.from(
+                        Quality.LOWEST,
+                        FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                    )
+                )
+                .setTargetVideoEncodingBitRate(210_000)
+                .build()
+            val vCapture = VideoCapture.withOutput(recorder)
             val selector = CameraSelector.Builder()
                 .requireLensFacing(lensFacing)
                 .build()
             provider.unbindAll()
-            provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-            imageCapture = capture
+            val boundWithVideo = runCatching {
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, vCapture)
+                true
+            }.getOrDefault(false)
+            if (boundWithVideo) {
+                imageCapture = capture
+                videoCapture = vCapture
+            } else {
+                provider.unbindAll()
+                provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                imageCapture = capture
+                videoCapture = null
+            }
         } catch (e: Exception) {
             onCaptureError(e.message ?: "Could not start camera preview.")
         }
     }
 
+    fun takeStillPhoto() {
+        val capture = imageCapture
+        if (capture == null) {
+            onCaptureError("Camera is still starting…")
+            return
+        }
+        onCaptureStarted()
+        val mirror = latestLensFacing == CameraSelector.LENS_FACING_FRONT
+        capture.takePicture(
+            mainExecutor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val bmp = decodeImageProxyToBitmap(image, mirrorHorizontal = mirror)
+                    image.close()
+                    if (bmp != null) {
+                        onPhotoCaptured(bmp)
+                    } else {
+                        onCaptureError("Could not capture photo. Try again.")
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onCaptureError(exception.message ?: "Camera capture failed.")
+                }
+            }
+        )
+    }
+
+    fun stopActiveVideoRecording() {
+        val rec = activeRecording
+        if (rec != null) {
+            activeRecording = null
+            runCatching { rec.stop() }
+        }
+        isRecordingVideo = false
+    }
+
+    fun startHoldVideoRecording() {
+        val vc = videoCapture
+        if (vc == null) {
+            onCaptureError("Video recording is unavailable on this camera.")
+            return
+        }
+        if (activeRecording != null || isRecordingVideo) return
+        val outFile = DmQuickVideoHelper.createTempRecordingFile(context)
+        val outputOptions = FileOutputOptions.Builder(outFile)
+            .setDurationLimitMillis(DmQuickVideoHelper.MAX_VIDEO_DURATION_MS)
+            .setFileSizeLimit(DmQuickVideoHelper.MAX_VIDEO_FILE_BYTES)
+            .build()
+        val pending = vc.output.prepareRecording(context, outputOptions).apply {
+            if (latestHasAudio &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) {
+                withAudioEnabled()
+            }
+        }
+        recordingStartMs = System.currentTimeMillis()
+        recordingElapsedMs = 0L
+        isRecordingVideo = true
+        val started = pending.start(mainExecutor) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    recordingStartMs = System.currentTimeMillis()
+                }
+                is VideoRecordEvent.Finalize -> {
+                    isRecordingVideo = false
+                    activeRecording = null
+                    val acceptableFinalize = !event.hasError() ||
+                        event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
+                        event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+                    if (acceptableFinalize && outFile.exists() && outFile.length() > 1024L) {
+                        val statsSec = (event.recordingStats.recordedDurationNanos / 1_000_000_000L)
+                        val fallbackSec = ((System.currentTimeMillis() - recordingStartMs) / 1000L)
+                        val durSec = (if (statsSec > 0L) statsSec else fallbackSec).coerceIn(1L, 15L)
+                        onVideoCaptured(outFile, durSec)
+                    } else {
+                        runCatching { outFile.delete() }
+                        if (event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA ||
+                            event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
+                        ) {
+                            onCaptureError("Hold the button a moment longer to record video.")
+                        } else {
+                            onCaptureError("Could not save video. Please try again.")
+                        }
+                    }
+                }
+            }
+        }
+        activeRecording = started
+    }
+
+    LaunchedEffect(isRecordingVideo) {
+        if (!isRecordingVideo) {
+            recordingElapsedMs = 0L
+            return@LaunchedEffect
+        }
+        while (isRecordingVideo) {
+            val elapsed = (System.currentTimeMillis() - recordingStartMs)
+                .coerceIn(0L, DmQuickVideoHelper.MAX_VIDEO_DURATION_MS)
+            recordingElapsedMs = elapsed
+            if (elapsed >= DmQuickVideoHelper.MAX_VIDEO_DURATION_MS) {
+                stopActiveVideoRecording()
+                break
+            }
+            delay(50L)
+        }
+    }
+
     LaunchedEffect(lensFacing, previewViewRef) {
         val pv = previewViewRef ?: return@LaunchedEffect
+        stopActiveVideoRecording()
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
             {
@@ -769,6 +1012,7 @@ private fun QuickSnapCameraCapturePane(
 
     DisposableEffect(Unit) {
         onDispose {
+            stopActiveVideoRecording()
             runCatching { cameraProviderRef?.unbindAll() }
         }
     }
@@ -805,7 +1049,10 @@ private fun QuickSnapCameraCapturePane(
                 modifier = Modifier.size(48.dp)
             ) {
                 IconButton(
-                    onClick = onClose,
+                    onClick = {
+                        stopActiveVideoRecording()
+                        onClose()
+                    },
                     modifier = Modifier.testTag("dm_quick_snap_close_button")
                 ) {
                     Icon(
@@ -816,27 +1063,54 @@ private fun QuickSnapCameraCapturePane(
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Black.copy(alpha = 0.58f),
-                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            if (isRecordingVideo) {
+                val sec = ((recordingElapsedMs / 1000L).coerceIn(0L, 15L))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = LiveCoral.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = LiveCoral,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "View-Once Snap · ${peerName.take(16)}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                        Text(
+                            text = "REC 0:%02d / 0:15".format(sec),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            tint = LiveCoral,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Camera · ${peerName.take(16)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
                 }
             }
 
@@ -848,6 +1122,7 @@ private fun QuickSnapCameraCapturePane(
                 ) {
                     IconButton(
                         onClick = onCycleFlash,
+                        enabled = !isRecordingVideo,
                         modifier = Modifier.testTag("dm_quick_snap_flash_button")
                     ) {
                         Icon(
@@ -868,6 +1143,7 @@ private fun QuickSnapCameraCapturePane(
                 ) {
                     IconButton(
                         onClick = onToggleLens,
+                        enabled = !isRecordingVideo,
                         modifier = Modifier.testTag("dm_quick_snap_flip_button")
                     ) {
                         Icon(
@@ -880,16 +1156,27 @@ private fun QuickSnapCameraCapturePane(
             }
         }
 
-        // Bottom shutter dock
+        // Raised bottom shutter dock:
+        // - Elevated comfortably above the bottom navigation bar for easy thumb reach
+        // - Tap = take photo -> opens Send Now screen
+        // - Hold = record video (up to 15s) until released -> opens Send Now video preview
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                            Color.Black.copy(alpha = 0.78f)
+                        )
+                    )
+                )
                 .navigationBarsPadding()
-                .padding(vertical = 20.dp, horizontal = 20.dp),
+                .padding(top = 22.dp, bottom = 58.dp, start = 20.dp, end = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
@@ -905,57 +1192,100 @@ private fun QuickSnapCameraCapturePane(
                 }
             }
 
+            val progressFraction = (recordingElapsedMs.toFloat() / DmQuickVideoHelper.MAX_VIDEO_DURATION_MS.toFloat())
+                .coerceIn(0f, 1f)
+
             Box(
                 modifier = Modifier
-                    .size(82.dp)
-                    .clip(CircleShape)
-                    .border(4.dp, Color.White, CircleShape)
-                    .padding(6.dp)
-                    .clip(CircleShape)
-                    .background(if (isCapturing) Color.White.copy(alpha = 0.55f) else Color.White)
-                    .clickable(enabled = !isCapturing) {
-                        val capture = imageCapture
-                        if (capture == null) {
-                            onCaptureError("Camera is still starting…")
-                            return@clickable
-                        }
-                        onCaptureStarted()
-                        val mirror = lensFacing == CameraSelector.LENS_FACING_FRONT
-                        capture.takePicture(
-                            mainExecutor,
-                            object : ImageCapture.OnImageCapturedCallback() {
-                                override fun onCaptureSuccess(image: ImageProxy) {
-                                    val bmp = decodeImageProxyToBitmap(image, mirrorHorizontal = mirror)
-                                    image.close()
-                                    if (bmp != null) {
-                                        onPhotoCaptured(bmp)
-                                    } else {
-                                        onCaptureError("Could not capture photo. Try again.")
+                    .size(if (isRecordingVideo) 98.dp else 86.dp)
+                    .pointerInput(lensFacing, hasAudioPermission) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (latestIsCapturing) return@awaitEachGesture
+                            down.consume()
+                            var startedRecording = false
+                            var releasedNormally = false
+                            val holdJob: Job = gestureScope.launch {
+                                delay(240L)
+                                startedRecording = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                startHoldVideoRecording()
+                            }
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        releasedNormally = true
+                                        break
                                     }
                                 }
-
-                                override fun onError(exception: ImageCaptureException) {
-                                    onCaptureError(exception.message ?: "Camera capture failed.")
+                            } finally {
+                                holdJob.cancel()
+                                if (startedRecording) {
+                                    stopActiveVideoRecording()
+                                } else if (releasedNormally) {
+                                    takeStillPhoto()
                                 }
                             }
-                        )
+                        }
                     }
                     .testTag("dm_quick_snap_shutter_button"),
                 contentAlignment = Alignment.Center
             ) {
-                if (isCapturing) {
-                    CircularProgressIndicator(
-                        color = Color.Black,
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(28.dp)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 5.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = if (isRecordingVideo) 0.35f else 0.96f),
+                        radius = (size.minDimension - strokePx) / 2f,
+                        style = Stroke(width = strokePx)
                     )
+                    if (isRecordingVideo) {
+                        drawArc(
+                            color = LiveCoral,
+                            startAngle = -90f,
+                            sweepAngle = 360f * progressFraction,
+                            useCenter = false,
+                            style = Stroke(width = strokePx + 1.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(if (isRecordingVideo) 58.dp else 66.dp)
+                        .clip(if (isRecordingVideo) RoundedCornerShape(18.dp) else CircleShape)
+                        .background(
+                            when {
+                                isRecordingVideo -> LiveCoral
+                                isCapturing -> Color.White.copy(alpha = 0.55f)
+                                else -> Color.White
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isCapturing) {
+                        CircularProgressIndicator(
+                            color = Color.Black,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
 
             Text(
-                text = "Tap to snap · Add filters, text & paint next",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.85f)
+                text = if (isRecordingVideo) {
+                    "Recording · Release finger to preview & send (15s max)"
+                } else {
+                    "Tap for photo · Hold for 15s video"
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White.copy(alpha = 0.92f),
+                textAlign = TextAlign.Center
             )
         }
     }
@@ -1428,11 +1758,259 @@ private fun QuickSnapPhotoEditorPane(
                     Spacer(Modifier.width(8.dp))
                     Text("Sending…", fontWeight = FontWeight.Bold)
                 } else {
-                    Text("Quick Send", fontWeight = FontWeight.ExtraBold)
+                    Text("Send Now", fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.width(8.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Quick send snap",
+                        contentDescription = "Send photo now",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickSnapVideoPreviewPane(
+    videoFile: File,
+    durationSec: Long,
+    peerName: String,
+    isExporting: Boolean,
+    errorMessage: String?,
+    onRetake: () -> Unit,
+    onSendNow: () -> Unit,
+    onClose: () -> Unit
+) {
+    var isPaused by remember { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    LaunchedEffect(isMuted, mediaPlayerRef) {
+        val vol = if (isMuted) 0f else 1f
+        runCatching { mediaPlayerRef?.setVolume(vol, vol) }
+    }
+
+    DisposableEffect(videoFile) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+            videoViewRef = null
+            mediaPlayerRef = null
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0E))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Top preview toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = onRetake,
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("dm_quick_video_retake_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Retake video",
+                        tint = Color.White
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    enabled = !isExporting,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("dm_quick_video_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancel video",
+                        tint = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.White.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = SnapBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "0:%02d / 0:15".format(durationSec.coerceIn(1L, 15L)),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = { isMuted = !isMuted },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("dm_quick_video_preview_mute_button")
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
+                    tint = Color.White
+                )
+            }
+        }
+
+        // Video player viewport
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.Black)
+                .clickable {
+                    val vv = videoViewRef ?: return@clickable
+                    if (vv.isPlaying) {
+                        runCatching { vv.pause() }
+                        isPaused = true
+                    } else {
+                        runCatching { vv.start() }
+                        isPaused = false
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        val vv = VideoView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER
+                            )
+                            setVideoURI(Uri.fromFile(videoFile))
+                            setOnPreparedListener { mp ->
+                                mediaPlayerRef = mp
+                                mp.isLooping = true
+                                val vol = if (isMuted) 0f else 1f
+                                runCatching { mp.setVolume(vol, vol) }
+                                start()
+                                isPaused = false
+                            }
+                        }
+                        videoViewRef = vv
+                        addView(vv)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isPaused) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play video preview",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage,
+                color = LiveCoral,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                textAlign = TextAlign.Center
+            )
+        }
+
+        // Bottom Send Now bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Video Clip Ready",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Text(
+                    text = "Send to ${peerName.take(20)} · 0:%02d".format(durationSec.coerceIn(1L, 15L)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+
+            Button(
+                onClick = onSendNow,
+                enabled = !isExporting,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SnapBlue,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("dm_quick_video_send_now_button")
+            ) {
+                if (isExporting) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sending…", fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Send Now", fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Send video now",
                         modifier = Modifier.size(18.dp)
                     )
                 }

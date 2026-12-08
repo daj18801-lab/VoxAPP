@@ -448,7 +448,7 @@ fun MiniUserPostsDialog(
                             latestAuthorPhotoBase64 = resolvedAuthorPhoto,
                             viewerIsAdultVerified = userProfile?.isAdult18Plus() == true,
                             isProcessingUnlock = isProcessingWallet,
-                            onAuthorClick = if (selectedPost.authorId != currentUserId && selectedPost.authorId.isNotBlank()) {
+                            onAuthorClick = if (selectedPost.authorId.isNotBlank()) {
                                 {
                                     onDismiss()
                                     onOpenUserProfile(selectedPost.authorId)

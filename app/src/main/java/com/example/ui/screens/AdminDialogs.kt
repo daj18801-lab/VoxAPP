@@ -62,13 +62,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.AdminMembershipEditAction
+import com.example.data.AdminUserPerkEdits
 import com.example.data.AlertSeverity
 import com.example.data.ChatRoom
+import com.example.data.ProTier
 import com.example.data.UserAlert
 import com.example.data.UserProfile
 import com.example.data.UsernamePolicy
 import com.example.ui.components.EnableVolumeDownPttInDialog
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.VoxCompactDialog
+import com.example.ui.components.VoxCompactDialogFooter
+import com.example.ui.components.VoxCompactDialogHeader
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -85,72 +91,74 @@ fun EditRoomNameDialog(
     var title by remember(room.id) { mutableStateOf(room.title) }
     var topic by remember(room.id) { mutableStateOf(room.topic) }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = "Edit room name",
-                tint = VoiceCyan
+        maxWidth = 356.dp
+    ) {
+        VoxCompactDialogHeader(
+            title = "Edit Room Name",
+            subtitle = "Rename or clear room title & topic",
+            icon = Icons.Rounded.Edit,
+            accentColor = VoiceCyan,
+            onDismiss = onDismiss
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(60) },
+                label = { Text("Room Name", fontSize = 11.5.sp) },
+                placeholder = { Text("Untitled Room", fontSize = 12.sp) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_room_title_input")
             )
-        },
-        title = { Text("Change or Delete Room Name") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it.take(60) },
-                    label = { Text("Room Name (leave blank or tap Delete Name)") },
-                    placeholder = { Text("Untitled Room") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_room_title_input")
-                )
-                OutlinedTextField(
-                    value = topic,
-                    onValueChange = { topic = it.take(160) },
-                    label = { Text("Room Topic / Rules") },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_room_topic_input")
-                )
-                OutlinedButton(
+            OutlinedTextField(
+                value = topic,
+                onValueChange = { topic = it.take(160) },
+                label = { Text("Room Topic / Rules", fontSize = 11.5.sp) },
+                minLines = 2,
+                maxLines = 3,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_room_topic_input")
+            )
+        }
+        VoxCompactDialogFooter(
+            leadingContent = {
+                TextButton(
                     onClick = {
                         onDeleteName(topic.trim())
                         onDismiss()
                     },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.textButtonColors(contentColor = LiveCoral),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .heightIn(min = 34.dp)
                         .testTag("delete_room_name_button")
                 ) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete Room Name")
+                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Clear Name", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
+            },
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = "Save",
+            confirmTestTag = "save_room_name_button",
+            onConfirm = {
+                onSave(title.trim(), topic.trim())
+                onDismiss()
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(title.trim(), topic.trim())
-                    onDismiss()
-                },
-                modifier = Modifier.testTag("save_room_name_button")
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
+        )
+    }
 }
 
 @Composable
@@ -169,112 +177,215 @@ fun SendOrEditAlertDialog(
     }
     var reopenForUser by remember(existingAlert?.id) { mutableStateOf(true) }
 
-    AlertDialog(
+    val severityAccent = when (severity) {
+        AlertSeverity.URGENT -> LiveCoral
+        AlertSeverity.WARNING -> ModAmber
+        AlertSeverity.INFO -> VoiceCyan
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = "Alert",
-                tint = when (severity) {
-                    AlertSeverity.URGENT -> LiveCoral
-                    AlertSeverity.WARNING -> ModAmber
-                    AlertSeverity.INFO -> VoiceCyan
-                }
-            )
-        },
-        title = {
-            Text(if (isEditing) "Edit Alert for $targetName" else "Send Alert to $targetName")
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Severity", style = MaterialTheme.typography.labelLarge)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        EnableVolumeDownPttInDialog()
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 360.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Compact Header
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AlertSeverity.entries.forEach { sev ->
-                        FilterChip(
-                            selected = severity == sev,
-                            onClick = { severity = sev },
-                            label = { Text(sev.label) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = severityAccent.copy(alpha = 0.16f),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = "Alert",
+                                tint = severityAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isEditing) "Edit Alert · $targetName" else "Alert · $targetName",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it.take(60) },
-                    label = { Text("Alert Headline") },
-                    placeholder = { Text("Official Moderation Notice") },
-                    singleLine = true,
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // Compact Body
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("alert_title_input")
-                )
-                OutlinedTextField(
-                    value = message,
-                    onValueChange = { message = it.take(300) },
-                    label = { Text("Alert Message") },
-                    placeholder = { Text("Please follow community guidelines…") },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("alert_message_input")
-                )
-                if (isEditing) {
-                    ToggleSettingRow(
-                        title = "Re-notify User",
-                        subtitle = "Show this updated alert popup again immediately",
-                        checked = reopenForUser,
-                        onCheckedChange = { reopenForUser = it }
-                    )
-                }
-                if (isEditing && onDelete != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onDelete()
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
-                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        AlertSeverity.entries.forEach { sev ->
+                            val selected = severity == sev
+                            val chipAccent = when (sev) {
+                                AlertSeverity.URGENT -> LiveCoral
+                                AlertSeverity.WARNING -> ModAmber
+                                AlertSeverity.INFO -> VoiceCyan
+                            }
+                            Surface(
+                                onClick = { severity = sev },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (selected) chipAccent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = if (selected) 1.2.dp else 1.dp,
+                                    color = if (selected) chipAccent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = sev.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) chipAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it.take(60) },
+                        label = { Text("Headline", fontSize = 12.sp) },
+                        placeholder = { Text("Official Moderation Notice", fontSize = 12.sp) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("delete_alert_button")
+                            .testTag("alert_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = message,
+                        onValueChange = { message = it.take(300) },
+                        label = { Text("Message", fontSize = 12.sp) },
+                        placeholder = { Text("Please follow community guidelines…", fontSize = 12.sp) },
+                        minLines = 2,
+                        maxLines = 3,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("alert_message_input")
+                    )
+
+                    if (isEditing) {
+                        CompactAdminToggleRow(
+                            title = "Re-notify User",
+                            subtitle = "Show updated alert popup again",
+                            checked = reopenForUser,
+                            accent = severityAccent,
+                            onCheckedChange = { reopenForUser = it }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // Compact Footer Actions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isEditing && onDelete != null) {
+                        IconButton(
+                            onClick = {
+                                onDelete()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("delete_alert_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete Alert",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 36.dp)
                     ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Delete Alert")
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Button(
+                        onClick = {
+                            if (title.trim().isNotEmpty() && message.trim().isNotEmpty()) {
+                                onSave(title.trim(), message.trim(), severity, reopenForUser)
+                                onDismiss()
+                            }
+                        },
+                        enabled = title.trim().isNotEmpty() && message.trim().isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (severity == AlertSeverity.URGENT) LiveCoral else MaterialTheme.colorScheme.primary,
+                            contentColor = if (severity == AlertSeverity.URGENT) Color.White else MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("confirm_alert_button")
+                    ) {
+                        Text(
+                            text = if (isEditing) "Update" else "Send Alert",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (title.trim().isNotEmpty() && message.trim().isNotEmpty()) {
-                        onSave(title.trim(), message.trim(), severity, reopenForUser)
-                        onDismiss()
-                    }
-                },
-                enabled = title.trim().isNotEmpty() && message.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (severity == AlertSeverity.URGENT) LiveCoral else MaterialTheme.colorScheme.primary,
-                    contentColor = if (severity == AlertSeverity.URGENT) Color.White else MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier.testTag("confirm_alert_button")
-            ) {
-                Text(if (isEditing) "Update Alert" else "Send Alert")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -288,86 +399,105 @@ fun SuspendUserDialog(
     var reason by remember { mutableStateOf("") }
     val presets = listOf(5L to "5m", 15L to "15m", 30L to "30m", 60L to "1h", 360L to "6h", 1440L to "24h")
 
-    AlertDialog(
+    val mins = customMinutesText.toLongOrNull() ?: 0L
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Timer,
-                contentDescription = "Suspend user",
-                tint = ModAmber
-            )
-        },
-        title = { Text("Suspend $targetName") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Choose how long this member will be suspended from creating or entering rooms:",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    presets.forEach { (mins, label) ->
-                        FilterChip(
-                            selected = selectedMinutes == mins,
-                            onClick = {
-                                selectedMinutes = mins
-                                customMinutesText = mins.toString()
-                            },
-                            label = { Text(label) }
-                        )
+        maxWidth = 356.dp,
+        accentBorderColor = ModAmber
+    ) {
+        VoxCompactDialogHeader(
+            title = "Suspend $targetName",
+            subtitle = "Temporarily restrict creating or entering rooms",
+            icon = Icons.Rounded.Timer,
+            accentColor = ModAmber,
+            onDismiss = onDismiss
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                presets.forEach { (presetMins, label) ->
+                    val picked = selectedMinutes == presetMins
+                    Surface(
+                        onClick = {
+                            selectedMinutes = presetMins
+                            customMinutesText = presetMins.toString()
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (picked) ModAmber.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            1.dp,
+                            if (picked) ModAmber else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.heightIn(min = 30.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (picked) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-                OutlinedTextField(
-                    value = customMinutesText,
-                    onValueChange = { raw ->
-                        val digits = raw.filter { it.isDigit() }.take(5)
-                        customMinutesText = digits
-                        digits.toLongOrNull()?.let { selectedMinutes = it }
-                    },
-                    label = { Text("Duration (minutes, 1–43200)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("suspend_minutes_input")
-                )
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it.take(200) },
-                    label = { Text("Reason") },
-                    placeholder = { Text("Disruptive behavior on stage…") },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("suspend_reason_input")
-                )
             }
-        },
-        confirmButton = {
-            val mins = customMinutesText.toLongOrNull() ?: 0L
-            Button(
-                onClick = {
-                    if (mins in 1L..43_200L) {
-                        onSuspend(mins, reason.trim())
-                        onDismiss()
-                    }
+            OutlinedTextField(
+                value = customMinutesText,
+                onValueChange = { raw ->
+                    val digits = raw.filter { it.isDigit() }.take(5)
+                    customMinutesText = digits
+                    digits.toLongOrNull()?.let { selectedMinutes = it }
                 },
-                enabled = mins in 1L..43_200L,
-                colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color(0xFF2B1B00)),
-                modifier = Modifier.testTag("confirm_suspend_button")
-            ) {
-                Text("Suspend")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
+                label = { Text("Duration (minutes, 1–43200)", fontSize = 11.5.sp) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("suspend_minutes_input")
+            )
+            OutlinedTextField(
+                value = reason,
+                onValueChange = { reason = it.take(200) },
+                label = { Text("Reason", fontSize = 11.5.sp) },
+                placeholder = { Text("Disruptive behavior on stage…", fontSize = 12.sp) },
+                minLines = 2,
+                maxLines = 3,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("suspend_reason_input")
+            )
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            onDismiss = onDismiss,
+            confirmLabel = "Suspend",
+            confirmEnabled = mins in 1L..43_200L,
+            confirmContainerColor = ModAmber,
+            confirmContentColor = Color(0xFF2B1B00),
+            confirmTestTag = "confirm_suspend_button",
+            onConfirm = {
+                if (mins in 1L..43_200L) {
+                    onSuspend(mins, reason.trim())
+                    onDismiss()
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -386,15 +516,15 @@ fun EditUserAdminDialog(
         suspensionReason: String,
         pointsBalance: Long,
         proLifetime: Boolean,
-        disableMessaging: Boolean
+        disableMessaging: Boolean,
+        perkEdits: AdminUserPerkEdits
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val perksState = rememberAdminEditUserPerksState(profile)
     var displayName by remember(profile.userId) { mutableStateOf(profile.displayName) }
     var handle by remember(profile.userId) { mutableStateOf(profile.handle) }
     var bio by remember(profile.userId) { mutableStateOf(profile.bio) }
-    var pointsInput by remember(profile.userId) { mutableStateOf(profile.pointsBalance.toString()) }
-    var proLifetime by remember(profile.userId) { mutableStateOf(profile.proLifetime) }
     var globallyBanned by remember(profile.userId) { mutableStateOf(profile.globallyBanned) }
     var disableCreateRoom by remember(profile.userId) { mutableStateOf(profile.disableCreateRoom) }
     var disableEnterRoom by remember(profile.userId) { mutableStateOf(profile.disableEnterRoom) }
@@ -405,8 +535,9 @@ fun EditUserAdminDialog(
     var suspensionReason by remember(profile.userId) { mutableStateOf(profile.suspensionReason) }
     var selectedTab by remember(profile.userId) { mutableIntStateOf(0) } // 0=Profile, 1=Perks, 2=Restrict
 
-    val isCurrentlySuspended = suspendedUntilMillis > System.currentTimeMillis()
-    val parsedPoints = pointsInput.trim().toLongOrNull()?.coerceIn(0L, 1_000_000L) ?: profile.pointsBalance
+    val nowMs = System.currentTimeMillis()
+    val isCurrentlySuspended = suspendedUntilMillis > nowMs
+    val pendingPerkChangeCount = perksState.pendingChangeCount
     val activeRestrictionCount = listOf(
         globallyBanned,
         disableCreateRoom,
@@ -423,13 +554,14 @@ fun EditUserAdminDialog(
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
             tonalElevation = 6.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 420.dp)
+                .fillMaxWidth(0.90f)
+                .widthIn(max = 376.dp)
                 .testTag("admin_edit_user_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -514,7 +646,7 @@ fun EditUserAdminDialog(
                             icon = Icons.Rounded.Stars,
                             selected = selectedTab == 1,
                             accent = VoiceCyan,
-                            badgeCount = 0,
+                            badgeCount = pendingPerkChangeCount,
                             testTag = "admin_edit_tab_perks",
                             onClick = { selectedTab = 1 },
                             modifier = Modifier.weight(1f)
@@ -539,7 +671,7 @@ fun EditUserAdminDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -614,52 +746,10 @@ fun EditUserAdminDialog(
                         }
 
                         1 -> {
-                            OutlinedTextField(
-                                value = pointsInput,
-                                onValueChange = { raw ->
-                                    pointsInput = raw.filter { it.isDigit() }.take(7)
-                                },
-                                label = { Text("Points (Current: ${profile.pointsBalance} → $parsedPoints)", fontSize = 12.sp) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_edit_user_points_input")
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(5L, 10L, 50L).forEach { bonus ->
-                                    Surface(
-                                        onClick = {
-                                            val next = (parsedPoints + bonus).coerceAtMost(1_000_000L)
-                                            pointsInput = next.toString()
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = VoiceCyan.copy(alpha = 0.12f),
-                                        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 38.dp)
-                                            .testTag("admin_give_points_$bonus")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "+$bonus pts",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = VoiceCyan
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            CompactAdminToggleRow(
-                                title = "Lifetime Pro Member",
-                                subtitle = "Permanent VOX Pro without renewal",
-                                checked = proLifetime,
-                                onCheckedChange = { proLifetime = it },
-                                modifier = Modifier.testTag("admin_lifetime_pro_switch")
+                            AdminEditUserPerksTabContent(
+                                profile = profile,
+                                state = perksState,
+                                nowMs = nowMs
                             )
                         }
 
@@ -761,15 +851,16 @@ fun EditUserAdminDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 34.dp)
                     ) {
-                        Text("Cancel")
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Button(
@@ -786,18 +877,19 @@ fun EditUserAdminDialog(
                                     disableVideo,
                                     suspendedUntilMillis,
                                     suspensionReason.trim(),
-                                    parsedPoints,
-                                    proLifetime,
-                                    disableMessaging
+                                    perksState.parsedPoints,
+                                    perksState.proLifetime,
+                                    disableMessaging,
+                                    perksState.toPerkEdits()
                                 )
                                 onDismiss()
                             }
                         },
                         enabled = displayName.trim().isNotEmpty() && handle.trim().length >= 2,
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
                         modifier = Modifier
-                            .heightIn(min = 42.dp)
+                            .heightIn(min = 34.dp)
                             .testTag("confirm_edit_user_button")
                     ) {
                         Text("Save Changes", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
@@ -923,101 +1015,76 @@ fun IncomingAlertModalDialog(
         AlertSeverity.INFO -> VoiceCyan
     }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = {
             if (!isUrgent) {
                 onDismissLater?.invoke() ?: onAcknowledge()
             }
         },
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = "Staff alert",
-                tint = accentColor,
-                modifier = Modifier.size(30.dp)
-            )
-        },
-        title = {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        maxWidth = 352.dp,
+        accentBorderColor = accentColor
+    ) {
+        VoxCompactDialogHeader(
+            title = alert.title.ifBlank { "Staff Alert" },
+            subtitle = "${severity.label.uppercase()} ALERT",
+            icon = Icons.Rounded.NotificationsActive,
+            accentColor = accentColor,
+            onDismiss = if (!isUrgent) {
+                { onDismissLater?.invoke() ?: onAcknowledge() }
+            } else null
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = accentColor.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "${severity.label.uppercase()} ALERT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
                 Text(
-                    text = alert.title.ifBlank { "Staff Alert" },
-                    style = MaterialTheme.typography.titleLarge
+                    text = "From:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = alert.senderName.ifBlank { senderTier.label },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = usernameColor(senderTier)
+                )
+                StaffTierBadge(tier = senderTier)
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = alert.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp)
                 )
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "From:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = alert.senderName.ifBlank { senderTier.label },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = usernameColor(senderTier)
-                    )
-                    StaffTierBadge(tier = senderTier)
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = alert.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                if (!isUrgent) {
-                    Text(
-                        text = "Non-urgent alert — won't repeat if dismissed.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            if (!isUrgent) {
+                Text(
+                    text = "Non-urgent notice — won't repeat if dismissed.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onAcknowledge,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isUrgent) LiveCoral else SafetyEmerald,
-                    contentColor = if (isUrgent) Color.White else Color(0xFF00261A)
-                ),
-                modifier = Modifier.testTag("acknowledge_alert_button")
-            ) {
-                Text("Acknowledge")
-            }
-        },
-        dismissButton = if (!isUrgent && onDismissLater != null) {
-            {
-                TextButton(
-                    onClick = onDismissLater,
-                    modifier = Modifier.testTag("dismiss_non_urgent_alert_button")
-                ) {
-                    Text("Dismiss")
-                }
-            }
-        } else null
-    )
+        }
+        VoxCompactDialogFooter(
+            dismissLabel = if (!isUrgent && onDismissLater != null) "Dismiss" else null,
+            dismissTestTag = "dismiss_non_urgent_alert_button",
+            onDismiss = if (!isUrgent && onDismissLater != null) onDismissLater else null,
+            confirmLabel = "Acknowledge",
+            confirmContainerColor = if (isUrgent) LiveCoral else SafetyEmerald,
+            confirmContentColor = if (isUrgent) Color.White else Color(0xFF00261A),
+            confirmTestTag = "acknowledge_alert_button",
+            onConfirm = onAcknowledge
+        )
+    }
 }

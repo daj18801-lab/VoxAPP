@@ -3,11 +3,13 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,14 +22,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VoiceOverOff
@@ -77,9 +82,12 @@ fun DirectThreadLongPressDialog(
     currentUserId: String,
     isAppAdmin: Boolean,
     activePttThreadId: String?,
+    directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
+    isVoiceCallActiveOnThread: Boolean = false,
     isAnyPttOrVoiceCallLive: Boolean = false,
     isSelectedForVolumeDownVtt: Boolean = false,
     isVolVttBannerHidden: Boolean = false,
+    onStartVoiceCall: () -> Unit = {},
     onToggleVolumeDownVttTarget: () -> Unit = {},
     onToggleVolVttBannerHidden: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -91,6 +99,7 @@ fun DirectThreadLongPressDialog(
 ) {
     val liveNamesByUid = LocalLiveDisplayNamesByUserId.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val giftController = LocalMinutePackGiftController.current
     val isOfficial = thread.voxOfficial
     val otherUid = thread.otherUserId(currentUserId)
     val baseOtherName = if (!thread.isGroup && !isOfficial && otherUid.isNotBlank()) {
@@ -114,186 +123,499 @@ fun DirectThreadLongPressDialog(
     }
     val pttEnabledForMe = thread.isPttEnabledFor(currentUserId)
     val pttLiveConnected = activePttThreadId == thread.id
-    val canManageMembers = !thread.isGroup || thread.isGroupAdmin(currentUserId) || isAppAdmin
+    // Only the creator who started the DM group can remove a user from it.
+    val canRemoveGroupUser = thread.isGroup && thread.isGroupAdmin(currentUserId)
     val canReplyInThread = !isOfficial &&
         !thread.hasAnyBlock() &&
         !thread.isUserKicked(currentUserId) &&
         !(thread.isGroup && (thread.isMutedInGroup(currentUserId) || thread.isBannedInGroup(currentUserId) || thread.isBouncedInGroup(currentUserId)))
+
+    val giftableUsers = remember(
+        thread.participantIds,
+        thread.participantNamesById,
+        otherUid,
+        currentUserId,
+        directoryByUid,
+        liveNamesByUid
+    ) {
+        val uids = buildList {
+            thread.participantIds.forEach { uid ->
+                if (uid.isNotBlank() && uid != currentUserId && !contains(uid)) add(uid)
+            }
+            if (isEmpty() && !thread.isGroup && otherUid.isNotBlank() && otherUid != currentUserId) {
+                add(otherUid)
+            }
+        }
+        uids.map { uid ->
+            val entry = directoryByUid[uid]
+            val fallbackName = entry?.effectiveDisplayName()?.ifBlank { null }
+                ?: liveNamesByUid[uid]?.trim()?.takeIf { it.isNotBlank() }
+                ?: thread.participantNamesById[uid]?.ifBlank { null }
+                ?: if (!thread.isGroup && uid == otherUid) thread.otherName(currentUserId) else null
+                ?: "Member"
+            val displayName = com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                context = context,
+                friendUserId = uid,
+                fallbackName = fallbackName
+            ).ifBlank { fallbackName }
+            Triple(uid, displayName, entry)
+        }
+    }
+
+    var showGiftUserPicker by remember(thread.id) { mutableStateOf(false) }
+
+    if (showGiftUserPicker && giftController != null && giftableUsers.size > 1) {
+        VoxCompactDialog(
+            onDismissRequest = { showGiftUserPicker = false },
+            maxWidth = 344.dp,
+            accentBorderColor = ModAmber,
+            modifier = Modifier.testTag("dm_longpress_gift_user_picker_dialog")
+        ) {
+            VoxCompactDialogHeader(
+                title = "Gift User",
+                subtitle = "Select a member in $title",
+                icon = Icons.Rounded.CardGiftcard,
+                accentColor = ModAmber,
+                onDismiss = { showGiftUserPicker = false }
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                giftableUsers.forEach { (uid, memberName, entry) ->
+                    val tier = entry?.tierEnum() ?: StaffTier.USER
+                    val colorHex = entry?.avatarColorHex?.ifBlank { null } ?: "#0088FF"
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                showGiftUserPicker = false
+                                onDismiss()
+                                giftController.onOpenGiftForUser(
+                                    MinutePackGiftTarget(
+                                        userId = uid,
+                                        displayName = memberName,
+                                        handle = entry?.handle.orEmpty()
+                                    )
+                                )
+                            }
+                            .testTag("dm_longpress_gift_member_$uid")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SpeakingAvatarCircle(
+                                displayName = memberName,
+                                colorHex = colorHex,
+                                speakingLevel = 0f,
+                                micActive = false,
+                                size = 32.dp,
+                                photoBase64 = entry?.photoBase64.orEmpty(),
+                                userId = uid
+                            )
+                            Spacer(modifier = Modifier.width(9.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = memberName,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = usernameColor(tier, userId = uid),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (tier != StaffTier.ADMIN && !entry?.handle.isNullOrBlank()) {
+                                    Text(
+                                        text = "@${entry?.handle}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(ModAmber.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CardGiftcard,
+                                    contentDescription = "Gift $memberName",
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            VoxCompactDialogFooter(
+                dismissLabel = "Back",
+                dismissTestTag = "dm_longpress_gift_picker_cancel",
+                onDismiss = { showGiftUserPicker = false }
+            )
+        }
+        return
+    }
+
+    val subtitleText = when {
+        isOfficial -> "Official VOX Announcements"
+        isVoiceCallActiveOnThread -> "Voice Call Active"
+        pttLiveConnected -> "Live PTT Connected"
+        thread.isGroup -> "Group · ${thread.participantIds.size} members"
+        else -> "Direct Message"
+    }
+    val subtitleColor = when {
+        isOfficial -> SnapBlue
+        isVoiceCallActiveOnThread || pttLiveConnected -> SafetyEmerald
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.74f)
-                .widthIn(max = 250.dp)
-                .testTag("dm_longpress_options_dialog")
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(start = 18.dp, end = 18.dp, top = 72.dp, bottom = 24.dp),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Column(
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 14.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .widthIn(max = 332.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("dm_longpress_options_dialog")
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    Column(
+                    // Slim Executive Header
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 4.dp, end = 4.dp)
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
+                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (thread.isGroup) {
+                        when {
+                            isOfficial -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(SnapBlue.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Verified,
+                                        contentDescription = "Official VOX",
+                                        tint = SnapBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            thread.isGroup -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Groups,
+                                        contentDescription = "Group conversation",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            else -> {
+                                SpeakingAvatarCircle(
+                                    displayName = title,
+                                    colorHex = thread.otherColorHex(currentUserId).ifBlank { "#0088FF" },
+                                    speakingLevel = 0f,
+                                    micActive = pttLiveConnected || isVoiceCallActiveOnThread,
+                                    size = 34.dp,
+                                    photoBase64 = directoryByUid[otherUid]?.photoBase64.orEmpty(),
+                                    userId = otherUid
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
                             Text(
-                                text = "Group · ${thread.participantIds.size} members",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (pttLiveConnected || isVoiceCallActiveOnThread) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = subtitleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("dm_longpress_cancel")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close DM options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onDismiss,
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Column(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("dm_longpress_cancel")
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close DM options",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 285.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (canReplyInThread && !isAnyPttOrVoiceCallLive) {
-                        LongPressOptionRow(
-                            icon = Icons.Rounded.KeyboardVoice,
-                            title = if (isSelectedForVolumeDownVtt) {
-                                "Clear Vol- VTT"
-                            } else {
-                                "Vol- Voice-to-Text"
-                            },
-                            tint = if (isSelectedForVolumeDownVtt) SafetyEmerald else SnapBlue,
-                            badge = if (isSelectedForVolumeDownVtt) "ON" else "VOL-",
-                            highlighted = isSelectedForVolumeDownVtt,
-                            tag = "dm_longpress_volume_vtt_target",
-                            onClick = onToggleVolumeDownVttTarget
-                        )
-                        if (isSelectedForVolumeDownVtt) {
+                        if (!isOfficial) {
+                            // 1. Call
                             LongPressOptionRow(
-                                icon = if (isVolVttBannerHidden) {
-                                    Icons.Rounded.Visibility
-                                } else {
-                                    Icons.Rounded.VisibilityOff
+                                icon = Icons.Rounded.Call,
+                                title = "Call",
+                                subtitle = if (isVoiceCallActiveOnThread) "Voice call active · Tap to open" else "Start a voice call",
+                                tint = SafetyEmerald,
+                                badge = if (isVoiceCallActiveOnThread) "LIVE" else null,
+                                highlighted = isVoiceCallActiveOnThread,
+                                enabled = canReplyInThread,
+                                tag = "dm_longpress_call",
+                                onClick = onStartVoiceCall
+                            )
+
+                            // 2. PTT
+                            LongPressOptionRow(
+                                icon = Icons.Rounded.RecordVoiceOver,
+                                title = "PTT",
+                                subtitle = when {
+                                    pttLiveConnected -> "Live PTT session active"
+                                    pttEnabledForMe -> "PTT ready · Tap to connect"
+                                    else -> "Start a PTT session"
                                 },
-                                title = if (isVolVttBannerHidden) {
-                                    "Show Vol- VTT Banner"
-                                } else {
-                                    "Hide Vol- VTT Banner"
-                                },
+                                tint = if (pttLiveConnected) SafetyEmerald else SnapBlue,
+                                badge = if (pttLiveConnected && !pttEnabledForMe) "LIVE" else null,
+                                highlighted = pttLiveConnected || pttEnabledForMe,
+                                enabled = canReplyInThread,
+                                tag = "dm_longpress_connect_ptt",
+                                trailingAction = if (pttLiveConnected || pttEnabledForMe) {
+                                    {
+                                        Surface(
+                                            onClick = onDisconnectPtt,
+                                            shape = RoundedCornerShape(7.dp),
+                                            color = LiveCoral.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.4f)),
+                                            modifier = Modifier.testTag("dm_longpress_disconnect_ptt")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VoiceOverOff,
+                                                    contentDescription = "Disconnect PTT",
+                                                    tint = LiveCoral,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "End",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = LiveCoral
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else null,
+                                onClick = onConnectPtt
+                            )
+
+                            // 3. Vol-Voice-To-Text (hidden while any PTT or Voice Call session is active)
+                            if (canReplyInThread && !isAnyPttOrVoiceCallLive) {
+                                LongPressOptionRow(
+                                    icon = Icons.Rounded.KeyboardVoice,
+                                    title = "Vol-Voice-To-Text",
+                                    subtitle = if (isSelectedForVolumeDownVtt) {
+                                        "Active · Tap to unselect"
+                                    } else {
+                                        "Hold Volume Down to dictate into this DM"
+                                    },
+                                    tint = if (isSelectedForVolumeDownVtt) SafetyEmerald else SnapBlue,
+                                    badge = if (isSelectedForVolumeDownVtt) null else "VOL-",
+                                    highlighted = isSelectedForVolumeDownVtt,
+                                    tag = "dm_longpress_volume_vtt_target",
+                                    trailingAction = if (isSelectedForVolumeDownVtt) {
+                                        {
+                                            Surface(
+                                                onClick = onToggleVolVttBannerHidden,
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = SnapBlue.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.38f)),
+                                                modifier = Modifier.testTag("dm_longpress_toggle_vol_vtt_banner")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isVolVttBannerHidden) {
+                                                            Icons.Rounded.Visibility
+                                                        } else {
+                                                            Icons.Rounded.VisibilityOff
+                                                        },
+                                                        contentDescription = if (isVolVttBannerHidden) "Show banner" else "Hide banner",
+                                                        tint = SnapBlue,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (isVolVttBannerHidden) "Show" else "Hide",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = SnapBlue
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else null,
+                                    onClick = onToggleVolumeDownVttTarget
+                                )
+                            }
+
+                            // 4. Add
+                            LongPressOptionRow(
+                                icon = Icons.Rounded.GroupAdd,
+                                title = "Add",
+                                subtitle = if (thread.isGroup) "Add a user to this group" else "Add a user to this DM",
                                 tint = SnapBlue,
-                                badge = if (isVolVttBannerHidden) "HIDDEN" else "SHOWN",
-                                highlighted = isVolVttBannerHidden,
-                                tag = "dm_longpress_toggle_vol_vtt_banner",
-                                onClick = onToggleVolVttBannerHidden
+                                tag = "dm_longpress_add_user",
+                                onClick = onAddUserToGroup
                             )
-                        }
-                    }
 
-                    if (!isOfficial) {
-                        LongPressOptionRow(
-                            icon = Icons.Rounded.GroupAdd,
-                            title = "Add User",
-                            tint = SnapBlue,
-                            tag = "dm_longpress_add_user",
-                            onClick = onAddUserToGroup
-                        )
-
-                        LongPressOptionRow(
-                            icon = Icons.Rounded.PersonRemove,
-                            title = "Remove User",
-                            tint = ModAmber,
-                            enabled = canManageMembers,
-                            tag = "dm_longpress_remove_user",
-                            onClick = onRemoveUser
-                        )
-                    }
-
-                    LongPressOptionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = "Remove DM",
-                        tint = LiveCoral,
-                        tag = "dm_longpress_remove_dm",
-                        onClick = onRemoveDm
-                    )
-
-                    if (!isOfficial) {
-                        LongPressOptionRow(
-                            icon = Icons.Rounded.RecordVoiceOver,
-                            title = "Connect PTT",
-                            tint = SafetyEmerald,
-                            badge = if (pttLiveConnected) "LIVE" else if (pttEnabledForMe) "ON" else null,
-                            tag = "dm_longpress_connect_ptt",
-                            onClick = onConnectPtt
-                        )
-
-                        LongPressOptionRow(
-                            icon = Icons.Rounded.VoiceOverOff,
-                            title = "Disconnect PTT",
-                            tint = LiveCoral,
-                            tag = "dm_longpress_disconnect_ptt",
-                            onClick = onDisconnectPtt
-                        )
-                    }
-                    val giftController = LocalMinutePackGiftController.current
-                    if (!isOfficial && !thread.isGroup && giftController != null) {
-                        val otherName = resolvedOtherName.ifBlank { thread.otherName(currentUserId) }
-                        if (otherUid.isNotBlank() && otherUid != currentUserId) {
+                            // 5. Remove User (only enabled if you started the DM group)
                             LongPressOptionRow(
-                                icon = Icons.Rounded.CardGiftcard,
-                                title = "Gift $otherName",
+                                icon = Icons.Rounded.PersonRemove,
+                                title = "Remove User",
+                                subtitle = if (canRemoveGroupUser) {
+                                    "Remove a member from this group"
+                                } else {
+                                    "Only the group starter can remove users"
+                                },
                                 tint = ModAmber,
-                                badge = "GIFT",
-                                tag = "dm_longpress_gift_user",
-                                onClick = {
-                                    onDismiss()
-                                    giftController.onOpenGiftForUser(
-                                        MinutePackGiftTarget(
-                                            userId = otherUid,
-                                            displayName = otherName
-                                        )
-                                    )
-                                }
+                                enabled = canRemoveGroupUser,
+                                tag = "dm_longpress_remove_user",
+                                onClick = onRemoveUser
+                            )
+
+                            // 6. Gift User (if multiple users in group, opens member picker)
+                            if (giftController != null && giftableUsers.isNotEmpty()) {
+                                LongPressOptionRow(
+                                    icon = Icons.Rounded.CardGiftcard,
+                                    title = "Gift User",
+                                    subtitle = if (giftableUsers.size > 1) {
+                                        "Choose who to gift (${giftableUsers.size} members)"
+                                    } else {
+                                        "Gift ${giftableUsers.first().second}"
+                                    },
+                                    tint = ModAmber,
+                                    tag = "dm_longpress_gift_user",
+                                    onClick = {
+                                        if (giftableUsers.size == 1) {
+                                            val (uid, name, entry) = giftableUsers.first()
+                                            onDismiss()
+                                            giftController.onOpenGiftForUser(
+                                                MinutePackGiftTarget(
+                                                    userId = uid,
+                                                    displayName = name,
+                                                    handle = entry?.handle.orEmpty()
+                                                )
+                                            )
+                                        } else {
+                                            showGiftUserPicker = true
+                                        }
+                                    }
+                                )
+                            }
+
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(vertical = 2.dp)
                             )
                         }
+
+                        // Subtle inbox removal action
+                        LongPressOptionRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            title = if (thread.isGroup && !thread.isGroupAdmin(currentUserId) && !isAppAdmin) {
+                                "Leave & Remove DM"
+                            } else {
+                                "Remove DM"
+                            },
+                            tint = LiveCoral,
+                            destructive = true,
+                            tag = "dm_longpress_remove_dm",
+                            onClick = onRemoveDm
+                        )
                     }
                 }
             }
@@ -307,23 +629,33 @@ private fun LongPressOptionRow(
     title: String,
     tint: Color,
     tag: String,
+    subtitle: String? = null,
     enabled: Boolean = true,
     badge: String? = null,
     highlighted: Boolean = false,
+    destructive: Boolean = false,
+    trailingAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val contentAlpha = if (enabled) 1f else 0.45f
+    val contentAlpha = if (enabled) 1f else 0.42f
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (highlighted) {
-            tint.copy(alpha = 0.14f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.48f else 0.24f)
+        color = when {
+            destructive -> tint.copy(alpha = 0.07f)
+            highlighted -> tint.copy(alpha = 0.13f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (enabled) 0.9f else 0.45f)
         },
-        border = if (highlighted) BorderStroke(1.dp, tint.copy(alpha = 0.55f)) else null,
+        border = BorderStroke(
+            width = if (highlighted) 1.15.dp else 1.dp,
+            color = when {
+                destructive -> tint.copy(alpha = 0.28f)
+                highlighted -> tint.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 42.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
@@ -331,15 +663,15 @@ private fun LongPressOptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(26.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f * contentAlpha)),
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(tint.copy(alpha = 0.14f * contentAlpha)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -349,30 +681,46 @@ private fun LongPressOptionRow(
                     modifier = Modifier.size(15.dp)
                 )
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (!badge.isNullOrBlank()) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = if (destructive) tint else MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailingAction != null) {
+                trailingAction()
+            } else if (!badge.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = tint.copy(alpha = 0.18f)
+                    color = tint.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, tint.copy(alpha = 0.35f))
                 ) {
                     Text(
                         text = badge,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         ),
                         color = tint,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -400,133 +748,128 @@ fun AddUserToDirectThreadDialog(
         }
     }
 
-    AlertDialog(
+    val liveThreadTitle = run {
+        val _live = LocalLiveDisplayNamesByUserId.current
+        thread.displayTitle(currentUserId)
+    }
+
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("dm_longpress_add_user_dialog"),
-        title = {
-            val liveThreadTitle = run {
-                val _live = LocalLiveDisplayNamesByUserId.current
-                thread.displayTitle(currentUserId)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        maxWidth = 352.dp,
+        modifier = Modifier.testTag("dm_longpress_add_user_dialog")
+    ) {
+        VoxCompactDialogHeader(
+            title = "Add User to Group",
+            subtitle = if (thread.isGroup) {
+                "Add someone to $liveThreadTitle"
+            } else {
+                "Start a group DM with $liveThreadTitle"
+            },
+            icon = Icons.Rounded.GroupAdd,
+            accentColor = SnapBlue,
+            onDismiss = onDismiss
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it.take(40) },
+                placeholder = { Text("Search people to add…", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(17.dp)) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dm_longpress_add_user_search")
+            )
+
+            if (candidates.isEmpty()) {
                 Text(
-                    text = "Add User to Group",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = if (thread.isGroup) {
-                        "Pick someone to add to $liveThreadTitle"
-                    } else {
-                        "Pick someone to start a group DM with $liveThreadTitle"
-                    },
+                    text = "No matching users available to add.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
                 )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it.take(40) },
-                    placeholder = { Text("Search people to add…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
+            } else {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("dm_longpress_add_user_search")
-                )
-
-                if (candidates.isEmpty()) {
-                    Text(
-                        text = "No matching users available to add.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        candidates.forEach { candidate ->
-                            val tier = candidate.tierEnum()
-                            val label = candidate.effectiveDisplayName()
-                                .ifBlank { candidate.displayName }
-                                .ifBlank {
-                                    candidate.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
-                                }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectUser(candidate) }
-                                    .testTag("dm_longpress_add_candidate_${candidate.userId}")
+                        .heightIn(max = 250.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    candidates.forEach { candidate ->
+                        val tier = candidate.tierEnum()
+                        val label = candidate.effectiveDisplayName()
+                            .ifBlank { candidate.displayName }
+                            .ifBlank {
+                                candidate.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
+                            }
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .clickable { onSelectUser(candidate) }
+                                .testTag("dm_longpress_add_candidate_${candidate.userId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SpeakingAvatarCircle(
-                                        displayName = label,
-                                        colorHex = candidate.avatarColorHex,
-                                        speakingLevel = 0f,
-                                        micActive = false,
-                                        size = 38.dp,
-                                        photoBase64 = candidate.photoBase64,
-                                        userId = candidate.userId
+                                SpeakingAvatarCircle(
+                                    displayName = label,
+                                    colorHex = candidate.avatarColorHex,
+                                    speakingLevel = 0f,
+                                    micActive = false,
+                                    size = 32.dp,
+                                    photoBase64 = candidate.photoBase64,
+                                    userId = candidate.userId
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = usernameColor(tier, userId = candidate.userId),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    if (tier != StaffTier.ADMIN && candidate.handle.isNotBlank()) {
                                         Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = usernameColor(tier, userId = candidate.userId),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = "@${candidate.handle}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
-                                        if (tier != StaffTier.ADMIN && candidate.handle.isNotBlank()) {
-                                            Text(
-                                                text = "@${candidate.handle}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.GroupAdd,
-                                        contentDescription = "Add $label",
-                                        tint = SnapBlue,
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
+                                Icon(
+                                    imageVector = Icons.Rounded.GroupAdd,
+                                    contentDescription = "Add $label",
+                                    tint = SnapBlue,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("dm_longpress_add_user_cancel")
-            ) {
-                Text("Cancel")
-            }
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            dismissTestTag = "dm_longpress_add_user_cancel",
+            onDismiss = onDismiss
+        )
+    }
 }
 
 @Composable
@@ -541,36 +884,36 @@ fun RemoveUserFromDirectThreadDialog(
         val otherUid = thread.otherUserId(currentUserId)
         val otherName = directoryByUid[otherUid]?.effectiveDisplayName()?.ifBlank { null }
             ?: thread.otherName(currentUserId)
-        AlertDialog(
+        VoxCompactDialog(
             onDismissRequest = onDismiss,
-            modifier = Modifier.testTag("dm_longpress_remove_user_dialog"),
-            title = { Text("Remove $otherName?") },
-            text = {
-                Text(
-                    "Remove $otherName from this private DM? They will no longer be able to send messages or use PTT in this conversation."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = { onConfirmRemoveUser(otherUid, otherName) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = LiveCoral,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("dm_longpress_remove_user_confirm")
-                ) {
-                    Text("Remove User")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("dm_longpress_remove_user_cancel")
-                ) {
-                    Text("Cancel")
-                }
-            }
-        )
+            maxWidth = 340.dp,
+            accentBorderColor = LiveCoral,
+            modifier = Modifier.testTag("dm_longpress_remove_user_dialog")
+        ) {
+            VoxCompactDialogHeader(
+                title = "Remove $otherName?",
+                subtitle = "Private DM member removal",
+                icon = Icons.Rounded.PersonRemove,
+                accentColor = LiveCoral,
+                onDismiss = onDismiss
+            )
+            Text(
+                text = "Remove $otherName from this private DM? They will no longer be able to send messages or use PTT in this conversation.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+            VoxCompactDialogFooter(
+                dismissLabel = "Cancel",
+                dismissTestTag = "dm_longpress_remove_user_cancel",
+                onDismiss = onDismiss,
+                confirmLabel = "Remove User",
+                confirmContainerColor = LiveCoral,
+                confirmContentColor = Color.White,
+                confirmTestTag = "dm_longpress_remove_user_confirm",
+                onConfirm = { onConfirmRemoveUser(otherUid, otherName) }
+            )
+        }
         return
     }
 
@@ -580,23 +923,24 @@ fun RemoveUserFromDirectThreadDialog(
         }
     }
 
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("dm_longpress_remove_user_dialog"),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Remove Member",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "Select a user to remove from ${thread.displayTitle(currentUserId)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
+        maxWidth = 352.dp,
+        accentBorderColor = LiveCoral,
+        modifier = Modifier.testTag("dm_longpress_remove_user_dialog")
+    ) {
+        VoxCompactDialogHeader(
+            title = "Remove Member",
+            subtitle = thread.displayTitle(currentUserId),
+            icon = Icons.Rounded.PersonRemove,
+            accentColor = LiveCoral,
+            onDismiss = onDismiss
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
             if (removableMembers.isEmpty()) {
                 Text(
                     text = "There are no other removable members in this group DM.",
@@ -607,9 +951,9 @@ fun RemoveUserFromDirectThreadDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
+                        .heightIn(max = 250.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     removableMembers.forEach { memberUid ->
                         val entry = directoryByUid[memberUid]
@@ -618,17 +962,18 @@ fun RemoveUserFromDirectThreadDialog(
                             ?: "Member"
                         val colorHex = entry?.avatarColorHex?.ifBlank { null } ?: "#0088FF"
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(11.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(11.dp))
                                 .clickable { onConfirmRemoveUser(memberUid, memberName) }
                                 .testTag("dm_longpress_remove_member_$memberUid")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SpeakingAvatarCircle(
@@ -636,15 +981,15 @@ fun RemoveUserFromDirectThreadDialog(
                                     colorHex = colorHex,
                                     speakingLevel = 0f,
                                     micActive = false,
-                                    size = 38.dp,
+                                    size = 32.dp,
                                     photoBase64 = entry?.photoBase64.orEmpty(),
                                     userId = memberUid
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = memberName,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -661,24 +1006,20 @@ fun RemoveUserFromDirectThreadDialog(
                                     imageVector = Icons.Rounded.PersonRemove,
                                     contentDescription = "Remove $memberName",
                                     tint = LiveCoral,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("dm_longpress_remove_user_cancel")
-            ) {
-                Text("Cancel")
-            }
         }
-    )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            dismissTestTag = "dm_longpress_remove_user_cancel",
+            onDismiss = onDismiss
+        )
+    }
 }
 
 @Composable
@@ -702,40 +1043,38 @@ fun ConfirmRemoveDirectThreadDialog(
         thread.displayTitle(currentUserId)
     }
     val isLeavingGroup = thread.isGroup && !thread.isGroupAdmin(currentUserId) && !isAppAdmin
-    AlertDialog(
+    VoxCompactDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("dm_longpress_remove_dm_confirm_dialog"),
-        title = {
-            Text(if (isLeavingGroup) "Leave & Remove Group DM?" else "Remove DM?")
-        },
-        text = {
-            Text(
-                if (isLeavingGroup) {
-                    "You will leave \"$label\", disconnect any active PTT stream on it, and remove it from your inbox."
-                } else {
-                    "Remove \"$label\" from your inbox? Any active Push-to-Talk stream on this DM will also be disconnected."
-                }
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LiveCoral,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.testTag("dm_longpress_remove_dm_confirm")
-            ) {
-                Text(if (isLeavingGroup) "Leave & Remove" else "Remove DM")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("dm_longpress_remove_dm_cancel")
-            ) {
-                Text("Cancel")
-            }
-        }
-    )
+        maxWidth = 340.dp,
+        accentBorderColor = LiveCoral,
+        modifier = Modifier.testTag("dm_longpress_remove_dm_confirm_dialog")
+    ) {
+        VoxCompactDialogHeader(
+            title = if (isLeavingGroup) "Leave & Remove Group DM?" else "Remove DM?",
+            subtitle = label,
+            icon = Icons.Rounded.DeleteOutline,
+            accentColor = LiveCoral,
+            onDismiss = onDismiss
+        )
+        Text(
+            text = if (isLeavingGroup) {
+                "You will leave \"$label\", disconnect any active PTT stream on it, and remove it from your inbox."
+            } else {
+                "Remove \"$label\" from your inbox? Any active Push-to-Talk stream on this DM will also be disconnected."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        )
+        VoxCompactDialogFooter(
+            dismissLabel = "Cancel",
+            dismissTestTag = "dm_longpress_remove_dm_cancel",
+            onDismiss = onDismiss,
+            confirmLabel = if (isLeavingGroup) "Leave & Remove" else "Remove DM",
+            confirmContainerColor = LiveCoral,
+            confirmContentColor = Color.White,
+            confirmTestTag = "dm_longpress_remove_dm_confirm",
+            onConfirm = onConfirm
+        )
+    }
 }

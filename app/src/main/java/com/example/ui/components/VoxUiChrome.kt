@@ -35,8 +35,12 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -549,22 +553,22 @@ fun VoxWelcomeGuideDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 6.dp,
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 420.dp)
+                .fillMaxWidth(0.88f)
+                .widthIn(max = 360.dp)
                 .testTag("vox_welcome_guide_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Hero Artwork Header
+                // Compact Hero Artwork Header
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(168.dp)
+                        .height(126.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_vox_welcome_art_1796213870880),
@@ -590,8 +594,8 @@ fun VoxWelcomeGuideDialog(
                         color = Color.Black.copy(alpha = 0.45f),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                            .size(36.dp)
+                            .padding(10.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onDismiss)
                             .testTag("welcome_guide_close_button")
@@ -601,7 +605,7 @@ fun VoxWelcomeGuideDialog(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Close guide",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -610,16 +614,17 @@ fun VoxWelcomeGuideDialog(
                         color = step.accent,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = step.badge,
                             style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.5.sp
                             ),
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -632,46 +637,46 @@ fun VoxWelcomeGuideDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = activeStep.title,
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = activeStep.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             activeStep.bullets.forEach { (bulletIcon, bulletText) ->
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(11.dp),
-                                            color = activeStep.accent.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(36.dp)
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = activeStep.accent.copy(alpha = 0.15f),
+                                            modifier = Modifier.size(28.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = bulletIcon,
                                                     contentDescription = null,
                                                     tint = activeStep.accent,
-                                                    modifier = Modifier.size(19.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
@@ -688,12 +693,12 @@ fun VoxWelcomeGuideDialog(
                     }
                 }
 
-                // Step Indicator Dots + Navigation Controls
+                // Step Indicator Dots + Compact Navigation Controls
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -704,9 +709,9 @@ fun VoxWelcomeGuideDialog(
                             val isActive = idx == stepIndex
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .height(7.dp)
-                                    .width(if (isActive) 24.dp else 7.dp)
+                                    .padding(horizontal = 3.dp)
+                                    .height(5.dp)
+                                    .width(if (isActive) 20.dp else 6.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(
                                         if (isActive) step.accent
@@ -718,27 +723,29 @@ fun VoxWelcomeGuideDialog(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (stepIndex > 0) {
                             OutlinedButton(
                                 onClick = { stepIndex-- },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .heightIn(min = 38.dp)
                                     .testTag("welcome_guide_back_button")
                             ) {
-                                Text("Back")
+                                Text("Back", style = MaterialTheme.typography.labelMedium)
                             }
                         } else {
                             TextButton(
                                 onClick = onDismiss,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .heightIn(min = 38.dp)
                                     .testTag("welcome_guide_skip_button")
                             ) {
-                                Text("Skip")
+                                Text("Skip", style = MaterialTheme.typography.labelMedium)
                             }
                         }
 
@@ -750,26 +757,27 @@ fun VoxWelcomeGuideDialog(
                                     onDismiss()
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = step.accent,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 38.dp)
                                 .testTag("welcome_guide_next_button")
                         ) {
                             Text(
                                 text = if (stepIndex < steps.lastIndex) "Next" else "Get Started",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             if (stepIndex < steps.lastIndex) {
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -779,3 +787,195 @@ fun VoxWelcomeGuideDialog(
         }
     }
 }
+
+/**
+ * Unified, compact, executive dialog container used across VOX popups so every modal
+ * shares sleek proportions, subtle border framing, crisp typography, and compact controls.
+ */
+@Composable
+fun VoxCompactDialog(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 356.dp,
+    widthFraction: Float = 0.88f,
+    accentBorderColor: Color? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        EnableVolumeDownPttInDialog()
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 14.dp,
+            border = BorderStroke(
+                1.dp,
+                accentBorderColor?.copy(alpha = 0.34f)
+                    ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            ),
+            modifier = modifier
+                .fillMaxWidth(widthFraction)
+                .widthIn(max = maxWidth)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+/**
+ * Slim executive dialog header bar with a compact tinted icon badge, crisp title/subtitle, and close button.
+ */
+@Composable
+fun VoxCompactDialogHeader(
+    title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    onDismiss: (() -> Unit)? = null,
+    closeTestTag: String? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f))
+            .padding(
+                start = 12.dp,
+                end = if (onDismiss != null) 4.dp else 12.dp,
+                top = 8.dp,
+                bottom = 8.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (icon != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = accentColor.copy(alpha = 0.14f),
+                modifier = Modifier.size(28.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onDismiss != null) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(34.dp)
+                    .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+}
+
+/**
+ * Slim executive dialog footer bar with compact, crisp buttons (no oversized chunky Material defaults).
+ */
+@Composable
+fun VoxCompactDialogFooter(
+    modifier: Modifier = Modifier,
+    leadingContent: (@Composable RowScope.() -> Unit)? = null,
+    dismissLabel: String? = "Cancel",
+    dismissTestTag: String? = null,
+    onDismiss: (() -> Unit)? = null,
+    confirmLabel: String? = null,
+    confirmEnabled: Boolean = true,
+    confirmContainerColor: Color = MaterialTheme.colorScheme.primary,
+    confirmContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    confirmTestTag: String? = null,
+    onConfirm: (() -> Unit)? = null
+) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (leadingContent != null) {
+            leadingContent()
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        if (!dismissLabel.isNullOrBlank() && onDismiss != null) {
+            TextButton(
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .then(if (dismissTestTag != null) Modifier.testTag(dismissTestTag) else Modifier)
+            ) {
+                Text(
+                    text = dismissLabel,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+        if (!confirmLabel.isNullOrBlank() && onConfirm != null) {
+            Button(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 5.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = confirmContainerColor,
+                    contentColor = confirmContentColor
+                ),
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .then(if (confirmTestTag != null) Modifier.testTag(confirmTestTag) else Modifier)
+            ) {
+                Text(
+                    text = confirmLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+

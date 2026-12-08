@@ -126,61 +126,25 @@ fun GrantUnlimitedPassDialog(
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             tonalElevation = 6.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 420.dp)
-                .heightIn(max = 560.dp)
+                .fillMaxWidth(0.90f)
+                .widthIn(max = 372.dp)
+                .heightIn(max = 520.dp)
                 .testTag("grant_unlimited_pass_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Compact Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = VoiceCyan.copy(alpha = 0.14f),
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.AllInclusive,
-                                contentDescription = "Grant unlimited pass",
-                                tint = VoiceCyan,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = if (preselectedUserId != null) "User Quick Actions & Pass" else "Grant Unlimited Time",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close dialog",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                VoxCompactDialogHeader(
+                    title = if (preselectedUserId != null) "Quick Actions & Pass" else "Grant Unlimited Time",
+                    subtitle = if (hasTarget) selectedUserName.ifBlank { null } else "Select a member",
+                    icon = Icons.Rounded.AllInclusive,
+                    accentColor = VoiceCyan,
+                    onDismiss = onDismiss
+                )
 
                 // Body: uninterrupted scrollable user picker first, then compact pass options once selected
                 if (!hasTarget) {
@@ -571,69 +535,43 @@ fun GrantUnlimitedPassDialog(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-
-                // Compact Footer Actions
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 42.dp)
-                    ) {
-                        Text("Cancel")
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Button(
-                        onClick = {
-                            val perkType = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
-                                AppPerkType.UNLIMITED_MEDIA_PASS
-                            } else {
-                                AppPerkType.VOX_PRO_TRIAL
-                            }
-                            val detailValue = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
-                                UnlimitedPassDuration.encodeUnlimitedMediaDetail(
-                                    grantPtt = grantPtt,
-                                    grantVoice = grantVoice,
-                                    grantVideo = grantVideo,
-                                    duration = selectedDuration
-                                )
-                            } else {
-                                selectedDuration.toDetailToken()
-                            }
-                            onConfirmGrant(
-                                selectedUserId,
-                                selectedUserName.ifBlank { "Member" },
-                                perkType,
-                                detailValue,
-                                reasonInput.trim()
+                VoxCompactDialogFooter(
+                    dismissLabel = "Cancel",
+                    onDismiss = onDismiss,
+                    confirmLabel = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
+                        "Grant Pass (${selectedDuration.shortLabel})"
+                    } else {
+                        "Grant Trial (${selectedDuration.shortLabel})"
+                    },
+                    confirmEnabled = hasTarget && hasValidScope,
+                    confirmContainerColor = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) SafetyEmerald else ModAmber,
+                    confirmContentColor = Color.Black,
+                    confirmTestTag = "confirm_grant_unlimited_pass_button",
+                    onConfirm = {
+                        val perkType = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
+                            AppPerkType.UNLIMITED_MEDIA_PASS
+                        } else {
+                            AppPerkType.VOX_PRO_TRIAL
+                        }
+                        val detailValue = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
+                            UnlimitedPassDuration.encodeUnlimitedMediaDetail(
+                                grantPtt = grantPtt,
+                                grantVoice = grantVoice,
+                                grantVideo = grantVideo,
+                                duration = selectedDuration
                             )
-                        },
-                        enabled = hasTarget && hasValidScope,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) SafetyEmerald else ModAmber,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .testTag("confirm_grant_unlimited_pass_button")
-                    ) {
-                        Text(
-                            text = if (mode == QuickPassGrantMode.UNLIMITED_MEDIA) {
-                                "Grant Pass (${selectedDuration.shortLabel})"
-                            } else {
-                                "Grant Trial (${selectedDuration.shortLabel})"
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold)
+                        } else {
+                            selectedDuration.toDetailToken()
+                        }
+                        onConfirmGrant(
+                            selectedUserId,
+                            selectedUserName.ifBlank { "Member" },
+                            perkType,
+                            detailValue,
+                            reasonInput.trim()
                         )
                     }
-                }
+                )
             }
         }
     }
@@ -649,16 +587,16 @@ private fun CompactPassScopeChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         color = if (selected) VoiceCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             1.dp,
-            if (selected) VoiceCyan else MaterialTheme.colorScheme.outlineVariant
+            if (selected) VoiceCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
         ),
-        modifier = modifier.heightIn(min = 36.dp)
+        modifier = modifier.heightIn(min = 32.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -666,7 +604,7 @@ private fun CompactPassScopeChip(
                 imageVector = if (selected) Icons.Rounded.Check else icon,
                 contentDescription = label,
                 tint = if (selected) VoiceCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(

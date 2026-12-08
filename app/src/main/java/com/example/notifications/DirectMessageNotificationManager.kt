@@ -376,6 +376,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_LAST_GROUP_ALERT_PREFIX = "dm_last_group_alert_"
     private const val KEY_LAST_PRIORITY_CHIRP_PREFIX = "dm_last_priority_chirp_"
     private const val KEY_LAST_PTT_BEEP_PREFIX = "dm_last_ptt_beep_"
+    private const val KEY_CLEARED_CHIRP_WATERMARKS_PREFIX = "dm_cleared_chirp_watermarks_"
     private const val KEY_SENT_PTT_BEEP_HISTORY_PREFIX = "dm_sent_ptt_beep_history_"
     private const val KEY_LAST_SENT_ALERT_PREFIX = "dm_last_sent_alert_"
     private const val KEY_DISMISSED_BROADCASTS_PREFIX = "dismissed_app_broadcasts_"
@@ -714,6 +715,61 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putLong("${KEY_LAST_PTT_BEEP_PREFIX}${uid}_$threadId", beepMillis).apply()
     }
 
+    data class ClearedThreadChirps(
+        val alertMs: Long = 0L,
+        val groupAlertMs: Long = 0L,
+        val beepMs: Long = 0L,
+        val priorityChirpMs: Long = 0L
+    )
+
+    private fun parseClearedThreadChirps(raw: String?): ClearedThreadChirps {
+        if (raw.isNullOrBlank()) return ClearedThreadChirps()
+        val parts = raw.split(",")
+        return ClearedThreadChirps(
+            alertMs = parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+            groupAlertMs = parts.getOrNull(1)?.toLongOrNull() ?: 0L,
+            beepMs = parts.getOrNull(2)?.toLongOrNull() ?: 0L,
+            priorityChirpMs = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+        )
+    }
+
+    fun getClearedThreadChirps(context: Context, uid: String, threadId: String): ClearedThreadChirps {
+        if (uid.isBlank() || threadId.isBlank()) return ClearedThreadChirps()
+        val raw = prefs(context).getString("${KEY_CLEARED_CHIRP_WATERMARKS_PREFIX}${uid}_$threadId", null)
+        return parseClearedThreadChirps(raw)
+    }
+
+    fun setClearedThreadChirps(
+        context: Context,
+        uid: String,
+        threadId: String,
+        value: ClearedThreadChirps
+    ) {
+        if (uid.isBlank() || threadId.isBlank()) return
+        val encoded = "${value.alertMs},${value.groupAlertMs},${value.beepMs},${value.priorityChirpMs}"
+        prefs(context).edit()
+            .putString("${KEY_CLEARED_CHIRP_WATERMARKS_PREFIX}${uid}_$threadId", encoded)
+            .apply()
+    }
+
+    fun loadAllClearedThreadChirpsForUser(
+        context: Context,
+        uid: String
+    ): Map<String, ClearedThreadChirps> {
+        if (uid.isBlank()) return emptyMap()
+        val prefix = "${KEY_CLEARED_CHIRP_WATERMARKS_PREFIX}${uid}_"
+        val result = mutableMapOf<String, ClearedThreadChirps>()
+        prefs(context).all.forEach { (key, value) ->
+            if (key.startsWith(prefix) && value is String) {
+                val threadId = key.removePrefix(prefix)
+                if (threadId.isNotBlank()) {
+                    result[threadId] = parseClearedThreadChirps(value)
+                }
+            }
+        }
+        return result
+    }
+
     fun getRecentSentPttBeepTimestamps(
         context: Context,
         uid: String,
@@ -994,13 +1050,16 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_POST_ACTIVITY = "voxstage_post_activity_alerts"
     const val CHANNEL_ID_FRIEND_ADD = "voxstage_friend_adds"
     const val CHANNEL_ID_CALLS = "voxstage_calls"
+    const val CHANNEL_ID_INCOMING_VOICE_CALL = "voxstage_incoming_voice_calls_v2"
     const val CHANNEL_ID_INVITES = "voxstage_invites"
     const val EXTRA_DM_THREAD_ID = "extra_dm_thread_id"
+    const val EXTRA_ACCEPT_VOICE_CALL_THREAD_ID = "extra_accept_voice_call_thread_id"
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_OPEN_ROOM_ID = "extra_open_room_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
     const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
+    const val ACTION_REJECT_INCOMING_VOICE_CALL = "com.example.notifications.ACTION_REJECT_INCOMING_VOICE_CALL"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
     private const val GROUP_KEY_DM = "com.aistudio.voxstage.PRIVATE_MESSAGES"
     private const val NOTIFICATION_ID_BASE = 41_000
@@ -1015,6 +1074,8 @@ object DirectMessageNotificationHelper {
     private const val INVITE_NOTIFICATION_ID_BASE = 54_200
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val DISMISS_REQ_BASE = 56_000
+    private const val VOICE_CALL_ACCEPT_REQ_BASE = 57_000
+    private const val VOICE_CALL_REJECT_REQ_BASE = 58_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
 
@@ -1069,6 +1130,98 @@ object DirectMessageNotificationHelper {
 
     @Volatile
     private var loadedBellUserId: String = ""
+
+    private val _clearedChirpsByThreadId =
+        MutableStateFlow<Map<String, DirectMessageNotificationPrefs.ClearedThreadChirps>>(emptyMap())
+    val clearedChirpsByThreadId: StateFlow<Map<String, DirectMessageNotificationPrefs.ClearedThreadChirps>> =
+        _clearedChirpsByThreadId.asStateFlow()
+
+    @Volatile
+    private var loadedClearedChirpsUserId: String = ""
+
+    fun loadClearedChirpsForUser(context: Context, userId: String) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) {
+            loadedClearedChirpsUserId = ""
+            _clearedChirpsByThreadId.value = emptyMap()
+            return
+        }
+        val persisted = DirectMessageNotificationPrefs.loadAllClearedThreadChirpsForUser(context, cleanUid)
+        val merged = if (loadedClearedChirpsUserId == cleanUid) {
+            val combined = persisted.toMutableMap()
+            _clearedChirpsByThreadId.value.forEach { (tid, cur) ->
+                val prev = combined[tid] ?: DirectMessageNotificationPrefs.ClearedThreadChirps()
+                combined[tid] = DirectMessageNotificationPrefs.ClearedThreadChirps(
+                    alertMs = maxOf(prev.alertMs, cur.alertMs),
+                    groupAlertMs = maxOf(prev.groupAlertMs, cur.groupAlertMs),
+                    beepMs = maxOf(prev.beepMs, cur.beepMs),
+                    priorityChirpMs = maxOf(prev.priorityChirpMs, cur.priorityChirpMs)
+                )
+            }
+            combined
+        } else {
+            persisted
+        }
+        loadedClearedChirpsUserId = cleanUid
+        _clearedChirpsByThreadId.value = merged
+    }
+
+    fun clearChirpForThread(
+        context: Context,
+        userId: String,
+        thread: DirectThread
+    ) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || thread.id.isBlank()) return
+        if (loadedClearedChirpsUserId != cleanUid) {
+            loadClearedChirpsForUser(context, cleanUid)
+        }
+        val existing = _clearedChirpsByThreadId.value[thread.id]
+            ?: DirectMessageNotificationPrefs.getClearedThreadChirps(context, cleanUid, thread.id)
+        val updated = DirectMessageNotificationPrefs.ClearedThreadChirps(
+            alertMs = maxOf(existing.alertMs, thread.lastAlertAtMillis),
+            groupAlertMs = maxOf(existing.groupAlertMs, thread.lastGroupAlertAtMillis),
+            beepMs = maxOf(existing.beepMs, thread.lastBeepAtMillis),
+            priorityChirpMs = maxOf(existing.priorityChirpMs, thread.lastPriorityChirpAtMillis)
+        )
+        if (updated != existing) {
+            DirectMessageNotificationPrefs.setClearedThreadChirps(context, cleanUid, thread.id, updated)
+            _clearedChirpsByThreadId.value = _clearedChirpsByThreadId.value + (thread.id to updated)
+        }
+        cancelThreadNotification(context, thread.id)
+    }
+
+    fun isPriorityChirpClearedLocally(
+        clearedMap: Map<String, DirectMessageNotificationPrefs.ClearedThreadChirps>,
+        thread: DirectThread
+    ): Boolean {
+        if (thread.lastPriorityChirpAtMillis <= 0L) return false
+        val cleared = clearedMap[thread.id] ?: return false
+        return cleared.priorityChirpMs >= thread.lastPriorityChirpAtMillis
+    }
+
+    fun hasUnacknowledgedFreshChirp(
+        clearedMap: Map<String, DirectMessageNotificationPrefs.ClearedThreadChirps>,
+        thread: DirectThread,
+        currentUserId: String,
+        nowMillis: Long,
+        windowMs: Long
+    ): Boolean {
+        val cleared = clearedMap[thread.id] ?: DirectMessageNotificationPrefs.ClearedThreadChirps()
+        val hasFreshAlert = thread.lastAlertAtMillis > 0L &&
+            thread.lastAlertSenderId != currentUserId &&
+            thread.lastAlertAtMillis > cleared.alertMs &&
+            (nowMillis - thread.lastAlertAtMillis) in 0L..windowMs
+        val hasFreshBeep = thread.lastBeepAtMillis > 0L &&
+            thread.lastBeepSenderId != currentUserId &&
+            thread.lastBeepAtMillis > cleared.beepMs &&
+            (nowMillis - thread.lastBeepAtMillis) in 0L..windowMs
+        val hasFreshGroupAlert = thread.lastGroupAlertAtMillis > 0L &&
+            thread.lastGroupAlertSenderId != currentUserId &&
+            thread.lastGroupAlertAtMillis > cleared.groupAlertMs &&
+            (nowMillis - thread.lastGroupAlertAtMillis) in 0L..windowMs
+        return hasFreshAlert || hasFreshBeep || hasFreshGroupAlert
+    }
 
     fun syncPostActivityEnabledState(enabled: Boolean) {
         _postActivityEnabled.value = true
@@ -1383,6 +1536,22 @@ object DirectMessageNotificationHelper {
                 }
                 manager.createNotificationChannel(callsChannel)
             }
+            if (manager.getNotificationChannel(CHANNEL_ID_INCOMING_VOICE_CALL) == null) {
+                val incomingCallChannel = NotificationChannel(
+                    CHANNEL_ID_INCOMING_VOICE_CALL,
+                    "Incoming Voice Calls",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Wakes your screen and displays Accept / Reject controls for incoming VOX voice calls."
+                    enableVibration(true)
+                    vibrationPattern = ALERT_VIBRATION_PATTERN
+                    setSound(null, null)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(incomingCallChannel)
+            }
             if (manager.getNotificationChannel(CHANNEL_ID_INVITES) == null) {
                 val invitesChannel = NotificationChannel(
                     CHANNEL_ID_INVITES,
@@ -1449,6 +1618,12 @@ object DirectMessageNotificationHelper {
     fun livePttNotificationIdForThread(threadId: String): Int =
         LIVE_PTT_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
 
+    fun priorityChirpNotificationIdForThread(threadId: String): Int =
+        8400 + (threadId.hashCode() and 0x0FFF)
+
+    fun beepNotificationIdForThread(threadId: String): Int =
+        8600 + (threadId.hashCode() and 0x0FFF)
+
     fun inviteNotificationId(inviteId: String): Int =
         INVITE_NOTIFICATION_ID_BASE + (inviteId.hashCode() and 0x0FFF)
 
@@ -1461,12 +1636,16 @@ object DirectMessageNotificationHelper {
 
     fun cancelIncomingVoiceCall(context: Context, threadId: String) {
         if (threadId.isBlank()) return
-        notifiedVoiceCallIdByThreadId.remove(threadId)
+        val wasNotified = notifiedVoiceCallIdByThreadId.remove(threadId) != null
         try {
             NotificationManagerCompat.from(context).cancel(voiceCallNotificationIdForThread(threadId))
         } catch (_: SecurityException) {
             // Ignored
         }
+        if (wasNotified && notifiedVoiceCallIdByThreadId.isEmpty()) {
+            runCatching { com.example.media.CallRingtoneEngine.stopIncomingRing() }
+        }
+        runCatching { com.example.media.IncomingVoiceCallActivity.dismissIfShowingForThread(threadId) }
     }
 
     fun cancelIncomingVideoCall(context: Context, threadId: String) {
@@ -1503,12 +1682,20 @@ object DirectMessageNotificationHelper {
             val uid = Firebase.auth.currentUser?.uid.orEmpty()
             if (uid.isNotBlank()) {
                 DirectMessageNotificationPrefs.clearLastNotifiedForThread(context, uid, threadId)
+                val unseenBellIdsForThread = _recentPostActivities.value
+                    .filter { it.targetThreadId == threadId && it.id !in _seenBellNotificationIds.value }
+                    .map { it.id }
+                if (unseenBellIdsForThread.isNotEmpty()) {
+                    markBellNotificationsSeen(context, uid, unseenBellIdsForThread)
+                }
             }
         }
         try {
             NotificationManagerCompat.from(context).cancel(notificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(alertNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(groupAlertNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(priorityChirpNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(beepNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(voiceCallNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(videoCallNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(livePttNotificationIdForThread(threadId))
@@ -1777,6 +1964,12 @@ object DirectMessageNotificationHelper {
             com.example.media.PttChirpSoundEngine.playPriorityBreakInChirp(urgent = isUrgent)
         }
 
+        if (VoxStageNotificationState.isAppInForeground &&
+            VoxStageNotificationState.activeDmThreadId == thread.id
+        ) {
+            return
+        }
+
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
@@ -1794,7 +1987,7 @@ object DirectMessageNotificationHelper {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_DM_THREAD_ID, thread.id)
         }
-        val notifId = 8400 + (thread.id.hashCode() and 0x0FFF)
+        val notifId = priorityChirpNotificationIdForThread(thread.id)
         val pendingIntent = PendingIntent.getActivity(
             context,
             notifId,
@@ -1895,7 +2088,7 @@ object DirectMessageNotificationHelper {
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra(EXTRA_DM_THREAD_ID, thread.id)
                 }
-                val notifId = 8600 + (thread.id.hashCode() and 0x0FFF)
+                val notifId = beepNotificationIdForThread(thread.id)
                 val pendingIntent = PendingIntent.getActivity(
                     context,
                     notifId,
@@ -2560,8 +2753,8 @@ object DirectMessageNotificationHelper {
     }
 
     /**
-     * Posts a high-priority OS phone notification for an incoming voice phone call
-     * when the app is backgrounded or the device screen is locked.
+     * Wakes the device when the screen is off, rings, and launches the lock-screen Accept / Reject
+     * incoming voice call popup via a high-priority full-screen call notification.
      */
     fun notifyIncomingVoiceCallIfNew(
         context: Context,
@@ -2576,53 +2769,118 @@ object DirectMessageNotificationHelper {
 
         // When the app is open & unlocked, MainActivity already displays the live ringing call card
         if (isAppOpenAndUnlocked(context)) return
-        if (!hasNotificationPermission(context)) return
-        ensureChannel(context)
 
+        val appContext = context.applicationContext
         val callerUid = thread.voiceCallCallerId.ifBlank { thread.otherUserId(currentUserId) }
         val baseCallerName = thread.voiceCallCallerName.ifBlank { thread.otherName(currentUserId).ifBlank { "Incoming Call" } }
-        val callerName = FriendCustomizationPrefs.resolveDisplayName(context, callerUid, baseCallerName)
+        val callerName = FriendCustomizationPrefs.resolveDisplayName(appContext, callerUid, baseCallerName)
+        val threadTitle = thread.displayTitle(currentUserId).ifBlank { callerName }
         val subtitle = if (thread.isGroup) {
-            "Incoming group voice call · ${thread.displayTitle(currentUserId)}"
+            "Incoming group voice call · $threadTitle"
         } else {
-            "Incoming VOX voice call — tap to answer"
+            "Incoming voice call"
         }
+
+        // Start looping ringtone (respecting custom per-friend ringtone & ringer mode)
+        runCatching {
+            com.example.media.CallRingtoneEngine.startIncomingRing(
+                context = appContext,
+                callId = callId,
+                callerUserId = callerUid
+            )
+        }
+
+        // Wake the display if the screen is currently off
+        com.example.media.IncomingVoiceCallActivity.wakeScreenForIncomingCall(appContext)
 
         val notifId = voiceCallNotificationIdForThread(thread.id)
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_DM_THREAD_ID, thread.id)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
+        val reqOffset = thread.id.hashCode() and 0x0FFF
+
+        val fullScreenIntent = com.example.media.IncomingVoiceCallActivity.buildIntent(
+            context = appContext,
+            threadId = thread.id,
+            callId = callId,
+            callerUid = callerUid,
+            callerName = callerName,
+            threadTitle = threadTitle,
+            isGroup = thread.isGroup,
+            autoAccept = false
+        )
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            appContext,
             notifId,
-            tapIntent,
+            fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID_CALLS)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFF10B981.toInt())
-            .setContentTitle("📞 $callerName")
-            .setContentText(subtitle)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setSound(ringtoneUri)
-            .setVibrate(ALERT_VIBRATION_PATTERN)
-            .setOngoing(true)
-            .setAutoCancel(true)
-            .setTimeoutAfter(45_000L)
-            .setContentIntent(pendingIntent)
-            .addAction(0, "Open Call", pendingIntent)
-            .build()
+        val acceptIntent = com.example.media.IncomingVoiceCallActivity.buildIntent(
+            context = appContext,
+            threadId = thread.id,
+            callId = callId,
+            callerUid = callerUid,
+            callerName = callerName,
+            threadTitle = threadTitle,
+            isGroup = thread.isGroup,
+            autoAccept = true
+        )
+        val acceptPendingIntent = PendingIntent.getActivity(
+            appContext,
+            VOICE_CALL_ACCEPT_REQ_BASE + reqOffset,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, notification)
-        } catch (sec: SecurityException) {
-            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for incoming voice call", sec)
+        val rejectIntent = Intent(appContext, DirectMessageQuickReplyReceiver::class.java).apply {
+            action = ACTION_REJECT_INCOMING_VOICE_CALL
+            putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
+        }
+        val rejectPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            VOICE_CALL_REJECT_REQ_BASE + reqOffset,
+            rejectIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        if (hasNotificationPermission(appContext)) {
+            ensureChannel(appContext)
+            val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_INCOMING_VOICE_CALL)
+                .setSmallIcon(R.drawable.ic_stat_message)
+                .setColor(0xFF10B981.toInt())
+                .setContentTitle(callerName)
+                .setContentText(subtitle)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setTimeoutAfter(45_000L)
+                .setContentIntent(fullScreenPendingIntent)
+                .setFullScreenIntent(fullScreenPendingIntent, true)
+                .addAction(0, "Reject", rejectPendingIntent)
+                .addAction(0, "Accept", acceptPendingIntent)
+                .build()
+
+            try {
+                NotificationManagerCompat.from(appContext).notify(notifId, notification)
+            } catch (sec: SecurityException) {
+                Log.w(TAG, "Missing POST_NOTIFICATIONS permission for incoming voice call", sec)
+            }
+        }
+
+        // Also launch IncomingVoiceCallActivity directly when the device is locked / screen was off
+        // and background activity start is permitted (e.g. LockScreenPttActivity visible, overlay granted, or API < 29)
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
+        val canDirectLaunch = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            VoxStageNotificationState.isLockScreenOpen ||
+            android.provider.Settings.canDrawOverlays(appContext)
+        if (isLockedOrScreenOff && canDirectLaunch) {
+            runCatching {
+                appContext.startActivity(fullScreenIntent)
+            }.onFailure { err ->
+                Log.w(TAG, "Direct lock-screen incoming call launch deferred to fullScreenIntent", err)
+            }
         }
     }
 

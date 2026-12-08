@@ -359,13 +359,17 @@ fun ProfilePostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
                         .then(
                             if (onOriginalAuthorClick != null && post.sharedFromAuthorId.isNotBlank()) {
-                                Modifier.clickable { onOriginalAuthorClick(post.sharedFromAuthorId) }
+                                Modifier.clickable(
+                                    onClickLabel = "View $liveSharedFromName's mini profile"
+                                ) { onOriginalAuthorClick(post.sharedFromAuthorId) }
                             } else {
                                 Modifier
                             }
                         )
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                         .testTag("shared_from_label_${post.id}")
                 ) {
                     Icon(
@@ -384,48 +388,68 @@ fun ProfilePostCard(
                 }
             }
 
-            // Author Header Row
+            // Author Header Row (tapping avatar or username opens mini profile)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (onAuthorClick != null) Modifier.clickable(onClick = onAuthorClick) else Modifier),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SpeakingAvatarCircle(
-                    displayName = liveAuthorName,
-                    colorHex = post.authorColorHex,
-                    speakingLevel = 0f,
-                    micActive = false,
-                    size = 42.dp,
-                    photoBase64 = effectiveAvatarPhoto,
-                    userId = post.authorId
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(
+                            if (onAuthorClick != null) {
+                                Modifier.clickable(
+                                    onClickLabel = "View $liveAuthorName's mini profile",
+                                    onClick = onAuthorClick
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(vertical = 2.dp)
+                        .testTag("post_author_header_${post.id}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SpeakingAvatarCircle(
+                        displayName = liveAuthorName,
+                        colorHex = post.authorColorHex,
+                        speakingLevel = 0f,
+                        micActive = false,
+                        size = 42.dp,
+                        photoBase64 = effectiveAvatarPhoto,
+                        userId = post.authorId
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = liveAuthorName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = usernameColor(tier, userId = post.authorId),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .testTag("post_author_name_${post.id}")
+                            )
+                            StaffTierBadge(tier = tier, userId = post.authorId)
+                        }
                         Text(
-                            text = liveAuthorName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = usernameColor(tier, userId = post.authorId),
+                            text = if (tier == StaffTier.ADMIN) {
+                                formatPostDateTime(post.createdAt)
+                            } else {
+                                "@${post.authorHandle} · ${formatPostDateTime(post.createdAt)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        StaffTierBadge(tier = tier, userId = post.authorId)
                     }
-                    Text(
-                        text = if (tier == StaffTier.ADMIN) {
-                            formatPostDateTime(post.createdAt)
-                        } else {
-                            "@${post.authorHandle} · ${formatPostDateTime(post.createdAt)}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
                 if (canEdit && onEdit != null) {
                     IconButton(
