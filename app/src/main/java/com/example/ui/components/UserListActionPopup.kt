@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Eject
@@ -39,6 +41,8 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HowToReg
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.MicOff
@@ -68,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -360,10 +365,32 @@ fun UserListLongPressMenuDialog(
         else -> MaterialTheme.colorScheme.primary
     }
 
-    val statusPills = remember(staffSnapshot, openReportCount) {
+    val disguisedAdminIds = LocalDisguisedAdminUserIds.current
+    val effectiveTiersByUserId = LocalEffectiveStaffTiersByUserId.current
+    val isDisguisedAdminTarget = targetUserId.isNotBlank() &&
+        targetUserId != currentUserId &&
+        targetUserId in disguisedAdminIds
+    val effectivePopupName = resolveLiveDisplayName(targetUserId, targetDisplayName)
+    val effectivePopupPhoto = if (isDisguisedAdminTarget) "" else targetPhotoBase64
+    val effectivePopupTier = if (isDisguisedAdminTarget) {
+        effectiveTiersByUserId[targetUserId]?.takeIf { it != StaffTier.ADMIN } ?: StaffTier.USER
+    } else {
+        targetTier
+    }
+    val effectivePopupRoleSubtitle = if (isDisguisedAdminTarget) {
+        targetRoleSubtitle.takeUnless {
+            it.contains("admin", ignoreCase = true) ||
+                it.contains("owner", ignoreCase = true) ||
+                it.contains("staff", ignoreCase = true)
+        }.orEmpty()
+    } else {
+        targetRoleSubtitle
+    }
+
+    val statusPills = remember(staffSnapshot, openReportCount, isDisguisedAdminTarget) {
         buildList {
-            if (staffSnapshot?.isPrimaryOwner == true) add("APP OWNER" to LiveCoral)
-            if (staffSnapshot?.isBusinessAccount == true) add("BUSINESS" to ModAmber)
+            if (!isDisguisedAdminTarget && staffSnapshot?.isPrimaryOwner == true) add("APP OWNER" to LiveCoral)
+            if (!isDisguisedAdminTarget && staffSnapshot?.isBusinessAccount == true) add("BUSINESS" to ModAmber)
             if (staffSnapshot?.isGloballyBanned == true) add("BANNED" to LiveCoral)
             if (staffSnapshot?.isCurrentlySuspended == true) add("SUSPENDED" to ModAmber)
             if (staffSnapshot?.isMessagingDisabled == true) add("NO MSG" to LiveCoral)
@@ -408,12 +435,12 @@ fun UserListLongPressMenuDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SpeakingAvatarCircle(
-                        displayName = targetDisplayName,
+                        displayName = effectivePopupName,
                         colorHex = targetColorHex,
                         speakingLevel = 0f,
                         micActive = false,
                         size = 34.dp,
-                        photoBase64 = targetPhotoBase64,
+                        photoBase64 = effectivePopupPhoto,
                         userId = targetUserId
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -426,13 +453,13 @@ fun UserListLongPressMenuDialog(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = targetDisplayName,
+                                text = effectivePopupName,
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 color = usernameColor(
-                                    targetTier,
+                                    effectivePopupTier,
                                     isRoomLeader = isTargetRoomLeader,
                                     userId = targetUserId
                                 ),
@@ -442,11 +469,11 @@ fun UserListLongPressMenuDialog(
                                     .weight(1f, fill = false)
                                     .openReportUsernameBorder(targetUserId)
                             )
-                            StaffTierBadge(tier = targetTier, userId = targetUserId)
+                            StaffTierBadge(tier = effectivePopupTier, userId = targetUserId)
                         }
-                        if (targetRoleSubtitle.isNotBlank() || !lastSeenLabel.isNullOrBlank()) {
+                        if (effectivePopupRoleSubtitle.isNotBlank() || !lastSeenLabel.isNullOrBlank()) {
                             val combinedSubtitle = listOfNotNull(
-                                targetRoleSubtitle.takeIf { it.isNotBlank() },
+                                effectivePopupRoleSubtitle.takeIf { it.isNotBlank() },
                                 lastSeenLabel?.takeIf { it.isNotBlank() }
                             ).joinToString(" · ")
                             Text(
@@ -559,7 +586,7 @@ fun UserListLongPressMenuDialog(
                                     giftController.onOpenGiftForUser(
                                         MinutePackGiftTarget(
                                             userId = targetUserId,
-                                            displayName = targetDisplayName
+                                            displayName = effectivePopupName
                                         )
                                     )
                                 }
@@ -1108,9 +1135,10 @@ fun StaffUserQuickControlsSection(
 
         // Status badges when rendered standalone (non-compact callers like Support Ticket popup)
         if (!compact) {
+            val isTargetDisguisedAdmin = staffSnapshot.userId in LocalDisguisedAdminUserIds.current
             val standalonePills = buildList {
-                if (staffSnapshot.isPrimaryOwner) add("APP OWNER" to usernameColor(StaffTier.ADMIN))
-                if (staffSnapshot.isBusinessAccount) add("BUSINESS" to usernameColor(StaffTier.USER, isBusiness = true))
+                if (!isTargetDisguisedAdmin && staffSnapshot.isPrimaryOwner) add("APP OWNER" to usernameColor(StaffTier.ADMIN))
+                if (!isTargetDisguisedAdmin && staffSnapshot.isBusinessAccount) add("BUSINESS" to usernameColor(StaffTier.USER, isBusiness = true))
                 if (staffSnapshot.isGloballyBanned) add("BANNED" to LiveCoral)
                 if (staffSnapshot.isCurrentlySuspended) add("SUSPENDED" to ModAmber)
                 if (staffSnapshot.isMessagingDisabled) add("NO MSG" to LiveCoral)
@@ -1159,103 +1187,317 @@ fun StaffUserQuickControlsSection(
 }
 
 /**
- * Staff & Admin dialog displaying all open safety reports filed against a specific user.
+ * Compact Staff & Admin dialog displaying open safety reports filed against a specific user,
+ * with quick Prev/Next pager navigation, an All-list toggle, and optional direct action buttons.
  */
 @Composable
 fun StaffUserReportsDialog(
     targetName: String,
     reports: List<SafetyReport>,
+    onOpenActions: (() -> Unit)? = null,
+    onResolve: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val reportAccent = if (reports.isNotEmpty()) LiveCoral else ModAmber
+    var currentIndex by remember(reports.size) { mutableIntStateOf(0) }
+    var showAllList by remember(reports.size) { mutableStateOf(false) }
+    val safeIndex = if (reports.isEmpty()) 0 else currentIndex.coerceIn(0, reports.lastIndex)
+
     VoxCompactDialog(
         onDismissRequest = onDismiss,
-        maxWidth = 356.dp,
-        accentBorderColor = reportAccent
+        maxWidth = 316.dp,
+        widthFraction = 0.84f,
+        accentBorderColor = reportAccent,
+        modifier = Modifier.testTag("staff_user_reports_dialog")
     ) {
         VoxCompactDialogHeader(
-            title = "Open Reports · $targetName",
+            title = "Reports · $targetName",
             subtitle = if (reports.isEmpty()) {
                 "No open safety reports"
             } else {
-                "${reports.size} open report${if (reports.size == 1) "" else "s"} pending review"
+                "${reports.size} open report${if (reports.size == 1) "" else "s"}"
             },
             icon = Icons.Rounded.Flag,
             accentColor = reportAccent,
             onDismiss = onDismiss
         )
-        androidx.compose.foundation.layout.Box(
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (reports.isEmpty()) {
                 Text(
-                    text = "$targetName does not currently have any open safety reports.",
+                    text = "$targetName has no open safety reports.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp)
                 )
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 290.dp)
-                        .testTag("staff_user_open_reports_list"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(reports, key = { it.id.ifBlank { "${it.reporterId}_${it.createdAt?.seconds ?: 0L}" } }) { report ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = LiveCoral.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
+                if (reports.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(9.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            Surface(
+                                onClick = {
+                                    showAllList = false
+                                    currentIndex = if (safeIndex > 0) safeIndex - 1 else reports.lastIndex
+                                },
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("staff_reports_prev_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = report.categoryEnum().label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = LiveCoral
-                                    )
-                                    Text(
-                                        text = formatTimestampShort(report.createdAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronLeft,
+                                        contentDescription = "Previous report",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                if (report.details.isNotBlank()) {
-                                    Text(
-                                        text = report.details,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
+                            }
+                            Text(
+                                text = if (showAllList) "All (${reports.size})" else "${safeIndex + 1} / ${reports.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Surface(
+                                onClick = {
+                                    showAllList = false
+                                    currentIndex = if (safeIndex < reports.lastIndex) safeIndex + 1 else 0
+                                },
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("staff_reports_next_button")
+                            ) {
+                                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "Next report",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                val where = report.roomTitle.ifBlank { "Private DM / Profile" }
+                            }
+                        }
+                        Surface(
+                            onClick = { showAllList = !showAllList },
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (showAllList) {
+                                LiveCoral.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (showAllList) LiveCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 28.dp)
+                                .testTag("staff_reports_toggle_view_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showAllList) Icons.Rounded.ViewAgenda else Icons.Rounded.ViewStream,
+                                    contentDescription = if (showAllList) "Single report view" else "List all reports",
+                                    tint = if (showAllList) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Text(
-                                    text = "Reported by ${report.reporterName.ifBlank { "User" }} · $where",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = if (showAllList) "Single" else "All",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = if (showAllList) LiveCoral else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
                 }
+
+                if (showAllList && reports.size > 1) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 215.dp)
+                            .testTag("staff_user_open_reports_list"),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(reports.size, key = { idx ->
+                            val r = reports[idx]
+                            r.id.ifBlank { "${r.reporterId}_${r.createdAt?.seconds ?: 0L}_$idx" }
+                        }) { idx ->
+                            CompactSingleReportCard(
+                                report = reports[idx],
+                                indexLabel = "#${idx + 1}",
+                                compactPreview = true,
+                                onClick = {
+                                    currentIndex = idx
+                                    showAllList = false
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 215.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("staff_user_open_reports_list")
+                    ) {
+                        CompactSingleReportCard(
+                            report = reports[safeIndex],
+                            indexLabel = if (reports.size > 1) "#${safeIndex + 1}" else null,
+                            compactPreview = false,
+                            onClick = null
+                        )
+                    }
+                }
             }
         }
+
         VoxCompactDialogFooter(
-            dismissLabel = null,
-            confirmLabel = "Close",
-            confirmTestTag = "staff_user_reports_close_button",
-            onConfirm = onDismiss
+            leadingContent = if (onOpenActions != null && reports.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenActions()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .testTag("staff_user_reports_actions_button")
+                    ) {
+                        Text(
+                            text = "Actions",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else null,
+            dismissLabel = if (onResolve != null && reports.isNotEmpty()) "Close" else null,
+            dismissTestTag = if (onResolve != null && reports.isNotEmpty()) "staff_user_reports_close_button" else null,
+            onDismiss = if (onResolve != null && reports.isNotEmpty()) onDismiss else null,
+            confirmLabel = if (onResolve != null && reports.isNotEmpty()) "Resolve" else "Close",
+            confirmContainerColor = if (onResolve != null && reports.isNotEmpty()) ModAmber else MaterialTheme.colorScheme.primary,
+            confirmContentColor = if (onResolve != null && reports.isNotEmpty()) Color(0xFF1F1600) else MaterialTheme.colorScheme.onPrimary,
+            confirmTestTag = if (onResolve != null && reports.isNotEmpty()) "staff_user_reports_resolve_button" else "staff_user_reports_close_button",
+            onConfirm = {
+                onDismiss()
+                if (onResolve != null && reports.isNotEmpty()) {
+                    onResolve()
+                }
+            }
         )
+    }
+}
+
+@Composable
+private fun CompactSingleReportCard(
+    report: SafetyReport,
+    indexLabel: String?,
+    compactPreview: Boolean,
+    onClick: (() -> Unit)?
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = LiveCoral.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.36f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(onClick = onClick)
+                } else Modifier
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (indexLabel != null) {
+                        Text(
+                            text = indexLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = LiveCoral.copy(alpha = 0.85f)
+                        )
+                    }
+                    Text(
+                        text = report.categoryEnum().shortLabel(),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = LiveCoral,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = formatTimestampShort(report.createdAt),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (report.details.isNotBlank()) {
+                Text(
+                    text = report.details,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (compactPreview) 2 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val where = report.roomTitle.ifBlank { "Private DM / Profile" }
+            Text(
+                text = "By ${report.reporterName.ifBlank { "User" }} · $where",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -88,7 +88,7 @@ service cloud.firestore {
     }
 
     function isAllowedVipProNameColor(c) {
-      return c is string && c.matches('^$|^#(00D4FF|38BDF8|2563EB|7DD3FC|14B8A6|F59E0B|F97316|EAB308|D97706|EC4899|F472B6|E2E8F0)$');
+      return c is string && c.matches('^#(0(0D4FF|6B6D4|284C7|D9488)|2(2D3EE|563EB)|7DD3FC|38BDF8|1(D4ED8|4B8A6)|F(D(E047|BA74)|CD34D|59E0B|B923C|9(7316|A8D4)|472B6)|E(A(B308|580C)|C4899|2E8F0)|D(97706|B2777))$');
     }
 
     function isValidDayKey(s) {
@@ -101,8 +101,8 @@ service cloud.firestore {
 
     // Bootstrapped primary administrator (strictly requires verified email)
     function isBootstrappedEmail() {
-      return request.auth.token.get('email', '') == 'daj18801@gmail.com' &&
-             request.auth.token.get('email_verified', false);
+      let t = request.auth.token;
+      return t.get('email', '') == 'daj18801@gmail.com' && t.get('email_verified', false);
     }
 
     function hasVerifiedEmail() {
@@ -470,13 +470,13 @@ service cloud.firestore {
              isOptBool(d, 'priorityChirpOptIn') &&
              (!('spotlightFrameColorHex' in d) || isValidHexColor(d.spotlightFrameColorHex)) &&
              (!('referralCode' in d) || isValidReferralCode(d.referralCode)) &&
-             (!('dmPolicy' in d) || d.dmPolicy in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED']) &&
+             d.get('dmPolicy', 'OPEN') in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED'] &&
              (!d.get('age13Verified', false) || isAge13VerifiedProfile(d)) &&
              (!d.get('adultVerified', false) || isAdultVerifiedProfile(d)) &&
-             (!('birthYear' in d) || (d.birthYear is int && (d.birthYear == 0 || (d.birthYear >= 1900 && d.birthYear <= request.time.year())))) &&
-             (!('sex' in d) || d.sex in ['UNSPECIFIED', 'MALE', 'FEMALE']) &&
-             (!('age' in d) || (d.age is int && (d.age == 0 || (d.age >= 13 && d.age <= 120)))) &&
-             (!('appearanceStatus' in d) || d.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']) &&
+             (d.get('birthYear', 0) is int && (d.get('birthYear', 0) == 0 || (d.get('birthYear', 0) >= 1900 && d.get('birthYear', 0) <= request.time.year()))) &&
+             d.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
+             (d.get('age', 0) is int && (d.get('age', 0) == 0 || (d.get('age', 0) >= 13 && d.get('age', 0) <= 120))) &&
+             d.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
              isOptBool(d, 'doNotDisturb') &&
              isOptBool(d, 'storyFriendsOnly') &&
              isBoundedStringList(d.blockedUserIds, 100) &&
@@ -705,12 +705,12 @@ service cloud.firestore {
              ((adm && (cHex == '' || isValidHexColor(cHex))) ||
               (cdn == '' &&
                cmt == '' &&
-               isAllowedVipProNameColor(cHex) &&
                (cHex == '' ||
-                d.staffTier in ['ADMIN', 'SUPPORT'] ||
-                pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
-                d.get('tempNameColorUntilMillis', 0) > request.time.toMillis() ||
-                (!isSub && isGlobalVipProEventActive())))) &&
+                (isAllowedVipProNameColor(cHex) &&
+                 (d.staffTier in ['ADMIN', 'SUPPORT'] ||
+                  pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
+                  d.get('tempNameColorUntilMillis', 0) > request.time.toMillis() ||
+                  (!isSub && isGlobalVipProEventActive())))))) &&
              (sfHex == '' || isValidHexColor(sfHex)) &&
              isValidReferralCode(d.get('referralCode', '')) &&
              isOptList(d, 'acceptedFriendIds', 200) &&
@@ -1036,10 +1036,11 @@ service cloud.firestore {
     }
 
     function canMessageUser(targetUid, adm) {
+      let dp = /databases/$(database)/documents/userDirectory/$(targetUid);
       return adm ||
              targetUid == request.auth.uid ||
-             !exists(/databases/$(database)/documents/userDirectory/$(targetUid)) ||
-             canMessageWithDirectory(get(/databases/$(database)/documents/userDirectory/$(targetUid)).data, targetUid);
+             !exists(dp) ||
+             canMessageWithDirectory(get(dp).data, targetUid);
     }
 
     function otherOneOnOneUid(threadData) {
@@ -1052,6 +1053,11 @@ service cloud.firestore {
 
     function isKickedFromThread(threadData, uid) {
       return uid in threadData.get('kickedUserIds', []);
+    }
+
+    function isAcceptedFriendship(tid) {
+      let fp = /databases/$(database)/documents/friendships/$(tid);
+      return exists(fp) && get(fp).data.status == 'ACCEPTED';
     }
 
     function hasAnyThreadBlock(threadData) {
@@ -1490,8 +1496,7 @@ service cloud.firestore {
           (('lastAlertAtMillis' in dk) && !isGrp &&
            dk.hasOnly(['lastAlertSenderId', 'lastAlertSenderName', 'lastAlertAtMillis', 'updatedAt']) &&
            n.lastAlertSenderId == request.auth.uid && n.lastAlertAtMillis > 0 && n.lastAlertAtMillis <= request.time.toMillis() + 60000 &&
-           exists(/databases/$(database)/documents/friendships/$(threadId)) &&
-           get(/databases/$(database)/documents/friendships/$(threadId)).data.status == 'ACCEPTED' &&
+           isAcceptedFriendship(threadId) &&
            (o.get('lastAlertAtMillis', 0) == 0 || o.lastAlertSenderId != request.auth.uid || (request.time.toMillis() - o.lastAlertAtMillis) >= 300000))
         )) ||
         (('blockedByUserIds' in dk) && !isGrp && dk.hasOnly(['blockedByUserIds', 'unreadByUserIds', 'updatedAt']) && isSelfListToggle(n, o, 'blockedByUserIds')) ||
@@ -1612,17 +1617,17 @@ service cloud.firestore {
       return (!('displayName' in diffKeys) || isNm(data.displayName)) &&
              (!('age13Verified' in diffKeys) || !data.get('age13Verified', false) || isAge13VerifiedProfile(data)) &&
              (!('adultVerified' in diffKeys) || !data.get('adultVerified', false) || isAdultVerifiedProfile(data)) &&
-             (!('doNotDisturb' in diffKeys) || data.doNotDisturb is bool);
+             isOptBool(data, 'doNotDisturb');
     }
 
     function isValidUserBasicExtraDiff(data, diffKeys) {
       return (!('handle' in diffKeys) || isHdl(data.handle)) &&
              (!('bio' in diffKeys) || isS0_200(data.bio)) &&
              (!('avatarColorHex' in diffKeys) || isValidHexColor(data.avatarColorHex)) &&
-             (!('sex' in diffKeys) || data.sex in ['UNSPECIFIED', 'MALE', 'FEMALE']) &&
-             (!('appearanceStatus' in diffKeys) || data.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']) &&
+             data.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
+             data.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
              (!('age' in diffKeys) || (data.age is int && (data.age == 0 || (data.age >= 13 && data.age <= 120)))) &&
-             (!('storyFriendsOnly' in diffKeys) || data.storyFriendsOnly is bool);
+             isOptBool(data, 'storyFriendsOnly');
     }
 
     function isValidUserEconomyFieldDiff(data, diffKeys) {
@@ -1655,6 +1660,8 @@ service cloud.firestore {
     }
 
     function canUpdateSelfBasicUserDoc(n, o, dk, staff, adm) {
+      let cnc = n.get('customNameColorHex', '');
+      let prevSec = existingInt(o, 'totalTimeSpentSec');
       return dk.hasOnly([
                'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
                'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled',
@@ -1670,11 +1677,11 @@ service cloud.firestore {
              (!('bonusPttSeconds' in dk) || (n.bonusPttSeconds is int && n.bonusPttSeconds >= 0 && n.bonusPttSeconds <= o.get('bonusPttSeconds', 0))) &&
              (!('bonusVoiceSeconds' in dk) || (n.bonusVoiceSeconds is int && n.bonusVoiceSeconds >= 0 && n.bonusVoiceSeconds <= o.get('bonusVoiceSeconds', 0))) &&
              (!('customNameColorHex' in dk) ||
-              n.get('customNameColorHex', '') == '' ||
+              cnc == '' ||
               ((staff || effectiveProTier(o) in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
                 o.get('tempNameColorUntilMillis', 0) > request.time.toMillis() ||
                 (!o.get('companySubAccount', false) && isGlobalVipProEventActive())) &&
-               isAllowedVipProNameColor(n.get('customNameColorHex', '')))) &&
+               isAllowedVipProNameColor(cnc))) &&
              (!('invisibleModePreferred' in dk) || !n.invisibleModePreferred || adm || (staff && canInvMode())) &&
              (!('selectedPttTheme' in dk) || n.selectedPttTheme == 'CLASSIC' || staff || (n.selectedPttTheme in o.get('ownedPttThemes', []))) &&
              (!('selectedPttChirp' in dk) || n.selectedPttChirp == 'STANDARD' || staff || (n.selectedPttChirp in o.get('ownedPttChirps', []))) &&
@@ -1682,8 +1689,8 @@ service cloud.firestore {
              (!('discoveryPhotoTimestamps' in dk) || canUpdateDiscoveryPhotoTimestamps(n, o)) &&
              (!('photoBase64' in dk) || n.photoBase64.size() == 0 || isUnderPicLimit(o)) &&
              (!('totalTimeSpentSec' in dk) ||
-              (n.totalTimeSpentSec >= existingInt(o, 'totalTimeSpentSec') &&
-               n.totalTimeSpentSec <= existingInt(o, 'totalTimeSpentSec') + 86400));
+              (n.totalTimeSpentSec >= prevSec &&
+               n.totalTimeSpentSec <= prevSec + 86400));
     }
 
     function canAdminUpdateUserDoc(userId, n, dk) {
@@ -1708,11 +1715,11 @@ service cloud.firestore {
              ]) &&
              (isBootstrappedEmail() || !isTargetAppOwner(userId)) &&
              (!('displayName' in dk) || isNm(n.displayName)) &&
-             (!('doNotDisturb' in dk) || n.doNotDisturb is bool) &&
+             isOptBool(n, 'doNotDisturb') &&
              (!('handle' in dk) || isHdl(n.handle)) &&
              (!('bio' in dk) || isS0_200(n.bio)) &&
              (!('avatarColorHex' in dk) || isValidHexColor(n.avatarColorHex)) &&
-             (!('appearanceStatus' in dk) || n.appearanceStatus in ['ONLINE', 'IDLE', 'OFFLINE']);
+             n.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'];
     }
 
     function canUpdateUserBase(newData, oldData) {
@@ -1835,6 +1842,8 @@ service cloud.firestore {
 
       function canSelfUpdateUserGrowth(uid, newData, oldData, diffKeys) {
         return (('lastLoginDayKey' in diffKeys) && isValidOwnerDailyLoginStreakUpdate(newData, oldData, diffKeys)) ||
+               (('dmStreakRewardThreadId' in diffKeys || 'lastDmStreakRewardDayKey' in diffKeys) &&
+                isValidOwnerDmStreakRewardUpdate(uid, newData, oldData, diffKeys)) ||
                (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
                 isValidOwnerReferralUpdate(uid, newData, oldData, diffKeys)) ||
                (diffKeys.hasAny(['referralMilestone10Claimed', 'referralMilestone25Claimed']) &&
@@ -2016,18 +2025,8 @@ service cloud.firestore {
                      (resource != null && request.auth.token.get('email_verified', false) && resource.data.email == request.auth.token.get('email', ''))
                    );
 
-      allow create: if isOkPath(inviteId) &&
-                       isAdmin() &&
-                       incoming().addedByUid == request.auth.uid &&
-                       isValidStaffInvite(incoming());
-
-      allow update: if isAdmin() &&
-                       isNm(incoming().displayName) &&
-                       (!('canEnterInvisible' in incoming()) || incoming().canEnterInvisible is bool) &&
-                       changedOnly([
-                         'displayName', 'canEnterInvisible'
-                       ]);
-
+      allow create: if isAdmin() && isOkPath(inviteId) && incoming().addedByUid == request.auth.uid && isValidStaffInvite(incoming());
+      allow update: if isAdmin() && isNm(incoming().displayName) && isOptBool(incoming(), 'canEnterInvisible') && changedOnly(['displayName', 'canEnterInvisible']);
       allow delete: if isAdmin();
     }
 
@@ -2464,10 +2463,12 @@ service cloud.firestore {
         let st = boot ? 'ADMIN' : staffTierOf(request.auth.uid);
         let adm = st == 'ADMIN';
         let staff = st in ['ADMIN', 'SUPPORT'];
-        return (request.auth.uid == uid || adm) &&
+        let self = request.auth.uid == uid;
+        let nt = newData.staffTier;
+        return (self || adm) &&
                isValidDirectoryEntry(newData, adm) && (
-                 (request.auth.uid == uid &&
-                  (newData.staffTier == 'USER' || (newData.staffTier == 'SUPPORT' && staff) || (newData.staffTier == 'ADMIN' && adm)) &&
+                 (self &&
+                  (nt == 'USER' || (nt == 'SUPPORT' && staff) || (nt == 'ADMIN' && adm)) &&
                   isAllowedDirectoryClaims(newData, staff)) ||
                  (adm && (boot || !isTargetAppOwner(uid)))
                );
@@ -2503,13 +2504,8 @@ service cloud.firestore {
       allow read: if true;
 
       allow create, update: if isSignedIn() && (
-                               (isOkPath(userId) &&
-                                incoming().userId == userId &&
-                                canSelfOrAdminWriteDirectory(userId, incoming())) ||
-                               (resource != null &&
-                                request.auth.uid != userId &&
-                                incoming().userId == existing().userId &&
-                                canSupportOrGiftUpdateDir(incoming(), existing()))
+                               (isOkPath(userId) && incoming().userId == userId && canSelfOrAdminWriteDirectory(userId, incoming())) ||
+                               (resource != null && request.auth.uid != userId && incoming().userId == existing().userId && canSupportOrGiftUpdateDir(incoming(), existing()))
                              );
 
       allow delete: if isSignedIn() && (request.auth.uid == userId || canAdmMod(userId));
@@ -2517,11 +2513,11 @@ service cloud.firestore {
 
     // --- 5. FRIENDSHIPS & FRIEND REQUESTS ---
     match /friendships/{friendshipId} {
-      allow read: if isSignedIn() && (
-                     resource == null ||
-                     request.auth.uid in resource.data.userIds ||
-                     isAdm()
-                   );
+      allow read, delete: if isSignedIn() && (
+                             resource == null ||
+                             request.auth.uid in resource.data.userIds ||
+                             isAdm()
+                           );
 
       allow create: if isSignedIn() &&
                        !isCallerSubAccount() &&
@@ -2541,9 +2537,6 @@ service cloud.firestore {
                          'status', 'recipientName', 'recipientHandle',
                          'recipientColorHex', 'recipientTier', 'familyFriendConfirmed', 'updatedAt'
                        ]);
-
-      allow delete: if isSignedIn() &&
-                       (request.auth.uid in existing().userIds || isAdm());
     }
 
     // --- 6. DIRECT PRIVATE MESSAGE & GROUP CHAT THREADS ---
@@ -2779,10 +2772,14 @@ service cloud.firestore {
                             callerPassesProfileChecks(false, false, false, false))
                          );
 
+        function isPostAuthor(pId) {
+          let pp = /databases/$(database)/documents/profilePosts/$(pId);
+          return exists(pp) && get(pp).data.authorId == request.auth.uid;
+        }
+
         allow delete: if isSignedIn() &&
                          (existing().authorId == request.auth.uid ||
-                          (exists(/databases/$(database)/documents/profilePosts/$(postId)) &&
-                           get(/databases/$(database)/documents/profilePosts/$(postId)).data.authorId == request.auth.uid) ||
+                          isPostAuthor(postId) ||
                           isStaff());
       }
 
@@ -2887,26 +2884,16 @@ service cloud.firestore {
 
     // --- 11. ADMIN & STAFF ROOM TRANSFERS (Send User to a Different Room) ---
     match /roomTransfers/{userId} {
-      allow read: if isSignedIn() && (isStaff() || request.auth.uid == userId);
+      allow read, delete: if isSignedIn() && (isStaff() || request.auth.uid == userId);
 
-      allow create: if isSignedIn() &&
-                       isOkPath(userId) &&
-                       isStaff() &&
-                       incoming().movedByAdminId == request.auth.uid &&
-                       incoming().consumed == false &&
-                       isValidRoomTransfer(incoming(), userId);
-
-      allow update: if isSignedIn() && (
-                         (isStaff() &&
-                          incoming().movedByAdminId == request.auth.uid &&
-                          isValidRoomTransfer(incoming(), userId)) ||
-                         (request.auth.uid == userId &&
-                          existing().consumed == false &&
-                          incoming().consumed == true &&
-                          changedOnly(['consumed']))
-                       );
-
-      allow delete: if isSignedIn() && (request.auth.uid == userId || isStaff());
+      allow create, update: if isSignedIn() && (
+                               (isStaff() && incoming().movedByAdminId == request.auth.uid &&
+                                isValidRoomTransfer(incoming(), userId) &&
+                                (resource != null || (isOkPath(userId) && incoming().consumed == false))) ||
+                               (resource != null && request.auth.uid == userId &&
+                                existing().consumed == false && incoming().consumed == true &&
+                                changedOnly(['consumed']))
+                             );
     }
 
     // --- 12. SUPPORT TICKETS (Created from Discovery Support Tab, managed by Admin/Support) ---
@@ -2927,11 +2914,11 @@ service cloud.firestore {
         );
       }
 
-      allow read: if isSignedIn() && (
-                     resource == null ||
-                     resource.data.requesterId == request.auth.uid ||
-                     isStaff()
-                   );
+      allow read, delete: if isSignedIn() && (
+                             resource == null ||
+                             resource.data.requesterId == request.auth.uid ||
+                             isStaff()
+                           );
 
       allow create: if isSignedIn() &&
                        isOkPath(ticketId) &&
@@ -2942,9 +2929,6 @@ service cloud.firestore {
                        isValidSupportTicket(incoming());
 
       allow update: if isSignedIn() && canUpdateSupportTicket(incoming(), existing());
-
-      allow delete: if isSignedIn() &&
-                       (isStaff() || existing().requesterId == request.auth.uid);
     }
 
     // --- 13. USER FOLLOWS (Followers & Following Relationships) ---
@@ -2964,17 +2948,71 @@ service cloud.firestore {
     match /appBroadcasts/{broadcastId} {
       allow read: if isSignedIn();
 
-      allow create: if isOkPath(broadcastId) &&
-                       isAdmin() &&
-                       incoming().senderId == request.auth.uid &&
-                       isValidAppBroadcast(incoming());
-
-      allow delete: if isAdmin();
+      allow create, delete: if isAdmin() && (
+                                request.resource == null ||
+                                (isOkPath(broadcastId) && incoming().senderId == request.auth.uid && isValidAppBroadcast(incoming()))
+                              );
     }
 
-    // --- 15. REELS (Deprecated/Removed — legacy read-only compatibility) ---
-    match /reels/{path=**} {
+    // --- 15. REELS (<= 30s Video & Picture Reels, Overlays/Filters, Like/Save/Comment/Share, 5-pt Top 10 Promote) ---
+    match /reels/{reelId} {
+      function isValidReelEdit(d) {
+        return isStr0(d.get('caption', ''), 300) &&
+               isStr0(d.get('overlayText', ''), 140) &&
+               isStr0(d.get('overlayImageBase64', ''), 150000) &&
+               d.durationSec is int && d.durationSec >= 1 && d.durationSec <= 30;
+      }
+
+      function canWriteReel(n, res) {
+        let isCreate = res == null;
+        let o = isCreate ? {} : res.data;
+        let dk = isCreate ? [] : n.diff(o).affectedKeys();
+        let isAuthor = isCreate ? n.authorId == request.auth.uid : o.authorId == request.auth.uid;
+        let cc = isCreate ? 0 : existingInt(o, 'commentCount');
+        let wantsBoost = isCreate
+          ? (n.get('boostedUntilMillis', 0) != 0)
+          : (isAuthor && dk.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']));
+        let wantsEdit = isCreate || (isAuthor && n.size() <= 32 && !dk.hasAny([
+          'authorId', 'createdAt', 'mediaType', 'chunkCount', 'boostedAtMillis', 'boostedUntilMillis',
+          'likedByUserIds', 'savedByUserIds', 'commentCount', 'shareCount'
+        ]));
+        return isTs(n.updatedAt) &&
+               (!wantsEdit || isValidReelEdit(n)) &&
+               (!wantsBoost || (isValidBoostWindow(n) && callerPaidPointsWithStaff(5, isStaff()))) && (
+                 isCreate
+                   ? (isOkPath(reelId) && n.size() <= 32 && isAuthor &&
+                      isStr(n.authorName, 1, 64) && isStr(n.authorHandle, 1, 40) &&
+                      n.mediaType in ['VIDEO', 'PHOTO'] &&
+                      n.chunkCount is int && n.chunkCount >= 1 && n.chunkCount <= 16 &&
+                      n.likedByUserIds is list && n.likedByUserIds.size() == 0 &&
+                      n.get('savedByUserIds', []).size() == 0 &&
+                      n.commentCount == 0 && n.shareCount == 0 && isTs(n.createdAt))
+                   : (n.authorId == o.authorId && n.createdAt == o.createdAt && (
+                        wantsEdit || wantsBoost ||
+                        ((dk.hasOnly(['likedByUserIds', 'updatedAt']) || dk.hasOnly(['savedByUserIds', 'updatedAt'])) &&
+                         isSelfListToggle(n, o, 'likedByUserIds' in dk ? 'likedByUserIds' : 'savedByUserIds')) ||
+                        (dk.hasOnly(['commentCount', 'updatedAt']) && (n.commentCount == cc + 1 || (cc > 0 && n.commentCount == cc - 1))) ||
+                        (dk.hasOnly(['shareCount', 'updatedAt']) && n.shareCount == existingInt(o, 'shareCount') + 1)
+                      ))
+               );
+      }
+
       allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && canWriteReel(incoming(), resource);
+      allow delete: if isSignedIn() && (existing().authorId == request.auth.uid || isStaff());
+
+      match /{sub}/{docId} {
+        allow read: if isSignedIn() && sub in ['chunks', 'comments'];
+        allow create: if isSignedIn() &&
+                         incoming().reelId == reelId && incoming().authorId == request.auth.uid && (
+                           (sub == 'chunks' && incoming().chunkIndex is int && incoming().chunkIndex >= 0 &&
+                            incoming().chunkIndex < 16 && isStr(incoming().dataBase64, 1, 700000)) ||
+                           (sub == 'comments' && isStr(incoming().text, 1, 400) &&
+                            isTs(incoming().createdAt) && isTs(incoming().updatedAt))
+                         );
+        allow delete: if isSignedIn() && sub in ['chunks', 'comments'] &&
+                         (existing().authorId == request.auth.uid || isStaff());
+      }
     }
 
     // --- 16. INVITE-A-FRIEND REFERRALS (+1 pt each, max 3 pts for inviter; 10 invites = 2d VOX Pro; 25 invites = 7d VOX Pro; no rewards after 25) ---
@@ -3034,23 +3072,18 @@ service cloud.firestore {
 
     // --- 17. WHO VIEWED MY PROFILE (/profileViews/{targetUserId}_{viewerId}) ---
     match /profileViews/{viewId} {
-      allow read: if isSignedIn() && (
-                     resource == null ||
-                     resource.data.targetUserId == request.auth.uid ||
-                     resource.data.viewerId == request.auth.uid ||
-                     isAdm()
-                   );
+      allow read, delete: if isSignedIn() && (
+                             resource == null ||
+                             resource.data.targetUserId == request.auth.uid ||
+                             resource.data.viewerId == request.auth.uid ||
+                             isAdm()
+                           );
 
       allow create, update: if isSignedIn() &&
                                incoming().viewerId == request.auth.uid &&
                                incoming().targetUserId != request.auth.uid &&
                                isAllowedStaffTierClaim(incoming().viewerTier) &&
                                isValidProfileView(incoming(), viewId);
-
-      allow delete: if isSignedIn() &&
-                       (existing().targetUserId == request.auth.uid ||
-                        existing().viewerId == request.auth.uid ||
-                        isAdm());
     }
 
     // --- 18. AUTOMATED 5-STRIKE USER MODERATION FILES & PRIVATE FILE NOTES ---
@@ -3137,9 +3170,10 @@ service cloud.firestore {
     }
 
     function isBackedBySafetyReport(reportId, userId, autoModOnly) {
+      let p = /databases/$(database)/documents/safetyReports/$(reportId);
       return reportId.size() >= 1 &&
-             existsAfter(/databases/$(database)/documents/safetyReports/$(reportId)) &&
-             isBackedBySafetyReportData(getAfter(/databases/$(database)/documents/safetyReports/$(reportId)).data, userId, autoModOnly);
+             existsAfter(p) &&
+             isBackedBySafetyReportData(getAfter(p).data, userId, autoModOnly);
     }
 
     function canCreateModFile(userId, inc) {
@@ -3218,7 +3252,10 @@ service cloud.firestore {
       allow delete: if isSignedIn() && canAdmMod(userId);
 
       match /notes/{noteId} {
-        allow read: if isAdminOrSupport();
+        allow read, update: if isAdminOrSupport() && (
+                                 request.resource == null ||
+                                 (changedOnly(['reason']) && isStr(incoming().reason, 1, 450))
+                               );
 
         allow create: if isSignedIn() &&
                          isOkPath(noteId) &&
@@ -3233,23 +3270,21 @@ service cloud.firestore {
                             isBackedBySafetyReport(noteId, userId, false))
                          );
 
-        allow update: if isAdminOrSupport() && changedOnly(['reason']) && isStr(incoming().reason, 1, 450);
-
         allow delete: if isSignedIn() && canAdmMod(userId);
       }
     }
 
     // --- 19. ROLLING 1-HOUR REPORT RATE LIMITER (MAX 3 DIFFERENT TARGETS, 1 REPORT EACH PER HOUR) ---
     function isValidReportRateLimit(data, userId) {
+      let now = request.time.toMillis();
+      let ts = data.recentTargetTimestamps[data.lastTargetUserId];
       return hasKeysN(data, ['userId', 'recentTargetTimestamps', 'lastTargetUserId', 'lastReportId', 'updatedAt'], 5) &&
              data.userId == userId &&
              data.recentTargetTimestamps is map &&
              data.recentTargetTimestamps.size() >= 1 && data.recentTargetTimestamps.size() <= 3 &&
              isValidId(data.lastTargetUserId) && isValidId(data.lastReportId) &&
              (data.lastTargetUserId in data.recentTargetTimestamps) &&
-             data.recentTargetTimestamps[data.lastTargetUserId] is int &&
-             data.recentTargetTimestamps[data.lastTargetUserId] >= request.time.toMillis() - 120000 &&
-             data.recentTargetTimestamps[data.lastTargetUserId] <= request.time.toMillis() + 120000 &&
+             ts is int && ts >= now - 120000 && ts <= now + 120000 &&
              isTs(data.updatedAt);
     }
 
@@ -3283,35 +3318,23 @@ service cloud.firestore {
 
     // --- 20. SUPPORT SUSPENSION & BUSINESS ACTION REQUESTS PENDING ADMIN REVIEW ---
     function isValidSuspensionRequest(d) {
-      return d.requestedById == request.auth.uid &&
-             d.status == 'PENDING' &&
+      return d.requestedById == request.auth.uid && d.status == 'PENDING' &&
              d.reviewedByAdminId == '' && d.reviewedByAdminName == '' && d.adminDecisionNote == '' &&
-             d.keys().hasOnly([
-               'targetUserId', 'targetName', 'requestedById', 'requestedByName', 'reason', 'roomId',
-               'status', 'reviewedByAdminId', 'reviewedByAdminName', 'adminDecisionNote',
-               'createdAt', 'updatedAt', 'requestType', 'isBusinessAccount'
-             ]) &&
-             isValidId(d.targetUserId) && !isTargetAdmin(d.targetUserId) &&
-             isNm(d.targetName) && isNm(d.requestedByName) &&
-             isStr(d.reason, 1, 400) && isStr0(d.roomId, 260) &&
-             (!('requestType' in d) || d.requestType in ['SUSPENSION', 'BAN_REQUEST', 'BUSINESS_EDIT', 'BUSINESS_REMOVE', 'BUSINESS_SUSPEND', 'BUSINESS_BAN']) &&
-             isOptBool(d, 'isBusinessAccount') &&
-             isTs(d.createdAt) && isTs(d.updatedAt);
+             d.size() <= 14 && isValidId(d.targetUserId) && !isTargetAdmin(d.targetUserId) &&
+             isStr(d.reason, 1, 400) && isTs(d.createdAt) && isTs(d.updatedAt);
     }
 
     match /suspensionRequests/{requestId} {
-      allow read: if isAdminOrSupport();
-      allow create: if isOkPath(requestId) && isAdminOrSupport() && isValidSuspensionRequest(incoming());
+      allow read, create: if isAdminOrSupport() && (
+                               request.resource == null ||
+                               (isOkPath(requestId) && isValidSuspensionRequest(incoming()))
+                             );
       allow update: if isAdmin() &&
                        existing().status == 'PENDING' &&
                        incoming().status in ['APPROVED_BAN', 'APPROVED_TIMED', 'APPROVED_ACTION', 'DISMISSED_LIFTED'] &&
                        incoming().reviewedByAdminId == request.auth.uid &&
-                       isNm0(incoming().reviewedByAdminName) &&
-                       isS0_300(incoming().adminDecisionNote) &&
                        isTs(incoming().updatedAt) &&
-                       changedOnly([
-                         'status', 'reviewedByAdminId', 'reviewedByAdminName', 'adminDecisionNote', 'updatedAt'
-                       ]);
+                       changedOnly(['status', 'reviewedByAdminId', 'reviewedByAdminName', 'adminDecisionNote', 'updatedAt']);
     }
 
     // --- 22. REFUND REPORTS (Admins & Support Refunds; Support Refunds Reported to App Admins) ---
@@ -3323,34 +3346,19 @@ service cloud.firestore {
               (d.issuedByTier == 'USER' && d.targetUserId == request.auth.uid &&
                d.refundType == 'VOX_PRO' && d.membershipRevoked == true &&
                d.reportedToAdmins == true && d.acknowledgedByAdmin == false)) &&
-             hasKeysN(d, [
-               'targetUserId', 'targetName', 'refundType', 'itemLabel', 'amountCents',
-               'transactionId', 'subscriptionId', 'membershipRevoked', 'reason',
-               'issuedById', 'issuedByName', 'issuedByTier', 'reportedToAdmins',
-               'acknowledgedByAdmin', 'acknowledgedByAdminName', 'createdAt', 'updatedAt'
-             ], 17) &&
-             isValidId(d.targetUserId) && isNm(d.targetName) &&
+             d.size() == 17 && isValidId(d.targetUserId) &&
              d.refundType in ['VOX_PRO', 'CREATOR_SUBSCRIPTION', 'PAID_DM', 'POINTS_TRANSACTION'] &&
-             isStr(d.itemLabel, 1, 100) &&
              isNonNeg(d.amountCents) && d.amountCents <= 100000000 &&
-             isId0(d.transactionId) && isStr0(d.subscriptionId, 260) &&
              d.membershipRevoked is bool && isStr(d.reason, 1, 300) &&
-             isNm(d.issuedByName) &&
              d.reportedToAdmins is bool && d.acknowledgedByAdmin is bool &&
-             isNm0(d.acknowledgedByAdminName) &&
              isTs(d.createdAt) && isTs(d.updatedAt);
     }
 
     match /refundReports/{reportId} {
       allow read: if isAdminOrSupport();
       allow create: if isSignedIn() && isOkPath(reportId) && isValidRefundReport(incoming());
-      allow update: if isAdmin() &&
-                       incoming().acknowledgedByAdmin == true &&
-                       isNm(incoming().acknowledgedByAdminName) &&
-                       isTs(incoming().updatedAt) &&
-                       changedOnly([
-                         'acknowledgedByAdmin', 'acknowledgedByAdminName', 'updatedAt'
-                       ]);
+      allow update: if isAdmin() && incoming().acknowledgedByAdmin == true && isTs(incoming().updatedAt) &&
+                       changedOnly(['acknowledgedByAdmin', 'acknowledgedByAdminName', 'updatedAt']);
     }
 
     // --- 23. APP PERK GRANTS (Admin & Support Perk Grants, Self-Usage Log & 5-Day Threshold Tracking) ---
@@ -3358,33 +3366,18 @@ service cloud.firestore {
       let st = myTier();
       return d.grantedById == request.auth.uid &&
              ((d.grantedByTier == 'ADMIN' && st == 'ADMIN') || (d.grantedByTier == 'SUPPORT' && st == 'SUPPORT')) &&
-             d.keys().hasOnly([
-               'targetUserId', 'targetName', 'perkType', 'perkLabel', 'perkDetail',
-               'reason', 'grantedById', 'grantedByName', 'grantedByTier', 'createdAtMillis', 'createdAt',
-               'pointsAmount', 'selfUsage'
-             ]) &&
-             isValidId(d.targetUserId) && isNm(d.targetName) &&
-             d.perkType in [
-               'VOX_PRO_30D', 'VOX_PRO_LIFETIME', 'VIP_PRO_30D', 'VOX_PRO_TRIAL', 'UNLIMITED_MEDIA_PASS',
-               'PTT_MINUTES_PACK', 'VOICE_MINUTES_PACK', 'TEMP_NAME_COLOR_7D', 'TEMP_VIP_BADGE_7D',
-               'SPOTLIGHT_FRAME_24H', 'PTT_THEME', 'PTT_CHIRP', 'BONUS_POINTS', 'PROFILE_VIEWERS_24H',
-               'PROFILE_BOOST_24H', 'POST_BOOST_24H', 'REEL_BOOST_24H', 'DM_BANNER_24H', 'PRIORITY_CHIRP'
-             ] &&
-             isS80(d.perkLabel) && isStr0(d.perkDetail, 120) && isS0_300(d.reason) &&
-             isNm(d.grantedByName) &&
-             isOptNonNeg(d, 'pointsAmount') &&
-             isOptBool(d, 'selfUsage') &&
-             d.createdAtMillis is int && d.createdAtMillis > 0 &&
-             isTs(d.createdAt);
+             d.size() <= 13 && isValidId(d.targetUserId) && isStr(d.perkType, 1, 48) &&
+             d.createdAtMillis is int && d.createdAtMillis > 0 && isTs(d.createdAt);
     }
 
     match /perkGrants/{grantId} {
-      allow read: if isSignedIn() && (
-                     resource == null ||
-                     isStaff() ||
-                     resource.data.targetUserId == request.auth.uid
-                   );
+      allow read: if isSignedIn() && (resource == null || isStaff() || resource.data.targetUserId == request.auth.uid);
       allow create: if isSignedIn() && isOkPath(grantId) && isValidPerkGrant(incoming());
+    }
+
+    function isThreadMember(tId) {
+      let tp = /databases/$(database)/documents/directThreads/$(tId);
+      return tId.size() >= 1 && exists(tp) && request.auth.uid in get(tp).data.participantIds;
     }
 
     // --- 24. ADMIN NOTIFICATIONS (Support Refund Record-Keeping & 5-Day Pro/Points/Perks Alerts) ---
@@ -3392,35 +3385,15 @@ service cloud.firestore {
       return d.createdById == request.auth.uid && d.read == false &&
              (isStaff() ||
               d.type == 'ADULT_TO_MINOR_DM' ||
-              (d.type == 'DM_HELP_REQUEST' &&
-               d.targetUserId == request.auth.uid &&
-               d.referenceId.size() >= 1 &&
-               exists(/databases/$(database)/documents/directThreads/$(d.referenceId)) &&
-               request.auth.uid in get(/databases/$(database)/documents/directThreads/$(d.referenceId)).data.participantIds) ||
+              (d.type == 'DM_HELP_REQUEST' && d.targetUserId == request.auth.uid &&
+               isThreadMember(d.referenceId)) ||
               (d.type in [
                 'AUTOMOD_ROOM_FLOOD_SUSPENSION', 'DELETED_ACCOUNT_WITH_REPORTS',
                 'RETURNING_REPORTED_DEVICE', 'BOUNCE_EVASION_DEVICE_SUSPENSION',
                 'MEMBERSHIP_FREQUENT_CANCEL'
-               ] &&
-               d.targetUserId == request.auth.uid)) &&
-             hasKeysN(d, [
-               'type', 'title', 'message', 'createdById', 'createdByName',
-               'targetUserId', 'targetName', 'referenceId', 'countValue',
-               'read', 'createdAt', 'updatedAt'
-             ], 12) &&
-             d.type in [
-               'SUPPORT_REFUND_REPORT', 'SUPPORT_PERK_THRESHOLD_30_IN_5D',
-               'SUPPORT_PRO_PACKAGES_5_IN_5D', 'SUPPORT_POINTS_50_IN_5D',
-               'AUTOMOD_ROOM_FLOOD_SUSPENSION',
-               'DELETED_ACCOUNT_WITH_REPORTS', 'RETURNING_REPORTED_DEVICE',
-               'ADULT_TO_MINOR_DM', 'BOUNCE_EVASION_DEVICE_SUSPENSION',
-               'OWNER_PROTECTION_ALERT', 'STAFF_ADMIN_ESCALATION', 'STAFF_BAN_REQUEST',
-               'STAFF_DELETED_SUPPORT_TICKET', 'DM_HELP_REQUEST', 'MEMBERSHIP_FREQUENT_CANCEL'
-             ] &&
+               ] && d.targetUserId == request.auth.uid)) &&
+             d.size() == 12 && isStr(d.type, 1, 48) &&
              isStr(d.title, 1, 120) && isS500(d.message) &&
-             isNm(d.createdByName) &&
-             isId0(d.targetUserId) && isNm0(d.targetName) &&
-             isStr0(d.referenceId, 260) &&
              isNonNeg(d.countValue) && d.countValue <= 100000 &&
              isTs(d.createdAt) && isTs(d.updatedAt);
     }
@@ -3434,12 +3407,12 @@ service cloud.firestore {
 
     match /adminNotifications/{notifId} {
       allow read: if isAdmin();
-      allow delete: if canModifyAdminNotif(existing());
       allow create: if isSignedIn() && isOkPath(notifId) && isValidAdminNotification(incoming());
-      allow update: if canModifyAdminNotif(existing()) &&
-                       incoming().read is bool &&
-                       isTs(incoming().updatedAt) &&
-                       changedOnly(['read', 'resolved', 'resolvedById', 'resolvedByName', 'resolvedAtMillis', 'updatedAt']);
+      allow update, delete: if canModifyAdminNotif(existing()) && (
+                                request.resource == null ||
+                                (incoming().read is bool && isTs(incoming().updatedAt) &&
+                                 changedOnly(['read', 'resolved', 'resolvedById', 'resolvedByName', 'resolvedAtMillis', 'updatedAt']))
+                              );
     }
 
     // --- 25. BANNED & FLAGGED DEVICES REGISTRY (Device Bans + Deleted-Report / Returning-User / Bounce-Evasion Flags) ---
@@ -3512,16 +3485,10 @@ service cloud.firestore {
 
       allow list: if isAdminOrSupport();
 
-      allow create, update: if isSignedIn() &&
-                               hasBannedDeviceKeys(incoming()) &&
-                               incoming().deviceHash == deviceHash &&
-                               incoming().active is bool &&
-                               isTs(incoming().updatedAt) &&
-                               (resource == null
-                                 ? (isValidBannedDeviceBody(incoming()) &&
-                                    (isStaff() || canSelfCreateDeviceRecord(incoming())))
-                                 : (incoming().createdAt == existing().createdAt &&
-                                    (isStaff() || canSelfUpdateDeviceRecord(incoming(), existing()))));
+      allow create, update: if isSignedIn() && hasBannedDeviceKeys(incoming()) && incoming().deviceHash == deviceHash &&
+                               incoming().active is bool && isTs(incoming().updatedAt) &&
+                               (resource == null ? isValidBannedDeviceBody(incoming()) : incoming().createdAt == existing().createdAt) &&
+                               (isStaff() || (resource == null ? canSelfCreateDeviceRecord(incoming()) : canSelfUpdateDeviceRecord(incoming(), existing())));
 
       allow delete: if isAdmin();
     }
@@ -3557,7 +3524,7 @@ service cloud.firestore {
                'pttEnabled', 'messagingEnabled', 'micEnabled', 'videoEnabled'
              ]) &&
              isNm(d.ownerName) &&
-             isStr(d.companyName, 1, 60) && isStr(d.companyThreadId, 1, 260) &&
+             isS60(d.companyName) && isS260(d.companyThreadId) &&
              isNm(d.subName) && isStr0(d.roleTitle, 60) &&
              d.accessCode == subId && isStr(d.accessCode, 4, 48) &&
              isStr0(d.claimedEmail, 120) &&
@@ -3576,8 +3543,8 @@ service cloud.firestore {
                'companyCode', 'pin', 'maxSubAccounts', 'active', 'createdAt', 'updatedAt'
              ], 11) &&
              isNm(d.ownerName) &&
-             isStr0(d.ownerEmail, 120) && isStr(d.companyName, 1, 60) &&
-             isStr(d.companyThreadId, 1, 260) && d.companyCode == codeId &&
+             isStr0(d.ownerEmail, 120) && isS60(d.companyName) &&
+             isS260(d.companyThreadId) && d.companyCode == codeId &&
              isStr(d.companyCode, 4, 24) && isStr(d.pin, 4, 12) &&
              d.maxSubAccounts is int && d.maxSubAccounts >= 1 && d.maxSubAccounts <= 50 &&
              d.active is bool && isTs(d.createdAt) && isTs(d.updatedAt);
@@ -3601,14 +3568,12 @@ service cloud.firestore {
 
     match /companyCodes/{codeId} {
       allow get: if isSignedIn();
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdm());
-      allow create, update: if isSignedIn() &&
-                               isValidCompanyCode(incoming(), codeId) &&
+      allow list, delete: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdm());
+      allow create, update: if isSignedIn() && isValidCompanyCode(incoming(), codeId) &&
                                (resource == null
                                  ? (incoming().ownerId == request.auth.uid && isVipProOrAdminCaller())
                                  : ((existing().ownerId == request.auth.uid || isAdm()) &&
                                     incoming().ownerId == existing().ownerId));
-      allow delete: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdm());
     }
 
     function canUpdateCompanySubAccount(inc, old) {
@@ -3665,34 +3630,20 @@ service cloud.firestore {
     // --- 27. WORK ORDERS & NOTES (Owner/Supervisor -> Employee Sub-Account) ---
     function isValidWorkOrderCreate(d) {
       return d.senderId == request.auth.uid && d.status == 'OPEN' && d.acknowledged == false &&
-             hasKeysN(d, [
-               'companyOwnerId', 'threadId', 'supervisorUids', 'senderId', 'senderName', 'senderRole',
-               'targetUserId', 'targetName', 'orderType', 'priority', 'title', 'body', 'status',
-               'acknowledged', 'acknowledgedAtMillis', 'completedAtMillis', 'createdAt', 'updatedAt'
-             ], 18) &&
-             isValidId(d.companyOwnerId) && isS260(d.threadId) &&
-             isBoundedStringList(d.supervisorUids, 50) &&
-             isNm(d.senderName) && isStr(d.senderRole, 1, 30) &&
-             isValidId(d.targetUserId) && isNm(d.targetName) &&
+             d.size() == 18 && isValidId(d.companyOwnerId) && isValidId(d.targetUserId) &&
              d.orderType in ['WORK_ORDER', 'NOTE'] && d.priority in ['NORMAL', 'URGENT'] &&
-             isS80(d.title) && isS500(d.body) &&
-             isNonNeg(d.acknowledgedAtMillis) && isNonNeg(d.completedAtMillis) &&
-             isTs(d.createdAt) && isTs(d.updatedAt) &&
+             isS80(d.title) && isS500(d.body) && isTs(d.createdAt) && isTs(d.updatedAt) &&
              isAuthorizedCompanyManager(d.threadId, d.companyOwnerId);
     }
 
     function canUpdateWorkOrder(inc, old) {
       let dk = inc.diff(old).affectedKeys();
       return isTs(inc.updatedAt) && (
-        (old.targetUserId == request.auth.uid &&
-         inc.status in ['ACKNOWLEDGED', 'COMPLETED'] && inc.acknowledged == true &&
-         isNonNeg(inc.acknowledgedAtMillis) && isNonNeg(inc.completedAtMillis) &&
+        (old.targetUserId == request.auth.uid && inc.status in ['ACKNOWLEDGED', 'COMPLETED'] && inc.acknowledged == true &&
          dk.hasOnly(['status', 'acknowledged', 'acknowledgedAtMillis', 'completedAtMillis', 'updatedAt'])) ||
         (isAuthorizedCompanyManager(old.threadId, old.companyOwnerId) &&
-         isS80(inc.title) && isS500(inc.body) &&
-         inc.priority in ['NORMAL', 'URGENT'] &&
+         isS80(inc.title) && isS500(inc.body) && inc.priority in ['NORMAL', 'URGENT'] &&
          inc.status in ['OPEN', 'ACKNOWLEDGED', 'COMPLETED'] &&
-         isBoundedStringList(inc.supervisorUids, 50) &&
          dk.hasOnly(['title', 'body', 'priority', 'status', 'supervisorUids', 'updatedAt']))
       );
     }
@@ -3711,22 +3662,14 @@ service cloud.firestore {
 
     // --- 28. EMPLOYEE REQUESTS (Employee Sub-Account -> Owner/Supervisors) ---
     function isValidEmployeeRequestCreate(d) {
+      let tp = /databases/$(database)/documents/directThreads/$(d.threadId);
       return d.requesterId == request.auth.uid && d.status == 'PENDING' &&
-             hasKeysN(d, [
-               'companyOwnerId', 'threadId', 'supervisorUids', 'requesterId', 'requesterName',
-               'category', 'subject', 'details', 'urgent', 'status',
-               'reviewedById', 'reviewedByName', 'reviewerNote', 'createdAt', 'updatedAt'
-             ], 15) &&
-             isValidId(d.companyOwnerId) && isS260(d.threadId) &&
-             isBoundedStringList(d.supervisorUids, 50) &&
-             isNm(d.requesterName) &&
+             d.size() == 15 && isValidId(d.companyOwnerId) &&
              d.category in ['SCHEDULE', 'SUPPLIES', 'DISPATCH', 'OTHER'] &&
-             isS80(d.subject) && isS500(d.details) &&
-             d.urgent is bool &&
-             isId0(d.reviewedById) && isNm0(d.reviewedByName) && isS0_300(d.reviewerNote) &&
+             isS80(d.subject) && isS500(d.details) && d.urgent is bool &&
              isTs(d.createdAt) && isTs(d.updatedAt) &&
-             exists(/databases/$(database)/documents/directThreads/$(d.threadId)) &&
-             request.auth.uid in get(/databases/$(database)/documents/directThreads/$(d.threadId)).data.participantIds;
+             exists(tp) &&
+             request.auth.uid in get(tp).data.participantIds;
     }
 
     function canUpdateEmployeeRequest(inc, old) {
@@ -3734,9 +3677,7 @@ service cloud.firestore {
       return isTs(inc.updatedAt) && (
         (old.requesterId == request.auth.uid && inc.status == 'CANCELLED' && dk.hasOnly(['status', 'updatedAt'])) ||
         (isAuthorizedCompanyManager(old.threadId, old.companyOwnerId) &&
-         inc.status in ['APPROVED', 'DENIED', 'COMPLETED'] &&
-         inc.reviewedById == request.auth.uid &&
-         isNm0(inc.reviewedByName) && isS0_300(inc.reviewerNote) &&
+         inc.status in ['APPROVED', 'DENIED', 'COMPLETED'] && inc.reviewedById == request.auth.uid &&
          dk.hasOnly(['status', 'reviewedById', 'reviewedByName', 'reviewerNote', 'updatedAt']))
       );
     }
@@ -3757,17 +3698,9 @@ service cloud.firestore {
     function isValidUsageLimitHit(d, hitId) {
       return d.userId == request.auth.uid &&
              hitId == request.auth.uid + '_' + d.limitType + '_' + d.dateKey &&
-             hasKeysN(d, [
-               'userId', 'displayName', 'proTier', 'limitType', 'dateKey',
-               'limitLabel', 'usedMinutes', 'limitMinutes', 'createdAt'
-             ], 9) &&
-             isNm(d.displayName) &&
-             d.proTier in ['FREE', 'PRO', 'VIP_PRO', 'BUSINESS'] &&
+             d.size() == 9 && d.proTier in ['FREE', 'PRO', 'VIP_PRO', 'BUSINESS'] &&
              d.limitType in ['PTT_MONTHLY', 'VOICE_DAILY', 'VOICE_MONTHLY', 'VIDEO_DAILY', 'VIDEO_MONTHLY', 'STORIES_WEEKLY', 'CUSTOM_THEME'] &&
-             d.dateKey != '' && isValidDayKey(d.dateKey) &&
-             isStr(d.limitLabel, 1, 60) &&
-             isNonNeg(d.usedMinutes) && isNonNeg(d.limitMinutes) &&
-             isTs(d.createdAt);
+             isNonNeg(d.usedMinutes) && isNonNeg(d.limitMinutes) && isTs(d.createdAt);
     }
 
     match /usageLimitHits/{hitId} {
@@ -3815,9 +3748,7 @@ service cloud.firestore {
 
     match /globalChatNotices/{noticeId} {
       allow get: if isSignedIn() && noticeId == 'active';
-      allow create, update: if isAdmin() &&
-                               noticeId == 'active' &&
-                               isValidGlobalChatNotice(incoming());
+      allow create, update: if isAdmin() && noticeId == 'active' && isValidGlobalChatNotice(incoming());
       allow delete: if isAdmin() && noticeId == 'active';
     }
 
@@ -3835,6 +3766,19 @@ service cloud.firestore {
                        incoming().userIds[1] == incoming().blockedId &&
                        isTs(incoming().createdAt);
       allow delete: if isSignedIn() && existing().blockerId == request.auth.uid;
+    }
+
+    // --- 33. SHARED VOX OFFICIAL MASS MESSAGE REACTIONS ---
+    match /voxOfficialReactions/{reactionId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               hasKeysN(incoming(), ['messageId', 'userId', 'emoji', 'updatedAt'], 4) &&
+                               isOkPath(incoming().messageId) &&
+                               incoming().userId == request.auth.uid &&
+                               reactionId == incoming().messageId + '__' + request.auth.uid &&
+                               isStr(incoming().emoji, 1, 16) &&
+                               isTs(incoming().updatedAt);
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
   }
 }

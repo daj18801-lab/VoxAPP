@@ -21,6 +21,15 @@ enum class FloatingVideoSourceType {
     ROOM
 }
 
+data class FloatingCameraEntry(
+    val userId: String,
+    val displayName: String,
+    val avatarColorHex: String = "#0088FF",
+    val staffTier: StaffTier = StaffTier.USER,
+    val isSelf: Boolean = false,
+    val matchedStreamIdentity: String = ""
+)
+
 data class FloatingVideoSession(
     val sourceType: FloatingVideoSourceType,
     val sourceId: String,
@@ -37,13 +46,38 @@ data class FloatingVideoSession(
     val roomWasInvisible: Boolean = false,
     val roomParticipantCount: Long = 0L,
     val useFrontCamera: Boolean = true,
-    val matchedStreamIdentity: String = ""
-)
+    val matchedStreamIdentity: String = "",
+    val cameraEntries: List<FloatingCameraEntry> = emptyList()
+) {
+    fun effectiveEntries(): List<FloatingCameraEntry> {
+        if (cameraEntries.isNotEmpty()) return cameraEntries
+        if (targetUserId.isBlank()) return emptyList()
+        return listOf(
+            FloatingCameraEntry(
+                userId = targetUserId,
+                displayName = displayName,
+                avatarColorHex = avatarColorHex,
+                staffTier = staffTier,
+                isSelf = isSelf,
+                matchedStreamIdentity = matchedStreamIdentity
+            )
+        )
+    }
+
+    fun floatingUserIds(): Set<String> = effectiveEntries().mapTo(mutableSetOf()) { it.userId }
+
+    val isMultiCamera: Boolean
+        get() = effectiveEntries().size > 1
+
+    val includesSelf: Boolean
+        get() = effectiveEntries().any { it.isSelf }
+}
 
 /**
- * App-wide controller for floating live video windows popped out via double-tap from either
- * a Private/Group DM or a Chat Room Live Stage. Keeps the LiveKit video session alive while
- * the user navigates anywhere in the app until they dock it back or tap Close (X).
+ * App-wide controller for floating live video windows (single camera or 2–4 camera block)
+ * popped out via double-tap from either a Private/Group DM or a Chat Room Live Stage.
+ * Keeps the LiveKit video session alive while the user navigates anywhere in the app until
+ * they dock it back or tap Close (X).
  */
 object GlobalFloatingVideoManager {
     private const val TAG = "GlobalFloatingVideo"
@@ -55,9 +89,9 @@ object GlobalFloatingVideoManager {
     private val _activeSession = MutableStateFlow<FloatingVideoSession?>(null)
     val activeSession: StateFlow<FloatingVideoSession?> = _activeSession.asStateFlow()
 
-    /** Emits (sourceId to targetUserId) when the user docks the floating window back to its chat box. */
-    private val _pendingDockTarget = MutableStateFlow<Pair<String, String>?>(null)
-    val pendingDockTarget: StateFlow<Pair<String, String>?> = _pendingDockTarget.asStateFlow()
+    /** Emits (sourceId to listOfFloatingUserIds) when the user docks the floating window back to its chat box. */
+    private val _pendingDockTarget = MutableStateFlow<Pair<String, List<String>>?>(null)
+    val pendingDockTarget: StateFlow<Pair<String, List<String>>?> = _pendingDockTarget.asStateFlow()
 
     @Volatile
     private var heldRoomId: String? = null
@@ -92,10 +126,34 @@ object GlobalFloatingVideoManager {
         return existing ?: LiveKitRoomManager(context.applicationContext)
     }
 
+    private fun normalizeSession(
+        session: FloatingVideoSession,
+        sourceType: FloatingVideoSourceType
+    ): FloatingVideoSession {
+        val entries = session.effectiveEntries().distinctBy { it.userId }
+        val primary = entries.firstOrNull()
+        return if (primary != null) {
+            session.copy(
+                sourceType = sourceType,
+                targetUserId = primary.userId,
+                displayName = primary.displayName,
+                avatarColorHex = primary.avatarColorHex,
+                staffTier = primary.staffTier,
+                isSelf = primary.isSelf,
+                matchedStreamIdentity = primary.matchedStreamIdentity,
+                cameraEntries = entries
+            )
+        } else {
+            session.copy(sourceType = sourceType, cameraEntries = emptyList())
+        }
+    }
+
     fun startFloatingFromDm(session: FloatingVideoSession) {
         releaseUnrelatedHeldRoom(exceptRoomId = null)
         _pendingDockTarget.value = null
-        _activeSession.value = session.copy(sourceType = FloatingVideoSourceType.DM)
+        val normalized = normalizeSession(session, FloatingVideoSourceType.DM)
+        if (normalized.effectiveEntries().isEmpty()) return
+        _activeSession.value = normalized
     }
 
     fun startFloatingFromRoom(
@@ -106,7 +164,9 @@ object GlobalFloatingVideoManager {
         heldRoomId = session.sourceId
         heldRoomManager = liveKitManager
         _pendingDockTarget.value = null
-        _activeSession.value = session.copy(sourceType = FloatingVideoSourceType.ROOM)
+        val normalized = normalizeSession(session, FloatingVideoSourceType.ROOM)
+        if (normalized.effectiveEntries().isEmpty()) return
+        _activeSession.value = normalized
     }
 
     fun updateFrontCamera(useFront: Boolean) {
@@ -138,35 +198,37 @@ object GlobalFloatingVideoManager {
         }
     }
 
-    fun matchRemoteVideoTrack(
-        session: FloatingVideoSession,
+    fun matchRemoteVideoTrackForEntry(
+        entry: FloatingCameraEntry,
+        viewerUserId: String,
+        sourceType: FloatingVideoSourceType,
         remoteTracks: Map<String, RemoteVideoTrack>,
-        remoteStreams: List<RemoteVideoStream>
+        remoteStreams: List<RemoteVideoStream>,
+        allowSingleFallback: Boolean = true
     ): RemoteVideoTrack? {
-        val viewerId = session.viewerUserId
-        val viewerCompanionId = if (viewerId.isNotBlank()) "${viewerId}_vid" else ""
+        val viewerCompanionId = if (viewerUserId.isNotBlank()) "${viewerUserId}_vid" else ""
         val filteredStreams = remoteStreams.filter {
-            it.identity != viewerId && (viewerCompanionId.isBlank() || it.identity != viewerCompanionId)
+            it.identity != viewerUserId && (viewerCompanionId.isBlank() || it.identity != viewerCompanionId)
         }
         val filteredTracks = remoteTracks.filterKeys {
-            it != viewerId && (viewerCompanionId.isBlank() || it != viewerCompanionId)
+            it != viewerUserId && (viewerCompanionId.isBlank() || it != viewerCompanionId)
         }
 
         // 1. Exact stream identity captured from the live stage / chatbox view before floating
-        if (session.matchedStreamIdentity.isNotBlank()) {
-            filteredStreams.firstOrNull { it.identity == session.matchedStreamIdentity }?.track?.let { return it }
-            filteredTracks[session.matchedStreamIdentity]?.let { return it }
+        if (entry.matchedStreamIdentity.isNotBlank()) {
+            filteredStreams.firstOrNull { it.identity == entry.matchedStreamIdentity }?.track?.let { return it }
+            filteredTracks[entry.matchedStreamIdentity]?.let { return it }
         }
 
         // 2. Exact Firebase UID or companion _vid identity
-        filteredTracks[session.targetUserId]?.let { return it }
-        filteredTracks["${session.targetUserId}_vid"]?.let { return it }
+        filteredTracks[entry.userId]?.let { return it }
+        filteredTracks["${entry.userId}_vid"]?.let { return it }
         filteredStreams.firstOrNull {
-            it.identity == session.targetUserId || it.identity.removeSuffix("_vid") == session.targetUserId
+            it.identity == entry.userId || it.identity.removeSuffix("_vid") == entry.userId
         }?.track?.let { return it }
 
         // 3. Match by LiveKit participantName / identity matching displayName
-        val cleanName = session.displayName.trim()
+        val cleanName = entry.displayName.trim()
         if (cleanName.isNotEmpty() &&
             !cleanName.equals("Member", ignoreCase = true) &&
             !cleanName.equals("Speaker", ignoreCase = true)
@@ -178,18 +240,36 @@ object GlobalFloatingVideoManager {
         }
 
         // 4. Fallback for LiveKit sandbox random participant identities:
-        // If there is only 1 remote broadcaster streaming (or in a DM), bind directly to it.
-        if (filteredStreams.size == 1) {
-            return filteredStreams.first().track
-        }
-        if (filteredTracks.size == 1) {
-            return filteredTracks.values.first()
-        }
-        if (session.sourceType == FloatingVideoSourceType.DM) {
-            filteredStreams.firstOrNull()?.track?.let { return it }
-            filteredTracks.values.firstOrNull()?.let { return it }
+        // Only apply when a single remote camera is floating so multi-camera blocks never mirror the same feed.
+        if (allowSingleFallback) {
+            if (filteredStreams.size == 1) {
+                return filteredStreams.first().track
+            }
+            if (filteredTracks.size == 1) {
+                return filteredTracks.values.first()
+            }
+            if (sourceType == FloatingVideoSourceType.DM) {
+                filteredStreams.firstOrNull()?.track?.let { return it }
+                filteredTracks.values.firstOrNull()?.let { return it }
+            }
         }
         return null
+    }
+
+    fun matchRemoteVideoTrack(
+        session: FloatingVideoSession,
+        remoteTracks: Map<String, RemoteVideoTrack>,
+        remoteStreams: List<RemoteVideoStream>
+    ): RemoteVideoTrack? {
+        val primary = session.effectiveEntries().firstOrNull() ?: return null
+        return matchRemoteVideoTrackForEntry(
+            entry = primary,
+            viewerUserId = session.viewerUserId,
+            sourceType = session.sourceType,
+            remoteTracks = remoteTracks,
+            remoteStreams = remoteStreams,
+            allowSingleFallback = true
+        )
     }
 
     fun resolveRemoteVideoTrack(session: FloatingVideoSession): RemoteVideoTrack? {
@@ -218,7 +298,8 @@ object GlobalFloatingVideoManager {
         onNavigate: (route: String) -> Unit
     ) {
         val session = _activeSession.value ?: return
-        _pendingDockTarget.value = session.sourceId to session.targetUserId
+        val dockIds = session.effectiveEntries().map { it.userId }.distinct()
+        _pendingDockTarget.value = session.sourceId to dockIds
         _activeSession.value = null
         val route = when (session.sourceType) {
             FloatingVideoSourceType.DM -> "dm/${session.sourceId}"
@@ -227,13 +308,120 @@ object GlobalFloatingVideoManager {
         onNavigate(route)
     }
 
-    fun consumePendingDockFor(sourceId: String): String? {
-        val pending = _pendingDockTarget.value ?: return null
+    fun consumePendingDockListFor(sourceId: String): List<String> {
+        val pending = _pendingDockTarget.value ?: return emptyList()
         if (pending.first == sourceId) {
             _pendingDockTarget.value = null
             return pending.second
         }
-        return null
+        return emptyList()
+    }
+
+    fun consumePendingDockFor(sourceId: String): String? {
+        return consumePendingDockListFor(sourceId).firstOrNull()
+    }
+
+    /**
+     * Removes a single camera from a floating block without closing the remaining floating cameras.
+     * If it was the last camera in the block, clears the floating session.
+     */
+    fun removeCameraFromFloating(sourceId: String, userId: String) {
+        val cur = _activeSession.value ?: return
+        if (cur.sourceId != sourceId) return
+        val remaining = cur.effectiveEntries().filter { it.userId != userId }
+        if (remaining.isEmpty()) {
+            _activeSession.value = null
+        } else if (remaining.size != cur.effectiveEntries().size) {
+            _activeSession.value = normalizeSession(
+                session = cur.copy(cameraEntries = remaining),
+                sourceType = cur.sourceType
+            )
+        }
+    }
+
+    /**
+     * Prunes cameras whose broadcasters stopped streaming while keeping the rest of a floating block open.
+     */
+    fun pruneInactiveCameras(sourceId: String, activeUserIds: Set<String>) {
+        val cur = _activeSession.value ?: return
+        if (cur.sourceId != sourceId) return
+        val currentEntries = cur.effectiveEntries()
+        val remaining = currentEntries.filter { it.userId in activeUserIds }
+        if (remaining.isEmpty()) {
+            _activeSession.value = null
+        } else if (remaining.size != currentEntries.size) {
+            _activeSession.value = normalizeSession(
+                session = cur.copy(cameraEntries = remaining),
+                sourceType = cur.sourceType
+            )
+        }
+    }
+
+    /**
+     * Removes a single tile from a floating multi-camera block when the user taps that tile's Close (X) button.
+     * If it is the last floating camera, ends the floating session via [closeFloatingAndEndFeed].
+     * If the removed tile is the user's own camera while other cameras remain floating, stops own camera cleanly.
+     */
+    fun removeCameraAndCleanupIfNeeded(
+        context: Context,
+        repository: VoxStageRepository?,
+        currentlyVisibleRoute: String?,
+        sourceId: String,
+        userId: String
+    ) {
+        val session = _activeSession.value ?: return
+        if (session.sourceId != sourceId) return
+        val entries = session.effectiveEntries()
+        val removed = entries.firstOrNull { it.userId == userId } ?: return
+        val remaining = entries.filter { it.userId != userId }
+        if (remaining.isEmpty()) {
+            closeFloatingAndEndFeed(
+                context = context,
+                repository = repository,
+                currentlyVisibleRoute = currentlyVisibleRoute
+            )
+            return
+        }
+        _activeSession.value = normalizeSession(
+            session = session.copy(cameraEntries = remaining),
+            sourceType = session.sourceType
+        )
+        if (removed.isSelf) {
+            val appContext = context.applicationContext
+            when (session.sourceType) {
+                FloatingVideoSourceType.DM -> {
+                    val threadId = session.sourceId
+                    scope.launch {
+                        runCatching {
+                            PrivateVoiceCallSessionManager.setCameraEnabled(appContext, threadId, false)
+                        }
+                        if (repository != null) {
+                            runCatching {
+                                repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = false)
+                            }
+                        }
+                    }
+                }
+                FloatingVideoSourceType.ROOM -> {
+                    val roomId = session.sourceId
+                    val mgr = if (heldRoomId == roomId) heldRoomManager else null
+                    scope.launch {
+                        runCatching { mgr?.setCameraEnabled(false) }
+                        if (repository != null) {
+                            runCatching {
+                                repository.updateSelfMediaState(
+                                    roomId = roomId,
+                                    micActive = false,
+                                    camActive = false,
+                                    handRaised = false,
+                                    speakingLevel = 0.0
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -249,8 +437,8 @@ object GlobalFloatingVideoManager {
 
     /**
      * Called when the user taps Close (X) on the floating window:
-     * - If closing own video: turns off camera & clears broadcasting flag.
-     * - If closing another user's video: stops viewing & notifies peer in DM.
+     * - If closing includes own video: turns off camera & clears broadcasting flag.
+     * - If closing another user's video(s): stops viewing & cleans up idle DM/Room connections.
      */
     fun closeFloatingAndEndFeed(
         context: Context,
@@ -261,12 +449,14 @@ object GlobalFloatingVideoManager {
         _activeSession.value = null
         _pendingDockTarget.value = null
         val appContext = context.applicationContext
+        val includesSelf = session.includesSelf
+        val selfEntry = session.effectiveEntries().firstOrNull { it.isSelf }
 
         when (session.sourceType) {
             FloatingVideoSourceType.DM -> {
                 val threadId = session.sourceId
                 scope.launch {
-                    if (session.isSelf) {
+                    if (includesSelf) {
                         runCatching {
                             PrivateVoiceCallSessionManager.setCameraEnabled(appContext, threadId, false)
                         }
@@ -274,7 +464,7 @@ object GlobalFloatingVideoManager {
                             runCatching {
                                 repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = false)
                             }
-                            val safeStopName = session.displayName.trim()
+                            val safeStopName = (selfEntry?.displayName ?: session.displayName).trim()
                                 .ifBlank { session.viewerDisplayName.trim() }
                                 .ifBlank { "Member" }
                             runCatching {
@@ -311,7 +501,7 @@ object GlobalFloatingVideoManager {
                 val mgr = if (heldRoomId == roomId) heldRoomManager else null
                 val stillInsideRoom = currentlyVisibleRoute?.startsWith("room/$roomId") == true
                 scope.launch {
-                    if (session.isSelf) {
+                    if (includesSelf) {
                         runCatching { mgr?.setCameraEnabled(false) }
                         if (repository != null) {
                             runCatching {

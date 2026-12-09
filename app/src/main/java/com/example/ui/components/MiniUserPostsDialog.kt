@@ -134,25 +134,34 @@ fun MiniUserPostsDialog(
     val directoryByUid = remember(directoryEntries) {
         directoryEntries.associateBy { it.userId }
     }
-    val resolvedAuthorPhoto = remember(target.userId, target.photoBase64, userProfile?.photoBase64, directoryByUid) {
+    val disguisedAdminIds = LocalDisguisedAdminUserIds.current
+    val isDisguisedAdminTarget = target.userId.isNotBlank() &&
+        target.userId != currentUserId &&
+        (directoryByUid[target.userId]?.isAdminIdentityDisguised() == true || target.userId in disguisedAdminIds)
+    val resolvedAuthorPhoto = remember(target.userId, target.photoBase64, userProfile?.photoBase64, directoryByUid, isDisguisedAdminTarget) {
         when {
+            isDisguisedAdminTarget -> ""
             target.userId == currentUserId && userProfile != null -> userProfile.photoBase64
-            !directoryByUid[target.userId]?.photoBase64.isNullOrBlank() -> directoryByUid[target.userId]?.photoBase64.orEmpty()
+            !directoryByUid[target.userId]?.effectivePhotoBase64().isNullOrBlank() -> directoryByUid[target.userId]?.effectivePhotoBase64().orEmpty()
             else -> target.photoBase64
         }
     }
 
-    var fetchedPosts by remember(target.userId) {
+    var fetchedPosts by remember(target.userId, isDisguisedAdminTarget) {
         mutableStateOf(
-            target.initialPosts
-                .filter { it.authorId == target.userId && !it.isStory() }
-                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                .take(10)
+            if (isDisguisedAdminTarget) {
+                emptyList()
+            } else {
+                target.initialPosts
+                    .filter { it.authorId == target.userId && !it.isStory() }
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    .take(10)
+            }
         )
     }
-    var isLoadingPosts by remember(target.userId) { mutableStateOf(true) }
+    var isLoadingPosts by remember(target.userId, isDisguisedAdminTarget) { mutableStateOf(!isDisguisedAdminTarget) }
     var deletedPostIds by remember(target.userId) { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedPostId by remember(target.userId) { mutableStateOf(target.initialSelectedPostId) }
+    var selectedPostId by remember(target.userId) { mutableStateOf(if (isDisguisedAdminTarget) null else target.initialSelectedPostId) }
 
     var showCommentsDialog by remember(selectedPostId) { mutableStateOf(false) }
     var sharePostTarget by remember(selectedPostId) { mutableStateOf<ProfilePost?>(null) }
@@ -168,7 +177,12 @@ fun MiniUserPostsDialog(
         }
     }
 
-    LaunchedEffect(target.userId) {
+    LaunchedEffect(target.userId, isDisguisedAdminTarget) {
+        if (isDisguisedAdminTarget) {
+            fetchedPosts = emptyList()
+            isLoadingPosts = false
+            return@LaunchedEffect
+        }
         isLoadingPosts = true
         val remote = runCatching { onLoadUserPosts(target.userId) }.getOrDefault(emptyList())
         if (remote.isNotEmpty()) {
@@ -182,7 +196,8 @@ fun MiniUserPostsDialog(
 
     // Merge fetched posts with live Firestore pool so likes/comments/shares reflect immediately
     val liveById = remember(livePostsPool) { livePostsPool.associateBy { it.id } }
-    val displayPosts = remember(fetchedPosts, livePostsPool, deletedPostIds, target.userId) {
+    val displayPosts = remember(fetchedPosts, livePostsPool, deletedPostIds, target.userId, isDisguisedAdminTarget) {
+        if (isDisguisedAdminTarget) return@remember emptyList()
         val mergedById = linkedMapOf<String, ProfilePost>()
         fetchedPosts.forEach { p ->
             if (p.id !in deletedPostIds) {

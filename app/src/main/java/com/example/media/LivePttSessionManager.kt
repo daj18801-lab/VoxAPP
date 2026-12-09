@@ -1,8 +1,13 @@
 package com.example.media
 
 import android.Manifest
+import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -1359,6 +1364,7 @@ object LivePttSessionManager {
         targetThreadId: String? = null
     ) {
         val appContext = context.applicationContext
+        val wasEnabled = _isLockScreenDndEnabled.value || _threadDndActiveForMe.value
         _isLockScreenDndEnabled.value = enabled
         DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, enabled)
         _threadDndActiveForMe.value = enabled
@@ -1378,10 +1384,48 @@ object LivePttSessionManager {
         }
         recomputeRemoteAudioMute()
         triggerPttHaptic(appContext)
+        syncSelfDoNotDisturbInFirestore(appContext, enabled)
         if (!enabled) {
             clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = effectiveTid)
+            if (wasEnabled) {
+                com.example.notifications.DirectMessageNotificationHelper.onDndDisabledNotifyMissed(appContext)
+            }
         } else if (!effectiveTid.isNullOrBlank()) {
             syncSelfThreadListFieldInFirestore(appContext, effectiveTid, "pttDndUserIds", true)
+        }
+    }
+
+    private fun syncSelfDoNotDisturbInFirestore(
+        appContext: Context,
+        enabled: Boolean
+    ) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val uid = Firebase.auth.currentUser?.uid
+                    ?: cachedMyUserId.takeIf { it.isNotBlank() }
+                    ?: return@runCatching
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                runCatching {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "doNotDisturb" to enabled,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                runCatching {
+                    val dirRef = db.collection("userDirectory").document(uid)
+                    if (dirRef.get().await().exists()) {
+                        dirRef.update(
+                            mapOf(
+                                "doNotDisturb" to enabled,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
         }
     }
 
@@ -1478,25 +1522,125 @@ object LivePttSessionManager {
         triggerPttHaptic(appContext)
     }
 
+    @Volatile
+    private var processLockScreenReceiverRegistered: Boolean = false
+
+    @Volatile
+    private var lastLockScreenAutoLaunchMs: Long = 0L
+
+    private val processLockScreenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val appContext = context?.applicationContext ?: return
+            val action = intent?.action ?: return
+            tryLaunchLockScreenOnScreenEvent(appContext, action)
+        }
+    }
+
+    /**
+     * Registers a lightweight process-wide screen-off/screen-on receiver so the VOX Lock Screen
+     * opens automatically when the device locks without requiring a persistent "VOX Lock Screen Active"
+     * foreground service notification.
+     */
+    fun registerProcessLockScreenReceiver(context: Context) {
+        if (processLockScreenReceiverRegistered) return
+        val appContext = context.applicationContext
+        synchronized(this) {
+            if (processLockScreenReceiverRegistered) return
+            runCatching {
+                val filter = IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                }
+                ContextCompat.registerReceiver(
+                    appContext,
+                    processLockScreenReceiver,
+                    filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                processLockScreenReceiverRegistered = true
+            }.onFailure { err ->
+                Log.w(TAG, "Failed registering process lock-screen receiver", err)
+            }
+        }
+    }
+
+    internal fun tryLaunchLockScreenOnScreenEvent(context: Context, action: String) {
+        runCatching {
+            val appContext = context.applicationContext
+            if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
+            if (action == Intent.ACTION_SCREEN_OFF) {
+                com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
+                LockScreenPttActivity.dismissedUntilNextScreenOff = false
+            }
+            if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
+            if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
+            if (action == Intent.ACTION_SCREEN_ON) {
+                if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
+                val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (km != null && !km.isKeyguardLocked) return
+            }
+            if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastLockScreenAutoLaunchMs < 1_500L) return
+            lastLockScreenAutoLaunchMs = now
+
+            val intent = Intent(appContext, LockScreenPttActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val options = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                    .toBundle()
+                val pi = PendingIntent.getActivity(
+                    appContext,
+                    9204,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                runCatching { pi.send(appContext, 0, null, null, null, null, options) }
+                    .onFailure { appContext.startActivity(intent) }
+            } else {
+                appContext.startActivity(intent)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to launch LockScreenPttActivity on screen event", err)
+        }
+    }
+
     private fun ensureLockScreenStandbyIfEnabled(context: Context) {
         val appContext = context.applicationContext
+        registerProcessLockScreenReceiver(appContext)
         if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
         if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
         if (_isAllPttPausedForVoiceCall.value) return
+        val hasLive = _isConnected.value || _isConnecting.value
+        val tid = if (hasLive) _activeThreadId.value.orEmpty() else ""
+        if (tid.isBlank()) {
+            // Do not start a foreground service notification ("VOX Lock Screen Active") for standby only.
+            if (PrivateCallForegroundService.isRunning &&
+                PrivateCallForegroundService.isPttMode &&
+                PrivateCallForegroundService.activeThreadId.isNullOrBlank()
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+            return
+        }
         val hasMic = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val hasLive = _isConnected.value || _isConnecting.value
-        val tid = if (hasLive) _activeThreadId.value.orEmpty() else ""
-        val peer = if (hasLive) _activePeerName.value else ""
+        val peer = _activePeerName.value
         PrivateCallForegroundService.startPtt(
             context = appContext,
             threadId = tid,
             peerName = peer,
             isTransmitting = _isTransmitting.value,
-            showFloatingOverlay = hasLive && tid.isNotBlank() && shouldShowFloatingOverlayFor(tid)
+            showFloatingOverlay = shouldShowFloatingOverlayFor(tid)
         )
     }
 
@@ -1504,30 +1648,40 @@ object LivePttSessionManager {
         setLockScreenPttEnabled(context, !_isLockScreenPttEnabled.value)
     }
 
+    /**
+     * Returns true whenever VOX currently has an active audio or video session
+     * (Live PTT audio, Private/Group Voice or Video Call, Floating Video, or LiveKit Room).
+     */
+    fun hasAnyActiveAudioOrVideoSession(): Boolean {
+        val hasLivePtt = _isConnected.value || _isConnecting.value || hasActiveLivePttSession()
+        val hasPrivateCall = PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+            PrivateVoiceCallSessionManager.isConnected.value ||
+            PrivateVoiceCallSessionManager.isConnecting.value ||
+            PrivateVoiceCallSessionManager.isCamActive.value
+        val hasFloatingVideo = GlobalFloatingVideoManager.activeSession.value != null
+        val hasLiveKitRoom = LiveKitRoomManager.hasAnyActiveSession()
+        return hasLivePtt || hasPrivateCall || hasFloatingVideo || hasLiveKitRoom
+    }
+
     private fun ensureVolumeDownPttStandbyIfEnabled(context: Context) {
         val appContext = context.applicationContext
         if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(appContext)) return
         if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
         if (_isAllPttPausedForVoiceCall.value) return
+        val hasLive = _isConnected.value || _isConnecting.value
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive } ?: return
         val hasMic = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-        val hasLive = _isConnected.value || _isConnecting.value
-        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
-        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
-        val resolvedTid = activeTid ?: pinnedVttTid ?: return
-        val resolvedPeer = when {
-            activeTid != null -> _activePeerName.value
-            else -> _volumeDownVttTargetPeerName.value
-        }.ifBlank { "Private Chat" }
+        val resolvedPeer = _activePeerName.value.ifBlank { "Private Chat" }
         PrivateCallForegroundService.startPtt(
             context = appContext,
-            threadId = resolvedTid,
+            threadId = activeTid,
             peerName = resolvedPeer,
             isTransmitting = _isTransmitting.value,
-            showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(resolvedTid)
+            showFloatingOverlay = shouldShowFloatingOverlayFor(activeTid)
         )
     }
 
@@ -3737,20 +3891,14 @@ object LivePttSessionManager {
         _isAppInBackground.value = false
         val hasLive = _isConnected.value || _isConnecting.value
         val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
-        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() && _isVolumeDownPttEnabled.value }
-        val tid = activeTid ?: pinnedVttTid
-        val peer = when {
-            activeTid != null -> _activePeerName.value
-            pinnedVttTid != null -> _volumeDownVttTargetPeerName.value
-            else -> ""
-        }.ifBlank { "Private Chat" }
-        if (!tid.isNullOrBlank()) {
+        val peer = _activePeerName.value.ifBlank { "Private Chat" }
+        if (!activeTid.isNullOrBlank()) {
             PrivateCallForegroundService.startPtt(
                 context = appContext,
-                threadId = tid,
+                threadId = activeTid,
                 peerName = peer,
                 isTransmitting = _isTransmitting.value,
-                showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
+                showFloatingOverlay = shouldShowFloatingOverlayFor(activeTid)
             )
         } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value) {
             PrivateCallForegroundService.refreshOverlayVisibility(appContext)
@@ -3770,29 +3918,36 @@ object LivePttSessionManager {
             return@runCatching
         }
         _isAppInBackground.value = true
+        val hasActiveMediaSession = hasAnyActiveAudioOrVideoSession()
+        if (!hasActiveMediaSession) {
+            // No active audio or video sessions while backgrounded on the main phone screen:
+            // disable background Volume Down capture and release AudioManager back to MODE_NORMAL
+            // so hardware Volume Down controls speaker volume and videos/music play on loudspeaker.
+            handleHardwarePttKey(appContext, pressed = false)
+            if (PrivateCallForegroundService.isRunning) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+            AudioOutputRouteManager.releaseToSystemMediaMode(appContext)
+            return@runCatching
+        }
+
         val hasLive = _isConnected.value || _isConnecting.value
         val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
-        val pinnedVttTid = _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() && _isVolumeDownPttEnabled.value }
-        val tid = activeTid ?: pinnedVttTid
-        val peer = when {
-            activeTid != null -> _activePeerName.value
-            pinnedVttTid != null -> _volumeDownVttTargetPeerName.value
-            else -> ""
-        }.ifBlank { "Private Chat" }
-        if (!tid.isNullOrBlank()) {
+        val peer = _activePeerName.value.ifBlank { "Private Chat" }
+        if (!activeTid.isNullOrBlank()) {
             if (PrivateCallForegroundService.isRunning) {
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
-                    threadId = tid,
+                    threadId = activeTid,
                     peerName = peer,
                     isTransmitting = _isTransmitting.value,
-                    showFloatingOverlay = hasLive && activeTid != null && shouldShowFloatingOverlayFor(tid)
+                    showFloatingOverlay = shouldShowFloatingOverlayFor(activeTid)
                 )
             }
         } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value && PrivateCallForegroundService.isRunning) {
             PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         } else if (PrivateCallForegroundService.isRunning) {
-            ensureLockScreenStandbyIfEnabled(appContext)
+            PrivateCallForegroundService.stop(appContext)
         }
     }.onFailure { err ->
         Log.w(TAG, "onAppBackgrounded handled safely", err)
@@ -3841,6 +3996,7 @@ object LivePttSessionManager {
                 _activeThreadId.value != threadId
             )
         if (!hasOtherLiveConnection) {
+            registerProcessLockScreenReceiver(appContext)
             saveLastSession(appContext, threadId, cleanPeer, myUserId, cachedMyDisplayName)
             _activeThreadId.value = threadId
             _activePeerName.value = cleanPeer
@@ -3850,14 +4006,14 @@ object LivePttSessionManager {
                 appContext,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
-            if (hasMic || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val hasLive = _isConnected.value || _isConnecting.value
+            if (hasLive && (hasMic || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
                     threadId = threadId,
                     peerName = cleanPeer,
                     isTransmitting = _isTransmitting.value,
-                    showFloatingOverlay = (_isConnected.value || _isConnecting.value) &&
-                        shouldShowFloatingOverlayFor(threadId)
+                    showFloatingOverlay = shouldShowFloatingOverlayFor(threadId)
                 )
             }
             if (hasMic && (senderSelfVttOn || !hasOtherLiveListener || _isPttVoiceToTextEnabled.value || _isPttSilentMode.value)) {

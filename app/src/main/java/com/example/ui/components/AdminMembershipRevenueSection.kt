@@ -30,9 +30,11 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -464,6 +466,7 @@ fun AdminMinutePacksBillingCard(
     collapsible: Boolean = true,
     expanded: Boolean = true,
     onToggleExpanded: () -> Unit = {},
+    onRequestReverseGift: ((PointTransaction) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val nowMs = System.currentTimeMillis()
@@ -759,9 +762,39 @@ fun AdminMinutePacksBillingCard(
                                             Text(
                                                 text = "Recipient: $liveRecipientName",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                                color = ModAmber,
+                                                color = if (tx.refunded) MaterialTheme.colorScheme.onSurfaceVariant else ModAmber,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
+                                            if (tx.refunded) {
+                                                Text(
+                                                    text = "Returned to $liveBuyerName",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = SafetyEmerald
+                                                )
+                                            } else if (onRequestReverseGift != null) {
+                                                OutlinedButton(
+                                                    onClick = { onRequestReverseGift(tx) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.6f)),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 36.dp)
+                                                        .testTag("minute_pack_reverse_gift_${tx.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Undo,
+                                                        contentDescription = "Return gift to sender",
+                                                        tint = ModAmber,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Return to $liveBuyerName",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = ModAmber
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

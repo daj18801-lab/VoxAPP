@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -102,6 +104,7 @@ internal fun CommandConsoleLockScreenStage(
                 accent = Color(0xFF38BDF8),
                 cardBg = panelBg,
                 cardBorder = panelBorder,
+                enabled = !state.isControlsLocked,
                 onClick = { LivePttSessionManager.setLoudspeakerEnabled(context, !state.isLoudspeakerEnabled) },
                 modifier = Modifier.weight(1f)
             )
@@ -112,6 +115,7 @@ internal fun CommandConsoleLockScreenStage(
                 accent = Color(0xFFF59E0B),
                 cardBg = panelBg,
                 cardBorder = panelBorder,
+                enabled = !state.isControlsLocked,
                 onClick = { LivePttSessionManager.setPttSilentMode(context, !state.isPttSilentMode) },
                 modifier = Modifier.weight(1f)
             )
@@ -122,6 +126,7 @@ internal fun CommandConsoleLockScreenStage(
                 accent = if (state.beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFF10B981),
                 cardBg = panelBg,
                 cardBorder = panelBorder,
+                enabled = !state.isControlsLocked,
                 onClick = actions.onSendBeep,
                 modifier = Modifier.weight(1f)
             )
@@ -132,6 +137,7 @@ internal fun CommandConsoleLockScreenStage(
                 accent = Color(0xFFA78BFA),
                 cardBg = panelBg,
                 cardBorder = panelBorder,
+                enabled = !state.isControlsLocked,
                 onClick = {
                     if (state.isVolumeDownPttEnabled) {
                         actions.onToggleVolumeAdjustMode()
@@ -502,6 +508,7 @@ internal fun BroadcastProLockScreenStage(
                         cardBg = studioBg,
                         cardBorder = studioBorder,
                         compactHeight = isShortDeck,
+                        enabled = !state.isControlsLocked,
                         onClick = { LivePttSessionManager.setLoudspeakerEnabled(context, !state.isLoudspeakerEnabled) },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -513,6 +520,7 @@ internal fun BroadcastProLockScreenStage(
                         cardBg = studioBg,
                         cardBorder = studioBorder,
                         compactHeight = isShortDeck,
+                        enabled = !state.isControlsLocked,
                         onClick = { LivePttSessionManager.setPttSilentMode(context, !state.isPttSilentMode) },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -524,6 +532,7 @@ internal fun BroadcastProLockScreenStage(
                         cardBg = studioBg,
                         cardBorder = studioBorder,
                         compactHeight = isShortDeck,
+                        enabled = !state.isControlsLocked,
                         onClick = actions.onSendBeep,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -689,10 +698,18 @@ private fun ExtraLayoutTopHeaderBar(
             Surface(
                 onClick = actions.onToggleShowRecentDm,
                 shape = RoundedCornerShape(12.dp),
-                color = if (state.showRecentDm) Color(0xFF0EA5E9).copy(alpha = 0.24f) else cardBg,
+                color = when {
+                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.28f)
+                    state.showRecentDm -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
+                    else -> cardBg
+                },
                 border = BorderStroke(
                     1.dp,
-                    if (state.showRecentDm) Color(0xFF38BDF8).copy(alpha = 0.65f) else cardBorder
+                    when {
+                        state.isControlsLocked -> Color(0xFFFBBF24).copy(alpha = 0.85f)
+                        state.showRecentDm -> Color(0xFF38BDF8).copy(alpha = 0.65f)
+                        else -> cardBorder
+                    }
                 ),
                 modifier = Modifier
                     .size(48.dp)
@@ -700,20 +717,34 @@ private fun ExtraLayoutTopHeaderBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (state.showRecentDm) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                        contentDescription = if (state.showRecentDm) "Hide recent DM on lock screen" else "Show recent DM on lock screen",
-                        tint = if (state.showRecentDm) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.85f),
+                        imageVector = when {
+                            state.isControlsLocked -> Icons.Filled.Lock
+                            state.showRecentDm -> Icons.Filled.Visibility
+                            else -> Icons.Filled.VisibilityOff
+                        },
+                        contentDescription = when {
+                            state.isControlsLocked -> "Unlock lock-screen buttons"
+                            state.showRecentDm -> "Hide recent DM on lock screen"
+                            else -> "Lock lock-screen buttons"
+                        },
+                        tint = when {
+                            state.isControlsLocked -> Color(0xFFFBBF24)
+                            state.showRecentDm -> Color(0xFF7DD3FC)
+                            else -> Color.White.copy(alpha = 0.85f)
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
             Surface(
                 onClick = actions.onClose,
+                enabled = !state.isControlsLocked,
                 shape = RoundedCornerShape(12.dp),
                 color = cardBg,
                 border = BorderStroke(1.dp, cardBorder),
                 modifier = Modifier
                     .size(48.dp)
+                    .alpha(if (state.isControlsLocked) 0.35f else 1f)
                     .testTag("lock_screen_ptt_close_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -779,14 +810,18 @@ private fun ConsoleQuickTile(
     cardBorder: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compactHeight: Boolean = false
+    compactHeight: Boolean = false,
+    enabled: Boolean = true
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(12.dp),
         color = if (active) accent.copy(alpha = 0.22f) else cardBg,
         border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.72f) else cardBorder),
-        modifier = modifier.heightIn(min = if (compactHeight) 44.dp else 48.dp)
+        modifier = modifier
+            .heightIn(min = if (compactHeight) 44.dp else 48.dp)
+            .alpha(if (enabled) 1f else 0.35f)
     ) {
         Column(
             modifier = Modifier

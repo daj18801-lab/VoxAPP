@@ -72,12 +72,33 @@ val TextPrimaryLight = InkNavy
 val TextSecondaryLight = SlateBlueText
 
 val AvatarAccentHexPalette = listOf(
+    // Blues & Cyans
     "#0088FF",
     "#1565C0",
-    "#0EA5E9",
     "#2563EB",
-    "#0284C7",
     "#3B82F6",
+    "#0284C7",
+    "#0EA5E9",
+    "#00D4FF",
+    "#06B6D4",
+    // Teals & Greens
+    "#14B8A6",
     "#10B981",
-    "#FF3B5C"
+    "#22C55E",
+    "#84CC16",
+    // Yellows, Golds & Oranges
+    "#EAB308",
+    "#F59E0B",
+    "#F97316",
+    "#EA580C",
+    // Reds, Corals & Pinks
+    "#EF4444",
+    "#FF3B5C",
+    "#EC4899",
+    "#F472B6",
+    // Purples, Indigos & Neutrals
+    "#A855F7",
+    "#7C3AED",
+    "#6366F1",
+    "#64748B"
 )

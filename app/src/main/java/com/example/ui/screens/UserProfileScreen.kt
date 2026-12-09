@@ -259,10 +259,24 @@ fun UserProfileScreen(
     val posts = (postsState as? UiState.Success)?.data.orEmpty()
     val photoPosts = remember(posts) { posts.filter { it.imageBase64.isNotBlank() } }
     val isSelf = viewModel.currentUserId == viewModel.targetUserId
+    val disguisedAdminIds = com.example.ui.components.LocalDisguisedAdminUserIds.current
+    val isDisguisedAdminForViewer = !isSelf &&
+        (entry?.isAdminIdentityDisguised() == true || viewModel.targetUserId in disguisedAdminIds)
+    val displayedPosts = if (isDisguisedAdminForViewer) emptyList() else posts
+    val displayedPhotoPosts = if (isDisguisedAdminForViewer) emptyList() else photoPosts
     val isFollowing = remember(followers, viewModel.currentUserId) {
         followers.any { it.followerId == viewModel.currentUserId }
     }
-    val tier = entry?.tierEnum() ?: StaffTier.USER
+    val rawTier = entry?.tierEnum() ?: StaffTier.USER
+    val tier = if (isDisguisedAdminForViewer) {
+        rawTier.takeIf { it != StaffTier.ADMIN } ?: StaffTier.USER
+    } else {
+        rawTier
+    }
+    val displayedName = entry?.effectiveDisplayName()?.ifBlank { "User Profile" } ?: "User Profile"
+    val displayedHandle = entry?.effectiveHandle().orEmpty()
+    val displayedBio = if (isDisguisedAdminForViewer) "" else entry?.effectiveBio().orEmpty()
+    val displayedPhoto = if (isDisguisedAdminForViewer) "" else entry?.effectivePhotoBase64().orEmpty()
     val isSubscribed = activeSubscription?.isCurrentlyActive() == true
     val subscribedCreatorIds = remember(isSubscribed, viewModel.targetUserId) {
         if (isSubscribed) setOf(viewModel.targetUserId) else emptySet()
@@ -300,16 +314,16 @@ fun UserProfileScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = entry?.displayName?.ifBlank { "User Profile" } ?: "User Profile",
+                                text = displayedName,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = entry?.userId),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.openReportUsernameBorder(entry?.userId)
                             )
-                            if (entry != null && tier != StaffTier.ADMIN) {
+                            if (entry != null && tier != StaffTier.ADMIN && displayedHandle.isNotBlank()) {
                                 Text(
-                                    text = "@${entry.handle}",
+                                    text = "@$displayedHandle",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -382,7 +396,7 @@ fun UserProfileScreen(
                                 } else {
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         VoxProfileCoverBanner(
-                                            accentHex = user.avatarColorHex,
+                                            accentHex = if (isDisguisedAdminForViewer) "#64748B" else user.avatarColorHex,
                                             height = 78.dp
                                         )
                                         Column(
@@ -392,7 +406,7 @@ fun UserProfileScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            val showStaffCommandIcon = staffCapabilities.isStaff && !isSelf && staffQuickController != null
+                                            val showStaffCommandIcon = staffCapabilities.isStaff && !isSelf && !isDisguisedAdminForViewer && staffQuickController != null
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.Center,
@@ -410,16 +424,16 @@ fun UserProfileScreen(
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         SpeakingAvatarCircle(
-                                                            displayName = user.displayName,
-                                                            colorHex = user.avatarColorHex,
+                                                            displayName = displayedName,
+                                                            colorHex = if (isDisguisedAdminForViewer) "#64748B" else user.avatarColorHex,
                                                             speakingLevel = 0f,
                                                             micActive = false,
                                                             size = 92.dp,
-                                                            photoBase64 = user.photoBase64,
+                                                            photoBase64 = displayedPhoto,
                                                             userId = user.userId,
-                                                            spotlightColorHex = user.activeSpotlightColorHex(),
+                                                            spotlightColorHex = if (isDisguisedAdminForViewer) null else user.activeSpotlightColorHex(),
                                                             modifier = Modifier
-                                                                .clickable(enabled = user.photoBase64.isNotBlank()) {
+                                                                .clickable(enabled = !isDisguisedAdminForViewer && displayedPhoto.isNotBlank()) {
                                                                     showFullAvatar = true
                                                                 }
                                                                 .testTag("user_profile_avatar")
@@ -465,14 +479,15 @@ fun UserProfileScreen(
                                                 }
                                             }
 
+                                        val effectiveViewerIsStaff = staffCapabilities.isStaff && !isDisguisedAdminForViewer
                                         val displayedStatus = user.displayedStatusFor(
-                                            viewerIsStaff = staffCapabilities.isStaff,
+                                            viewerIsStaff = effectiveViewerIsStaff,
                                             nowMillis = nowMillis
                                         )
-                                        val isHidingTrueOnline = staffCapabilities.isStaff &&
+                                        val isHidingTrueOnline = effectiveViewerIsStaff &&
                                             user.isHidingTrueOnlineStatus(nowMillis)
                                         val idleLastSeen = user.idleLastSeenText(
-                                            viewerIsStaff = staffCapabilities.isStaff,
+                                            viewerIsStaff = effectiveViewerIsStaff,
                                             nowMillis = nowMillis
                                         )
 
@@ -486,12 +501,12 @@ fun UserProfileScreen(
                                                 modifier = Modifier.testTag("user_profile_presence_dot")
                                             )
                                             Text(
-                                                text = user.displayName,
+                                                text = displayedName,
                                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = usernameColor(tier, isPro = user.isProActive(), userId = user.userId),
                                                 modifier = Modifier.openReportUsernameBorder(user.userId)
                                             )
-                                            StaffTierBadge(tier = tier)
+                                            StaffTierBadge(tier = tier, userId = user.userId)
                                             if (!tier.isStaff() && user.hasVipProfileBadge()) {
                                                 VipProfileBadge(tier = tier)
                                             } else if (!tier.isStaff() && user.isProActive()) {
@@ -552,9 +567,9 @@ fun UserProfileScreen(
                                             )
                                         }
 
-                                        if (tier != StaffTier.ADMIN) {
+                                        if (tier != StaffTier.ADMIN && displayedHandle.isNotBlank()) {
                                             Text(
-                                                text = "@${user.handle}",
+                                                text = "@$displayedHandle",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -579,9 +594,9 @@ fun UserProfileScreen(
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
                                                 Text(
-                                                    text = user.bio.ifBlank { "No bio added yet." },
+                                                    text = displayedBio.ifBlank { "No bio added yet." },
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (user.bio.isBlank()) {
+                                                    color = if (displayedBio.isBlank()) {
                                                         MaterialTheme.colorScheme.onSurfaceVariant
                                                     } else {
                                                         MaterialTheme.colorScheme.onSurface
@@ -597,7 +612,12 @@ fun UserProfileScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Surface(
-                                                onClick = { activeConnectionsPopup = "FOLLOWERS" },
+                                                onClick = {
+                                                    if (!isDisguisedAdminForViewer) {
+                                                        activeConnectionsPopup = "FOLLOWERS"
+                                                    }
+                                                },
+                                                enabled = !isDisguisedAdminForViewer,
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
@@ -612,7 +632,7 @@ fun UserProfileScreen(
                                                     verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
-                                                        text = "${followers.size}",
+                                                        text = "${if (isDisguisedAdminForViewer) 0 else followers.size}",
                                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
@@ -624,7 +644,12 @@ fun UserProfileScreen(
                                                 }
                                             }
                                             Surface(
-                                                onClick = { activeConnectionsPopup = "FOLLOWING" },
+                                                onClick = {
+                                                    if (!isDisguisedAdminForViewer) {
+                                                        activeConnectionsPopup = "FOLLOWING"
+                                                    }
+                                                },
+                                                enabled = !isDisguisedAdminForViewer,
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
@@ -639,7 +664,7 @@ fun UserProfileScreen(
                                                     verticalArrangement = Arrangement.Center
                                                 ) {
                                                     Text(
-                                                        text = "${following.size}",
+                                                        text = "${if (isDisguisedAdminForViewer) 0 else following.size}",
                                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
@@ -674,7 +699,7 @@ fun UserProfileScreen(
                                                             modifier = Modifier.size(13.dp)
                                                         )
                                                         Text(
-                                                            text = user.formattedTimeSpent(),
+                                                            text = if (isDisguisedAdminForViewer) "0m" else user.formattedTimeSpent(),
                                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                             color = MaterialTheme.colorScheme.primary,
                                                             maxLines = 1,
@@ -764,7 +789,7 @@ fun UserProfileScreen(
                                                     onClick = {
                                                         onMessageUser(
                                                             user.userId,
-                                                            user.displayName,
+                                                            displayedName,
                                                             user.avatarColorHex,
                                                             tier
                                                         )
@@ -962,8 +987,8 @@ fun UserProfileScreen(
                                                         minuteGiftController.onOpenGiftForUser(
                                                             com.example.ui.components.MinutePackGiftTarget(
                                                                 userId = user.userId,
-                                                                displayName = user.displayName,
-                                                                handle = user.handle
+                                                                displayName = displayedName,
+                                                                handle = displayedHandle
                                                             )
                                                         )
                                                     },
@@ -997,12 +1022,12 @@ fun UserProfileScreen(
 
                                             // Direct 1-tap Block / Unblock button for Staff & Admins
                                             val quickStaffController = com.example.ui.components.LocalStaffUserQuickActions.current
-                                            if (staffCapabilities.isStaff && quickStaffController != null) {
+                                            if (staffCapabilities.isStaff && !isDisguisedAdminForViewer && quickStaffController != null) {
                                                 val isBlocked = viewerProfile?.blockedUserIds?.contains(user.userId) == true
-                                                val blockSnapshot = remember(user.userId, user.displayName, tier, isBlocked) {
+                                                val blockSnapshot = remember(user.userId, displayedName, tier, isBlocked) {
                                                     quickStaffController.resolveSnapshot(
                                                         targetUserId = user.userId,
-                                                        fallbackName = user.displayName,
+                                                        fallbackName = displayedName,
                                                         fallbackTier = tier
                                                     ).copy(isBlockedByViewer = isBlocked)
                                                 }
@@ -1065,7 +1090,7 @@ fun UserProfileScreen(
                             },
                             label = {
                                 Text(
-                                    text = "Posts (${posts.size})",
+                                    text = "Posts (${displayedPosts.size})",
                                     fontWeight = FontWeight.Bold
                                 )
                             },
@@ -1089,7 +1114,7 @@ fun UserProfileScreen(
                             },
                             label = {
                                 Text(
-                                    text = "Photos (${photoPosts.size})",
+                                    text = "Photos (${displayedPhotoPosts.size})",
                                     fontWeight = FontWeight.Bold
                                 )
                             },
@@ -1106,32 +1131,36 @@ fun UserProfileScreen(
 
                 when (postsState) {
                     is UiState.Loading -> {
-                        item(key = "posts_loading") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        if (!isDisguisedAdminForViewer) {
+                            item(key = "posts_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
 
                     is UiState.Error -> {
-                        item(key = "posts_error") {
-                            Text(
-                                text = (postsState as UiState.Error).message,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                        if (!isDisguisedAdminForViewer) {
+                            item(key = "posts_error") {
+                                Text(
+                                    text = (postsState as UiState.Error).message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
                     }
 
                     is UiState.Success -> {
                         if (selectedProfileTab == 1) {
                             // PHOTOS GALLERY TAB (2-column grid with blurred locked photos + pay to unlock)
-                            if (photoPosts.isEmpty()) {
+                            if (displayedPhotoPosts.isEmpty()) {
                                 item(key = "photos_empty") {
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
@@ -1155,7 +1184,7 @@ fun UserProfileScreen(
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                             )
                                             Text(
-                                                text = "Photos posted by ${entry?.displayName ?: "this user"} will appear in this gallery.",
+                                                text = "Photos posted by ${displayedName.takeIf { it != "User Profile" } ?: "this user"} will appear in this gallery.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 textAlign = TextAlign.Center
@@ -1164,7 +1193,7 @@ fun UserProfileScreen(
                                     }
                                 }
                             } else {
-                                val photoRows = photoPosts.chunked(2)
+                                val photoRows = displayedPhotoPosts.chunked(2)
                                 items(photoRows, key = { row -> "photo_row_${row.first().id}" }) { rowPosts ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1196,7 +1225,7 @@ fun UserProfileScreen(
                                     }
                                 }
                             }
-                        } else if (posts.isEmpty()) {
+                        } else if (displayedPosts.isEmpty()) {
                             item(key = "posts_empty") {
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
@@ -1228,7 +1257,7 @@ fun UserProfileScreen(
                                 }
                             }
                         } else {
-                            items(posts, key = { it.id }) { post ->
+                            items(displayedPosts, key = { it.id }) { post ->
                                 val unlocked = post.isUnlockedFor(
                                     uid = viewModel.currentUserId,
                                     subscribedCreatorIds = subscribedCreatorIds,
@@ -1238,7 +1267,7 @@ fun UserProfileScreen(
                                     post = post,
                                     currentUserId = viewModel.currentUserId,
                                     canDelete = post.authorId == viewModel.currentUserId || staffCapabilities.isStaff,
-                                    latestAuthorPhotoBase64 = entry?.photoBase64,
+                                    latestAuthorPhotoBase64 = displayedPhoto,
                                     isUnlocked = unlocked,
                                     viewerIsAdultVerified = viewerIsAdultVerified,
                                     isProcessingUnlock = isProcessingWallet,
@@ -1320,10 +1349,10 @@ fun UserProfileScreen(
         )
     }
 
-    if (showFullAvatar && !entry?.photoBase64.isNullOrBlank()) {
+    if (showFullAvatar && !isDisguisedAdminForViewer && displayedPhoto.isNotBlank()) {
         FullScreenPhotoDialog(
-            photoBase64 = entry?.photoBase64.orEmpty(),
-            contentDescription = "${entry?.displayName.orEmpty()} profile picture",
+            photoBase64 = displayedPhoto,
+            contentDescription = "$displayedName profile picture",
             onDismiss = { showFullAvatar = false }
         )
     }
@@ -1661,9 +1690,9 @@ fun UserProfileScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (recipientHasPro) {
-                            "Spend ${UserProfile.PRO_GIFT_POINTS} points to add +30 extra days of VOX Pro to ${entry.displayName}'s membership. Your balance: $myPointsBalance pts."
+                            "Spend ${UserProfile.PRO_GIFT_POINTS} points to add +30 extra days of VOX Pro to $displayedName's membership. Your balance: $myPointsBalance pts."
                         } else {
-                            "Spend ${UserProfile.PRO_GIFT_POINTS} points to gift a 1-Month VOX Pro Pass to ${entry.displayName}. Your balance: $myPointsBalance pts."
+                            "Spend ${UserProfile.PRO_GIFT_POINTS} points to gift a 1-Month VOX Pro Pass to $displayedName. Your balance: $myPointsBalance pts."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1686,7 +1715,7 @@ fun UserProfileScreen(
                         isSendingGift = true
                         onGiftProPass(
                             entry.userId,
-                            entry.displayName.ifBlank { "Friend" },
+                            displayedName.ifBlank { "Friend" },
                             giftNote.trim(),
                             {
                                 isSendingGift = false
@@ -1721,42 +1750,44 @@ fun UserProfileScreen(
         )
     }
 
-    activeConnectionsPopup?.let { mode ->
-        val isFollowersMode = mode == "FOLLOWERS"
-        val targetName = entry?.effectiveDisplayName()?.ifBlank { "This user" } ?: "This user"
-        val connectionUserIds = remember(mode, followers, following) {
-            if (isFollowersMode) {
-                followers.map { it.followerId }
-            } else {
-                following.map { it.followingId }
+    if (!isDisguisedAdminForViewer) {
+        activeConnectionsPopup?.let { mode ->
+            val isFollowersMode = mode == "FOLLOWERS"
+            val targetName = entry?.effectiveDisplayName()?.ifBlank { "This user" } ?: "This user"
+            val connectionUserIds = remember(mode, followers, following) {
+                if (isFollowersMode) {
+                    followers.map { it.followerId }
+                } else {
+                    following.map { it.followingId }
+                }
             }
-        }
-        val resolvedItems = remember(connectionUserIds, directoryEntries, staffCapabilities.isStaff, nowMillis) {
-            resolveConnectionItemsFromUserIds(
-                userIds = connectionUserIds,
-                directoryEntries = directoryEntries,
-                viewerIsStaff = staffCapabilities.isStaff,
-                nowMillis = nowMillis
+            val resolvedItems = remember(connectionUserIds, directoryEntries, staffCapabilities.isStaff, nowMillis) {
+                resolveConnectionItemsFromUserIds(
+                    userIds = connectionUserIds,
+                    directoryEntries = directoryEntries,
+                    viewerIsStaff = staffCapabilities.isStaff,
+                    nowMillis = nowMillis
+                )
+            }
+            UserConnectionsListDialog(
+                title = if (isFollowersMode) "$targetName's Followers (${resolvedItems.size})" else "$targetName is Following (${resolvedItems.size})",
+                emptyMessage = if (isFollowersMode) {
+                    "No one is following $targetName yet."
+                } else {
+                    "$targetName is not following anyone yet."
+                },
+                items = resolvedItems,
+                currentUserId = viewModel.currentUserId,
+                onOpenUserProfile = onOpenUserProfile,
+                onDismiss = { activeConnectionsPopup = null }
             )
         }
-        UserConnectionsListDialog(
-            title = if (isFollowersMode) "$targetName's Followers (${resolvedItems.size})" else "$targetName is Following (${resolvedItems.size})",
-            emptyMessage = if (isFollowersMode) {
-                "No one is following $targetName yet."
-            } else {
-                "$targetName is not following anyone yet."
-            },
-            items = resolvedItems,
-            currentUserId = viewModel.currentUserId,
-            onOpenUserProfile = onOpenUserProfile,
-            onDismiss = { activeConnectionsPopup = null }
-        )
     }
 
-    if (showStaffCommandsPopup && staffCapabilities.isStaff && !isSelf && staffQuickController != null && entry != null) {
+    if (showStaffCommandsPopup && staffCapabilities.isStaff && !isSelf && !isDisguisedAdminForViewer && staffQuickController != null && entry != null) {
         val snapshot = staffQuickController.resolveSnapshot(
             targetUserId = entry.userId,
-            fallbackName = entry.displayName,
+            fallbackName = displayedName,
             fallbackTier = tier,
             liveProfileOverride = targetUserProfileForStaff
         )

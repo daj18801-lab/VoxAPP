@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CardMembership
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -116,12 +119,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -183,7 +189,6 @@ import com.example.ui.components.MyPhotoLightboxDialog
 import com.example.ui.components.MyProfileFeedModeToggle
 import com.example.ui.components.MyProfilePhotoGridTile
 import com.example.ui.components.MyProfilePhotosEmptyState
-import com.example.ui.components.MyProfilePhotosPreviewCard
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.ProMemberBadge
@@ -224,6 +229,7 @@ import com.example.ui.theme.readableOnCurrentTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     currentUserId: String,
@@ -1606,22 +1612,6 @@ fun ProfileScreen(
                 }
             }
 
-            // Quick "My Photos" horizontal preview strip right below the Profile Hero when browsing All Posts
-            if (myFeedMode == 0 && (myPhotoPosts.isNotEmpty() || currentPhotoBase64.isNotBlank())) {
-                item(key = "my_profile_photos_preview") {
-                    MyProfilePhotosPreviewCard(
-                        photoPosts = myPhotoPosts,
-                        profilePhotoBase64 = currentPhotoBase64,
-                        onOpenPhoto = { photoPost -> viewingPhotoPostId = photoPost.id },
-                        onOpenProfilePhoto = { showFullAvatar = true },
-                        onViewAllPhotos = {
-                            myFeedMode = 1
-                            scope.launch { profileListState.animateScrollToItem(2) }
-                        }
-                    )
-                }
-            }
-
             // "Who Viewed My Profile" Teaser Card (Blurred for Free, Unlocked for VOX Pro / 2 pts)
             item(key = "who_viewed_my_profile_card") {
                 com.example.ui.components.WhoViewedMyProfileCard(
@@ -2066,25 +2056,46 @@ fun ProfileScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         AvatarAccentHexPalette.forEach { hex ->
                                             val swatch = parseHexColor(hex)
                                             val selected = avatarColorHex.equals(hex, ignoreCase = true)
+                                            val checkTint = if (swatch.luminance() > 0.55f) Color.Black else Color.White
                                             Box(
                                                 modifier = Modifier
-                                                    .size(34.dp)
+                                                    .size(48.dp)
+                                                    .semantics { contentDescription = "Select avatar color $hex" }
                                                     .clip(CircleShape)
-                                                    .background(swatch)
-                                                    .border(
-                                                        width = if (selected) 3.dp else 0.dp,
-                                                        color = if (selected) Color.White else Color.Transparent,
-                                                        shape = CircleShape
-                                                    )
                                                     .clickable { avatarColorHex = hex }
-                                            )
+                                                    .testTag("avatar_color_swatch_${hex.removePrefix("#")}"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(CircleShape)
+                                                        .background(swatch)
+                                                        .border(
+                                                            width = if (selected) 3.dp else 1.dp,
+                                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.18f),
+                                                            shape = CircleShape
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (selected) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "Selected avatar color",
+                                                            tint = checkTint,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -6287,6 +6298,12 @@ private fun PointsWalletSettingsCard(
                             } else {
                                 "7-Day Login Streak Bonus (+0.5 pt banked)"
                             }
+                        PointTransactionType.DM_STREAK_BONUS ->
+                            if (tx.pointsDelta >= 1L) {
+                                "7-Day DM Streak Bonus (+0.5 pt → +1 full point · 1 DM limit)"
+                            } else {
+                                "7-Day DM Streak Bonus (+0.5 pt banked · 1 DM limit)"
+                            }
                         PointTransactionType.REFERRAL_BONUS -> {
                             val pts = tx.pointsDelta.coerceAtLeast(1L)
                             val unit = if (pts == 1L) "pt" else "pts"
@@ -6347,6 +6364,7 @@ private fun PointsWalletSettingsCard(
                             tint = if (isCreatorCredit ||
                                 tx.typeEnum() == PointTransactionType.BUY_POINTS ||
                                 tx.typeEnum() == PointTransactionType.DAILY_STREAK_BONUS ||
+                                tx.typeEnum() == PointTransactionType.DM_STREAK_BONUS ||
                                 tx.typeEnum() == PointTransactionType.REFERRAL_BONUS
                             ) {
                                 SafetyEmerald

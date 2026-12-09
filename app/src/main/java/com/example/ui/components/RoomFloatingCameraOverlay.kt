@@ -39,10 +39,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -407,6 +409,7 @@ fun ChatBoxMultiCameraOverlay(
     liveAmplitude: Float,
     selfPreviewEntry: RoomVideoStreamEntry? = null,
     onDoubleTapPopOut: (RoomVideoStreamEntry) -> Unit,
+    onDoubleTapPopOutBlock: ((List<RoomVideoStreamEntry>) -> Unit)? = null,
     onFlipCamera: () -> Unit,
     onCloseCamera: (RoomVideoStreamEntry) -> Unit,
     onCloseAll: () -> Unit,
@@ -431,6 +434,18 @@ fun ChatBoxMultiCameraOverlay(
     }
 
     val hasSelfInGrid = capped.any { it.isSelf }
+    val latestCapped by rememberUpdatedState(capped)
+    val latestPopOutBlock by rememberUpdatedState(onDoubleTapPopOutBlock)
+    val latestPopOutSingle by rememberUpdatedState(onDoubleTapPopOut)
+    val triggerPopOutWholeBlock: () -> Unit = {
+        val block = latestCapped
+        val blockHandler = latestPopOutBlock
+        if (blockHandler != null) {
+            blockHandler(block)
+        } else {
+            block.firstOrNull()?.let { latestPopOutSingle(it) }
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -443,11 +458,16 @@ fun ChatBoxMultiCameraOverlay(
             .testTag("chat_box_multi_camera_grid_${capped.size}")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact multi-camera box header bar
+            // Compact multi-camera box header bar (double-tap header or anywhere on block to float all cameras together)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xE6090F1D))
+                    .pointerInput("multi_cam_header_dtap") {
+                        detectTapGestures(
+                            onDoubleTap = { triggerPopOutWholeBlock() }
+                        )
+                    }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -469,13 +489,22 @@ fun ChatBoxMultiCameraOverlay(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
-                    Text(
-                        text = "${capped.size}/$MAX_VIEWED_CAMERAS Cameras",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text(
+                            text = "${capped.size}/$MAX_VIEWED_CAMERAS Cameras",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Double-tap block to float all",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = VoiceCyan.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(
@@ -503,6 +532,23 @@ fun ChatBoxMultiCameraOverlay(
                     }
                     Surface(
                         shape = CircleShape,
+                        color = Color(0xBB111827),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable(onClick = triggerPopOutWholeBlock)
+                            .testTag("chat_box_multi_video_float_block_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Float all cameras together",
+                                tint = VoiceCyan,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
                         color = Color(0xDDDC2626),
                         modifier = Modifier
                             .size(34.dp)
@@ -521,11 +567,17 @@ fun ChatBoxMultiCameraOverlay(
                 }
             }
 
-            // Fitted camera box grid: fits all 2, 3, or 4 cameras without scrolling or clipping
+            // Fitted camera box grid: fits all 2, 3, or 4 cameras without scrolling or clipping.
+            // Double-tapping anywhere on the block (any tile or gap) floats the entire block together.
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput("multi_cam_grid_dtap") {
+                        detectTapGestures(
+                            onDoubleTap = { triggerPopOutWholeBlock() }
+                        )
+                    }
                     .padding(6.dp)
             ) {
                 val isLandscapeBox = maxWidth > maxHeight * 1.15f
@@ -541,7 +593,8 @@ fun ChatBoxMultiCameraOverlay(
                                         entry = entry,
                                         liveKitRoom = liveKitRoom,
                                         liveAmplitude = liveAmplitude,
-                                        onDoubleTapPopOut = { onDoubleTapPopOut(entry) },
+                                        onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                        onFloatSingleTile = { onDoubleTapPopOut(entry) },
                                         onFlipCamera = onFlipCamera,
                                         onClose = { onCloseCamera(entry) },
                                         modifier = Modifier
@@ -560,7 +613,8 @@ fun ChatBoxMultiCameraOverlay(
                                         entry = entry,
                                         liveKitRoom = liveKitRoom,
                                         liveAmplitude = liveAmplitude,
-                                        onDoubleTapPopOut = { onDoubleTapPopOut(entry) },
+                                        onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                        onFloatSingleTile = { onDoubleTapPopOut(entry) },
                                         onFlipCamera = onFlipCamera,
                                         onClose = { onCloseCamera(entry) },
                                         modifier = Modifier
@@ -587,7 +641,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[0],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[0]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[0]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[0]) },
                                     modifier = Modifier
@@ -598,7 +653,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[1],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[1]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[1]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[1]) },
                                     modifier = Modifier
@@ -610,7 +666,8 @@ fun ChatBoxMultiCameraOverlay(
                                 entry = capped[2],
                                 liveKitRoom = liveKitRoom,
                                 liveAmplitude = liveAmplitude,
-                                onDoubleTapPopOut = { onDoubleTapPopOut(capped[2]) },
+                                onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                onFloatSingleTile = { onDoubleTapPopOut(capped[2]) },
                                 onFlipCamera = onFlipCamera,
                                 onClose = { onCloseCamera(capped[2]) },
                                 modifier = Modifier
@@ -636,7 +693,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[0],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[0]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[0]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[0]) },
                                     modifier = Modifier
@@ -647,7 +705,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[1],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[1]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[1]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[1]) },
                                     modifier = Modifier
@@ -665,7 +724,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[2],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[2]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[2]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[2]) },
                                     modifier = Modifier
@@ -676,7 +736,8 @@ fun ChatBoxMultiCameraOverlay(
                                     entry = capped[3],
                                     liveKitRoom = liveKitRoom,
                                     liveAmplitude = liveAmplitude,
-                                    onDoubleTapPopOut = { onDoubleTapPopOut(capped[3]) },
+                                    onDoubleTapPopOut = triggerPopOutWholeBlock,
+                                    onFloatSingleTile = { onDoubleTapPopOut(capped[3]) },
                                     onFlipCamera = onFlipCamera,
                                     onClose = { onCloseCamera(capped[3]) },
                                     modifier = Modifier
@@ -698,11 +759,13 @@ private fun MultiCameraGridTile(
     liveKitRoom: Room,
     liveAmplitude: Float,
     onDoubleTapPopOut: () -> Unit,
+    onFloatSingleTile: () -> Unit = onDoubleTapPopOut,
     onFlipCamera: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val track = entry.activeVideoTrack
+    val latestDoubleTap by rememberUpdatedState(onDoubleTapPopOut)
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFF0E1525),
@@ -753,18 +816,18 @@ private fun MultiCameraGridTile(
                 }
             }
 
-            // Double-tap tile to pop this specific camera into the floating window
+            // Double-tap anywhere on the multi-camera block to pop out the entire block together
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(entry.userId) {
                         detectTapGestures(
-                            onDoubleTap = { onDoubleTapPopOut() }
+                            onDoubleTap = { latestDoubleTap() }
                         )
                     }
             )
 
-            // Top-right tile controls (Flip for self, Float, Close tile)
+            // Top-right tile controls (Flip for self, Float single tile, Close tile)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -796,13 +859,13 @@ private fun MultiCameraGridTile(
                     color = Color(0xBB070A12),
                     modifier = Modifier
                         .size(28.dp)
-                        .clickable(onClick = onDoubleTapPopOut)
+                        .clickable(onClick = onFloatSingleTile)
                         .testTag("multi_camera_float_${entry.userId}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "Float ${entry.displayName}'s camera",
+                            contentDescription = "Float only ${entry.displayName}'s camera",
                             tint = VoiceCyan,
                             modifier = Modifier.size(14.dp)
                         )
@@ -1445,4 +1508,790 @@ fun PipFullBleedFloatingVideoOverlay(
         }
     }
 }
+
+/**
+ * Draggable, resizable floating camera block window rendered app-wide when 2–4 cameras are popped
+ * out together via double-tap on the multi-camera block. Delegates to [FloatingResizableCameraWindow]
+ * when only 1 camera is present.
+ * - Drag anywhere on the header or tiles to move the entire block.
+ * - Drag bottom-right corner grip to resize; the camera grid reflows automatically.
+ * - Double-tap anywhere on the block (or tap Dock) to return all cameras back to the chat box.
+ * - Tap a tile's tiny Close (X) to drop just that camera, or header Close (X) to close the block.
+ */
+@Composable
+fun FloatingResizableMultiCameraWindow(
+    entries: List<RoomVideoStreamEntry>,
+    windowKey: String,
+    liveKitRoom: Room,
+    liveAmplitude: Float,
+    selfPreviewEntry: RoomVideoStreamEntry? = null,
+    onFlipCamera: () -> Unit,
+    onDockBackToStage: () -> Unit,
+    onRemoveCamera: (String) -> Unit,
+    onClose: () -> Unit,
+    onFloatOverOtherApps: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val capped = entries.take(MAX_VIEWED_CAMERAS)
+    if (capped.isEmpty()) return
+
+    if (capped.size == 1) {
+        val single = capped.first()
+        FloatingResizableCameraWindow(
+            entry = single,
+            liveKitRoom = liveKitRoom,
+            liveAmplitude = liveAmplitude,
+            selfPreviewEntry = if (!single.isSelf) selfPreviewEntry else null,
+            onFlipCamera = onFlipCamera,
+            onDockBackToStage = onDockBackToStage,
+            onClose = onClose,
+            onFloatOverOtherApps = onFloatOverOtherApps,
+            modifier = modifier
+        )
+        return
+    }
+
+    val density = LocalDensity.current
+    val hasSelfInGrid = capped.any { it.isSelf }
+    val latestDockBack by rememberUpdatedState(onDockBackToStage)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        val containerWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(320f)
+        val containerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(420f)
+        val marginPx = with(density) { 10.dp.toPx() }
+        val minWidthPx = with(density) { 186.dp.toPx() }
+        val minHeightPx = with(density) { 178.dp.toPx() }
+        val maxWidthPx = (containerWidthPx - marginPx * 2f).coerceAtLeast(minWidthPx)
+        val maxHeightPx = (containerHeightPx - with(density) { 110.dp.toPx() }).coerceAtLeast(minHeightPx)
+
+        val defaultWidthPx = with(density) { 268.dp.toPx() }.coerceIn(minWidthPx, maxWidthPx)
+        val defaultHeightPx = with(density) { 286.dp.toPx() }.coerceIn(minHeightPx, maxHeightPx)
+
+        var windowWidthPx by remember(windowKey) { mutableFloatStateOf(defaultWidthPx) }
+        var windowHeightPx by remember(windowKey) { mutableFloatStateOf(defaultHeightPx) }
+        var offsetX by remember(windowKey) {
+            mutableFloatStateOf((containerWidthPx - defaultWidthPx - marginPx).coerceAtLeast(marginPx))
+        }
+        var offsetY by remember(windowKey) {
+            mutableFloatStateOf(
+                with(density) { 64.dp.toPx() }.coerceIn(
+                    marginPx,
+                    (containerHeightPx - defaultHeightPx - marginPx).coerceAtLeast(marginPx)
+                )
+            )
+        }
+
+        LaunchedEffect(containerWidthPx, containerHeightPx) {
+            windowWidthPx = windowWidthPx.coerceIn(minWidthPx, maxWidthPx)
+            windowHeightPx = windowHeightPx.coerceIn(minHeightPx, maxHeightPx)
+            offsetX = offsetX.coerceIn(marginPx, (containerWidthPx - windowWidthPx - marginPx).coerceAtLeast(marginPx))
+            offsetY = offsetY.coerceIn(marginPx, (containerHeightPx - windowHeightPx - marginPx).coerceAtLeast(marginPx))
+        }
+
+        val dragWindowBy: (Offset) -> Unit = { dragAmount ->
+            val maxX = (containerWidthPx - windowWidthPx - marginPx).coerceAtLeast(marginPx)
+            val maxY = (containerHeightPx - windowHeightPx - marginPx).coerceAtLeast(marginPx)
+            offsetX = (offsetX + dragAmount.x).coerceIn(marginPx, maxX)
+            offsetY = (offsetY + dragAmount.y).coerceIn(marginPx, maxY)
+        }
+        val latestDragWindowBy by rememberUpdatedState(dragWindowBy)
+
+        val widthDp = with(density) { windowWidthPx.toDp() }
+        val heightDp = with(density) { windowHeightPx.toDp() }
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF070B14),
+            border = BorderStroke(1.8.dp, VoiceCyan.copy(alpha = 0.88f)),
+            shadowElevation = 14.dp,
+            modifier = Modifier
+                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .width(widthDp)
+                .height(heightDp)
+                .testTag("floating_multi_camera_window_${capped.size}")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Top header bar (drag grip + live count + flip + PiP + dock all + close all)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xE6090F1D))
+                            .pointerInput("multi_hdr_tap_$windowKey") {
+                                detectTapGestures(
+                                    onDoubleTap = { latestDockBack() }
+                                )
+                            }
+                            .pointerInput("multi_hdr_drag_$windowKey") {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    latestDragWindowBy(dragAmount)
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DragIndicator,
+                                contentDescription = "Drag to move floating camera block",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveCoral)
+                            )
+                            Text(
+                                text = "${capped.size} Cameras",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (hasSelfInGrid) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xB30A0D16),
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clickable(onClick = onFlipCamera)
+                                        .testTag("floating_multi_camera_flip_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Cameraswitch,
+                                            contentDescription = "Flip camera",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (onFloatOverOtherApps != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xB30A0D16),
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clickable(onClick = onFloatOverOtherApps)
+                                        .testTag("floating_multi_camera_pip_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = "Float camera block over other apps",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xB30A0D16),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clickable(onClick = onDockBackToStage)
+                                    .testTag("floating_multi_camera_dock_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                                        contentDescription = "Return all cameras to chat box",
+                                        tint = VoiceCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xCCDC2626),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clickable(onClick = onClose)
+                                    .testTag("floating_multi_camera_close_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close floating camera block",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Fitted multi-camera grid inside the floating block (reflows smoothly on resize)
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .pointerInput("multi_grid_tap_$windowKey") {
+                                detectTapGestures(
+                                    onDoubleTap = { latestDockBack() }
+                                )
+                            }
+                            .pointerInput("multi_grid_drag_$windowKey") {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    latestDragWindowBy(dragAmount)
+                                }
+                            }
+                            .padding(4.dp)
+                    ) {
+                        val isLandscapeBox = maxWidth > maxHeight * 1.15f
+                        when (capped.size) {
+                            2 -> {
+                                if (isLandscapeBox) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        capped.forEach { entry ->
+                                            FloatingBlockCameraTile(
+                                                entry = entry,
+                                                liveKitRoom = liveKitRoom,
+                                                liveAmplitude = liveAmplitude,
+                                                onDragWindow = { latestDragWindowBy(it) },
+                                                onDoubleTapDock = { latestDockBack() },
+                                                onRemove = { onRemoveCamera(entry.userId) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        capped.forEach { entry ->
+                                            FloatingBlockCameraTile(
+                                                entry = entry,
+                                                liveKitRoom = liveKitRoom,
+                                                liveAmplitude = liveAmplitude,
+                                                onDragWindow = { latestDragWindowBy(it) },
+                                                onDoubleTapDock = { latestDockBack() },
+                                                onRemove = { onRemoveCamera(entry.userId) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            3 -> {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FloatingBlockCameraTile(
+                                            entry = capped[0],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[0].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                        FloatingBlockCameraTile(
+                                            entry = capped[1],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[1].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                    }
+                                    FloatingBlockCameraTile(
+                                        entry = capped[2],
+                                        liveKitRoom = liveKitRoom,
+                                        liveAmplitude = liveAmplitude,
+                                        onDragWindow = { latestDragWindowBy(it) },
+                                        onDoubleTapDock = { latestDockBack() },
+                                        onRemove = { onRemoveCamera(capped[2].userId) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FloatingBlockCameraTile(
+                                            entry = capped[0],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[0].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                        FloatingBlockCameraTile(
+                                            entry = capped[1],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[1].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FloatingBlockCameraTile(
+                                            entry = capped[2],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[2].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                        FloatingBlockCameraTile(
+                                            entry = capped[3],
+                                            liveKitRoom = liveKitRoom,
+                                            liveAmplitude = liveAmplitude,
+                                            onDragWindow = { latestDragWindowBy(it) },
+                                            onDoubleTapDock = { latestDockBack() },
+                                            onRemove = { onRemoveCamera(capped[3].userId) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom-right corner resize grip (48dp touch target)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(48.dp)
+                        .pointerInput("multi_resize_$windowKey", containerWidthPx, containerHeightPx) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val nextW = (windowWidthPx + dragAmount.x).coerceIn(minWidthPx, maxWidthPx)
+                                val nextH = (windowHeightPx + dragAmount.y).coerceIn(minHeightPx, maxHeightPx)
+                                windowWidthPx = nextW
+                                windowHeightPx = nextH
+                                val maxX = (containerWidthPx - nextW - marginPx).coerceAtLeast(marginPx)
+                                val maxY = (containerHeightPx - nextH - marginPx).coerceAtLeast(marginPx)
+                                offsetX = offsetX.coerceIn(marginPx, maxX)
+                                offsetY = offsetY.coerceIn(marginPx, maxY)
+                            }
+                        }
+                        .testTag("floating_multi_camera_resize_handle"),
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 12.dp, bottomEnd = 16.dp),
+                        color = Color(0xCC0F172A),
+                        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.65f)),
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = "Drag corner to resize floating camera block",
+                                tint = VoiceCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBlockCameraTile(
+    entry: RoomVideoStreamEntry,
+    liveKitRoom: Room,
+    liveAmplitude: Float,
+    onDragWindow: (Offset) -> Unit,
+    onDoubleTapDock: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val track = entry.activeVideoTrack
+    val latestDrag by rememberUpdatedState(onDragWindow)
+    val latestDoubleTap by rememberUpdatedState(onDoubleTapDock)
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF0E1525),
+        border = BorderStroke(
+            width = if (entry.isMicActive) 1.4.dp else 0.8.dp,
+            color = if (entry.isMicActive) VoiceCyan.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f)
+        ),
+        modifier = modifier.testTag("floating_multi_tile_${entry.userId}")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (track != null) {
+                LiveKitVideoView(
+                    room = liveKitRoom,
+                    videoTrack = track,
+                    mirror = entry.mirror,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF152036), Color(0xFF0A101D))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = "Connecting camera",
+                        tint = LiveCoral,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Touch overlay above video: drag to move the whole block, double-tap to dock all back
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput("flt_tile_tap_${entry.userId}") {
+                        detectTapGestures(
+                            onDoubleTap = { latestDoubleTap() }
+                        )
+                    }
+                    .pointerInput("flt_tile_drag_${entry.userId}") {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            latestDrag(dragAmount)
+                        }
+                    }
+            )
+
+            // Tiny top-right X to remove just this tile from the floating block
+            Surface(
+                shape = CircleShape,
+                color = Color(0xBB070A12),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(22.dp)
+                    .clickable(onClick = onRemove)
+                    .testTag("floating_multi_tile_close_${entry.userId}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove ${entry.displayName} from floating block",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+
+            // Compact bottom-left name + optional mic indicator
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xCC050810))
+                        )
+                    )
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (entry.isMicActive) {
+                    VoiceWaveformBars(
+                        amplitude = if (entry.isSelf) liveAmplitude else 0.55f,
+                        active = true
+                    )
+                }
+                Text(
+                    text = if (entry.isSelf) "You" else entry.displayName,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-bleed multi-camera grid shown when VOX enters Android Picture-in-Picture mode while a
+ * 2–4 camera block is floating. Delegates to single-camera [PipFullBleedFloatingVideoOverlay]
+ * when only 1 camera is present.
+ */
+@Composable
+fun PipFullBleedFloatingVideoOverlay(
+    entries: List<RoomVideoStreamEntry>,
+    liveKitRoom: Room,
+    selfPreviewEntry: RoomVideoStreamEntry? = null,
+    modifier: Modifier = Modifier
+) {
+    val capped = entries.take(MAX_VIEWED_CAMERAS)
+    if (capped.isEmpty()) return
+
+    if (capped.size == 1) {
+        val single = capped.first()
+        PipFullBleedFloatingVideoOverlay(
+            entry = single,
+            liveKitRoom = liveKitRoom,
+            selfPreviewEntry = if (!single.isSelf) selfPreviewEntry else null,
+            modifier = modifier
+        )
+        return
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF070B14))
+            .padding(2.dp)
+            .testTag("pip_floating_multi_video_overlay_${capped.size}")
+    ) {
+        val isWide = maxWidth > maxHeight * 1.1f
+        when (capped.size) {
+            2 -> {
+                if (isWide) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        capped.forEach { entry ->
+                            PipMultiCameraTile(
+                                entry = entry,
+                                liveKitRoom = liveKitRoom,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        capped.forEach { entry ->
+                            PipMultiCameraTile(
+                                entry = entry,
+                                liveKitRoom = liveKitRoom,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            3 -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        PipMultiCameraTile(
+                            entry = capped[0],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        PipMultiCameraTile(
+                            entry = capped[1],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                    PipMultiCameraTile(
+                        entry = capped[2],
+                        liveKitRoom = liveKitRoom,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        PipMultiCameraTile(
+                            entry = capped[0],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        PipMultiCameraTile(
+                            entry = capped[1],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        PipMultiCameraTile(
+                            entry = capped[2],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        PipMultiCameraTile(
+                            entry = capped[3],
+                            liveKitRoom = liveKitRoom,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PipMultiCameraTile(
+    entry: RoomVideoStreamEntry,
+    liveKitRoom: Room,
+    modifier: Modifier = Modifier
+) {
+    val track = entry.activeVideoTrack
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFF0E1525))
+    ) {
+        if (track != null) {
+            LiveKitVideoView(
+                room = liveKitRoom,
+                videoTrack = track,
+                mirror = entry.mirror,
+                scalingType = livekit.org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FILL,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = "Connecting camera",
+                    tint = LiveCoral,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Text(
+            text = if (entry.isSelf) "You" else entry.displayName,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .background(Color(0x99050810), RoundedCornerShape(topEnd = 4.dp))
+                .padding(horizontal = 4.dp, vertical = 1.dp)
+        )
+    }
+}
+
 

@@ -753,10 +753,10 @@ fun AdminEditUserPerksTabContent(
             )
         }
 
-        // 7. Walkie-Talkie Themes & Chirps
+        // 7. Walkie-Talkie Themes
         PerkSectionCard(
-            title = "PTT Themes & Walkie Chirps",
-            statusBadge = "${profile.ownedPttThemes.size} themes · ${profile.ownedPttChirps.size} chirps",
+            title = "PTT Themes",
+            statusBadge = "${profile.ownedPttThemes.size} themes",
             badgeAccent = SafetyEmerald
         ) {
             Text(
@@ -792,45 +792,6 @@ fun AdminEditUserPerksTabContent(
                         accent = SafetyEmerald,
                         testTag = "admin_ptt_theme_${style.id.lowercase()}",
                         onClick = { state.grantPttThemeId = style.id }
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-            Text(
-                text = "Grant Walkie Chirp:",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                CompactPerkChip(
-                    label = "Keep",
-                    selected = state.grantPttChirpId == null,
-                    accent = MaterialTheme.colorScheme.primary,
-                    testTag = "admin_ptt_chirp_keep",
-                    onClick = { state.grantPttChirpId = null }
-                )
-                CompactPerkChip(
-                    label = "Unlock All",
-                    selected = state.grantPttChirpId == "ALL",
-                    accent = ModAmber,
-                    testTag = "admin_ptt_chirp_all",
-                    onClick = { state.grantPttChirpId = "ALL" }
-                )
-                PttChirpStyle.entries.filter { it != PttChirpStyle.STANDARD }.forEach { chirp ->
-                    val owned = profile.ownedPttChirps.any { it.equals(chirp.id, ignoreCase = true) }
-                    CompactPerkChip(
-                        label = if (owned) "${chirp.label} ✓" else chirp.label,
-                        selected = state.grantPttChirpId == chirp.id,
-                        accent = VoiceCyan,
-                        testTag = "admin_ptt_chirp_${chirp.id.lowercase()}",
-                        onClick = { state.grantPttChirpId = chirp.id }
                     )
                 }
             }

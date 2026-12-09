@@ -60,7 +60,7 @@ fun DmLiveStageSection(
     liveKitRoom: Room,
     videoStreamEntries: List<RoomVideoStreamEntry>,
     viewedCameraUserIds: List<String>,
-    floatingCameraUserId: String?,
+    floatingCameraUserIds: Set<String>,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onToggleMiniVideoUser: (RoomVideoStreamEntry) -> Unit,
@@ -69,9 +69,9 @@ fun DmLiveStageSection(
     onFlipCamera: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeGridEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+    val activeGridEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserIds) {
         val allowedSet = viewedCameraUserIds.toSet()
-        videoStreamEntries.filter { it.userId in allowedSet && it.userId != floatingCameraUserId }
+        videoStreamEntries.filter { it.userId in allowedSet && it.userId !in floatingCameraUserIds }
     }
 
     Surface(
@@ -122,14 +122,18 @@ fun DmLiveStageSection(
                             )
                         }
                     }
-                    if (floatingCameraUserId != null) {
+                    if (floatingCameraUserIds.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = VoiceCyan.copy(alpha = 0.18f),
                             border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.55f))
                         ) {
                             Text(
-                                text = "Floating",
+                                text = if (floatingCameraUserIds.size > 1) {
+                                    "Floating (${floatingCameraUserIds.size})"
+                                } else {
+                                    "Floating"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = VoiceCyan,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -195,8 +199,8 @@ fun DmLiveStageSection(
                         contentPadding = PaddingValues(vertical = 1.dp)
                     ) {
                         items(videoStreamEntries, key = { "dm_cam_${it.userId}" }) { entry ->
-                            val isMiniOpen = entry.userId in viewedCameraUserIds && entry.userId != floatingCameraUserId
-                            val isFloating = entry.userId == floatingCameraUserId
+                            val isFloating = entry.userId in floatingCameraUserIds
+                            val isMiniOpen = entry.userId in viewedCameraUserIds && !isFloating
                             val isViewing = isMiniOpen || isFloating
                             Surface(
                                 shape = RoundedCornerShape(999.dp),

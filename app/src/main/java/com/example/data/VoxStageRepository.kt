@@ -113,6 +113,24 @@ class VoxStageRepository(
         private const val TAG = "VoxStageRepository"
         const val BOOTSTRAPPED_ADMIN_EMAIL = "daj18801@gmail.com"
         const val DIRECT_TYPING_TTL_MS = 8_000L
+
+        /**
+         * Stable cross-user key for shared VOX Official mass-message reactions.
+         * Modern VOX mass messages share a deterministic `vox_*` document ID across every user's
+         * `directThreads/vox_official_<uid>` copy; legacy messages fall back to a deterministic
+         * hash of sender + text so everyone's reactions still unify.
+         */
+        fun voxOfficialReactionKey(message: DirectMessage): String {
+            val rawId = message.id.trim()
+            if (rawId.startsWith("vox_") && rawId.length <= 128) {
+                return rawId
+            }
+            val seed = "${message.senderId.trim()}|${message.text.trim()}"
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(seed.toByteArray(Charsets.UTF_8))
+            val hex = digest.joinToString("") { "%02x".format(it) }.take(32)
+            return "legacy_$hex"
+        }
     }
 
     private fun requireUserId(): String {
@@ -1128,22 +1146,55 @@ class VoxStageRepository(
                 effectiveAutoIdle -> existingIdleSince
                 else -> 0L
             }
+            val existingCustomDisplayName = existing.getString("customDisplayName").orEmpty()
             val existingCustomNameColor = existing.getString("customNameColorHex").orEmpty()
+            val existingCustomMembershipTier = existing.getString("customMembershipTier").orEmpty()
+            val hasActiveAdminDisguise = staffTier == StaffTier.ADMIN && (
+                existingCustomDisplayName.isNotBlank() ||
+                    existingCustomNameColor.isNotBlank() ||
+                    (existingCustomMembershipTier.isNotBlank() && !existingCustomMembershipTier.equals("ADMIN", ignoreCase = true))
+                )
+            val resolvedDirName = if (hasActiveAdminDisguise) {
+                existingCustomDisplayName.trim().ifBlank {
+                    existing.getString("displayName").orEmpty().trim().ifBlank { "VOX Member" }
+                }.take(40)
+            } else {
+                safeName
+            }
+            val resolvedDirHandle = if (hasActiveAdminDisguise) {
+                val existingMaskedHandle = existing.getString("handle").orEmpty().trim()
+                if (existingMaskedHandle.length >= 2 && existingMaskedHandle != safeHandle) {
+                    existingMaskedHandle.take(30)
+                } else {
+                    resolvedDirName.lowercase()
+                        .replace(Regex("[^a-z0-9_]"), "_")
+                        .replace(Regex("_+"), "_")
+                        .trim('_')
+                        .take(24)
+                        .let { if (it.length >= 2) it else "vox_member" }
+                }
+            } else {
+                safeHandle
+            }
+            val resolvedDirBio = if (hasActiveAdminDisguise) "" else safeBio
+            val resolvedDirPhoto = if (hasActiveAdminDisguise) "" else safePhoto
             val existingTempNameColor = (existing.get("tempNameColorUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
             val existingTempVipBadge = (existing.get("tempVipBadgeUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
-                "displayName" to safeName,
-                "handle" to safeHandle,
-                "bio" to safeBio,
+                "displayName" to resolvedDirName,
+                "handle" to resolvedDirHandle,
+                "bio" to resolvedDirBio,
                 "avatarColorHex" to safeColor,
-                "photoBase64" to safePhoto,
+                "photoBase64" to resolvedDirPhoto,
                 "staffTier" to staffTier.name,
                 "proMember" to effectiveProMember,
                 "proExpiresAtMillis" to effectiveProExpiry,
                 "proLifetime" to effectiveProLifetime,
                 "proTier" to effectiveProTier.name,
+                "customDisplayName" to existingCustomDisplayName,
                 "customNameColorHex" to existingCustomNameColor,
+                "customMembershipTier" to existingCustomMembershipTier,
                 "tempNameColorUntilMillis" to existingTempNameColor,
                 "tempVipBadgeUntilMillis" to existingTempVipBadge,
                 "priorityChirpOptIn" to effectivePriorityChirpOptIn,
@@ -6178,17 +6229,20 @@ class VoxStageRepository(
             )
 
             val myName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val myHandle = myProfile.effectiveHandle(myTier).trim().ifBlank { "member" }.take(30)
+            val myDisplayedTier = myProfile.displayedStaffTier(myTier)
             val targetName = target.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val targetHandle = target.effectiveHandle().trim().ifBlank { "member" }.take(30)
             val payload = mutableMapOf<String, Any>(
                 "userIds" to listOf(uid, target.userId),
                 "requesterId" to uid,
                 "requesterName" to myName,
-                "requesterHandle" to myProfile.handle.trim().ifBlank { "member" }.take(30),
+                "requesterHandle" to myHandle,
                 "requesterColorHex" to myProfile.avatarColorHex,
-                "requesterTier" to myTier.name,
+                "requesterTier" to myDisplayedTier.name,
                 "recipientId" to target.userId,
                 "recipientName" to targetName,
-                "recipientHandle" to target.handle.trim().ifBlank { "member" }.take(30),
+                "recipientHandle" to targetHandle,
                 "recipientColorHex" to target.avatarColorHex,
                 "recipientTier" to target.tierEnum().name,
                 "status" to FriendshipStatus.PENDING.name,
@@ -6216,12 +6270,13 @@ class VoxStageRepository(
         val path = "friendships/$friendshipId"
         return try {
             requireUserId()
+            val myDisplayedTier = myProfile.displayedStaffTier(myTier)
             val updates = mutableMapOf<String, Any>(
                 "status" to FriendshipStatus.ACCEPTED.name,
                 "recipientName" to myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40),
-                "recipientHandle" to myProfile.handle.trim().ifBlank { "member" }.take(30),
+                "recipientHandle" to myProfile.effectiveHandle(myTier).trim().ifBlank { "member" }.take(30),
                 "recipientColorHex" to myProfile.avatarColorHex,
-                "recipientTier" to myTier.name,
+                "recipientTier" to myDisplayedTier.name,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (familyFriendConfirmed) {
@@ -6294,9 +6349,11 @@ class VoxStageRepository(
             val ref = db.collection("directThreads").document(threadId)
             val snap = ref.get().await()
             val myName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val myDisplayedTier = myProfile.displayedStaffTier(myTier)
             val myColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
             val cleanOtherName = otherName.trim().ifBlank { "Member" }.take(40)
             val cleanOtherColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(otherColorHex)) otherColorHex else "#0088FF"
+            val resolvedOtherTier = LiveDisplayNameRegistry.resolveTier(otherUserId, otherTier)
 
             val meFirst = uid <= otherUserId
             if (!snap.exists()) {
@@ -6313,11 +6370,11 @@ class VoxStageRepository(
                     "userAId" to if (meFirst) uid else otherUserId,
                     "userAName" to if (meFirst) myName else cleanOtherName,
                     "userAColorHex" to if (meFirst) myColor else cleanOtherColor,
-                    "userATier" to (if (meFirst) myTier else otherTier).name,
+                    "userATier" to (if (meFirst) myDisplayedTier else resolvedOtherTier).name,
                     "userBId" to if (meFirst) otherUserId else uid,
                     "userBName" to if (meFirst) cleanOtherName else myName,
                     "userBColorHex" to if (meFirst) cleanOtherColor else myColor,
-                    "userBTier" to (if (meFirst) otherTier else myTier).name,
+                    "userBTier" to (if (meFirst) resolvedOtherTier else myDisplayedTier).name,
                     "lastMessageText" to "",
                     "lastMessageSenderId" to "",
                     "unreadByUserIds" to emptyList<String>(),
@@ -6330,20 +6387,20 @@ class VoxStageRepository(
                     mapOf(
                         "userAName" to myName,
                         "userAColorHex" to myColor,
-                        "userATier" to myTier.name,
+                        "userATier" to myDisplayedTier.name,
                         "userBName" to cleanOtherName,
                         "userBColorHex" to cleanOtherColor,
-                        "userBTier" to otherTier.name,
+                        "userBTier" to resolvedOtherTier.name,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 } else {
                     mapOf(
                         "userAName" to cleanOtherName,
                         "userAColorHex" to cleanOtherColor,
-                        "userATier" to otherTier.name,
+                        "userATier" to resolvedOtherTier.name,
                         "userBName" to myName,
                         "userBColorHex" to myColor,
-                        "userBTier" to myTier.name,
+                        "userBTier" to myDisplayedTier.name,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 }
@@ -7038,9 +7095,13 @@ class VoxStageRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val isParticipant = thread.participantIds.contains(uid)
+            var nextTalkStreakCount = 0
+            var nextTalkStreakDay = ""
             if (!thread.isGroup && isParticipant && !isVisibleCompanyOwner && safeType == DirectMessage.TYPE_TEXT) {
                 val streakFields = computeNextTalkStreakUpdate(thread, uid)
                 threadUpdate.putAll(streakFields)
+                nextTalkStreakCount = (streakFields["talkStreakCount"] as? Number)?.toInt() ?: 0
+                nextTalkStreakDay = streakFields["talkStreakLastMutualDay"] as? String ?: ""
             }
             if (!isVisibleCompanyOwner && isParticipant && thread.typingByUserId.containsKey(uid)) {
                 threadUpdate["typingByUserId.$uid"] = FieldValue.delete()
@@ -7062,6 +7123,25 @@ class VoxStageRepository(
             }
             batch.commit().await()
             onMessageIdCreated(msgRef.id)
+            // Award 7-day DM Talk Streak bonus ONLY for the user's single designated reward DM
+            if (!thread.isGroup &&
+                !thread.voxOfficial &&
+                thread.companyOwnerId.isBlank() &&
+                isParticipant &&
+                !isVisibleCompanyOwner &&
+                nextTalkStreakCount >= 7 &&
+                (nextTalkStreakCount % 7 == 0) &&
+                nextTalkStreakDay == utcDayKey() &&
+                thread.talkStreakLastMutualDay != nextTalkStreakDay
+            ) {
+                runCatching {
+                    claimDmStreakRewardIfEligible(
+                        threadId = thread.id,
+                        streakDays = nextTalkStreakCount,
+                        buyerName = safeName
+                    )
+                }
+            }
             if (cleanAudio.isNotEmpty() && !isQuickVideoMsg) {
                 com.example.media.UsageQuotaManager.recordPttSeconds(safeAudioDuration.coerceAtLeast(1L))
             }
@@ -7112,6 +7192,7 @@ class VoxStageRepository(
                 val ttlMs = when (activityType) {
                     DmLiveActivityType.TYPING -> DIRECT_TYPING_TTL_MS
                     DmLiveActivityType.RECORDING_PTT,
+                    DmLiveActivityType.VOICE_TO_TEXT,
                     DmLiveActivityType.LISTENING_CLIP -> 12_000L
                 }
                 DirectThread.encodeLiveActivityValue(
@@ -7184,6 +7265,101 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Observes shared reactions across all users for Official VOX mass messages.
+     * Returns a map of `voxOfficialReactionKey(message) -> (userId -> emoji)`.
+     */
+    fun observeVoxOfficialReactions(): Flow<Map<String, Map<String, String>>> =
+        db.collection("voxOfficialReactions")
+            .snapshots()
+            .map { snap ->
+                val grouped = LinkedHashMap<String, MutableMap<String, String>>()
+                snap.documents.forEach { doc ->
+                    val msgKey = doc.getString("messageId")?.trim().orEmpty()
+                    val reactorUid = doc.getString("userId")?.trim().orEmpty()
+                    val emoji = doc.getString("emoji")?.trim().orEmpty()
+                    if (msgKey.isNotBlank() && reactorUid.isNotBlank() && emoji.isNotBlank()) {
+                        grouped.getOrPut(msgKey) { LinkedHashMap() }[reactorUid] = emoji
+                    }
+                }
+                grouped.mapValues { it.value.toMap() }
+            }
+            .catch { err ->
+                Log.w(TAG, "Error observing voxOfficialReactions", unwrapFirestoreError(err))
+                emit(emptyMap())
+            }
+
+    /**
+     * Toggles the signed-in user's reaction on an Official VOX mass message in the shared
+     * `voxOfficialReactions` collection so every user viewing their own `vox_official_<uid>`
+     * copy sees the reaction in real time, and keeps the user's local message copy in sync.
+     */
+    suspend fun toggleVoxOfficialMessageReaction(
+        threadId: String,
+        message: DirectMessage,
+        emoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (emoji !in DirectMessage.ALLOWED_REACTIONS) {
+            return Result.failure(IllegalArgumentException("Unsupported reaction"))
+        }
+        val msgKey = voxOfficialReactionKey(message)
+        val docId = "${msgKey}__${uid}"
+        val sharedRef = db.collection("voxOfficialReactions").document(docId)
+        val path = sharedRef.path
+        return try {
+            val snap = sharedRef.get().await()
+            val existingSharedEmoji = snap.getString("emoji").orEmpty()
+            val existingLocalEmoji = message.reactionsByUserId[uid].orEmpty()
+            val isRemoving = existingSharedEmoji == emoji || (!snap.exists() && existingLocalEmoji == emoji)
+            if (isRemoving) {
+                if (snap.exists()) {
+                    sharedRef.delete().await()
+                }
+            } else {
+                sharedRef.set(
+                    mapOf(
+                        "messageId" to msgKey,
+                        "userId" to uid,
+                        "emoji" to emoji,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            // Best-effort sync of the viewer's own thread copy (keeps lock-screen preview & fast-cache aligned)
+            if (threadId.isNotBlank() && message.id.isNotBlank()) {
+                runCatching {
+                    val localMsgRef = db.collection("directThreads").document(threadId)
+                        .collection("messages").document(message.id)
+                    db.runTransaction { tx ->
+                        val localSnap = tx.get(localMsgRef)
+                        if (!localSnap.exists()) return@runTransaction
+                        val rawMap = (localSnap.get("reactionsByUserId") as? Map<*, *>).orEmpty()
+                        val next = LinkedHashMap<String, String>()
+                        rawMap.forEach { (k, v) ->
+                            val ks = k as? String
+                            val vs = v as? String
+                            if (!ks.isNullOrBlank() && !vs.isNullOrBlank()) next[ks] = vs
+                        }
+                        if (isRemoving) {
+                            next.remove(uid)
+                        } else {
+                            next[uid] = emoji
+                        }
+                        tx.update(localMsgRef, "reactionsByUserId", next)
+                    }.await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -7777,10 +7953,12 @@ class VoxStageRepository(
             require(cleanImage.length <= 460_000) {
                 "Image is too large to post. Try selecting another photo."
             }
-            val safeName = myProfile.displayName.trim().ifBlank { "Member" }.take(40)
-            val safeHandle = myProfile.handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
+            val safeName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val safeHandle = myProfile.effectiveHandle(myTier).trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
-            val safeAvatarPhoto = if (myProfile.photoBase64.length <= 140_000) myProfile.photoBase64 else ""
+            val effectivePhoto = myProfile.effectivePhotoBase64(myTier)
+            val safeAvatarPhoto = if (effectivePhoto.length <= 140_000) effectivePhoto else ""
+            val displayedTier = myProfile.displayedStaffTier(myTier)
 
             val nowMs = System.currentTimeMillis()
             val boostedAt = if (boostToTop) nowMs else 0L
@@ -7792,7 +7970,7 @@ class VoxStageRepository(
                 "authorHandle" to safeHandle,
                 "authorColorHex" to safeColor,
                 "authorPhotoBase64" to safeAvatarPhoto,
-                "authorTier" to myTier.name,
+                "authorTier" to displayedTier.name,
                 "text" to cleanText,
                 "imageBase64" to cleanImage,
                 "locked" to false,
@@ -8045,10 +8223,12 @@ class VoxStageRepository(
         val path = commentRef.path
         return try {
             val safeName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
-            val rawHandle = myProfile.handle.trim().replace(" ", "_").take(30)
+            val rawHandle = myProfile.effectiveHandle(myTier).trim().replace(" ", "_").take(30)
             val safeHandle = if (rawHandle.length >= 2) rawHandle else "vox_user"
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
-            val safeAvatarPhoto = if (myProfile.photoBase64.length <= 140_000) myProfile.photoBase64 else ""
+            val effectivePhoto = myProfile.effectivePhotoBase64(myTier)
+            val safeAvatarPhoto = if (effectivePhoto.length <= 140_000) effectivePhoto else ""
+            val displayedTier = myProfile.displayedStaffTier(myTier)
 
             val commentPayload = mutableMapOf<String, Any>(
                 "postId" to post.id,
@@ -8057,7 +8237,7 @@ class VoxStageRepository(
                 "authorHandle" to safeHandle,
                 "authorColorHex" to safeColor,
                 "authorPhotoBase64" to safeAvatarPhoto,
-                "authorTier" to myTier.name,
+                "authorTier" to displayedTier.name,
                 "text" to cleanText,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -10801,25 +10981,35 @@ class VoxStageRepository(
         }
         val threadId = DirectThread.voxOfficialThreadId(uid)
         val path = "directThreads/$threadId/messages"
+        val messagesFlow = db.collection("directThreads")
+            .document(threadId)
+            .collection("messages")
+            .whereArrayContains("participantIds", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(
+                    DirectMessage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error)
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, path)
+                }
+                emit(emptyList())
+            }
         emitAll(
-            db.collection("directThreads")
-                .document(threadId)
-                .collection("messages")
-                .whereArrayContains("participantIds", uid)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(
-                        DirectMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val unwrapped = unwrapFirestoreError(error)
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(unwrapped, OperationType.LIST, path)
+            combine(messagesFlow, observeVoxOfficialReactions()) { msgs, sharedByKey ->
+                if (sharedByKey.isEmpty()) {
+                    msgs
+                } else {
+                    msgs.map { msg ->
+                        val shared = sharedByKey[voxOfficialReactionKey(msg)].orEmpty()
+                        if (shared.isEmpty()) msg else msg.copy(reactionsByUserId = msg.reactionsByUserId + shared)
                     }
-                    emit(emptyList())
                 }
+            }
         )
     }
 
@@ -11807,7 +11997,12 @@ class VoxStageRepository(
         durationSec: Long,
         thumbnailBase64: String,
         chunksBase64: List<String>,
-        boostToTop: Boolean
+        boostToTop: Boolean,
+        mediaType: String = Reel.MEDIA_TYPE_VIDEO,
+        mimeType: String = "video/mp4",
+        editOptions: ReelEditOptions = ReelEditOptions(caption = caption),
+        dailyLimitOverride: Int? = null,
+        tierLabelOverride: String? = null
     ): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -11815,28 +12010,53 @@ class VoxStageRepository(
             return Result.failure(IllegalArgumentException("Reels must be between 1 and 30 seconds long."))
         }
         if (chunksBase64.isEmpty() || chunksBase64.size > 16) {
-            return Result.failure(IllegalArgumentException("Invalid video payload size."))
+            return Result.failure(IllegalArgumentException("Invalid Reel media payload size."))
         }
         val reelRef = db.collection("reels").document()
         val path = "reels/${reelRef.id}"
         return try {
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
-            val isPro = authorTier.isStaff() || (
-                userSnap.getBoolean("proMember") == true &&
-                    ((userSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L) > System.currentTimeMillis()
-                )
-            if (!isPro) {
-                return Result.failure(
-                    IllegalStateException("Pro Membership (\$7.99/mo) is required to upload Reels.")
-                )
+            val serverProfile = runCatching { userSnap.toObject(UserProfile::class.java) }.getOrNull()
+                ?: UserProfile(userId = uid)
+            val dailyLimit = dailyLimitOverride ?: serverProfile.dailyReelPostLimit(authorTier)
+            val tierLabel = tierLabelOverride ?: serverProfile.reelTierLabel(authorTier)
+
+            if (!authorTier.isStaff()) {
+                val startOfTodayMs = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                val myReelsSnap = db.collection("reels")
+                    .whereEqualTo("authorId", uid)
+                    .get()
+                    .await()
+                val postedToday = myReelsSnap.documents.count { doc ->
+                    val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                    createdMs >= startOfTodayMs
+                }
+                if (postedToday >= dailyLimit) {
+                    val upgradeHint = when (dailyLimit) {
+                        Reel.FREE_DAILY_LIMIT -> " Upgrade to VOX Pro (3/day) or VIP Pro (6/day) for more."
+                        Reel.PRO_DAILY_LIMIT -> " Upgrade to VIP Pro for 6 Reels/day."
+                        else -> " Try again tomorrow."
+                    }
+                    return Result.failure(
+                        IllegalStateException(
+                            "Daily Reel limit reached ($postedToday/$dailyLimit for $tierLabel).$upgradeHint"
+                        )
+                    )
+                }
             }
+
             val freeStaffBoost = boostToTop && authorTier.isStaff()
             if (boostToTop && !freeStaffBoost) {
                 val pts = (userSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
                 if (pts < Reel.BOOST_PRICE_POINTS) {
                     return Result.failure(
-                        IllegalStateException("You need 5 points (\$5) to boost this Reel to the top.")
+                        IllegalStateException("You need 5 points (\$5) to promote this Reel to Top 10.")
                     )
                 }
             }
@@ -11845,7 +12065,39 @@ class VoxStageRepository(
             val safeHandle = authorHandle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(authorColorHex)) authorColorHex else "#1E6BFF"
             val safePhoto = if (authorPhotoBase64.length <= 140_000) authorPhotoBase64 else ""
-            val safeThumb = if (thumbnailBase64.length <= 140_000) thumbnailBase64 else ""
+            val safeThumb = if (thumbnailBase64.length <= 145_000) thumbnailBase64 else ""
+            val safeMediaType = if (mediaType.equals(Reel.MEDIA_TYPE_PHOTO, ignoreCase = true)) {
+                Reel.MEDIA_TYPE_PHOTO
+            } else {
+                Reel.MEDIA_TYPE_VIDEO
+            }
+            val safeMime = if (safeMediaType == Reel.MEDIA_TYPE_PHOTO) "image/jpeg" else "video/mp4"
+            val safeCaption = editOptions.caption.ifBlank { caption }.trim().take(300)
+            val safeOverlayText = editOptions.overlayText.trim().take(140)
+            val safeOverlayColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(editOptions.overlayTextColorHex)) {
+                editOptions.overlayTextColorHex
+            } else "#FFFFFF"
+            val safeBgStyle = editOptions.overlayTextBgStyle.uppercase().takeIf {
+                it in setOf("NONE", "PILL", "SOLID", "NEON")
+            } ?: "PILL"
+            val safeTextPos = editOptions.overlayTextPosition.uppercase().takeIf {
+                it in setOf("TOP", "CENTER", "BOTTOM")
+            } ?: "CENTER"
+            val safeFilter = editOptions.filterPreset.uppercase().takeIf {
+                it in setOf("NORMAL", "VIVID", "WARM", "COOL", "VINTAGE", "BW", "NOIR", "SUNSET")
+            } ?: "NORMAL"
+            val safeOverlayImg = if (editOptions.overlayImageBase64.length <= 145_000) {
+                editOptions.overlayImageBase64
+            } else ""
+            val safeOverlayImgPos = editOptions.overlayImagePosition.uppercase().takeIf {
+                it in setOf("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT")
+            } ?: "TOP_RIGHT"
+            val safeSlideSec = editOptions.slideDurationSec.coerceIn(2, 6)
+            val safeDurationSec = if (safeMediaType == Reel.MEDIA_TYPE_PHOTO) {
+                (chunksBase64.size * safeSlideSec).toLong().coerceIn(1L, Reel.MAX_DURATION_SECONDS.toLong())
+            } else {
+                durationSec.coerceIn(1L, Reel.MAX_DURATION_SECONDS.toLong())
+            }
             val nowMs = System.currentTimeMillis()
 
             val reelDoc = mutableMapOf<String, Any>(
@@ -11855,14 +12107,27 @@ class VoxStageRepository(
                 "authorColorHex" to safeColor,
                 "authorPhotoBase64" to safePhoto,
                 "authorTier" to authorTier.name,
-                "caption" to caption.trim().take(300),
+                "mediaType" to safeMediaType,
+                "caption" to safeCaption,
                 "thumbnailBase64" to safeThumb,
-                "durationSec" to durationSec,
+                "durationSec" to safeDurationSec,
                 "chunkCount" to chunksBase64.size.toLong(),
-                "mimeType" to "video/mp4",
+                "mimeType" to safeMime,
+                "overlayText" to safeOverlayText,
+                "overlayTextColorHex" to safeOverlayColor,
+                "overlayTextBgStyle" to safeBgStyle,
+                "overlayTextPosition" to safeTextPos,
+                "overlayTextSizeSp" to editOptions.overlayTextSizeSp.coerceIn(16, 34),
+                "filterPreset" to safeFilter,
+                "brightnessAdjust" to editOptions.brightnessAdjust.coerceIn(-0.25f, 0.25f).toDouble(),
+                "playbackSpeed" to editOptions.playbackSpeed.coerceIn(0.5f, 2f).toDouble(),
+                "slideDurationSec" to safeSlideSec,
+                "overlayImageBase64" to safeOverlayImg,
+                "overlayImagePosition" to safeOverlayImgPos,
                 "boostedAtMillis" to if (boostToTop) nowMs else 0L,
                 "boostedUntilMillis" to if (boostToTop) nowMs + 86_400_000L else 0L,
                 "likedByUserIds" to emptyList<String>(),
+                "savedByUserIds" to emptyList<String>(),
                 "commentCount" to 0L,
                 "shareCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -11903,7 +12168,7 @@ class VoxStageRepository(
                 logSupportSelfPerkUsage(
                     staffName = safeName,
                     perkType = AppPerkType.REEL_BOOST_24H,
-                    detail = "Boosted new Reel to top of Reels (24h · Free Staff Perk)"
+                    detail = "Promoted new Reel to Top 10 Reels (24h · Free Staff Perk)"
                 )
             }
 
@@ -12051,6 +12316,92 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleSaveReel(reel: Reel): Result<Boolean> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "reels/${reel.id}"
+        return try {
+            val nowSaved = !reel.savedByUserIds.contains(uid)
+            val updated = if (nowSaved) {
+                (reel.savedByUserIds + uid).distinct().take(500)
+            } else {
+                reel.savedByUserIds.filterNot { it == uid }
+            }
+            db.collection("reels").document(reel.id).update(
+                mapOf(
+                    "savedByUserIds" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(nowSaved)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateReel(
+        reel: Reel,
+        editOptions: ReelEditOptions
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (reel.authorId != uid) {
+            return Result.failure(IllegalStateException("You can only edit your own Reels."))
+        }
+        val path = "reels/${reel.id}"
+        return try {
+            val safeOverlayColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(editOptions.overlayTextColorHex)) {
+                editOptions.overlayTextColorHex
+            } else "#FFFFFF"
+            val safeBgStyle = editOptions.overlayTextBgStyle.uppercase().takeIf {
+                it in setOf("NONE", "PILL", "SOLID", "NEON")
+            } ?: "PILL"
+            val safeTextPos = editOptions.overlayTextPosition.uppercase().takeIf {
+                it in setOf("TOP", "CENTER", "BOTTOM")
+            } ?: "CENTER"
+            val safeFilter = editOptions.filterPreset.uppercase().takeIf {
+                it in setOf("NORMAL", "VIVID", "WARM", "COOL", "VINTAGE", "BW", "NOIR", "SUNSET")
+            } ?: "NORMAL"
+            val safeOverlayImg = if (editOptions.overlayImageBase64.length <= 145_000) {
+                editOptions.overlayImageBase64
+            } else ""
+            val safeOverlayImgPos = editOptions.overlayImagePosition.uppercase().takeIf {
+                it in setOf("TOP_LEFT", "TOP_RIGHT", "CENTER", "BOTTOM_LEFT")
+            } ?: "TOP_RIGHT"
+            val safeSlideSec = editOptions.slideDurationSec.coerceIn(2, 6)
+            val updates = mutableMapOf<String, Any>(
+                "caption" to editOptions.caption.trim().take(300),
+                "overlayText" to editOptions.overlayText.trim().take(140),
+                "overlayTextColorHex" to safeOverlayColor,
+                "overlayTextBgStyle" to safeBgStyle,
+                "overlayTextPosition" to safeTextPos,
+                "overlayTextSizeSp" to editOptions.overlayTextSizeSp.coerceIn(16, 34),
+                "filterPreset" to safeFilter,
+                "brightnessAdjust" to editOptions.brightnessAdjust.coerceIn(-0.25f, 0.25f).toDouble(),
+                "playbackSpeed" to editOptions.playbackSpeed.coerceIn(0.5f, 2f).toDouble(),
+                "slideDurationSec" to safeSlideSec,
+                "overlayImageBase64" to safeOverlayImg,
+                "overlayImagePosition" to safeOverlayImgPos,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (reel.isPhotoReel()) {
+                val recomputedDuration = (reel.chunkCount.coerceAtLeast(1L) * safeSlideSec)
+                    .coerceIn(1L, Reel.MAX_DURATION_SECONDS.toLong())
+                updates["durationSec"] = recomputedDuration
+            }
+            db.collection("reels").document(reel.id).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -12510,21 +12861,222 @@ class VoxStageRepository(
         )
     }
 
-    suspend fun recordLivePttTalkStreak(threadId: String): Result<Unit> {
+    data class DmStreakRewardOutcome(
+        val threadId: String,
+        val streakDays: Int,
+        val awardedHalfPoint: Boolean,
+        val convertedToFullPoint: Boolean,
+        val blockedByOtherRewardDm: Boolean = false
+    )
+
+    suspend fun recordLivePttTalkStreak(
+        threadId: String,
+        senderName: String = "Member"
+    ): Result<DmStreakRewardOutcome?> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (threadId.isBlank()) return Result.success(Unit)
+        if (threadId.isBlank()) return Result.success(null)
         val ref = db.collection("directThreads").document(threadId)
         val path = ref.path
         return try {
             val snap = ref.get().await()
-            val thread = snap.toObject(DirectThread::class.java) ?: return Result.success(Unit)
+            val thread = snap.toObject(DirectThread::class.java) ?: return Result.success(null)
             if (thread.isGroup || uid !in thread.participantIds || thread.hasAnyBlock() || thread.isUserKicked(uid)) {
-                return Result.success(Unit)
+                return Result.success(null)
             }
             val update = computeNextTalkStreakUpdate(thread, uid).toMutableMap()
+            val nextCount = (update["talkStreakCount"] as? Number)?.toInt() ?: 0
+            val nextDay = update["talkStreakLastMutualDay"] as? String ?: ""
             update["updatedAt"] = FieldValue.serverTimestamp()
             ref.update(update).await()
+            val outcome = if (!thread.voxOfficial &&
+                thread.companyOwnerId.isBlank() &&
+                nextCount >= 7 &&
+                (nextCount % 7 == 0) &&
+                nextDay == utcDayKey() &&
+                thread.talkStreakLastMutualDay != nextDay
+            ) {
+                claimDmStreakRewardIfEligible(
+                    threadId = threadId,
+                    streakDays = nextCount,
+                    buyerName = senderName
+                ).getOrNull()
+            } else {
+                null
+            }
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Awards +0.5 VOX Point for a 7-day mutual 1:1 DM Talk Streak milestone.
+     * STRICT 1-DM-ONLY RULE: A user can only ever earn DM streak reward points from
+     * a single DM thread (`dmStreakRewardThreadId`). Milestones in any other DM thread
+     * do NOT grant reward points.
+     */
+    suspend fun claimDmStreakRewardIfEligible(
+        threadId: String,
+        streakDays: Int,
+        buyerName: String
+    ): Result<DmStreakRewardOutcome> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanThreadId = threadId.trim()
+        if (cleanThreadId.isBlank() || streakDays < 7 || (streakDays % 7) != 0) {
+            return Result.success(
+                DmStreakRewardOutcome(
+                    threadId = cleanThreadId,
+                    streakDays = streakDays,
+                    awardedHalfPoint = false,
+                    convertedToFullPoint = false
+                )
+            )
+        }
+        val userRef = db.collection("users").document(uid)
+        val path = userRef.path
+        return try {
+            val today = utcDayKey()
+            val nowMs = System.currentTimeMillis()
+            val threadSnap = db.collection("directThreads").document(cleanThreadId).get().await()
+            val thread = threadSnap.toObject(DirectThread::class.java)
+                ?: return Result.success(
+                    DmStreakRewardOutcome(cleanThreadId, streakDays, false, false)
+                )
+            if (thread.isGroup ||
+                thread.voxOfficial ||
+                thread.companyOwnerId.isNotBlank() ||
+                uid !in thread.participantIds ||
+                thread.hasAnyBlock() ||
+                thread.talkStreakLastMutualDay != today ||
+                thread.talkStreakCount < 7 ||
+                (thread.talkStreakCount % 7) != 0
+            ) {
+                return Result.success(
+                    DmStreakRewardOutcome(cleanThreadId, thread.talkStreakCount, false, false)
+                )
+            }
+
+            val userSnap = userRef.get().await()
+            if (!userSnap.exists()) {
+                return Result.success(
+                    DmStreakRewardOutcome(cleanThreadId, thread.talkStreakCount, false, false)
+                )
+            }
+            val designatedThreadId = userSnap.getString("dmStreakRewardThreadId").orEmpty().trim()
+            if (designatedThreadId.isNotBlank() && designatedThreadId != cleanThreadId) {
+                // Strictly block earning reward points from multiple DMs
+                return Result.success(
+                    DmStreakRewardOutcome(
+                        threadId = cleanThreadId,
+                        streakDays = thread.talkStreakCount,
+                        awardedHalfPoint = false,
+                        convertedToFullPoint = false,
+                        blockedByOtherRewardDm = true
+                    )
+                )
+            }
+            val lastRewardDay = userSnap.getString("lastDmStreakRewardDayKey").orEmpty()
+            val lastRewardMs = (userSnap.get("lastDmStreakRewardMillis") as? Number)?.toLong() ?: 0L
+            val cooldownMs = 6L * 24L * 60L * 60L * 1000L
+            if (lastRewardDay == today || (lastRewardMs > 0L && (nowMs - lastRewardMs) < cooldownMs)) {
+                return Result.success(
+                    DmStreakRewardOutcome(cleanThreadId, thread.talkStreakCount, false, false)
+                )
+            }
+
+            val oldHalf = (userSnap.get("halfPointsBalance") as? Number)?.toInt()?.coerceIn(0, 1) ?: 0
+            var convertedToFull = false
+            val userUpdates = mutableMapOf<String, Any>(
+                "dmStreakRewardThreadId" to cleanThreadId,
+                "lastDmStreakRewardDayKey" to today,
+                "lastDmStreakRewardMillis" to nowMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (oldHalf == 0) {
+                userUpdates["halfPointsBalance"] = 1
+            } else {
+                userUpdates["halfPointsBalance"] = 0
+                userUpdates["pointsBalance"] = FieldValue.increment(1L)
+                convertedToFull = true
+            }
+            val safeBuyerName = buyerName.trim().ifBlank { "Member" }.take(40)
+            val txRef = db.collection("pointTransactions").document()
+            val batch = db.batch()
+            batch.update(userRef, userUpdates)
+            batch.set(
+                txRef,
+                mapOf(
+                    "type" to PointTransactionType.DM_STREAK_BONUS.name,
+                    "buyerId" to uid,
+                    "buyerName" to safeBuyerName,
+                    "creatorId" to "",
+                    "creatorName" to "",
+                    "postId" to cleanThreadId,
+                    "pointsDelta" to if (convertedToFull) 1L else 0L,
+                    "grossCents" to 0L,
+                    "creatorShareCents" to 0L,
+                    "platformShareCents" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(
+                DmStreakRewardOutcome(
+                    threadId = cleanThreadId,
+                    streakDays = thread.talkStreakCount,
+                    awardedHalfPoint = true,
+                    convertedToFullPoint = convertedToFull
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Designates which single 1:1 DM thread earns DM Talk Streak reward points for the user.
+     * Cannot be switched during the 6-day cooldown after earning a DM streak reward.
+     */
+    suspend fun setDmStreakRewardThread(threadId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanThreadId = threadId.trim()
+        require(cleanThreadId.isNotBlank()) { "Choose a valid 1:1 DM thread." }
+        val userRef = db.collection("users").document(uid)
+        val path = userRef.path
+        return try {
+            val threadSnap = db.collection("directThreads").document(cleanThreadId).get().await()
+            val thread = threadSnap.toObject(DirectThread::class.java)
+                ?: return Result.failure(IllegalStateException("DM thread not found."))
+            require(!thread.isGroup && !thread.voxOfficial && thread.companyOwnerId.isBlank() && uid in thread.participantIds) {
+                "Only 1:1 private DM threads can earn DM streak reward points."
+            }
+            val userSnap = userRef.get().await()
+            val currentThreadId = userSnap.getString("dmStreakRewardThreadId").orEmpty().trim()
+            if (currentThreadId == cleanThreadId) return Result.success(Unit)
+            val lastRewardMs = (userSnap.get("lastDmStreakRewardMillis") as? Number)?.toLong() ?: 0L
+            val cooldownMs = 6L * 24L * 60L * 60L * 1000L
+            val nowMs = System.currentTimeMillis()
+            if (currentThreadId.isNotBlank() && lastRewardMs > 0L && (nowMs - lastRewardMs) < cooldownMs) {
+                val daysLeft = (((cooldownMs - (nowMs - lastRewardMs)) + 86_399_999L) / 86_400_000L).coerceAtLeast(1L)
+                return Result.failure(
+                    IllegalStateException("You can only earn DM streak points from 1 DM at a time. Wait $daysLeft more day(s) before changing your reward DM.")
+                )
+            }
+            userRef.update(
+                mapOf(
+                    "dmStreakRewardThreadId" to cleanThreadId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -12901,6 +13453,260 @@ class VoxStageRepository(
             batch.set(txRef, txData)
             batch.commit().await()
             Result.success(safeTargetName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Admin / Support action: take an accidental user-to-user gift away from the recipient
+     * and return it back to the original gifter (either refunding spent VOX Points or
+     * transferring the Pro Pass / Minute Pack directly to the original gifter).
+     */
+    suspend fun reverseUserGiftToSender(
+        tx: PointTransaction,
+        returnMode: GiftReturnMode,
+        reason: String,
+        adminName: String,
+        adminTier: StaffTier
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!adminTier.isStaff()) {
+            return Result.failure(IllegalStateException("Only App Admins and Support Staff can reverse user gifts."))
+        }
+        if (tx.id.isBlank() || !tx.isUserGift()) {
+            return Result.failure(IllegalArgumentException("This transaction is not a user-to-user gift."))
+        }
+        val recipientUid = tx.creatorId.trim()
+        val senderUid = tx.buyerId.trim()
+        val txRef = db.collection("pointTransactions").document(tx.id)
+        val path = txRef.path
+        return try {
+            val freshTxSnap = txRef.get().await()
+            require(freshTxSnap.exists()) { "Gift transaction was not found." }
+            require(freshTxSnap.getBoolean("refunded") != true) {
+                "This gift has already been returned to the sender."
+            }
+
+            if (adminTier == StaffTier.SUPPORT && (senderUid == uid || recipientUid == uid)) {
+                return Result.failure(
+                    IllegalStateException("Only App Admins can return gifts involving your own staff account.")
+                )
+            }
+
+            val recipientUserRef = db.collection("users").document(recipientUid)
+            val recipientDirRef = db.collection("userDirectory").document(recipientUid)
+            val senderUserRef = db.collection("users").document(senderUid)
+            val senderDirRef = db.collection("userDirectory").document(senderUid)
+
+            val recipientUserSnap = recipientUserRef.get().await()
+            val recipientDirSnap = recipientDirRef.get().await()
+            val senderUserSnap = senderUserRef.get().await()
+            val senderDirSnap = senderDirRef.get().await()
+
+            require(senderUserSnap.exists()) { "Original gifter's account was not found." }
+
+            val nowMs = System.currentTimeMillis()
+            val safeAdminName = adminName.trim().ifBlank { adminTier.label }.take(40)
+            val safeSenderName = senderUserSnap.getString("displayName")?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: tx.buyerName.ifBlank { "Member" }.take(40)
+            val safeRecipientName = recipientUserSnap.getString("displayName")?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: tx.creatorName.ifBlank { "Member" }.take(40)
+
+            val recipientUserUpdates = mutableMapOf<String, Any>()
+            val recipientDirUpdates = mutableMapOf<String, Any>()
+            val senderUserUpdates = mutableMapOf<String, Any>()
+            val senderDirUpdates = mutableMapOf<String, Any>()
+
+            val giftType = tx.typeEnum()
+            val effectiveMode = if (returnMode == GiftReturnMode.REFUND_POINTS && tx.canRefundPointsToSender()) {
+                GiftReturnMode.REFUND_POINTS
+            } else {
+                GiftReturnMode.TRANSFER_GIFT_TO_SENDER
+            }
+
+            // 1. Take gift away from the unintended recipient
+            when (giftType) {
+                PointTransactionType.GIFT_PRO_PASS -> {
+                    if (recipientUserSnap.exists()) {
+                        val recLifetime = recipientUserSnap.getBoolean("proLifetime") == true
+                        val recTier = recipientUserSnap.getString("proTier").orEmpty().ifBlank { ProTier.FREE.name }
+                        val recExpiry = (recipientUserSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L
+                        if (!recLifetime && (recTier == ProTier.FREE.name || recTier == ProTier.PRO.name)) {
+                            val reducedExp = (recExpiry - UserProfile.PRO_DURATION_MILLIS).coerceAtLeast(0L)
+                            val stillActive = reducedExp > nowMs
+                            val nextTier = if (stillActive) ProTier.PRO.name else ProTier.FREE.name
+                            val nextExp = if (stillActive) reducedExp else 0L
+                            recipientUserUpdates["proMember"] = stillActive
+                            recipientUserUpdates["proTier"] = nextTier
+                            recipientUserUpdates["proExpiresAtMillis"] = nextExp
+                            if (recipientDirSnap.exists()) {
+                                recipientDirUpdates["proMember"] = stillActive
+                                recipientDirUpdates["proTier"] = nextTier
+                                recipientDirUpdates["proExpiresAtMillis"] = nextExp
+                            }
+                        }
+                    }
+                }
+                PointTransactionType.GIFT_PTT_MINUTES,
+                PointTransactionType.GIFT_VOICE_MINUTES -> {
+                    val pack = MinutePackType.fromRaw(tx.postId)
+                        ?: if (giftType == PointTransactionType.GIFT_PTT_MINUTES) {
+                            MinutePackType.PTT_100
+                        } else {
+                            MinutePackType.VOICE_100
+                        }
+                    if (recipientUserSnap.exists()) {
+                        if (pack.bonusPttSeconds > 0L) {
+                            val curPtt = (recipientUserSnap.get("bonusPttSeconds") as? Number)?.toLong() ?: 0L
+                            recipientUserUpdates["bonusPttSeconds"] = (curPtt - pack.bonusPttSeconds).coerceAtLeast(0L)
+                        }
+                        if (pack.bonusVoiceSeconds > 0L) {
+                            val curVoice = (recipientUserSnap.get("bonusVoiceSeconds") as? Number)?.toLong() ?: 0L
+                            recipientUserUpdates["bonusVoiceSeconds"] = (curVoice - pack.bonusVoiceSeconds).coerceAtLeast(0L)
+                        }
+                        if (pack.includesCustomNameColorWeek) {
+                            val curColor = (recipientUserSnap.get("tempNameColorUntilMillis") as? Number)?.toLong() ?: 0L
+                            val nextColor = (curColor - MinutePackType.BONUS_PERK_DURATION_MS).let { if (it <= nowMs) 0L else it }
+                            recipientUserUpdates["tempNameColorUntilMillis"] = nextColor
+                            if (recipientDirSnap.exists()) {
+                                recipientDirUpdates["tempNameColorUntilMillis"] = nextColor
+                            }
+                        }
+                        if (pack.includesVipBadgeWeek) {
+                            val curVip = (recipientUserSnap.get("tempVipBadgeUntilMillis") as? Number)?.toLong() ?: 0L
+                            val nextVip = (curVip - MinutePackType.BONUS_PERK_DURATION_MS).let { if (it <= nowMs) 0L else it }
+                            recipientUserUpdates["tempVipBadgeUntilMillis"] = nextVip
+                            if (recipientDirSnap.exists()) {
+                                recipientDirUpdates["tempVipBadgeUntilMillis"] = nextVip
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+
+            // 2. Give gift (or spent VOX Points) back to the original gifter
+            val returnSummary: String = if (effectiveMode == GiftReturnMode.REFUND_POINTS) {
+                val refundPts = tx.spentPointsAmount()
+                senderUserUpdates["pointsBalance"] = FieldValue.increment(refundPts)
+                "+$refundPts VOX Points returned to $safeSenderName"
+            } else {
+                when (giftType) {
+                    PointTransactionType.GIFT_PRO_PASS -> {
+                        val senderLifetime = senderUserSnap.getBoolean("proLifetime") == true
+                        if (!senderLifetime) {
+                            val senderTier = senderUserSnap.getString("proTier").orEmpty().ifBlank { ProTier.FREE.name }
+                            val senderExp = (senderUserSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L
+                            val nextExp = maxOf(nowMs, senderExp) + UserProfile.PRO_DURATION_MILLIS
+                            val nextTier = if (senderExp > nowMs && (senderTier == ProTier.VIP_PRO.name || senderTier == ProTier.BUSINESS.name)) {
+                                senderTier
+                            } else {
+                                ProTier.PRO.name
+                            }
+                            senderUserUpdates["proMember"] = true
+                            senderUserUpdates["proTier"] = nextTier
+                            senderUserUpdates["proExpiresAtMillis"] = nextExp
+                            if (senderDirSnap.exists()) {
+                                senderDirUpdates["proMember"] = true
+                                senderDirUpdates["proTier"] = nextTier
+                                senderDirUpdates["proExpiresAtMillis"] = nextExp
+                            }
+                        }
+                        "1-Month VOX Pro Pass transferred to $safeSenderName"
+                    }
+                    PointTransactionType.GIFT_PTT_MINUTES,
+                    PointTransactionType.GIFT_VOICE_MINUTES -> {
+                        val pack = MinutePackType.fromRaw(tx.postId)
+                            ?: if (giftType == PointTransactionType.GIFT_PTT_MINUTES) {
+                                MinutePackType.PTT_100
+                            } else {
+                                MinutePackType.VOICE_100
+                            }
+                        if (pack.bonusPttSeconds > 0L) {
+                            senderUserUpdates["bonusPttSeconds"] = FieldValue.increment(pack.bonusPttSeconds)
+                        }
+                        if (pack.bonusVoiceSeconds > 0L) {
+                            senderUserUpdates["bonusVoiceSeconds"] = FieldValue.increment(pack.bonusVoiceSeconds)
+                        }
+                        if (pack.includesCustomNameColorWeek) {
+                            val curColor = (senderUserSnap.get("tempNameColorUntilMillis") as? Number)?.toLong() ?: 0L
+                            val nextColor = maxOf(nowMs, curColor) + MinutePackType.BONUS_PERK_DURATION_MS
+                            senderUserUpdates["tempNameColorUntilMillis"] = nextColor
+                            if (senderDirSnap.exists()) {
+                                senderDirUpdates["tempNameColorUntilMillis"] = nextColor
+                            }
+                        }
+                        if (pack.includesVipBadgeWeek) {
+                            val curVip = (senderUserSnap.get("tempVipBadgeUntilMillis") as? Number)?.toLong() ?: 0L
+                            val nextVip = maxOf(nowMs, curVip) + MinutePackType.BONUS_PERK_DURATION_MS
+                            senderUserUpdates["tempVipBadgeUntilMillis"] = nextVip
+                            if (senderDirSnap.exists()) {
+                                senderDirUpdates["tempVipBadgeUntilMillis"] = nextVip
+                            }
+                        }
+                        "${pack.title} transferred to $safeSenderName"
+                    }
+                    else -> "Gift returned to $safeSenderName"
+                }
+            }
+
+            val cleanReason = reason.trim().ifBlank { "Accidental gift sent to wrong user" }
+            val fullRefundReason = "Gift returned to $safeSenderName ($returnSummary): $cleanReason".take(240)
+
+            val batch = db.batch()
+            if (recipientUserUpdates.isNotEmpty()) {
+                recipientUserUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                batch.update(recipientUserRef, recipientUserUpdates)
+            }
+            if (recipientDirUpdates.isNotEmpty()) {
+                recipientDirUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                batch.update(recipientDirRef, recipientDirUpdates)
+            }
+            if (senderUserUpdates.isNotEmpty()) {
+                senderUserUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                batch.update(senderUserRef, senderUserUpdates)
+            }
+            if (senderDirUpdates.isNotEmpty()) {
+                senderDirUpdates["updatedAt"] = FieldValue.serverTimestamp()
+                batch.update(senderDirRef, senderDirUpdates)
+            }
+            batch.update(
+                txRef,
+                mapOf(
+                    "refunded" to true,
+                    "refundedAtMillis" to nowMs,
+                    "refundedById" to uid,
+                    "refundedByName" to safeAdminName,
+                    "refundReason" to fullRefundReason
+                )
+            )
+            batch.commit().await()
+
+            recordStaffActionLog(
+                category = StaffAuditCategory.PERK_TIER,
+                actionType = "GIFT_REVERSED",
+                actionLabel = "Returned ${tx.giftItemTitle()} to $safeSenderName".take(80),
+                actorId = uid,
+                actorName = safeAdminName,
+                actorTier = adminTier,
+                targetUserId = recipientUid,
+                targetName = safeRecipientName,
+                durationLabel = if (effectiveMode == GiftReturnMode.REFUND_POINTS) {
+                    "+${tx.spentPointsAmount()} pts"
+                } else {
+                    "Transferred"
+                },
+                reason = "Removed from $safeRecipientName → $returnSummary ($cleanReason)".take(300)
+            )
+
+            Result.success("Removed ${tx.giftItemTitle()} from $safeRecipientName — $returnSummary.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -13462,12 +14268,20 @@ class VoxStageRepository(
                 .ifBlank { viewerProfile.displayName.trim() }
                 .ifBlank { "Member" }
                 .take(40)
-            val rawHandle = viewerProfile.handle.trim().replace(" ", "_").take(30)
+            val rawHandle = viewerProfile.effectiveHandle(viewerTier).trim().replace(" ", "_").take(30)
             val safeHandle = if (rawHandle.length >= 2) rawHandle else "vox_user"
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(viewerProfile.avatarColorHex)) {
                 viewerProfile.avatarColorHex
             } else "#0088FF"
-            val safePhoto = if (viewerProfile.photoBase64.length <= 140_000) viewerProfile.photoBase64 else ""
+            val effectivePhoto = viewerProfile.effectivePhotoBase64(viewerTier)
+            val safePhoto = if (effectivePhoto.length <= 140_000) effectivePhoto else ""
+            val displayedTier = viewerProfile.displayedStaffTier(viewerTier)
+            val disguisedAdmin = viewerProfile.isAdminIdentityDisguised(viewerTier)
+            val displayedPro = if (disguisedAdmin) {
+                viewerProfile.customMembershipTier.uppercase() in listOf("PRO", "VIP_PRO", "BUSINESS", "SUPPORT")
+            } else {
+                viewerProfile.isProActive(viewerTier, now)
+            }
             val payload = mapOf(
                 "targetUserId" to targetUserId,
                 "viewerId" to uid,
@@ -13475,8 +14289,8 @@ class VoxStageRepository(
                 "viewerHandle" to safeHandle,
                 "viewerColorHex" to safeColor,
                 "viewerPhotoBase64" to safePhoto,
-                "viewerTier" to viewerTier.name,
-                "viewerProMember" to viewerProfile.isProActive(viewerTier, now),
+                "viewerTier" to displayedTier.name,
+                "viewerProMember" to displayedPro,
                 "viewedAtMillis" to now,
                 "viewedDayKey" to dayKey,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -15874,31 +16688,60 @@ class VoxStageRepository(
             val cleanTier = customMembershipTier.trim().uppercase().let { t ->
                 if (t in listOf("", "FREE", "PRO", "VIP_PRO", "BUSINESS", "SUPPORT", "ADMIN")) t else ""
             }
+            val isDisguiseActive = cleanName.isNotBlank() || cleanColor.isNotBlank() || cleanTier.isNotBlank()
+            val effectiveCustomTier = when {
+                !isDisguiseActive -> ""
+                cleanTier.isBlank() || cleanTier == "ADMIN" -> "FREE"
+                else -> cleanTier
+            }
+
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val realDisplayName = userSnap.getString("displayName").orEmpty().ifBlank { "Admin" }
             val realHandle = userSnap.getString("handle").orEmpty().ifBlank { "admin" }
+            val realBio = userSnap.getString("bio").orEmpty().take(200)
+            val realPhotoBase64 = userSnap.getString("photoBase64").orEmpty().let { if (it.length <= 140_000) it else "" }
             val realAvatarHex = userSnap.getString("avatarColorHex").orEmpty().ifBlank { "#0088FF" }
 
             userRef.update(
                 mapOf(
                     "customDisplayName" to cleanName,
                     "customNameColorHex" to cleanColor,
-                    "customMembershipTier" to cleanTier,
+                    "customMembershipTier" to effectiveCustomTier,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
             val dirRef = db.collection("userDirectory").document(uid)
             val dirSnap = dirRef.get().await()
-            val shownName = cleanName.ifBlank { realDisplayName }
+            val shownName = if (isDisguiseActive) {
+                cleanName.ifBlank { "VOX Member" }
+            } else {
+                realDisplayName
+            }
+            val shownHandle = if (isDisguiseActive) {
+                shownName.lowercase()
+                    .replace(Regex("[^a-z0-9_]"), "_")
+                    .replace(Regex("_+"), "_")
+                    .trim('_')
+                    .take(24)
+                    .let { if (it.length >= 2) it else "vox_member" }
+            } else {
+                realHandle
+            }
+            val shownBio = if (isDisguiseActive) "" else realBio
+            val shownPhoto = if (isDisguiseActive) "" else realPhotoBase64
+
             if (dirSnap.exists()) {
                 dirRef.update(
                     mapOf(
                         "displayName" to shownName,
+                        "handle" to shownHandle,
+                        "bio" to shownBio,
+                        "photoBase64" to shownPhoto,
                         "customDisplayName" to cleanName,
                         "customNameColorHex" to cleanColor,
-                        "customMembershipTier" to cleanTier,
+                        "customMembershipTier" to effectiveCustomTier,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -15907,16 +16750,29 @@ class VoxStageRepository(
                     mapOf(
                         "userId" to uid,
                         "displayName" to shownName,
-                        "handle" to realHandle,
+                        "handle" to shownHandle,
+                        "bio" to shownBio,
                         "avatarColorHex" to realAvatarHex,
+                        "photoBase64" to shownPhoto,
                         "staffTier" to StaffTier.ADMIN.name,
                         "customDisplayName" to cleanName,
                         "customNameColorHex" to cleanColor,
-                        "customMembershipTier" to cleanTier,
+                        "customMembershipTier" to effectiveCustomTier,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
+            LiveDisplayNameRegistry.updateSingle(uid, shownName)
+            val resolvedTier = when {
+                !isDisguiseActive -> StaffTier.ADMIN
+                effectiveCustomTier == "SUPPORT" -> StaffTier.SUPPORT
+                else -> StaffTier.USER
+            }
+            LiveDisplayNameRegistry.setAdminDisguiseState(
+                userId = uid,
+                disguised = isDisguiseActive,
+                effectiveTier = resolvedTier
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -17297,6 +18153,18 @@ class VoxStageRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Checks whether the specified user currently has Do Not Disturb enabled in `userDirectory`.
+     */
+    suspend fun isUserOnDoNotDisturb(targetUserId: String): Boolean {
+        val cleanUid = targetUserId.trim()
+        if (cleanUid.isBlank()) return false
+        return runCatching {
+            val snap = db.collection("userDirectory").document(cleanUid).get().await()
+            snap.getBoolean("doNotDisturb") == true
+        }.getOrDefault(false)
     }
 
     suspend fun updateSubAccountDisplayName(

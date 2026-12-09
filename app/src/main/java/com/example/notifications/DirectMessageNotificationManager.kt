@@ -73,6 +73,30 @@ data class LockScreenRecentDm(
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
 }
 
+const val DND_MISSED_VOICE_CALL_PREFIX = "📞 Missed voice call (Do Not Disturb)"
+const val DND_MISSED_VIDEO_CALL_PREFIX = "📹 Missed video call (Do Not Disturb)"
+
+/**
+ * Represents a DM, voice call attempt, or video call attempt silently captured while
+ * the user had Do Not Disturb enabled, to be summarized when DND is turned off.
+ */
+data class DndMissedItem(
+    val id: String,
+    val threadId: String,
+    val type: String,
+    val senderId: String,
+    val senderName: String,
+    val threadTitle: String,
+    val previewText: String,
+    val timestampMillis: Long
+) {
+    companion object {
+        const val TYPE_DM = "DM"
+        const val TYPE_VOICE_CALL = "VOICE_CALL"
+        const val TYPE_VIDEO_CALL = "VIDEO_CALL"
+    }
+}
+
 /**
  * Notification event emitted when someone reacts, likes, or comments on one of the
  * signed-in user's posts, pictures, or reels.
@@ -368,6 +392,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
     private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
     private const val KEY_LOCK_SCREEN_DND_ENABLED = "ptt_lock_screen_dnd_enabled"
+    private const val KEY_DND_MISSED_ITEMS_JSON = "dnd_missed_items_json"
+    private const val MAX_DND_MISSED_ITEMS = 50
     private const val KEY_OVERLAY_FIRST_OPEN_PROMPTED = "overlay_first_open_prompted"
     private const val KEY_SEEDED_PREFIX = "dm_seeded_"
     private const val KEY_LAST_NOTIFIED_PREFIX = "dm_last_"
@@ -544,6 +570,60 @@ object DirectMessageNotificationPrefs {
 
     fun setLockScreenDndEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LOCK_SCREEN_DND_ENABLED, enabled).apply()
+    }
+
+    fun addDndMissedItem(context: Context, item: DndMissedItem) {
+        val current = loadDndMissedItems(context).toMutableList()
+        current.removeAll { it.id == item.id }
+        current.add(0, item)
+        val trimmed = current.take(MAX_DND_MISSED_ITEMS)
+        val arr = org.json.JSONArray()
+        trimmed.forEach { entry ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", entry.id)
+                    put("threadId", entry.threadId)
+                    put("type", entry.type)
+                    put("senderId", entry.senderId)
+                    put("senderName", entry.senderName)
+                    put("threadTitle", entry.threadTitle)
+                    put("previewText", entry.previewText)
+                    put("timestampMillis", entry.timestampMillis)
+                }
+            )
+        }
+        prefs(context).edit().putString(KEY_DND_MISSED_ITEMS_JSON, arr.toString()).apply()
+    }
+
+    fun loadDndMissedItems(context: Context): List<DndMissedItem> {
+        val raw = prefs(context).getString(KEY_DND_MISSED_ITEMS_JSON, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isBlank()) continue
+                    add(
+                        DndMissedItem(
+                            id = id,
+                            threadId = obj.optString("threadId"),
+                            type = obj.optString("type", DndMissedItem.TYPE_DM),
+                            senderId = obj.optString("senderId"),
+                            senderName = obj.optString("senderName"),
+                            threadTitle = obj.optString("threadTitle"),
+                            previewText = obj.optString("previewText"),
+                            timestampMillis = obj.optLong("timestampMillis", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun clearDndMissedItems(context: Context) {
+        prefs(context).edit().remove(KEY_DND_MISSED_ITEMS_JSON).apply()
     }
 
     fun getLockScreenBgPresetId(context: Context): String =
@@ -1352,6 +1432,77 @@ object DirectMessageNotificationHelper {
     val recentDmForLockScreen: StateFlow<LockScreenRecentDm?> = _recentDmForLockScreen.asStateFlow()
     private val lastSeenMessageByThreadId = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
+    private val _dndMissedSummaryToShow = MutableStateFlow<List<DndMissedItem>>(emptyList())
+    val dndMissedSummaryToShow: StateFlow<List<DndMissedItem>> = _dndMissedSummaryToShow.asStateFlow()
+
+    fun recordDndMissedItem(context: Context, item: DndMissedItem) {
+        DirectMessageNotificationPrefs.addDndMissedItem(context.applicationContext, item)
+    }
+
+    fun onDndDisabledNotifyMissed(context: Context) {
+        val appContext = context.applicationContext
+        val missed = DirectMessageNotificationPrefs.loadDndMissedItems(appContext)
+        if (missed.isEmpty()) return
+        _dndMissedSummaryToShow.value = missed
+
+        if (!hasNotificationPermission(appContext)) return
+        ensureChannel(appContext)
+
+        val dmCount = missed.count { it.type == DndMissedItem.TYPE_DM }
+        val voiceCount = missed.count { it.type == DndMissedItem.TYPE_VOICE_CALL }
+        val videoCount = missed.count { it.type == DndMissedItem.TYPE_VIDEO_CALL }
+        val summaryText = buildList {
+            if (dmCount > 0) add("$dmCount ${if (dmCount == 1) "message" else "messages"}")
+            if (voiceCount > 0) add("$voiceCount voice ${if (voiceCount == 1) "call" else "calls"}")
+            if (videoCount > 0) add("$videoCount video ${if (videoCount == 1) "call" else "calls"}")
+        }.joinToString(" · ").ifBlank { "${missed.size} missed updates" }
+
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            50_998,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle("Missed While on Do Not Disturb")
+            .setSummaryText(summaryText)
+        missed.take(5).forEach { entry ->
+            val who = entry.senderName.ifBlank { entry.threadTitle.ifBlank { "Member" } }
+            inboxStyle.addLine("$who: ${entry.previewText.take(80)}")
+        }
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("Missed While on Do Not Disturb")
+            .setContentText(summaryText)
+            .setStyle(inboxStyle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(50_998, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for post-DND missed summary", sec)
+        }
+    }
+
+    fun dismissDndMissedSummary(context: Context) {
+        val appContext = context.applicationContext
+        _dndMissedSummaryToShow.value = emptyList()
+        DirectMessageNotificationPrefs.clearDndMissedItems(appContext)
+        runCatching { NotificationManagerCompat.from(appContext).cancel(50_998) }
+    }
+
     fun ensureRecentDmLoaded(context: Context) {
         if (_recentDmForLockScreen.value == null) {
             val loaded = DirectMessageNotificationPrefs.loadLastRecentDm(context)
@@ -2032,6 +2183,7 @@ object DirectMessageNotificationHelper {
         currentUserId: String
     ) {
         if (thread.id.isBlank() || thread.voxOfficial) return
+        if (DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) return
         if (thread.lastBeepAtMillis <= 0L) return
         if (thread.lastBeepSenderId.isBlank() || thread.lastBeepSenderId == currentUserId) return
         if (thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
@@ -2279,6 +2431,44 @@ object DirectMessageNotificationHelper {
             key = msgKey
         )
         if (msgKey == lastNotified || wasDismissed) return
+
+        // While Do Not Disturb is ON, silently capture the incoming DM / missed-call log so the user
+        // receives NO notification now, and will be shown a "Missed While on DND" summary when DND turns off.
+        if (DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) {
+            val rawText = thread.lastMessageText.trim()
+            val itemType = when {
+                rawText.startsWith(DND_MISSED_VOICE_CALL_PREFIX) -> DndMissedItem.TYPE_VOICE_CALL
+                rawText.startsWith(DND_MISSED_VIDEO_CALL_PREFIX) -> DndMissedItem.TYPE_VIDEO_CALL
+                else -> DndMissedItem.TYPE_DM
+            }
+            val senderUid = thread.lastMessageSenderId
+            val baseSender = if (thread.isGroup) {
+                thread.participantNamesById[senderUid].orEmpty().ifBlank { thread.displayTitle(currentUserId) }
+            } else {
+                thread.otherName(currentUserId).ifBlank { "Member" }
+            }
+            val senderName = FriendCustomizationPrefs.resolveDisplayName(context, senderUid, baseSender)
+            val preview = when (itemType) {
+                DndMissedItem.TYPE_VOICE_CALL -> "Tried to voice call you"
+                DndMissedItem.TYPE_VIDEO_CALL -> "Tried to video call you"
+                else -> rawText.ifBlank { "Sent a message" }
+            }
+            recordDndMissedItem(
+                context = context,
+                item = DndMissedItem(
+                    id = "${thread.id}_$msgKey",
+                    threadId = thread.id,
+                    type = itemType,
+                    senderId = senderUid,
+                    senderName = senderName,
+                    threadTitle = thread.displayTitle(currentUserId).ifBlank { senderName },
+                    previewText = preview.take(180),
+                    timestampMillis = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                )
+            )
+            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
+            return
+        }
 
         val smartwatchDmEnabled = DirectMessageNotificationPrefs.isSmartwatchDmEnabled(context)
 
@@ -2767,6 +2957,28 @@ object DirectMessageNotificationHelper {
         if (prevCallId == callId) return
         notifiedVoiceCallIdByThreadId[thread.id] = callId
 
+        // While Do Not Disturb is ON, never ring, wake the screen, or show the incoming call popup —
+        // silently record it for the "Missed While on DND" window when DND turns off.
+        if (DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) {
+            val callerUid = thread.voiceCallCallerId.ifBlank { thread.otherUserId(currentUserId) }
+            val baseCallerName = thread.voiceCallCallerName.ifBlank { thread.otherName(currentUserId).ifBlank { "Caller" } }
+            val callerName = FriendCustomizationPrefs.resolveDisplayName(context, callerUid, baseCallerName)
+            recordDndMissedItem(
+                context = context,
+                item = DndMissedItem(
+                    id = "vcall_$callId",
+                    threadId = thread.id,
+                    type = DndMissedItem.TYPE_VOICE_CALL,
+                    senderId = callerUid,
+                    senderName = callerName,
+                    threadTitle = thread.displayTitle(currentUserId).ifBlank { callerName },
+                    previewText = "Tried to voice call you",
+                    timestampMillis = thread.voiceCallStartedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            )
+            return
+        }
+
         // When the app is open & unlocked, MainActivity already displays the live ringing call card
         if (isAppOpenAndUnlocked(context)) return
 
@@ -2896,6 +3108,30 @@ object DirectMessageNotificationHelper {
         if (thread.id.isBlank() || broadcasterUid.isBlank() || broadcasterUid == currentUserId) return
         if (thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
 
+        // While Do Not Disturb is ON, silently capture the missed video call and suppress alerts.
+        if (DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) {
+            val baseName = if (thread.isGroup) {
+                thread.participantNamesById[broadcasterUid].orEmpty().ifBlank { thread.displayTitle(currentUserId) }
+            } else {
+                thread.otherName(currentUserId).ifBlank { "Friend" }
+            }
+            val callerName = FriendCustomizationPrefs.resolveDisplayName(context, broadcasterUid, baseName)
+            recordDndMissedItem(
+                context = context,
+                item = DndMissedItem(
+                    id = "vid_${thread.id}_${broadcasterUid}_${System.currentTimeMillis() / 60_000L}",
+                    threadId = thread.id,
+                    type = DndMissedItem.TYPE_VIDEO_CALL,
+                    senderId = broadcasterUid,
+                    senderName = callerName,
+                    threadTitle = thread.displayTitle(currentUserId).ifBlank { callerName },
+                    previewText = "Tried to video call you",
+                    timestampMillis = System.currentTimeMillis()
+                )
+            )
+            return
+        }
+
         val readingThisChatNow = isAppOpenAndUnlocked(context) &&
             !VoxStageNotificationState.isLockScreenOpen &&
             VoxStageNotificationState.activeDmThreadId == thread.id
@@ -2965,7 +3201,7 @@ object DirectMessageNotificationHelper {
     ) {
         if (thread.id.isBlank() || peerUid.isBlank() || peerUid == currentUserId) return
         if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
-        if (thread.isPttDndEnabledFor(currentUserId)) return
+        if (thread.isPttDndEnabledFor(currentUserId) || DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) return
 
         val readingThisChatNow = isAppOpenAndUnlocked(context) &&
             !VoxStageNotificationState.isLockScreenOpen &&

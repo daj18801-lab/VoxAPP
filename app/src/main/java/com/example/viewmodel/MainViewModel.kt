@@ -26,7 +26,9 @@ import com.example.data.EmployeeRequest
 import com.example.data.EmployeeRequestCategory
 import com.example.data.EmployeeRequestStatus
 import com.example.data.Friendship
+import com.example.data.GiftReturnMode
 import com.example.data.GlobalChatNotice
+import com.example.data.utcDayKey
 import com.example.data.GlobalNoticeCategory
 import com.example.data.GlobalNoticeTarget
 import com.example.data.PerkGrant
@@ -939,7 +941,17 @@ class MainViewModel(
         // Track mutual DM Talk Streaks & complete any pending referral bonus
         viewModelScope.launch {
             LivePttSessionManager.completedPttThreadEvents.collect { threadId ->
-                repository.recordLivePttTalkStreak(threadId)
+                repository.recordLivePttTalkStreak(threadId, effectiveMyProfile().effectiveDisplayName())
+                    .onSuccess { outcome ->
+                        if (outcome != null && outcome.awardedHalfPoint) {
+                            val msg = if (outcome.convertedToFullPoint) {
+                                "${outcome.streakDays}-day DM Talk Streak! +0.5 pt rolled into +1 full VOX Point!"
+                            } else {
+                                "${outcome.streakDays}-day DM Talk Streak! +0.5 pt banked (1 DM reward slot)."
+                            }
+                            _snackbarEvents.tryEmit(msg)
+                        }
+                    }
                 repository.completeReferralBonusOnFirstPttClip(effectiveMyProfile().displayName)
                     .onSuccess { award ->
                         if (award != null) {
@@ -976,6 +988,32 @@ class MainViewModel(
                         milestoneCount = ReferralRecord.MILESTONE_25_COUNT,
                         reportFailure = false
                     )
+                }
+            }
+        }
+        // Auto-claim 7-day mutual 1:1 DM Talk Streak bonus strictly for 1 DM per user
+        viewModelScope.launch {
+            val attemptedDmRewardKeys = mutableSetOf<String>()
+            combine(directThreadsState, userProfileState) { threadsState, profileState ->
+                (threadsState as? UiState.Success)?.data.orEmpty() to (profileState as? UiState.Success)?.data
+            }.collect { (threads, profile) ->
+                if (profile == null) return@collect
+                val today = utcDayKey()
+                if (profile.lastDmStreakRewardDayKey == today) return@collect
+                val designatedId = profile.dmStreakRewardThreadId.trim()
+                val eligibleThread = threads.firstOrNull { thread ->
+                    !thread.isGroup &&
+                        !thread.voxOfficial &&
+                        thread.companyOwnerId.isBlank() &&
+                        !thread.hasAnyBlock() &&
+                        thread.talkStreakLastMutualDay == today &&
+                        thread.talkStreakCount >= 7 &&
+                        (thread.talkStreakCount % 7) == 0 &&
+                        (designatedId.isBlank() || designatedId == thread.id)
+                } ?: return@collect
+                val attemptKey = "${eligibleThread.id}:$today"
+                if (attemptedDmRewardKeys.add(attemptKey)) {
+                    checkDmStreakRewardForThread(eligibleThread)
                 }
             }
         }
@@ -3593,6 +3631,7 @@ class MainViewModel(
         preparedVideo: PreparedReelVideo,
         caption: String,
         boostToTop: Boolean,
+        editOptions: com.example.data.ReelEditOptions = com.example.data.ReelEditOptions(caption = caption),
         onUploaded: () -> Unit = {}
     ) {
         if (_isUploadingReel.value) return
@@ -3604,10 +3643,8 @@ class MainViewModel(
                 return
             }
         }
-        if (!profile.isProActive(tier)) {
-            _snackbarEvents.tryEmit("Pro Membership (\$7.99/mo) is required to upload Reels.")
-            return
-        }
+        val dailyLimit = profile.dailyReelPostLimit(tier)
+        val tierLabel = profile.reelTierLabel(tier)
         viewModelScope.launch {
             _isUploadingReel.value = true
             repository.createReelWithChunks(
@@ -3616,18 +3653,23 @@ class MainViewModel(
                 authorColorHex = profile.avatarColorHex,
                 authorPhotoBase64 = profile.photoBase64,
                 authorTier = tier,
-                caption = caption,
+                caption = editOptions.caption.ifBlank { caption },
                 durationSec = preparedVideo.durationSec,
                 thumbnailBase64 = preparedVideo.thumbnailBase64,
                 chunksBase64 = preparedVideo.chunksBase64,
-                boostToTop = boostToTop
+                boostToTop = boostToTop,
+                mediaType = preparedVideo.mediaType,
+                mimeType = preparedVideo.mimeType,
+                editOptions = editOptions,
+                dailyLimitOverride = dailyLimit,
+                tierLabelOverride = tierLabel
             ).onSuccess {
                 _isUploadingReel.value = false
                 _snackbarEvents.tryEmit(
                     when {
-                        boostToTop && tier.isStaff() -> "Reel uploaded & boosted to top! (Free Staff Perk)"
-                        boostToTop -> "Reel uploaded & boosted to top for \$5!"
-                        else -> "Reel uploaded!"
+                        boostToTop && tier.isStaff() -> "Reel posted & promoted to Top 10 Reels! (Free Staff Perk)"
+                        boostToTop -> "Reel posted & promoted to Top 10 Reels for 24h! (-5 pts)"
+                        else -> "Reel posted!"
                     }
                 )
                 onUploaded()
@@ -3646,7 +3688,7 @@ class MainViewModel(
         val caps = staffCapabilities.value
         val currentPoints = (userProfileState.value as? UiState.Success)?.data?.pointsBalance ?: 0L
         if (!caps.isStaff && currentPoints < Reel.BOOST_PRICE_POINTS) {
-            _snackbarEvents.tryEmit("You need 5 points (\$5) to push this Reel to the top.")
+            _snackbarEvents.tryEmit("You need 5 points (\$5) to promote this Reel to Top 10.")
             onInsufficientPoints()
             return
         }
@@ -3659,12 +3701,12 @@ class MainViewModel(
             ).onSuccess {
                 _isProcessingWallet.value = false
                 _snackbarEvents.tryEmit(
-                    if (caps.isStaff) "Reel boosted to the top of Reels for 24h! (Free Staff Perk)"
-                    else "Reel boosted to the top of Reels for 24h! (-5 pts)"
+                    if (caps.isStaff) "Reel promoted to Top 10 Reels for 24h! (Free Staff Perk)"
+                    else "Reel promoted to Top 10 Reels for 24h! (-5 pts)"
                 )
             }.onFailure { err ->
                 _isProcessingWallet.value = false
-                _snackbarEvents.tryEmit(err.message ?: "Could not boost Reel")
+                _snackbarEvents.tryEmit(err.message ?: "Could not promote Reel")
             }
         }
     }
@@ -3674,6 +3716,35 @@ class MainViewModel(
             repository.toggleLikeReel(reel)
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update like")
+                }
+        }
+    }
+
+    fun toggleSaveReel(reel: Reel) {
+        viewModelScope.launch {
+            repository.toggleSaveReel(reel)
+                .onSuccess { nowSaved ->
+                    _snackbarEvents.tryEmit(if (nowSaved) "Reel saved!" else "Removed from Saved Reels.")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update saved state")
+                }
+        }
+    }
+
+    fun updateReel(
+        reel: Reel,
+        editOptions: com.example.data.ReelEditOptions,
+        onUpdated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.updateReel(reel, editOptions)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Reel updated!")
+                    onUpdated()
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update Reel")
                 }
         }
     }
@@ -4627,6 +4698,76 @@ class MainViewModel(
                 onIssued()
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not issue refund")
+            }
+        }
+    }
+
+    fun reverseUserGiftToSender(
+        transaction: PointTransaction,
+        returnMode: GiftReturnMode,
+        reason: String,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only App Admins and Support Staff can return user gifts.")
+            onFinished(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.reverseUserGiftToSender(
+                tx = transaction,
+                returnMode = returnMode,
+                reason = reason,
+                adminName = effectiveMyProfile().effectiveDisplayName(),
+                adminTier = caps.tier
+            ).onSuccess { summary ->
+                _snackbarEvents.tryEmit(summary)
+                onFinished(true)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not return gift to sender")
+                onFinished(false)
+            }
+        }
+    }
+
+    fun setDmStreakRewardThread(
+        threadId: String,
+        partnerName: String
+    ) {
+        viewModelScope.launch {
+            repository.setDmStreakRewardThread(threadId)
+                .onSuccess {
+                    val label = partnerName.trim().ifBlank { "this DM" }
+                    _snackbarEvents.tryEmit("DM streak reward points are now linked to $label (1 DM limit).")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update your streak reward DM")
+                }
+        }
+    }
+
+    fun checkDmStreakRewardForThread(thread: DirectThread) {
+        if (thread.isGroup || thread.voxOfficial || thread.companyOwnerId.isNotBlank()) return
+        val streak = thread.talkStreakCount
+        if (streak < 7 || (streak % 7) != 0) return
+        val me = effectiveMyProfile()
+        val designated = me.dmStreakRewardThreadId.trim()
+        if (designated.isNotBlank() && designated != thread.id) return
+        viewModelScope.launch {
+            repository.claimDmStreakRewardIfEligible(
+                threadId = thread.id,
+                streakDays = streak,
+                buyerName = me.effectiveDisplayName()
+            ).onSuccess { outcome ->
+                if (outcome.awardedHalfPoint) {
+                    val msg = if (outcome.convertedToFullPoint) {
+                        "${outcome.streakDays}-day DM Talk Streak! +0.5 pt rolled into +1 full VOX Point!"
+                    } else {
+                        "${outcome.streakDays}-day DM Talk Streak! +0.5 pt banked (1 DM reward slot)."
+                    }
+                    _snackbarEvents.tryEmit(msg)
+                }
             }
         }
     }

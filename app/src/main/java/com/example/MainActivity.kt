@@ -35,6 +35,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -75,6 +76,8 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Call
@@ -92,6 +95,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhonelinkRing
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Warning
 import com.example.ui.theme.ModAmber
@@ -194,6 +198,7 @@ import com.example.data.RoomVisibility
 import com.example.data.ProfilePost
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
+import com.example.data.Reel
 import com.example.data.ReferralRecord
 import com.example.data.SpotlightFrameColor
 import com.example.data.UserSex
@@ -211,8 +216,10 @@ import com.example.media.CallRingtoneEngine
 import com.example.media.FloatingVideoSourceType
 import com.example.media.GlobalFloatingVideoManager
 import com.example.media.LivePttSessionManager
+import com.example.media.PreparedReelVideo
 import com.example.media.PrivateCallForegroundService
 import com.example.media.PrivateVoiceCallSessionManager
+import com.example.media.ReelVideoHelper
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.DirectMessageSyncWorker
@@ -223,6 +230,7 @@ import com.example.ui.components.SuspendedAccountLoginPopup
 import com.example.security.MessageSpamTracker
 import com.example.ui.components.ActiveSessionPillKind
 import com.example.ui.components.AddUserToDirectThreadDialog
+import com.example.ui.components.CreateReelChooserDialog
 import com.example.ui.components.FeatureRestrictedPlaceholder
 import com.example.ui.components.FloatingPttOverlayBubble
 import com.example.ui.components.FloatingResizableCameraWindow
@@ -256,6 +264,8 @@ import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
 import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.ProfileViewRecorder
+import com.example.ui.components.ReelCameraRecorderDialog
+import com.example.ui.components.ReelStudioEditorDialog
 import com.example.ui.components.StaffUserQuickControlsDialogHost
 import com.example.ui.components.ThemedInAppNotificationDialog
 import com.example.ui.components.TopSnackbarOverlay
@@ -276,12 +286,14 @@ import com.example.ui.screens.EmployeeWorkHubScreen
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.LobbyScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ReelsScreen
 import com.example.ui.screens.RoomScreen
 import com.example.ui.screens.SafetyScreen
 import com.example.ui.screens.UserProfileScreen
 import com.example.ui.screens.TrialVoxStageApp
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoxStageTheme
 import com.example.viewmodel.DirectChatViewModel
 import com.example.viewmodel.DmVideoJoinMode
@@ -294,6 +306,7 @@ import com.example.viewmodel.UserProfileViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import java.util.Calendar
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -328,6 +341,7 @@ private data class TopDestination(
 private val topDestinations = listOf(
     TopDestination(ROUTE_CHATS, "Chats", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
     TopDestination(ROUTE_DISCOVER_USERS, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover_users"),
+    TopDestination(ROUTE_REELS, "Reels", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_reels"),
     TopDestination(ROUTE_DISCOVER, "Rooms", Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq, "nav_discover"),
     TopDestination(ROUTE_PROFILE, "Profile", Icons.Rounded.Person, Icons.Outlined.PersonOutline, "nav_profile")
 )
@@ -436,14 +450,15 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         val session = GlobalFloatingVideoManager.activeSession.value ?: return false
-        val canFlip = session.isSelf ||
+        val canFlip = session.includesSelf ||
             (session.sourceType == FloatingVideoSourceType.DM && PrivateVoiceCallSessionManager.isCamActive.value) ||
             (session.sourceType == FloatingVideoSourceType.ROOM && ActiveRoomSessionManager.isForegroundRoomCamActive.value)
         return runCatching {
             enterPictureInPictureMode(
                 buildFloatingVideoPipParams(
                     hasActiveFloatingVideo = true,
-                    showFlipAction = canFlip
+                    showFlipAction = canFlip,
+                    isMultiCamera = session.isMultiCamera
                 )
             )
         }.getOrDefault(false)
@@ -451,10 +466,11 @@ class MainActivity : ComponentActivity() {
 
     private fun buildFloatingVideoPipParams(
         hasActiveFloatingVideo: Boolean,
-        showFlipAction: Boolean
+        showFlipAction: Boolean,
+        isMultiCamera: Boolean = GlobalFloatingVideoManager.activeSession.value?.isMultiCamera == true
     ): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(3, 4))
+            .setAspectRatio(if (isMultiCamera) Rational(1, 1) else Rational(3, 4))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(hasActiveFloatingVideo)
             builder.setSeamlessResizeEnabled(true)
@@ -1188,8 +1204,13 @@ private fun AuthenticatedVoxStageApp(
     val realUserProfile = (realUserProfileState as? UiState.Success)?.data
     val userProfile = (userProfileState as? UiState.Success)?.data
     val isSubAccount = false
-    val isDndActive = userProfile?.doNotDisturb == true
+    val isLockScreenDndOn by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
+    val isDndActive = (userProfile?.doNotDisturb == true) || isLockScreenDndOn
     val latestIsDndActive by rememberUpdatedState(isDndActive)
+    val handleToggleDoNotDisturb: (Boolean) -> Unit = { enabled ->
+        mainViewModel.setDoNotDisturb(enabled)
+        LivePttSessionManager.setLockScreenDndEnabled(context, enabled)
+    }
     val allDirectThreads = remember(directThreadsState) {
         (directThreadsState as? UiState.Success)?.data.orEmpty()
     }
@@ -1252,6 +1273,24 @@ private fun AuthenticatedVoxStageApp(
     var addUserToPttThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
     var addUserToVoiceCallThreadTarget by remember(currentUserId) { mutableStateOf<DirectThread?>(null) }
     var showAgeVerificationDialog by remember(currentUserId) { mutableStateOf(false) }
+    val reelsState by mainViewModel.reelsState.collectAsStateWithLifecycle()
+    val isUploadingReel by mainViewModel.isUploadingReel.collectAsStateWithLifecycle()
+    var pendingOpenReelId by remember(currentUserId) { mutableStateOf<String?>(null) }
+    var showCreateReelChooser by remember(currentUserId) { mutableStateOf(false) }
+    var showReelCameraRecorder by remember(currentUserId) { mutableStateOf(false) }
+    var pendingCreateReelMedia by remember(currentUserId) { mutableStateOf<PreparedReelVideo?>(null) }
+    var isPreparingReelMedia by remember(currentUserId) { mutableStateOf(false) }
+    val myReelsPostedTodayCount = remember(reelsState, currentUserId) {
+        val startOfTodayMs = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        (reelsState as? UiState.Success)?.data.orEmpty().count { reel ->
+            reel.authorId == currentUserId && (reel.createdAt?.toDate()?.time ?: 0L) >= startOfTodayMs
+        }
+    }
     val isNewAccountSession by mainViewModel.isNewAccountSession.collectAsStateWithLifecycle()
     var dismissedQuickPermissionsThisSession by remember(currentUserId) { mutableStateOf(false) }
     var showNewUserPermissionsSetup by remember(currentUserId) {
@@ -1584,10 +1623,47 @@ private fun AuthenticatedVoxStageApp(
         ROUTE_CHATS,
         ROUTE_WORK_HUB,
         ROUTE_DISCOVER_USERS,
+        ROUTE_REELS,
         ROUTE_FRIENDS,
         ROUTE_DISCOVER,
         ROUTE_PROFILE
     ) || (isBusinessAccount && currentRoute == ROUTE_COMPANY_TEAM)
+
+    val reelVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isPreparingReelMedia = true
+            scope.launch {
+                val result = ReelVideoHelper.prepareVideoForUpload(context, uri)
+                isPreparingReelMedia = false
+                result.onSuccess { prepared ->
+                    showCreateReelChooser = false
+                    pendingCreateReelMedia = prepared
+                }.onFailure { err ->
+                    snackbarHostState.showTopMessage(err.message ?: "Could not load video Reel.")
+                }
+            }
+        }
+    }
+
+    val reelPhotosPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(Reel.MAX_PHOTO_SLIDES)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            isPreparingReelMedia = true
+            scope.launch {
+                val result = ReelVideoHelper.preparePhotoReelForUpload(context, uris)
+                isPreparingReelMedia = false
+                result.onSuccess { prepared ->
+                    showCreateReelChooser = false
+                    pendingCreateReelMedia = prepared
+                }.onFailure { err ->
+                    snackbarHostState.showTopMessage(err.message ?: "Could not prepare picture Reel.")
+                }
+            }
+        }
+    }
 
     val topTabHistory = remember { mutableStateListOf<String>() }
 
@@ -1970,6 +2046,7 @@ private fun AuthenticatedVoxStageApp(
                 "$name's Profile" to NavOriginIcon.PROFILE
             }
             ROUTE_DISCOVER_USERS -> "Discover" to NavOriginIcon.DISCOVER
+            ROUTE_REELS -> "Reels" to NavOriginIcon.DISCOVER
             ROUTE_FRIENDS -> "Friends" to NavOriginIcon.FRIENDS
             ROUTE_DISCOVER -> "Rooms" to NavOriginIcon.ROOMS
             ROUTE_PROFILE -> "My Profile" to NavOriginIcon.PROFILE
@@ -2024,6 +2101,7 @@ private fun AuthenticatedVoxStageApp(
             if (recordHistory && prevRoute != null && prevRoute in setOf(
                     ROUTE_CHATS,
                     ROUTE_DISCOVER_USERS,
+                    ROUTE_REELS,
                     ROUTE_FRIENDS,
                     ROUTE_DISCOVER,
                     ROUTE_PROFILE,
@@ -2544,9 +2622,10 @@ private fun AuthenticatedVoxStageApp(
         nowClockMs,
         isSuspendedNow,
         isCompanySubAccountLockedOut,
-        isClearingOnLogin
+        isClearingOnLogin,
+        isDndActive
     ) {
-        if (isClearingOnLogin || isSuspendedNow || isCompanySubAccountLockedOut) {
+        if (isClearingOnLogin || isSuspendedNow || isCompanySubAccountLockedOut || isDndActive) {
             null
         } else {
             allDirectThreads.firstOrNull { thread ->
@@ -2709,12 +2788,14 @@ private fun AuthenticatedVoxStageApp(
         isAnyPrivateCamActive,
         isAnyPrivateSessionConnected,
         globalFloatingVideoForWakeLock,
-        pendingExternalVideoJoinState
+        pendingExternalVideoJoinState,
+        isDndActive
     ) {
         if (isClearingOnLogin ||
             isSuspendedNow ||
             isReturningDeviceFlagged ||
             isCompanySubAccountLockedOut ||
+            isDndActive ||
             incomingVoiceCallThread != null ||
             isLockScreenOpen ||
             pendingExternalVideoJoinState != null
@@ -3285,14 +3366,23 @@ private fun AuthenticatedVoxStageApp(
         }
     }
 
-    val liveDisplayNamesByUserId = remember(directoryEntries, userProfile, allUsers) {
+    val liveDisplayNamesByUserId = remember(
+        directoryEntries,
+        realUserProfile,
+        userProfile,
+        allUsers,
+        realStaffCapabilities.tier
+    ) {
         com.example.data.LiveDisplayNameRegistry.updateFromDirectory(
             directoryEntries = directoryEntries,
-            currentUserProfile = userProfile,
-            allUsers = allUsers
+            currentUserProfile = realUserProfile ?: userProfile,
+            allUsers = allUsers,
+            currentUserRealTier = realStaffCapabilities.tier
         )
         com.example.data.LiveDisplayNameRegistry.namesFlow.value
     }
+    val disguisedAdminUserIds by com.example.data.LiveDisplayNameRegistry.disguisedAdminIdsFlow.collectAsStateWithLifecycle()
+    val effectiveStaffTiersByUserId by com.example.data.LiveDisplayNameRegistry.effectiveTiersFlow.collectAsStateWithLifecycle()
 
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
@@ -3301,6 +3391,8 @@ private fun AuthenticatedVoxStageApp(
         LocalOpenReportedUserIds provides openReportedUserIds,
         LocalOpenSafetyReportsByUserId provides openSafetyReportsByUserId,
         com.example.ui.components.LocalLiveDisplayNamesByUserId provides liveDisplayNamesByUserId,
+        com.example.ui.components.LocalDisguisedAdminUserIds provides disguisedAdminUserIds,
+        com.example.ui.components.LocalEffectiveStaffTiersByUserId provides effectiveStaffTiersByUserId,
         LocalSpotlightFrameByUserId provides activeSpotlightFramesByUserId,
         LocalCustomNameColors provides customNameColorsByUserId,
         LocalVipBadgeUserIds provides vipBadgeUserIds,
@@ -3377,6 +3469,8 @@ private fun AuthenticatedVoxStageApp(
                     }
                 }
                 val visibleStandardTopDestinations = activeNavDestinations
+                val showCreateReelNavButton = !isSubAccount && !isBusinessAccount
+                val createReelInsertIndex = activeNavDestinations.size / 2
 
                 // If the user is currently viewing a tab that Admin hid, redirect to the first visible tab.
                 LaunchedEffect(currentRoute, visibleStandardTopDestinations, isSubAccount, isBusinessAccount) {
@@ -3425,7 +3519,18 @@ private fun AuthenticatedVoxStageApp(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    activeNavDestinations.forEach { dest ->
+                                    activeNavDestinations.forEachIndexed { index, dest ->
+                                        if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                            Box(
+                                                modifier = Modifier.weight(1f),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CenterCreateReelNavButton(
+                                                    onClick = { showCreateReelChooser = true },
+                                                    compact = true
+                                                )
+                                            }
+                                        }
                                         val selected = isNavDestSelected(dest)
                                         val badgeCount = navBadgeCountFor(dest)
                                         Surface(
@@ -3520,7 +3625,17 @@ private fun AuthenticatedVoxStageApp(
                                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                activeNavDestinations.forEach { dest ->
+                                                activeNavDestinations.forEachIndexed { index, dest ->
+                                                    if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                        Box(
+                                                            modifier = Modifier.weight(1f),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CenterCreateReelNavButton(
+                                                                onClick = { showCreateReelChooser = true }
+                                                            )
+                                                        }
+                                                    }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
                                                     Surface(
@@ -3609,7 +3724,17 @@ private fun AuthenticatedVoxStageApp(
                                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                activeNavDestinations.forEach { dest ->
+                                                activeNavDestinations.forEachIndexed { index, dest ->
+                                                    if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                        Box(
+                                                            modifier = Modifier.weight(1f),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CenterCreateReelNavButton(
+                                                                onClick = { showCreateReelChooser = true }
+                                                            )
+                                                        }
+                                                    }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
                                                     Box(
@@ -3704,7 +3829,18 @@ private fun AuthenticatedVoxStageApp(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                activeNavDestinations.forEach { dest ->
+                                                activeNavDestinations.forEachIndexed { index, dest ->
+                                                    if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                        Box(
+                                                            modifier = Modifier.weight(0.9f),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CenterCreateReelNavButton(
+                                                                onClick = { showCreateReelChooser = true },
+                                                                compact = true
+                                                            )
+                                                        }
+                                                    }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
                                                     val selectedWeight = if (activeNavDestinations.size >= 5) 1.85f else 1.65f
@@ -3796,7 +3932,17 @@ private fun AuthenticatedVoxStageApp(
                                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                activeNavDestinations.forEach { dest ->
+                                                activeNavDestinations.forEachIndexed { index, dest ->
+                                                    if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                        Box(
+                                                            modifier = Modifier.weight(1f),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CenterCreateReelNavButton(
+                                                                onClick = { showCreateReelChooser = true }
+                                                            )
+                                                        }
+                                                    }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
                                                     Column(
@@ -3883,7 +4029,19 @@ private fun AuthenticatedVoxStageApp(
                                             containerColor = MaterialTheme.colorScheme.surface,
                                             tonalElevation = 4.dp
                                         ) {
-                                            activeNavDestinations.forEach { dest ->
+                                            activeNavDestinations.forEachIndexed { index, dest ->
+                                                if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 56.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        CenterCreateReelNavButton(
+                                                            onClick = { showCreateReelChooser = true }
+                                                        )
+                                                    }
+                                                }
                                                 val selected = isNavDestSelected(dest)
                                                 val badgeCount = navBadgeCountFor(dest)
                                                 NavigationBarItem(
@@ -3961,7 +4119,17 @@ private fun AuthenticatedVoxStageApp(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier.testTag("side_rail_nav_bar")
                                 ) {
-                                    activeNavDestinations.forEach { dest ->
+                                    activeNavDestinations.forEachIndexed { index, dest ->
+                                        if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CenterCreateReelNavButton(
+                                                    onClick = { showCreateReelChooser = true }
+                                                )
+                                            }
+                                        }
                                         val selected = isNavDestSelected(dest)
                                         val badgeCount = navBadgeCountFor(dest)
                                         NavigationRailItem(
@@ -4010,6 +4178,11 @@ private fun AuthenticatedVoxStageApp(
                                     badgeCountFor = ::navBadgeCountFor,
                                     onSelect = { navigateToTopTab(it.route) },
                                     dividerOnEnd = true,
+                                    onCreateReel = if (showCreateReelNavButton) {
+                                        { showCreateReelChooser = true }
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier.testTag("side_rail_nav_bar")
                                 )
                             }
@@ -4078,7 +4251,7 @@ private fun AuthenticatedVoxStageApp(
                                             navigateForward(ROUTE_COMPANY_TEAM)
                                         },
                                         onOpenWorkHub = { navigateToTopTab(ROUTE_WORK_HUB) },
-                                        onToggleDnd = mainViewModel::setDoNotDisturb,
+                                        onToggleDnd = handleToggleDoNotDisturb,
                                         onAddUserToThread = { thread, candidate ->
                                             mainViewModel.addUserToPrivateChat(thread, candidate) { newTid ->
                                                 navigateForward("dm/$newTid")
@@ -4280,7 +4453,7 @@ private fun AuthenticatedVoxStageApp(
                                         companyThread = companyThread,
                                         incomingWorkOrders = incomingWorkOrders,
                                         myRequests = myEmployeeRequests,
-                                        onToggleDnd = mainViewModel::setDoNotDisturb,
+                                        onToggleDnd = handleToggleDoNotDisturb,
                                         onOpenCompanyDm = {
                                             val tid = effectiveProfile.companyThreadId
                                             if (tid.isNotBlank()) {
@@ -4383,17 +4556,35 @@ private fun AuthenticatedVoxStageApp(
                                 }
 
                                 composable(ROUTE_REELS) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        FeatureRestrictedPlaceholder(
-                                            featureTitle = "Reels Removed",
-                                            notice = "Reels have been removed from VOX.",
-                                            isPermanent = true,
-                                            testTagName = "reels_removed_placeholder"
-                                        )
-                                    }
+                                    ReelsScreen(
+                                        reelsState = reelsState,
+                                        currentUserId = currentUserId,
+                                        myProfile = userProfile ?: UserProfile(userId = currentUserId),
+                                        staffCapabilities = staffCapabilities,
+                                        isUploadingReel = isUploadingReel,
+                                        initialReelId = pendingOpenReelId,
+                                        onConsumedInitialReelId = { pendingOpenReelId = null },
+                                        blockedUserIds = userProfile?.blockedUserIds.orEmpty().toSet(),
+                                        onOpenCreateReel = { showCreateReelChooser = true },
+                                        onLoadReelChunks = mainViewModel::loadReelChunks,
+                                        onToggleLikeReel = mainViewModel::toggleLikeReel,
+                                        onToggleSaveReel = mainViewModel::toggleSaveReel,
+                                        onUpdateReel = mainViewModel::updateReel,
+                                        onBoostReel = { reel, onInsufficient ->
+                                            if (requireAge13ForPurchase()) {
+                                                mainViewModel.boostReelToTop(reel, onInsufficient)
+                                            }
+                                        },
+                                        onDeleteReel = mainViewModel::deleteReel,
+                                        onObserveReelComments = mainViewModel::observeReelComments,
+                                        onAddReelComment = mainViewModel::addReelComment,
+                                        onDeleteReelComment = mainViewModel::deleteReelComment,
+                                        onIncrementReelShareCount = mainViewModel::incrementReelShareCount,
+                                        onOpenUserProfile = ::openUserProfile,
+                                        onOpenBuyPoints = ::openProfileBuyPoints,
+                                        safetyBadgeCount = safetyBadgeCount,
+                                        onOpenSafety = ::openSafetyCenter
+                                    )
                                 }
 
                                 composable(ROUTE_DISCOVER_USERS) {
@@ -4517,7 +4708,20 @@ private fun AuthenticatedVoxStageApp(
                                             notifViewerPost = post
                                         },
                                         canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
-                                        onNavigateBackTab = { stepBackTopTab() }
+                                        onNavigateBackTab = { stepBackTopTab() },
+                                        reelsState = reelsState,
+                                        onOpenReelInFeed = { reelId ->
+                                            pendingOpenReelId = reelId
+                                            navigateToTopTab(ROUTE_REELS)
+                                        },
+                                        onToggleLikeReel = mainViewModel::toggleLikeReel,
+                                        onToggleSaveReel = mainViewModel::toggleSaveReel,
+                                        onBoostReel = { reel, onInsufficient ->
+                                            if (requireAge13ForPurchase()) {
+                                                mainViewModel.boostReelToTop(reel, onInsufficient)
+                                            }
+                                        },
+                                        onOpenCreateReel = { showCreateReelChooser = true }
                                     )
                                 }
 
@@ -4932,6 +5136,14 @@ private fun AuthenticatedVoxStageApp(
                                                 onIssued = onIssued
                                             )
                                         },
+                                        onReverseUserGift = { tx, mode, reason, onFinished ->
+                                            mainViewModel.reverseUserGiftToSender(
+                                                transaction = tx,
+                                                returnMode = mode,
+                                                reason = reason,
+                                                onFinished = onFinished
+                                            )
+                                        },
                                         onAcknowledgeRefundReport = mainViewModel::acknowledgeRefundReport,
                                         onMarkAdminNotificationRead = mainViewModel::markAdminNotificationRead,
                                         onResolveDmHelpNotification = mainViewModel::resolveDmHelpNotification,
@@ -5128,7 +5340,7 @@ private fun AuthenticatedVoxStageApp(
                                             },
                                             onOpenUserProfile = ::openUserProfile,
                                             onOpenBuyPoints = ::openProfileBuyPoints,
-                                            onToggleDnd = mainViewModel::setDoNotDisturb,
+                                            onToggleDnd = handleToggleDoNotDisturb,
                                             onOpenWorkHub = { navigateToTopTab(ROUTE_WORK_HUB) },
                                             onOpenCompanyConsole = {},
                                             myCompanySubAccount = null,
@@ -5348,8 +5560,123 @@ private fun AuthenticatedVoxStageApp(
                                 badgeCountFor = ::navBadgeCountFor,
                                 onSelect = { navigateToTopTab(it.route) },
                                 dividerOnEnd = false,
+                                onCreateReel = if (showCreateReelNavButton) {
+                                    { showCreateReelChooser = true }
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier.testTag("right_side_rail_nav_bar")
                             )
+                        }
+                    }
+                }
+
+                if (showCreateReelChooser && showCreateReelNavButton) {
+                    val reelProfile = userProfile ?: UserProfile(userId = currentUserId)
+                    CreateReelChooserDialog(
+                        postedTodayCount = myReelsPostedTodayCount,
+                        dailyLimit = reelProfile.dailyReelPostLimit(staffCapabilities.tier),
+                        tierLabel = reelProfile.reelTierLabel(staffCapabilities.tier),
+                        isPreparingMedia = isPreparingReelMedia,
+                        onDismiss = { showCreateReelChooser = false },
+                        onRecordReel = {
+                            showCreateReelChooser = false
+                            showReelCameraRecorder = true
+                        },
+                        onUploadVideoReel = {
+                            reelVideoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        onCreatePhotoReel = {
+                            reelPhotosPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onOpenUpgrade = ::openProfileBuyPoints
+                    )
+                }
+
+                if (showReelCameraRecorder && showCreateReelNavButton) {
+                    ReelCameraRecorderDialog(
+                        onDismiss = { showReelCameraRecorder = false },
+                        onVideoRecorded = { recordedFile ->
+                            showReelCameraRecorder = false
+                            isPreparingReelMedia = true
+                            scope.launch {
+                                val result = ReelVideoHelper.prepareRecordedVideoFileForUpload(context, recordedFile)
+                                isPreparingReelMedia = false
+                                result.onSuccess { prepared ->
+                                    pendingCreateReelMedia = prepared
+                                }.onFailure { err ->
+                                    snackbarHostState.showTopMessage(err.message ?: "Could not prepare recorded Reel.")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                val createReelMedia = pendingCreateReelMedia
+                if (createReelMedia != null && showCreateReelNavButton) {
+                    ReelStudioEditorDialog(
+                        isEditMode = false,
+                        mediaType = createReelMedia.mediaType,
+                        durationSec = createReelMedia.durationSec,
+                        previewThumbnailBase64 = createReelMedia.thumbnailBase64,
+                        photoSlideFramesBase64 = if (createReelMedia.mediaType.equals(Reel.MEDIA_TYPE_PHOTO, ignoreCase = true)) {
+                            createReelMedia.chunksBase64
+                        } else {
+                            emptyList()
+                        },
+                        pointsBalance = (userProfile?.pointsBalance ?: 0L).toInt(),
+                        isStaff = staffCapabilities.isStaff,
+                        isSubmitting = isUploadingReel,
+                        onDismiss = {
+                            if (!isUploadingReel) pendingCreateReelMedia = null
+                        },
+                        onSubmit = { editOptions, boostNow ->
+                            if (boostNow && !requireAge13ForPurchase()) return@ReelStudioEditorDialog
+                            mainViewModel.uploadReel(
+                                preparedVideo = createReelMedia,
+                                caption = editOptions.caption,
+                                boostToTop = boostNow,
+                                editOptions = editOptions,
+                                onUploaded = {
+                                    pendingCreateReelMedia = null
+                                    navigateToTopTab(ROUTE_REELS)
+                                }
+                            )
+                        }
+                    )
+                }
+
+                if (isPreparingReelMedia && !showCreateReelChooser) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 8.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp
+                                )
+                                Text(
+                                    text = "Preparing your Reel...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -6368,32 +6695,46 @@ private fun AuthenticatedVoxStageApp(
                         FloatingVideoSourceType.DM -> dmLocalVideoTrack
                         FloatingVideoSourceType.ROOM -> roomLocalVideoTrack
                     }
-                    val currentRemoteTrack = when (activeFloatingVideo.sourceType) {
-                        FloatingVideoSourceType.DM -> GlobalFloatingVideoManager.matchRemoteVideoTrack(
-                            session = activeFloatingVideo,
-                            remoteTracks = dmRemoteVideoTracks,
-                            remoteStreams = dmRemoteVideoStreams
-                        )
-                        FloatingVideoSourceType.ROOM -> GlobalFloatingVideoManager.matchRemoteVideoTrack(
-                            session = activeFloatingVideo,
-                            remoteTracks = roomRemoteVideoTracks,
-                            remoteStreams = roomRemoteVideoStreams
-                        )
-                    }
 
                     if (liveKitRoom != null) {
-                        val floatingEntry = RoomVideoStreamEntry(
-                            userId = activeFloatingVideo.targetUserId,
-                            displayName = activeFloatingVideo.displayName,
-                            avatarColorHex = activeFloatingVideo.avatarColorHex,
-                            staffTier = activeFloatingVideo.staffTier,
-                            isSelf = activeFloatingVideo.isSelf,
-                            mirror = activeFloatingVideo.isSelf && activeFloatingVideo.useFrontCamera,
-                            localTrack = if (activeFloatingVideo.isSelf) currentLocalTrack else null,
-                            remoteTrack = if (activeFloatingVideo.isSelf) null else currentRemoteTrack,
-                            isMicActive = if (activeFloatingVideo.sourceType == FloatingVideoSourceType.DM) dmMicActive else false
-                        )
-                        val selfPipEntry = if (!activeFloatingVideo.isSelf && currentLocalTrack != null) {
+                        val rawFloatingEntries = activeFloatingVideo.effectiveEntries()
+                        val allowSingleRemoteFallback = rawFloatingEntries.count { !it.isSelf } <= 1
+                        val floatingEntries = rawFloatingEntries.map { camEntry ->
+                            val matchedRemoteTrack = if (camEntry.isSelf) {
+                                null
+                            } else {
+                                when (activeFloatingVideo.sourceType) {
+                                    FloatingVideoSourceType.DM -> GlobalFloatingVideoManager.matchRemoteVideoTrackForEntry(
+                                        entry = camEntry,
+                                        viewerUserId = activeFloatingVideo.viewerUserId,
+                                        sourceType = FloatingVideoSourceType.DM,
+                                        remoteTracks = dmRemoteVideoTracks,
+                                        remoteStreams = dmRemoteVideoStreams,
+                                        allowSingleFallback = allowSingleRemoteFallback
+                                    )
+                                    FloatingVideoSourceType.ROOM -> GlobalFloatingVideoManager.matchRemoteVideoTrackForEntry(
+                                        entry = camEntry,
+                                        viewerUserId = activeFloatingVideo.viewerUserId,
+                                        sourceType = FloatingVideoSourceType.ROOM,
+                                        remoteTracks = roomRemoteVideoTracks,
+                                        remoteStreams = roomRemoteVideoStreams,
+                                        allowSingleFallback = allowSingleRemoteFallback
+                                    )
+                                }
+                            }
+                            RoomVideoStreamEntry(
+                                userId = camEntry.userId,
+                                displayName = camEntry.displayName,
+                                avatarColorHex = camEntry.avatarColorHex,
+                                staffTier = camEntry.staffTier,
+                                isSelf = camEntry.isSelf,
+                                mirror = camEntry.isSelf && activeFloatingVideo.useFrontCamera,
+                                localTrack = if (camEntry.isSelf) currentLocalTrack else null,
+                                remoteTrack = matchedRemoteTrack,
+                                isMicActive = if (activeFloatingVideo.sourceType == FloatingVideoSourceType.DM) dmMicActive else false
+                            )
+                        }
+                        val selfPipEntry = if (floatingEntries.size == 1 && !floatingEntries.first().isSelf && currentLocalTrack != null) {
                             RoomVideoStreamEntry(
                                 userId = currentUserId,
                                 displayName = userProfile?.displayName ?: "You",
@@ -6413,41 +6754,53 @@ private fun AuthenticatedVoxStageApp(
                             else -> currentRoute
                         }
 
-                        if (isInPipMode) {
-                            PipFullBleedFloatingVideoOverlay(
-                                entry = floatingEntry,
-                                liveKitRoom = liveKitRoom,
-                                selfPreviewEntry = selfPipEntry,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            FloatingResizableCameraWindow(
-                                entry = floatingEntry,
-                                liveKitRoom = liveKitRoom,
-                                liveAmplitude = 0.45f,
-                                selfPreviewEntry = selfPipEntry,
-                                onFlipCamera = { GlobalFloatingVideoManager.flipCamera(context) },
-                                onDockBackToStage = {
-                                    GlobalFloatingVideoManager.dockBackToChat { targetRoute ->
-                                        navController.navigate(targetRoute) {
-                                            launchSingleTop = true
+                        if (floatingEntries.isNotEmpty()) {
+                            if (isInPipMode) {
+                                PipFullBleedFloatingVideoOverlay(
+                                    entries = floatingEntries,
+                                    liveKitRoom = liveKitRoom,
+                                    selfPreviewEntry = selfPipEntry,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                com.example.ui.components.FloatingResizableMultiCameraWindow(
+                                    entries = floatingEntries,
+                                    windowKey = "${activeFloatingVideo.sourceType.name}_${activeFloatingVideo.sourceId}",
+                                    liveKitRoom = liveKitRoom,
+                                    liveAmplitude = 0.45f,
+                                    selfPreviewEntry = selfPipEntry,
+                                    onFlipCamera = { GlobalFloatingVideoManager.flipCamera(context) },
+                                    onDockBackToStage = {
+                                        GlobalFloatingVideoManager.dockBackToChat { targetRoute ->
+                                            navController.navigate(targetRoute) {
+                                                launchSingleTop = true
+                                            }
                                         }
-                                    }
-                                },
-                                onClose = {
-                                    GlobalFloatingVideoManager.closeFloatingAndEndFeed(
-                                        context = context,
-                                        repository = floatingRepo,
-                                        currentlyVisibleRoute = resolvedVisibleRoute
-                                    )
-                                },
-                                onFloatOverOtherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    onEnterPipMode
-                                } else {
-                                    null
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                                    },
+                                    onRemoveCamera = { removedUid ->
+                                        GlobalFloatingVideoManager.removeCameraAndCleanupIfNeeded(
+                                            context = context,
+                                            repository = floatingRepo,
+                                            currentlyVisibleRoute = resolvedVisibleRoute,
+                                            sourceId = activeFloatingVideo.sourceId,
+                                            userId = removedUid
+                                        )
+                                    },
+                                    onClose = {
+                                        GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                                            context = context,
+                                            repository = floatingRepo,
+                                            currentlyVisibleRoute = resolvedVisibleRoute
+                                        )
+                                    },
+                                    onFloatOverOtherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        onEnterPipMode
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
@@ -6508,6 +6861,21 @@ private fun AuthenticatedVoxStageApp(
                                 modifier = Modifier.testTag("floating_ptt_confirm_keep_button")
                             ) {
                                 Text("No, Keep Open")
+                            }
+                        }
+                    )
+                }
+
+                // Missed DMs / Voice & Video Calls summary window shown after turning DND off
+                val dndMissedSummary by DirectMessageNotificationHelper.dndMissedSummaryToShow.collectAsStateWithLifecycle()
+                if (!isDndActive && dndMissedSummary.isNotEmpty()) {
+                    com.example.ui.components.DndMissedSummaryDialog(
+                        items = dndMissedSummary,
+                        onDismiss = { DirectMessageNotificationHelper.dismissDndMissedSummary(context) },
+                        onOpenThread = { targetThreadId ->
+                            DirectMessageNotificationHelper.dismissDndMissedSummary(context)
+                            if (targetThreadId.isNotBlank()) {
+                                navigateForward(dmRoute(targetThreadId))
                             }
                         }
                     )
@@ -7240,15 +7608,28 @@ private fun AuthenticatedVoxStageApp(
                         ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
                         ?: postFallback?.authorColorHex?.ifBlank { null }
                         ?: "#0088FF"
-                    val fallbackPhoto = peekEntry?.photoBase64?.ifBlank { null }
-                        ?: (if (isPeekingSelf) userProfile?.photoBase64?.ifBlank { null } else null)
-                        ?: postFallback?.authorPhotoBase64?.ifBlank { null }
-                        ?: ""
-                    val fallbackTier = peekEntry?.tierEnum()
-                        ?: (if (isPeekingSelf) staffCapabilities.tier else null)
-                        ?: peekFriendship?.otherTier(currentUserId)
-                        ?: postFallback?.authorTierEnum()
-                        ?: StaffTier.USER
+                    val isPeekingDisguisedAdmin = !isPeekingSelf && (
+                        peekEntry?.isAdminIdentityDisguised() == true ||
+                            peekUid in disguisedAdminUserIds
+                        )
+                    val fallbackPhoto = if (isPeekingDisguisedAdmin) {
+                        ""
+                    } else {
+                        peekEntry?.effectivePhotoBase64()?.ifBlank { null }
+                            ?: (if (isPeekingSelf) userProfile?.photoBase64?.ifBlank { null } else null)
+                            ?: postFallback?.authorPhotoBase64?.ifBlank { null }
+                            ?: ""
+                    }
+                    val fallbackTier = when {
+                        isPeekingDisguisedAdmin -> peekEntry?.tierEnum()
+                            ?: effectiveStaffTiersByUserId[peekUid]
+                            ?: StaffTier.USER
+                        else -> peekEntry?.tierEnum()
+                            ?: (if (isPeekingSelf) staffCapabilities.tier else null)
+                            ?: peekFriendship?.otherTier(currentUserId)
+                            ?: postFallback?.authorTierEnum()
+                            ?: StaffTier.USER
+                    }
                     ProfilePeekBottomSheet(
                         targetUserId = peekUid,
                         directoryEntry = peekEntry,
@@ -7387,14 +7768,55 @@ private fun AuthenticatedVoxStageApp(
 }
 
 @Composable
+private fun CenterCreateReelNavButton(
+    onClick: () -> Unit,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val pillWidth = if (compact) 40.dp else 46.dp
+    val pillHeight = if (compact) 34.dp else 38.dp
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Create Reel" }
+            .testTag("nav_create_reel_plus"),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(pillWidth)
+                .height(pillHeight)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(SnapBlue, LiveCoral)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Create Reel",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 22.dp else 25.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun CompactPhoneSideRail(
     destinations: List<TopDestination>,
     isSelected: (TopDestination) -> Boolean,
     badgeCountFor: (TopDestination) -> Int,
     onSelect: (TopDestination) -> Unit,
     dividerOnEnd: Boolean,
+    onCreateReel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val createInsertIndex = destinations.size / 2
     Row(
         modifier = modifier
             .fillMaxHeight()
@@ -7414,7 +7836,13 @@ private fun CompactPhoneSideRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)
         ) {
-            destinations.forEach { dest ->
+            destinations.forEachIndexed { index, dest ->
+                if (onCreateReel != null && index == createInsertIndex) {
+                    CenterCreateReelNavButton(
+                        onClick = onCreateReel,
+                        compact = true
+                    )
+                }
                 val selected = isSelected(dest)
                 val badgeCount = badgeCountFor(dest)
                 val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant

@@ -123,6 +123,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
@@ -214,6 +215,7 @@ class LockScreenPttActivity : ComponentActivity() {
 
     private var isPreviewLaunch by mutableStateOf(false)
     private var showRecentDm by mutableStateOf(true)
+    private var isControlsLocked by mutableStateOf(false)
     private var recentDms by mutableStateOf<List<LockScreenRecentDm>>(emptyList())
     private var selectedDmThreadId by mutableStateOf<String?>(null)
     private var isUserPinnedDm by mutableStateOf(false)
@@ -378,6 +380,29 @@ class LockScreenPttActivity : ComponentActivity() {
                             replyFeedbackMessage = err.message ?: "Could not join voice call."
                         }
                     return@launch
+                }
+
+                // If this is a 1-on-1 DM and the peer has Do Not Disturb mode ON, inform the caller
+                // and log a silent missed voice call notice without ringing their device.
+                if (!thread.isGroup) {
+                    val peerUid = thread.otherUserId(uid)
+                    if (peerUid.isNotBlank()) {
+                        val peerHasDnd = thread.isPttDndEnabledFor(peerUid) ||
+                            runCatching { voiceCallRepository.isUserOnDoNotDisturb(peerUid) }.getOrDefault(false)
+                        if (peerHasDnd) {
+                            replyFeedbackIsError = true
+                            replyFeedbackMessage = "$displayPeer has Do Not Disturb mode ON — voice call couldn't go through."
+                            runCatching {
+                                voiceCallRepository.sendDirectMessage(
+                                    thread = thread,
+                                    senderName = myName,
+                                    senderTier = com.example.data.StaffTier.USER,
+                                    text = com.example.notifications.DND_MISSED_VOICE_CALL_PREFIX
+                                )
+                            }
+                            return@launch
+                        }
+                    }
                 }
 
                 // Start a fresh outgoing ringing voice call.
@@ -1060,6 +1085,7 @@ class LockScreenPttActivity : ComponentActivity() {
                 LockScreenPttContent(
                     isPreviewLaunch = isPreviewLaunch,
                     showRecentDm = showRecentDm,
+                    isControlsLocked = isControlsLocked,
                     lockScreenBgPresetId = lockScreenBgPresetId,
                     lockScreenBgPhotoBase64 = lockScreenBgPhotoBase64,
                     isLockScreenCustomBgUnlocked = isLockScreenCustomBgUnlocked,
@@ -1093,14 +1119,37 @@ class LockScreenPttActivity : ComponentActivity() {
                     replyFeedbackMessage = replyFeedbackMessage,
                     replyFeedbackIsError = replyFeedbackIsError,
                     onToggleShowRecentDm = {
-                        val next = !showRecentDm
-                        showRecentDm = next
-                        DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, next)
-                        if (!next) {
-                            cancelDictation()
-                            isUserPinnedDm = false
-                            isDmReplySelected = false
-                            typingReplyTargetDm = null
+                        LivePttSessionManager.triggerPttHaptic(this)
+                        when {
+                            isControlsLocked -> {
+                                isControlsLocked = false
+                                showRecentDm = true
+                                DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, true)
+                            }
+                            showRecentDm -> {
+                                showRecentDm = false
+                                DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, false)
+                                cancelDictation()
+                                isUserPinnedDm = false
+                                isDmReplySelected = false
+                                typingReplyTargetDm = null
+                            }
+                            else -> {
+                                isControlsLocked = true
+                                showRecentDm = false
+                                cancelDictation()
+                                isUserPinnedDm = false
+                                isDmReplySelected = false
+                                typingReplyTargetDm = null
+                                isVolumeAdjustMode = false
+                                LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
+                            }
+                        }
+                    },
+                    onShowRecentDm = {
+                        if (!isControlsLocked) {
+                            showRecentDm = true
+                            DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, true)
                         }
                     },
                     onToggleSelectRecentDm = { dm ->
@@ -1236,8 +1285,16 @@ class LockScreenPttActivity : ComponentActivity() {
                 )
                 val observedLoudspeaker by LivePttSessionManager.isLoudspeakerEnabled.collectAsStateWithLifecycle()
                 val observedPttConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
+                val observedLockScreenDnd by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
+                val dndMissedSummary by DirectMessageNotificationHelper.dndMissedSummaryToShow.collectAsStateWithLifecycle()
                 LaunchedEffect(observedLoudspeaker, observedPttConnected) {
                     refreshPhoneVolumePercent()
+                }
+                if (!observedLockScreenDnd && dndMissedSummary.isNotEmpty()) {
+                    com.example.ui.components.DndMissedSummaryDialog(
+                        items = dndMissedSummary,
+                        onDismiss = { DirectMessageNotificationHelper.dismissDndMissedSummary(this) }
+                    )
                 }
                 pttSpamAlertDialog?.let { spamEvent ->
                     androidx.compose.material3.AlertDialog(
@@ -1322,9 +1379,11 @@ class LockScreenPttActivity : ComponentActivity() {
             runCatching { window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED) }
         }
         runCatching { LivePttSessionManager.setLockScreenOpen(this, true) }
-        showRecentDm = runCatching {
-            DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
-        }.getOrDefault(true)
+        if (!isControlsLocked) {
+            showRecentDm = runCatching {
+                DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
+            }.getOrDefault(true)
+        }
         runCatching { refreshLockScreenBackgroundPrefs() }
         runCatching { DirectMessageNotificationHelper.ensureRecentDmLoaded(this) }
         refreshRecentDmFromFirestoreIfNeeded()
@@ -1810,6 +1869,24 @@ class LockScreenPttActivity : ComponentActivity() {
                 threadRef.collection("messages").document(targetMsg.id)
                     .update("reactionsByUserId", next)
                     .await()
+                if (dm.voxOfficial || dm.threadId.startsWith("vox_official_")) {
+                    val msgKey = VoxStageRepository.voxOfficialReactionKey(targetMsg)
+                    val sharedRef = db.collection("voxOfficialReactions").document("${msgKey}__${uid}")
+                    if (removed) {
+                        runCatching { sharedRef.delete().await() }
+                    } else {
+                        runCatching {
+                            sharedRef.set(
+                                mapOf(
+                                    "messageId" to msgKey,
+                                    "userId" to uid,
+                                    "emoji" to emoji,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
                 Triple(targetMsg.id, next.toMap(), removed to (targetMsg.id == latestMsg?.id))
             }
             launch(Dispatchers.Main.immediate) {
@@ -2676,6 +2753,7 @@ class LockScreenPttActivity : ComponentActivity() {
 private fun LockScreenPttContent(
     isPreviewLaunch: Boolean,
     showRecentDm: Boolean,
+    isControlsLocked: Boolean,
     lockScreenBgPresetId: String,
     lockScreenBgPhotoBase64: String,
     isLockScreenCustomBgUnlocked: Boolean,
@@ -2697,6 +2775,7 @@ private fun LockScreenPttContent(
     replyFeedbackMessage: String?,
     replyFeedbackIsError: Boolean,
     onToggleShowRecentDm: () -> Unit,
+    onShowRecentDm: () -> Unit,
     onToggleSelectRecentDm: (LockScreenRecentDm?) -> Unit,
     onSetTypingReplyTarget: (LockScreenRecentDm?) -> Unit,
     onSelectDmThread: (LockScreenRecentDm) -> Unit,
@@ -2806,9 +2885,12 @@ private fun LockScreenPttContent(
     }
 
     // Mark the displayed lock-screen DM as read once per message content.
-    LaunchedEffect(showRecentDm, recentDm?.threadId, recentDm?.senderId, recentDm?.messageText) {
+    val isDndEffectivelyOn = isLockScreenDndEnabled || threadDndActiveForMe
+    val isVttEffectivelyOn = isPttVoiceToTextEnabled || threadRequiresVoiceToText
+
+    LaunchedEffect(showRecentDm, isDndEffectivelyOn, recentDm?.threadId, recentDm?.senderId, recentDm?.messageText) {
         val visibleDm = recentDm
-        if (showRecentDm && visibleDm != null) {
+        if (showRecentDm && !isDndEffectivelyOn && visibleDm != null) {
             onMarkDmViewed(visibleDm)
         }
     }
@@ -2820,9 +2902,6 @@ private fun LockScreenPttContent(
     val effectivePeerName = peerName.ifBlank {
         remember(activeThreadId) { LivePttSessionManager.getSavedLastPeerName(context) }
     }
-
-    val isDndEffectivelyOn = isLockScreenDndEnabled || threadDndActiveForMe
-    val isVttEffectivelyOn = isPttVoiceToTextEnabled || threadRequiresVoiceToText
 
     var remainingBeeps by remember {
         mutableIntStateOf(LivePttSessionManager.getRemainingPttBeeps(context, effectivePttThreadId))
@@ -2857,7 +2936,8 @@ private fun LockScreenPttContent(
         }
     }
 
-    LaunchedEffect(lastIncomingBeep?.timestampMillis) {
+    LaunchedEffect(lastIncomingBeep?.timestampMillis, isDndEffectivelyOn) {
+        if (isDndEffectivelyOn) return@LaunchedEffect
         val beep = lastIncomingBeep ?: return@LaunchedEffect
         val ageMs = System.currentTimeMillis() - beep.timestampMillis
         if (ageMs <= 20_000L) {
@@ -2877,9 +2957,11 @@ private fun LockScreenPttContent(
     }
 
     val hasLivePttConnection = (isConnected || isConnecting) && !activeThreadId.isNullOrBlank()
-    val autoRecentDmVttMode = !hasLivePttConnection && recentDm != null && recentDm?.voxOfficial != true
-    val voiceReplyModeActive = (showRecentDm && isDmReplySelected && recentDm != null && recentDm?.voxOfficial != true) ||
-        autoRecentDmVttMode
+    val autoRecentDmVttMode = !isDndEffectivelyOn && !hasLivePttConnection && recentDm != null && recentDm?.voxOfficial != true
+    val voiceReplyModeActive = !isDndEffectivelyOn && (
+        (showRecentDm && isDmReplySelected && recentDm != null && recentDm?.voxOfficial != true) ||
+            autoRecentDmVttMode
+        )
     val isLocalPttVttOnlyMode = !voiceReplyModeActive && (
         isPttVoiceToTextEnabled ||
             isPttSilentMode ||
@@ -2960,6 +3042,18 @@ private fun LockScreenPttContent(
             )
         }
     }
+
+    var isControlsExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(isControlsLocked) {
+        if (isControlsLocked) {
+            isControlsExpanded = false
+        }
+    }
+    BackHandler(enabled = isControlsExpanded) {
+        isControlsExpanded = false
+    }
+    var overlayStageUiState: LockScreenStageUiState? = null
+    var overlayStageActions: LockScreenStageActions? = null
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed lock screen background (custom VOX Pro photo or gradient theme)
@@ -3063,6 +3157,9 @@ private fun LockScreenPttContent(
             reactionPickerTargetDm = null
             reactionPickerTargetMessageId = null
         }
+        BackHandler(enabled = isControlsLocked) {
+            // Controls locked — ignore accidental back presses until unlocked
+        }
 
         LaunchedEffect(typingReplyTargetDm?.threadId) {
             if (typingReplyTargetDm != null) {
@@ -3080,7 +3177,7 @@ private fun LockScreenPttContent(
         }
 
         val recentDmSection: @Composable () -> Unit = {
-        if (showRecentDm) {
+        if (showRecentDm && !isDndEffectivelyOn) {
             val isReactionPickerOpen = reactionPickerTargetDm != null &&
                 recentDm != null &&
                 reactionPickerTargetDm?.threadId == recentDm.threadId
@@ -3272,14 +3369,31 @@ private fun LockScreenPttContent(
                 }
             )
         } else {
+            val isHiddenByDnd = isDndEffectivelyOn
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color.White.copy(alpha = 0.06f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                color = when {
+                    isHiddenByDnd -> Color(0xFFEF4444).copy(alpha = 0.16f)
+                    isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.14f)
+                    else -> Color.White.copy(alpha = 0.06f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isHiddenByDnd -> Color(0xFFF87171).copy(alpha = 0.55f)
+                        isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.50f)
+                        else -> Color.White.copy(alpha = 0.12f)
+                    }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggleShowRecentDm)
-                    .testTag("lock_screen_recent_dm_hidden_banner")
+                    .then(
+                        if (isHiddenByDnd || isControlsLocked) Modifier else Modifier.clickable(onClick = onShowRecentDm)
+                    )
+                    .testTag(
+                        if (isHiddenByDnd) "lock_screen_dnd_hidden_dm_banner"
+                        else "lock_screen_recent_dm_hidden_banner"
+                    )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3287,15 +3401,31 @@ private fun LockScreenPttContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.VisibilityOff,
+                        imageVector = when {
+                            isHiddenByDnd -> Icons.Filled.DoNotDisturbOn
+                            isControlsLocked -> Icons.Filled.Lock
+                            else -> Icons.Filled.VisibilityOff
+                        },
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.65f),
+                        tint = when {
+                            isHiddenByDnd -> Color(0xFFFCA5A5)
+                            isControlsLocked -> Color(0xFFFBBF24)
+                            else -> Color.White.copy(alpha = 0.65f)
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Recent DM preview hidden • Tap to show on lock screen",
+                        text = when {
+                            isHiddenByDnd -> "Do Not Disturb is ON • DMs, voice & video calls are hidden"
+                            isControlsLocked -> "Buttons locked • Only PTT, Call & Connect active"
+                            else -> "Recent DM preview hidden • Tap to show on lock screen"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = when {
+                            isHiddenByDnd -> Color(0xFFFECACA)
+                            isControlsLocked -> Color(0xFFFDE68A)
+                            else -> Color.White.copy(alpha = 0.72f)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -3350,6 +3480,8 @@ private fun LockScreenPttContent(
             isCustomBgUnlocked = isLockScreenCustomBgUnlocked,
             isLayoutsUnlocked = isLockScreenLayoutsUnlocked,
             showRecentDm = showRecentDm,
+            isControlsLocked = isControlsLocked,
+            isControlsExpanded = isControlsExpanded,
             voiceReplyModeActive = voiceReplyModeActive,
             hasLivePttConnection = hasLivePttConnection,
             isLocalPttVttOnlyMode = isLocalPttVttOnlyMode,
@@ -3422,8 +3554,11 @@ private fun LockScreenPttContent(
             onSetPhoneVolumePercent = onSetPhoneVolumePercent,
             onStartVoiceToTextReply = onStartVoiceToTextReply,
             onStopVoiceToTextReply = onStopVoiceToTextReply,
-            onShowReadOnlyNotice = onShowReadOnlyNotice
+            onShowReadOnlyNotice = onShowReadOnlyNotice,
+            onSetControlsExpanded = { expanded -> isControlsExpanded = expanded }
         )
+        overlayStageUiState = stageUiState
+        overlayStageActions = stageActions
 
         when (effectiveLayout) {
             LockScreenLayoutOption.CLEAN_STUDIO_GLASS -> {
@@ -3536,32 +3671,44 @@ private fun LockScreenPttContent(
                                 .size(48.dp)
                                 .testTag("lock_screen_toggle_recent_dm"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = if (showRecentDm) {
-                                    Color(0xFF0EA5E9).copy(alpha = 0.28f)
-                                } else {
-                                    Color.Black.copy(alpha = 0.36f)
+                                containerColor = when {
+                                    isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.32f)
+                                    showRecentDm -> Color(0xFF0EA5E9).copy(alpha = 0.28f)
+                                    else -> Color.Black.copy(alpha = 0.36f)
                                 },
-                                contentColor = if (showRecentDm) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.80f)
+                                contentColor = when {
+                                    isControlsLocked -> Color(0xFFFBBF24)
+                                    showRecentDm -> Color(0xFF38BDF8)
+                                    else -> Color.White.copy(alpha = 0.80f)
+                                }
                             )
                         ) {
                             Icon(
-                                imageVector = if (showRecentDm) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                contentDescription = if (showRecentDm) {
-                                    "Hide recent DM on lock screen"
-                                } else {
-                                    "Show recent DM on lock screen"
+                                imageVector = when {
+                                    isControlsLocked -> Icons.Filled.Lock
+                                    showRecentDm -> Icons.Filled.Visibility
+                                    else -> Icons.Filled.VisibilityOff
+                                },
+                                contentDescription = when {
+                                    isControlsLocked -> "Unlock lock-screen buttons"
+                                    showRecentDm -> "Hide recent DM on lock screen"
+                                    else -> "Lock lock-screen buttons"
                                 }
                             )
                         }
 
                         FilledTonalIconButton(
                             onClick = onClose,
+                            enabled = !isControlsLocked,
                             modifier = Modifier
                                 .size(48.dp)
+                                .alpha(if (isControlsLocked) 0.35f else 1f)
                                 .testTag("lock_screen_ptt_close_button"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = Color.Black.copy(alpha = 0.36f),
-                                contentColor = Color.White
+                                contentColor = Color.White,
+                                disabledContainerColor = Color.Black.copy(alpha = 0.24f),
+                                disabledContentColor = Color.White.copy(alpha = 0.5f)
                             )
                         ) {
                             Icon(
@@ -4050,6 +4197,19 @@ private fun LockScreenPttContent(
             }
         }
         }
+
+        // Lifted Lock-Screen Controls Sheet overlay (positioned higher above the bottom edge so buttons never squish)
+        val sheetState = overlayStageUiState
+        val sheetActions = overlayStageActions
+        if (sheetState != null && sheetActions != null) {
+            LockScreenControlsOverlaySheet(
+                visible = isControlsExpanded && !isControlsLocked,
+                context = context,
+                state = sheetState,
+                actions = sheetActions,
+                onDismiss = { isControlsExpanded = false }
+            )
+        }
     }
 }
 
@@ -4078,12 +4238,12 @@ internal fun LockScreenQuickControlButton(
             width = if (isActive) 1.5.dp else 1.dp,
             color = if (isActive) accentColor else Color.White.copy(alpha = 0.16f)
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier.heightIn(min = 52.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 5.dp),
+                .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

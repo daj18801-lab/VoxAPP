@@ -167,18 +167,21 @@ import com.example.data.UserAlert
 import com.example.data.UserCurrentSessionsSnapshot
 import com.example.data.UserFileNote
 import com.example.data.UserModerationFile
+import com.example.data.GiftReturnMode
 import com.example.data.UserProfile
 import com.example.ui.components.AdminAlertsSubTab
 import com.example.ui.components.AdminAlertsSubTabBar
 import com.example.ui.components.AdminAttentionShortcutItem
 import com.example.ui.components.AdminBillingControlStrip
 import com.example.ui.components.AdminConsoleCommandChrome
+import com.example.ui.components.AdminGiftReversalCard
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
 import com.example.ui.components.AdminMembershipTallyBanner
 import com.example.ui.components.AdminMinutePacksBillingCard
 import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
+import com.example.ui.components.AdminReverseGiftDialog
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
 import com.example.ui.components.AdminSandboxControlCard
 import com.example.ui.components.AdminUserSortOption
@@ -366,6 +369,12 @@ fun SafetyScreen(
         reason: String,
         onIssued: () -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onReverseUserGift: (
+        tx: PointTransaction,
+        returnMode: GiftReturnMode,
+        reason: String,
+        onFinished: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, cb -> cb(false) },
     onAcknowledgeRefundReport: (String) -> Unit = {},
     onMarkAdminNotificationRead: (String) -> Unit = {},
     onResolveDmHelpNotification: (threadId: String, notifId: String) -> Unit = { _, _ -> },
@@ -555,10 +564,12 @@ fun SafetyScreen(
     var userSortOption by remember { mutableStateOf(AdminUserSortOption.ONLINE_FIRST) }
     var adminAlertsSubTab by remember { mutableStateOf(AdminAlertsSubTab.INBOX) }
     var billingRevenueExpanded by remember { mutableStateOf(true) }
+    var billingGiftsExpanded by remember { mutableStateOf(true) }
     var billingGiveawayExpanded by remember { mutableStateOf(false) }
     var billingRefundsExpanded by remember { mutableStateOf(false) }
     var billingPerksExpanded by remember { mutableStateOf(false) }
     var staffPerksGrantsExpanded by remember { mutableStateOf(false) }
+    var staffPerksGiftsExpanded by remember { mutableStateOf(true) }
     var staffPerksRefundsExpanded by remember { mutableStateOf(false) }
     var staffPerksMinutePacksExpanded by remember { mutableStateOf(false) }
     var businessSearch by remember { mutableStateOf("") }
@@ -603,6 +614,7 @@ fun SafetyScreen(
     var adminConfirmRevokeBusinessTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
     var reviewingSuspensionRequest by remember { mutableStateOf<SuspensionRequest?>(null) }
     var showIssueRefundDialog by remember { mutableStateOf(false) }
+    var reversingGiftTransaction by remember { mutableStateOf<PointTransaction?>(null) }
     var showGrantPerkDialog by remember { mutableStateOf(false) }
     var confirmRemoveBizUserReport by remember { mutableStateOf<SafetyReport?>(null) }
     var confirmBanDeviceReport by remember { mutableStateOf<SafetyReport?>(null) }
@@ -652,6 +664,7 @@ fun SafetyScreen(
         adminConfirmRevokeBusinessTarget != null ||
         reviewingSuspensionRequest != null ||
         showIssueRefundDialog ||
+        reversingGiftTransaction != null ||
         showGrantPerkDialog ||
         confirmRemoveBizUserReport != null ||
         confirmBanDeviceReport != null ||
@@ -682,6 +695,7 @@ fun SafetyScreen(
             confirmBanDeviceReport != null -> confirmBanDeviceReport = null
             confirmRemoveBizUserReport != null -> confirmRemoveBizUserReport = null
             showGrantPerkDialog -> showGrantPerkDialog = false
+            reversingGiftTransaction != null -> reversingGiftTransaction = null
             showIssueRefundDialog -> showIssueRefundDialog = false
             reviewingSuspensionRequest != null -> reviewingSuspensionRequest = null
             adminConfirmRevokeBusinessTarget != null -> adminConfirmRevokeBusinessTarget = null
@@ -2661,12 +2675,23 @@ fun SafetyScreen(
                                 onTogglePerks = { billingPerksExpanded = !billingPerksExpanded },
                                 onToggleAll = { expandAll ->
                                     billingRevenueExpanded = expandAll
+                                    billingGiftsExpanded = expandAll
                                     billingGiveawayExpanded = expandAll
                                     billingRefundsExpanded = expandAll
                                     billingPerksExpanded = expandAll
                                 },
                                 onQuickIssueRefund = { showIssueRefundDialog = true },
                                 onQuickGrantPerk = { showGrantPerkDialog = true }
+                            )
+                        }
+                        item(key = "admin_billing_gift_reversal_section") {
+                            AdminGiftReversalCard(
+                                allTransactions = allTransactions,
+                                allUsers = allUsers,
+                                onRequestReverseGift = { tx -> reversingGiftTransaction = tx },
+                                collapsible = true,
+                                expanded = billingGiftsExpanded,
+                                onToggleExpanded = { billingGiftsExpanded = !billingGiftsExpanded }
                             )
                         }
                         item(key = "admin_billing_total_monthly_revenue") {
@@ -2691,7 +2716,8 @@ fun SafetyScreen(
                                 allUsers = allUsers,
                                 collapsible = true,
                                 expanded = billingRevenueExpanded,
-                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded }
+                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded },
+                                onRequestReverseGift = { tx -> reversingGiftTransaction = tx }
                             )
                         }
                         item(key = "admin_global_vip_pro_giveaway_perks_tab") {
@@ -4404,13 +4430,24 @@ fun SafetyScreen(
                             onToggleExpanded = { staffPerksRefundsExpanded = !staffPerksRefundsExpanded }
                         )
                     }
+                    item(key = "staff_gift_reversal_section") {
+                        AdminGiftReversalCard(
+                            allTransactions = allTransactions,
+                            allUsers = allUsers,
+                            onRequestReverseGift = { tx -> reversingGiftTransaction = tx },
+                            collapsible = true,
+                            expanded = staffPerksGiftsExpanded,
+                            onToggleExpanded = { staffPerksGiftsExpanded = !staffPerksGiftsExpanded }
+                        )
+                    }
                     item(key = "staff_minute_packs_perks_summary") {
                         AdminMinutePacksBillingCard(
                             allTransactions = allTransactions,
                             allUsers = allUsers,
                             collapsible = true,
                             expanded = staffPerksMinutePacksExpanded,
-                            onToggleExpanded = { staffPerksMinutePacksExpanded = !staffPerksMinutePacksExpanded }
+                            onToggleExpanded = { staffPerksMinutePacksExpanded = !staffPerksMinutePacksExpanded },
+                            onRequestReverseGift = { tx -> reversingGiftTransaction = tx }
                         )
                     }
                 }
@@ -5661,6 +5698,22 @@ fun SafetyScreen(
                 }
             }
         )
+    }
+
+    reversingGiftTransaction?.let { giftTx ->
+        if (staffCapabilities.isStaff) {
+            AdminReverseGiftDialog(
+                transaction = giftTx,
+                allUsers = allUsers,
+                onDismiss = { reversingGiftTransaction = null },
+                onConfirmReverse = { tx, mode, reason, onFinished ->
+                    onReverseUserGift(tx, mode, reason) { ok ->
+                        onFinished(ok)
+                        if (ok) reversingGiftTransaction = null
+                    }
+                }
+            )
+        }
     }
 
     if (showGrantPerkDialog && staffCapabilities.isStaff) {
@@ -7459,58 +7512,70 @@ private fun SafetyReportCard(
         ReportStatus.RESOLVED -> SafetyEmerald
         ReportStatus.DISMISSED -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val hasModTools = canEnterReportedGroupDm ||
+        canManageFeatureRestrictions ||
+        canToggleMessaging ||
+        canBanDevice ||
+        canRemoveFromBusiness ||
+        canRequestBusinessAdminApproval
+    var toolsExpanded by remember(report.id) { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColor.copy(alpha = 0.16f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = status.label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = statusColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = status.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+                    if (isBusinessDmReport || isGroupDmReport) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = ModAmber.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = if (isBusinessDmReport) "Biz DM" else "Group DM",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ModAmber,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = formatTimestampShort(report.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-
-            if (isBusinessDmReport || isGroupDmReport) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ModAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isBusinessDmReport) {
-                            "Business Group DM · Staff access unlocked"
-                        } else {
-                            "Group DM Report · Enter Visible or Invisible"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = ModAmber,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
             }
 
             val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
@@ -7534,9 +7599,9 @@ private fun SafetyReportCard(
             }
             Text(
                 text = if (isHostOrAdmin) {
-                    "Room: ${report.roomTitle} · By ${report.reporterName}"
+                    "${report.roomTitle} · By ${report.reporterName}"
                 } else {
-                    "Room: ${report.roomTitle} · Submitted by you"
+                    "${report.roomTitle} · Submitted by you"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = VoiceCyan,
@@ -7546,220 +7611,260 @@ private fun SafetyReportCard(
             Text(
                 text = report.details,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (toolsExpanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             if (report.resolutionNote.isNotBlank()) {
                 Text(
                     text = "Outcome: ${report.resolutionNote}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = SafetyEmerald
+                    color = SafetyEmerald,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (canEnterReportedGroupDm) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            AnimatedVisibility(
+                visible = toolsExpanded && hasModTools,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Button(
-                        onClick = onEnterReportedGroupVisible,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SafetyEmerald,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .testTag("report_enter_group_visible_${report.id}")
-                    ) {
-                        Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                    if (canEnterReportedGroupDm) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = onEnterReportedGroupVisible,
+                                shape = RoundedCornerShape(9.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SafetyEmerald,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                                    .testTag("report_enter_group_visible_${report.id}")
+                            ) {
+                                Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Visible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            }
+                            Button(
+                                onClick = onEnterReportedGroupInvisible,
+                                shape = RoundedCornerShape(9.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(32.dp)
+                                    .testTag("report_enter_group_invisible_${report.id}")
+                            ) {
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            }
+                        }
                     }
-                    Button(
-                        onClick = onEnterReportedGroupInvisible,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .testTag("report_enter_group_invisible_${report.id}")
-                    ) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Invisible", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+
+                    if (canManageFeatureRestrictions || canToggleMessaging) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (canManageFeatureRestrictions) {
+                                OutlinedButton(
+                                    onClick = onOpenFeatureRestrictions,
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .testTag("report_feature_restrictions_${report.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isAdminViewer) Icons.Rounded.Tune else Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = if (isAdminViewer) LiveCoral else ModAmber,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Restrict",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isAdminViewer) LiveCoral else ModAmber,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (canToggleMessaging) {
+                                OutlinedButton(
+                                    onClick = onToggleMessaging,
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .testTag("report_toggle_messaging_${report.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = null,
+                                        tint = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (targetMessagingDisabled) "Enable DM" else "Mute DM",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (canBanDevice || canRemoveFromBusiness || canRequestBusinessAdminApproval) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (canRequestBusinessAdminApproval) {
+                                Button(
+                                    onClick = onRequestBusinessAdminApproval,
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .testTag("report_request_biz_admin_${report.id}")
+                                ) {
+                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Admin Approval", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                                }
+                            }
+                            if (canRemoveFromBusiness) {
+                                Button(
+                                    onClick = onRemoveFromBusiness,
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .testTag("report_remove_from_business_${report.id}")
+                                ) {
+                                    Icon(Icons.Rounded.PersonRemove, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove Biz", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                                }
+                            }
+                            if (canBanDevice) {
+                                Button(
+                                    onClick = onBanDevice,
+                                    shape = RoundedCornerShape(9.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LiveCoral, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .testTag("report_ban_device_${report.id}")
+                                ) {
+                                    Icon(Icons.Rounded.PhonelinkErase, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Ban Device", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Compact 2-column action grid for moderation tools (instead of tall stacked full-width buttons)
-            if (canManageFeatureRestrictions || canToggleMessaging) {
+            if (status == ReportStatus.OPEN || hasModTools) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (canManageFeatureRestrictions) {
+                    if (hasModTools) {
                         OutlinedButton(
-                            onClick = onOpenFeatureRestrictions,
-                            shape = RoundedCornerShape(10.dp),
+                            onClick = { toolsExpanded = !toolsExpanded },
+                            shape = RoundedCornerShape(9.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .weight(1f)
                                 .height(34.dp)
-                                .testTag("report_feature_restrictions_${report.id}")
+                                .testTag("report_toggle_tools_${report.id}")
                         ) {
                             Icon(
-                                imageVector = if (isAdminViewer) Icons.Rounded.Tune else Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                tint = if (isAdminViewer) LiveCoral else ModAmber,
-                                modifier = Modifier.size(14.dp)
+                                imageVector = if (toolsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (toolsExpanded) "Hide tools" else "Show moderation tools",
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "Restrict",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isAdminViewer) LiveCoral else ModAmber,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Tools",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
                     }
-                    if (canToggleMessaging) {
+                    if (status == ReportStatus.OPEN) {
                         OutlinedButton(
-                            onClick = onToggleMessaging,
-                            shape = RoundedCornerShape(10.dp),
+                            onClick = onDismiss,
+                            enabled = !isResolving,
+                            shape = RoundedCornerShape(9.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
-                                .testTag("report_toggle_messaging_${report.id}")
+                                .testTag("dismiss_report_${report.id}")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Block,
-                                contentDescription = null,
-                                tint = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (targetMessagingDisabled) "Enable DM" else "Mute DM",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (targetMessagingDisabled) SafetyEmerald else LiveCoral,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text("Dismiss", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
                         }
-                    }
-                }
-            }
-
-            if (canBanDevice || canRemoveFromBusiness || canRequestBusinessAdminApproval) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (canRequestBusinessAdminApproval) {
                         Button(
-                            onClick = onRequestBusinessAdminApproval,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                            onClick = onResolve,
+                            enabled = !isResolving,
+                            shape = RoundedCornerShape(9.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafetyEmerald,
+                                contentColor = Color(0xFF00261A)
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
-                                .testTag("report_request_biz_admin_${report.id}")
+                                .testTag("resolve_report_${report.id}")
                         ) {
-                            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Admin Approval", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                        }
-                    }
-                    if (canRemoveFromBusiness) {
-                        Button(
-                            onClick = onRemoveFromBusiness,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .testTag("report_remove_from_business_${report.id}")
-                        ) {
-                            Icon(Icons.Rounded.PersonRemove, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Remove Biz", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                        }
-                    }
-                    if (canBanDevice) {
-                        Button(
-                            onClick = onBanDevice,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = LiveCoral, contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .testTag("report_ban_device_${report.id}")
-                        ) {
-                            Icon(Icons.Rounded.PhonelinkErase, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ban Device", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                        }
-                    }
-                }
-            }
-
-            if (status == ReportStatus.OPEN) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        enabled = !isResolving,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .testTag("dismiss_report_${report.id}")
-                    ) {
-                        Text("Dismiss", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Button(
-                        onClick = onResolve,
-                        enabled = !isResolving,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SafetyEmerald,
-                            contentColor = Color(0xFF00261A)
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .testTag("resolve_report_${report.id}")
-                    ) {
-                        if (isResolving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = Color(0xFF00261A)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Resolving...", style = MaterialTheme.typography.labelMedium)
-                        } else {
-                            Text(
-                                text = if (isHostOrAdmin) "Resolve" else "Mark Resolved",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                            )
+                            if (isResolving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF00261A)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Resolving…", style = MaterialTheme.typography.labelSmall)
+                            } else {
+                                Text(
+                                    text = if (isHostOrAdmin) "Resolve" else "Mark Resolved",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
                         }
                     }
                 }

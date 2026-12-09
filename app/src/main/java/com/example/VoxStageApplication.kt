@@ -36,6 +36,7 @@ class VoxStageApplication : Application() {
             DirectMessageNotificationHelper.ensureChannel(this)
             KeepAliveNotificationService.ensureKeepAliveChannel(this)
             PresenceCoordinator.registerProcessReceiver(this)
+            com.example.media.LivePttSessionManager.registerProcessLockScreenReceiver(this)
         } catch (e: Exception) {
             Log.e("VoxStageApp", "Notification channel setup failed", e)
         }

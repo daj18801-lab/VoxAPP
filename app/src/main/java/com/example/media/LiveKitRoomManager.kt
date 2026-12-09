@@ -113,6 +113,16 @@ class LiveKitRoomManager(
     private var eventJob: Job? = null
 
     private val _isConnected = MutableStateFlow(false)
+
+    private fun setConnectedState(connected: Boolean) {
+        _isConnected.value = connected
+        if (connected) {
+            activeConnectedManagers.add(this)
+        } else {
+            activeConnectedManagers.remove(this)
+        }
+        _hasAnyActiveSessionFlow.value = activeConnectedManagers.isNotEmpty()
+    }
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private val _localVideoTrack = MutableStateFlow<LocalVideoTrack?>(null)
@@ -258,7 +268,7 @@ class LiveKitRoomManager(
                     eventJob = null
                     runCatching { room.disconnect() }
                     connectedRoomName = null
-                    _isConnected.value = false
+                    setConnectedState(false)
                     _hasRemoteAudioTrack.value = false
                     delay(200L)
                 }
@@ -275,12 +285,12 @@ class LiveKitRoomManager(
                 eventJob = null
                 runCatching { room.disconnect() }
                 connectedRoomName = null
-                _isConnected.value = false
+                setConnectedState(false)
                 _hasRemoteAudioTrack.value = false
                 delay(320L)
                 performConnectAttempt()
                 if (!awaitRoomConnectedOrSettled(maxAttempts = 25)) {
-                    _isConnected.value = false
+                    setConnectedState(false)
                     connectedRoomName = null
                     _hasRemoteAudioTrack.value = false
                     error("Live connection could not settle (state=${room.state})")
@@ -288,7 +298,7 @@ class LiveKitRoomManager(
             }
 
             connectedRoomName = roomName
-            _isConnected.value = true
+            setConnectedState(true)
             applyRemoteAudioMuteState()
             syncRemoteAudioTrackPresence()
             syncRemoteVideoTracksFromRoom()
@@ -550,24 +560,7 @@ class LiveKitRoomManager(
     }
 
     private fun releaseLoudspeakerRoute() {
-        runCatching {
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                ?: return@runCatching
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
-            } else {
-                @Suppress("DEPRECATION")
-                if (audioManager.isBluetoothScoOn) {
-                    audioManager.isBluetoothScoOn = false
-                    audioManager.stopBluetoothSco()
-                }
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = false
-            }
-            audioManager.mode = AudioManager.MODE_NORMAL
-        }.onFailure {
-            Log.w(TAG, "AudioManager loudspeaker release failed: ${it.message}")
-        }
+        AudioOutputRouteManager.releaseToSystemMediaMode(appContext)
     }
 
     /**
@@ -795,7 +788,7 @@ class LiveKitRoomManager(
                         syncRemoteAudioTrackPresence()
                     }
                     is RoomEvent.Reconnected -> {
-                        _isConnected.value = true
+                        setConnectedState(true)
                         applyRemoteAudioMuteState()
                         syncRemoteParticipantCount()
                         syncRemoteAudioTrackPresence()
@@ -822,9 +815,15 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.Disconnected -> {
-                        if (forceLoudspeaker) releaseLoudspeakerRoute()
                         connectedRoomName = null
-                        _isConnected.value = false
+                        setConnectedState(false)
+                        if (!hasAnyActiveSession() &&
+                            !LivePttSessionManager.isConnected.value &&
+                            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+                        ) {
+                            runCatching { audioHandler.stop() }
+                            releaseLoudspeakerRoute()
+                        }
                         _hasRemoteAudioTrack.value = false
                         _remoteParticipantCount.value = 0
                         _remoteMutedParticipants.value = emptyMap()
@@ -1130,13 +1129,14 @@ class LiveKitRoomManager(
         eventJob = null
         connectedRoomName = null
         runCatching { room.disconnect() }
-        if ((forceLoudspeaker || hasExplicitRouteOverride) &&
+        setConnectedState(false)
+        if (!hasAnyActiveSession() &&
             !LivePttSessionManager.isConnected.value &&
             !PrivateVoiceCallSessionManager.isVoiceCallActive.value
         ) {
+            runCatching { audioHandler.stop() }
             releaseLoudspeakerRoute()
         }
-        _isConnected.value = false
         _hasRemoteAudioTrack.value = false
         _remoteParticipantCount.value = 0
         _localVideoTrack.value = null
@@ -1193,5 +1193,13 @@ class LiveKitRoomManager(
         private const val LIVEKIT_URL = "wss://vox-r29t0v8w.livekit.cloud"
         private const val SANDBOX_ID = "vox-2qnude"
         private const val TOKEN_ENDPOINT_URL = "https://cloud-api.livekit.io/api/sandbox/connection-details"
+
+        private val activeConnectedManagers = java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<LiveKitRoomManager, Boolean>()
+        )
+        private val _hasAnyActiveSessionFlow = MutableStateFlow(false)
+        val hasAnyActiveSessionFlow: StateFlow<Boolean> = _hasAnyActiveSessionFlow.asStateFlow()
+
+        fun hasAnyActiveSession(): Boolean = activeConnectedManagers.isNotEmpty()
     }
 }

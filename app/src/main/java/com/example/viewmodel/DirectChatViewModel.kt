@@ -266,6 +266,7 @@ class DirectChatViewModel(
     private var lastPublishedActivity: DmLiveActivityType? = null
     private var isLocallyTyping: Boolean = false
     private var isLocallyRecordingPtt: Boolean = false
+    private var isLocallyUsingVoiceToText: Boolean = false
     private var isLocallyListeningClip: Boolean = false
     private var isLocallyMarkedBroadcastingVideo: Boolean = false
     private var lastCameraBroadcasterName: String = ""
@@ -305,6 +306,7 @@ class DirectChatViewModel(
 
     private fun desiredLocalActivity(): DmLiveActivityType? = when {
         isLocallyRecordingPtt -> DmLiveActivityType.RECORDING_PTT
+        isLocallyUsingVoiceToText -> DmLiveActivityType.VOICE_TO_TEXT
         isLocallyListeningClip -> DmLiveActivityType.LISTENING_CLIP
         isLocallyTyping -> DmLiveActivityType.TYPING
         else -> null
@@ -335,13 +337,19 @@ class DirectChatViewModel(
                 repository.setDirectThreadActivity(threadId, activityType = desired)
             }
         }
-        if (desired == DmLiveActivityType.RECORDING_PTT || desired == DmLiveActivityType.LISTENING_CLIP) {
+        if (desired == DmLiveActivityType.RECORDING_PTT ||
+            desired == DmLiveActivityType.VOICE_TO_TEXT ||
+            desired == DmLiveActivityType.LISTENING_CLIP
+        ) {
             if (liveActivityHeartbeatJob?.isActive != true) {
                 liveActivityHeartbeatJob = viewModelScope.launch {
                     while (true) {
                         delay(4500L)
                         val activeNow = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
-                        if (activeNow != DmLiveActivityType.RECORDING_PTT && activeNow != DmLiveActivityType.LISTENING_CLIP) {
+                        if (activeNow != DmLiveActivityType.RECORDING_PTT &&
+                            activeNow != DmLiveActivityType.VOICE_TO_TEXT &&
+                            activeNow != DmLiveActivityType.LISTENING_CLIP
+                        ) {
                             break
                         }
                         lastPublishedActivity = activeNow
@@ -385,6 +393,13 @@ class DirectChatViewModel(
         syncLocalLiveActivity(forcePublish = true)
     }
 
+    fun setVoiceToTextActivity(active: Boolean, suppressed: Boolean = false) {
+        val next = active && !suppressed && !isActivityBroadcastBlocked()
+        if (isLocallyUsingVoiceToText == next) return
+        isLocallyUsingVoiceToText = next
+        syncLocalLiveActivity(forcePublish = true)
+    }
+
     fun setListeningClipActivity(active: Boolean, suppressed: Boolean = false) {
         val next = active && !suppressed && !isActivityBroadcastBlocked()
         if (isLocallyListeningClip == next) return
@@ -400,9 +415,11 @@ class DirectChatViewModel(
         val hadAnyPublished = lastPublishedActivity != null ||
             isLocallyTyping ||
             isLocallyRecordingPtt ||
+            isLocallyUsingVoiceToText ||
             isLocallyListeningClip
         isLocallyTyping = false
         isLocallyRecordingPtt = false
+        isLocallyUsingVoiceToText = false
         isLocallyListeningClip = false
         lastPublishedActivity = null
         lastActivityHeartbeatMs = 0L
@@ -460,21 +477,44 @@ class DirectChatViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val messagesState: StateFlow<UiState<List<DirectMessage>>> = threadState
         .map { state ->
-            when (state) {
+            val access = when (state) {
                 // Start observing messages immediately in parallel instead of waiting for threadState
                 // to roundtrip from Firestore first.
                 is UiState.Loading -> resolveAccessMode(initialCachedThread)
                 is UiState.Error -> "" to false
                 is UiState.Success -> resolveAccessMode(state.data)
             }
+            val isVoxOfficial = threadId.startsWith("vox_official_") ||
+                (state as? UiState.Success)?.data?.voxOfficial == true ||
+                initialCachedThread?.voxOfficial == true
+            Triple(access.first, access.second, isVoxOfficial)
         }
         .distinctUntilChanged()
-        .flatMapLatest { (asCompanyOwnerId, asBusinessStaffHelper) ->
-            repository.observeDirectMessages(
+        .flatMapLatest { (asCompanyOwnerId, asBusinessStaffHelper, isVoxOfficial) ->
+            val baseMessagesFlow = repository.observeDirectMessages(
                 threadId = threadId,
                 asCompanyOwnerId = asCompanyOwnerId,
                 asBusinessStaffHelper = asBusinessStaffHelper
             )
+            val effectiveMessagesFlow = if (isVoxOfficial) {
+                combine(baseMessagesFlow, repository.observeVoxOfficialReactions()) { msgs, sharedByKey ->
+                    if (sharedByKey.isEmpty()) {
+                        msgs
+                    } else {
+                        msgs.map { msg ->
+                            val shared = sharedByKey[VoxStageRepository.voxOfficialReactionKey(msg)].orEmpty()
+                            if (shared.isEmpty()) {
+                                msg
+                            } else {
+                                msg.copy(reactionsByUserId = msg.reactionsByUserId + shared)
+                            }
+                        }
+                    }
+                }
+            } else {
+                baseMessagesFlow
+            }
+            effectiveMessagesFlow
                 .map<List<DirectMessage>, UiState<List<DirectMessage>>> { UiState.Success(it) }
                 .catch { err ->
                     val root = unwrapFirestoreError(err)
@@ -684,6 +724,23 @@ class DirectChatViewModel(
         val safeName = myName.trim().ifBlank { "Member" }
         outgoingCallerDisplayName = safeName
         viewModelScope.launch {
+            val peerUid = if (!thread.isGroup) thread.otherUserId(currentUserId) else ""
+            if (peerUid.isNotBlank()) {
+                val peerDnd = thread.isPttDndEnabledFor(peerUid) || repository.isUserOnDoNotDisturb(peerUid)
+                if (peerDnd) {
+                    val peerLabel = thread.otherName(currentUserId).ifBlank { "This user" }
+                    _snackbarEvents.tryEmit("$peerLabel has Do Not Disturb mode ON — voice call couldn't go through.")
+                    runCatching {
+                        repository.sendDirectMessage(
+                            thread = thread,
+                            senderName = safeName,
+                            senderTier = StaffTier.USER,
+                            text = com.example.notifications.DND_MISSED_VOICE_CALL_PREFIX
+                        )
+                    }
+                    return@launch
+                }
+            }
             repository.startDirectThreadVoiceCallRing(thread, safeName)
                 .onSuccess { callId ->
                     _outgoingCallId.value = callId
@@ -952,6 +1009,18 @@ class DirectChatViewModel(
                 hideSenderName = hideSenderName,
                 displayedSenderTier = displayedSenderTier
             ).onSuccess {
+                if (!thread.isGroup && !thread.voxOfficial) {
+                    val peerUid = thread.otherUserId(currentUserId)
+                    if (peerUid.isNotBlank()) {
+                        val peerDnd = thread.isPttDndEnabledFor(peerUid) || repository.isUserOnDoNotDisturb(peerUid)
+                        if (peerDnd) {
+                            val peerLabel = thread.otherName(currentUserId).ifBlank { "This user" }
+                            _snackbarEvents.tryEmit(
+                                "Message sent — $peerLabel has Do Not Disturb mode ON and will be notified when they turn it off."
+                            )
+                        }
+                    }
+                }
                 if (cleanAudio.isNotEmpty() && !clean.startsWith(DirectMessage.QUICK_VIDEO_MARKER)) {
                     repository.completeReferralBonusOnFirstPttClip(senderName)
                         .onSuccess { award ->
@@ -1059,13 +1128,24 @@ class DirectChatViewModel(
 
     fun toggleMessageReaction(message: DirectMessage, emoji: String) {
         if (message.id.isBlank()) return
+        val isVoxOfficial = threadId.startsWith("vox_official_") ||
+            (threadState.value as? UiState.Success)?.data?.voxOfficial == true
         viewModelScope.launch {
-            repository.toggleDirectMessageReaction(
-                threadId = threadId,
-                messageId = message.id,
-                currentReactions = message.reactionsByUserId,
-                emoji = emoji
-            ).onFailure { err ->
+            val result = if (isVoxOfficial) {
+                repository.toggleVoxOfficialMessageReaction(
+                    threadId = threadId,
+                    message = message,
+                    emoji = emoji
+                )
+            } else {
+                repository.toggleDirectMessageReaction(
+                    threadId = threadId,
+                    messageId = message.id,
+                    currentReactions = message.reactionsByUserId,
+                    emoji = emoji
+                )
+            }
+            result.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not update reaction")
             }
         }
@@ -1861,6 +1941,26 @@ class DirectChatViewModel(
             }
         }
         viewModelScope.launch {
+            if (wantActive && activeThread != null && !activeThread.isGroup && !activeThread.voxOfficial) {
+                val peerUid = activeThread.otherUserId(currentUserId)
+                if (peerUid.isNotBlank()) {
+                    val peerDnd = activeThread.isPttDndEnabledFor(peerUid) || repository.isUserOnDoNotDisturb(peerUid)
+                    if (peerDnd) {
+                        val peerLabel = activeThread.otherName(currentUserId).ifBlank { "This user" }
+                        _snackbarEvents.tryEmit("$peerLabel has Do Not Disturb mode ON — video call couldn't go through.")
+                        runCatching {
+                            repository.sendDirectMessage(
+                                thread = activeThread,
+                                senderName = safeMyName,
+                                senderTier = myTier,
+                                text = com.example.notifications.DND_MISSED_VIDEO_CALL_PREFIX,
+                                displayedSenderTier = displayedTier
+                            )
+                        }
+                        return@launch
+                    }
+                }
+            }
             val sameThreadPttLive = keepPttActive &&
                 LivePttSessionManager.activeThreadId.value == threadId &&
                 (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value)

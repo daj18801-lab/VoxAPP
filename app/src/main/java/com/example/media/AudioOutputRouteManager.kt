@@ -377,6 +377,37 @@ object AudioOutputRouteManager {
         }
     }
 
+    /**
+     * Releases any communication audio mode / forced communication device back to Android's
+     * default media routing ([AudioManager.MODE_NORMAL]) so other apps (videos, music, system
+     * loudspeaker) and hardware volume keys operate normally when VOX has no active audio/video session.
+     */
+    fun releaseToSystemMediaMode(context: Context) {
+        runCatching {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching
+            @Suppress("DEPRECATION")
+            if (audioManager.isBluetoothScoOn) {
+                runCatching {
+                    audioManager.isBluetoothScoOn = false
+                    audioManager.stopBluetoothSco()
+                }
+            }
+            runCatching {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = false
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { audioManager.clearCommunicationDevice() }
+            }
+            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                audioManager.mode = AudioManager.MODE_NORMAL
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "AudioManager releaseToSystemMediaMode failed: ${err.message}")
+        }
+    }
+
     private fun isBluetoothCommunicationDeviceType(type: Int): Boolean {
         if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) {

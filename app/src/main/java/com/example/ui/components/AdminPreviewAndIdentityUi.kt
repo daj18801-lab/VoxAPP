@@ -88,12 +88,10 @@ private val ADMIN_DISGUISE_SWATCHES = listOf(
 )
 
 private val ADMIN_DISGUISE_MEMBERSHIPS = listOf(
-    "" to "Default (Admin)",
-    "FREE" to "Free Member",
+    "FREE" to "Regular User",
     "PRO" to "VOX Pro",
     "VIP_PRO" to "VIP Pro",
-    "SUPPORT" to "Support Staff",
-    "ADMIN" to "Admin"
+    "SUPPORT" to "Support Staff"
 )
 
 /**
@@ -351,13 +349,17 @@ fun AdminSandboxControlCard(
     var disguiseEnabled by remember(disguiseCurrentlyActive) { mutableStateOf(disguiseCurrentlyActive) }
     var draftName by remember(existingName) { mutableStateOf(existingName) }
     var draftColorHex by remember(existingColor) { mutableStateOf(existingColor.ifBlank { "#00C4FF" }) }
-    var draftTier by remember(existingTier) { mutableStateOf(existingTier) }
+    var draftTier by remember(existingTier) {
+        mutableStateOf(
+            if (existingTier.isBlank() || existingTier.equals("ADMIN", ignoreCase = true)) "FREE" else existingTier
+        )
+    }
 
     val previewColor = remember(draftColorHex, disguiseEnabled) {
         if (disguiseEnabled && Regex("^#[0-9A-Fa-f]{6}$").matches(draftColorHex.trim())) {
             parseHexColor(draftColorHex.trim())
         } else {
-            LiveCoral
+            VoiceCyan
         }
     }
 
@@ -481,7 +483,7 @@ fun AdminSandboxControlCard(
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Appear as any name, color, and role across VOX",
+                                text = "Hides your real Admin identity from all users. Clicking your name looks like a regular user, and viewing your profile shows a blank profile.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -491,7 +493,9 @@ fun AdminSandboxControlCard(
                         checked = disguiseEnabled,
                         onCheckedChange = { enabled ->
                             disguiseEnabled = enabled
-                            if (!enabled) {
+                            if (enabled && (draftTier.isBlank() || draftTier.equals("ADMIN", ignoreCase = true))) {
+                                draftTier = "FREE"
+                            } else if (!enabled) {
                                 onSaveCustomIdentity("", "", "")
                             }
                         },
@@ -519,7 +523,7 @@ fun AdminSandboxControlCard(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = draftName.trim().ifBlank { realProfile?.displayName ?: "Admin" },
+                                text = draftName.trim().ifBlank { "VOX Member" },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = previewColor,
                                 maxLines = 1,
@@ -527,7 +531,7 @@ fun AdminSandboxControlCard(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             val badgeText = ADMIN_DISGUISE_MEMBERSHIPS.firstOrNull { it.first == draftTier }?.second
-                                ?: "Admin"
+                                ?: "Regular User"
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = previewColor.copy(alpha = 0.16f)
@@ -618,27 +622,20 @@ fun AdminSandboxControlCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    // Compact non-scrolling 3x2 grid for all 6 role options
+                    // Compact non-scrolling 2x2 grid for disguise role options
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ADMIN_DISGUISE_MEMBERSHIPS.chunked(3).forEach { rowRoles ->
+                        ADMIN_DISGUISE_MEMBERSHIPS.chunked(2).forEach { rowRoles ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 rowRoles.forEach { (code, label) ->
-                                    val shortLabel = when (code) {
-                                        "" -> "Default"
-                                        "FREE" -> "Free"
-                                        "SUPPORT" -> "Support"
-                                        else -> label
-                                    }
                                     val accent = when (code) {
-                                        "ADMIN", "" -> LiveCoral
                                         "SUPPORT" -> SafetyEmerald
                                         else -> MaterialTheme.colorScheme.primary
                                     }
                                     CompactIdentityOptionPill(
-                                        label = shortLabel,
+                                        label = label,
                                         selected = draftTier == code,
                                         accentColor = accent,
                                         onClick = { draftTier = code },
@@ -660,7 +657,7 @@ fun AdminSandboxControlCard(
                                 disguiseEnabled = false
                                 draftName = ""
                                 draftColorHex = ""
-                                draftTier = ""
+                                draftTier = "FREE"
                                 onSaveCustomIdentity("", "", "")
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -678,10 +675,11 @@ fun AdminSandboxControlCard(
                                     if (raw.isBlank()) ""
                                     else if (raw.startsWith("#")) raw else "#$raw"
                                 }
+                                val effectiveTier = draftTier.trim().ifBlank { "FREE" }
                                 onSaveCustomIdentity(
                                     draftName.trim(),
                                     normalizedHex,
-                                    draftTier
+                                    effectiveTier
                                 )
                             },
                             shape = RoundedCornerShape(10.dp),

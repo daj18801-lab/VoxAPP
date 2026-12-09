@@ -175,23 +175,17 @@ class PrivateCallForegroundService : Service() {
                     }
                 }
                 if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
-                if (action == Intent.ACTION_SCREEN_OFF) {
-                    // User turned screen off again — dismiss any floating Vol- VTT banner and re-arm lock screen PTT
-                    com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
-                    LockScreenPttActivity.dismissedUntilNextScreenOff = false
+                if (!isPttMode) {
+                    if (action == Intent.ACTION_SCREEN_OFF) {
+                        com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
+                        LockScreenPttActivity.dismissedUntilNextScreenOff = false
+                    }
+                    return
                 }
-                if (!isPttMode) return
-                if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(this@PrivateCallForegroundService)) return
-                if (action == Intent.ACTION_SCREEN_ON) {
-                    if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
-                    val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
-                    if (km != null && !km.isKeyguardLocked) return
-                }
-                if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastLockScreenLaunchMs < 1_500L) return
-                lastLockScreenLaunchMs = now
-                launchLockScreenPttActivity()
+                LivePttSessionManager.tryLaunchLockScreenOnScreenEvent(
+                    this@PrivateCallForegroundService,
+                    action
+                )
             }.onFailure { err ->
                 Log.w(TAG, "Ignored error in screenOffReceiver", err)
             }
@@ -288,8 +282,14 @@ class PrivateCallForegroundService : Service() {
             currentThreadId = threadId
         }
         currentThreadIdFlow.value = currentThreadId
+        if (pttMode && currentThreadId.isBlank()) {
+            // Never show a persistent "VOX Lock Screen Active" standby notification when no live
+            // PTT thread is active; LockScreenPttActivity is launched by the process-wide receiver.
+            cleanupAndStopForTimeoutOrReset()
+            return START_NOT_STICKY
+        }
         if (intent?.hasExtra(EXTRA_PEER_NAME) == true) {
-            currentPeerName = intent.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { "VOX Lock Screen" }
+            currentPeerName = intent.getStringExtra(EXTRA_PEER_NAME).orEmpty().ifBlank { "Private Chat" }
         } else if (peerName.isNotBlank()) {
             currentPeerName = peerName
         }
@@ -798,23 +798,24 @@ class PrivateCallForegroundService : Service() {
     private fun startBackgroundVolumePttObserver() {
         if (volumePttObserverJob?.isActive == true) return
         volumePttObserverJob = serviceScope.launch {
-            val threadPresentFlow = combine(
-                LivePttSessionManager.activeThreadId,
-                LivePttSessionManager.volumeDownVttTargetThreadId,
-                currentThreadIdFlow
-            ) { activeTid, volVttTid, serviceTid ->
-                !activeTid.isNullOrBlank() ||
-                    !volVttTid.isNullOrBlank() ||
-                    serviceTid.isNotBlank()
+            val hasActiveSessionFlow = combine(
+                LivePttSessionManager.isConnected,
+                LivePttSessionManager.isConnecting,
+                PrivateVoiceCallSessionManager.isVoiceCallActive,
+                PrivateVoiceCallSessionManager.isCamActive,
+                LiveKitRoomManager.hasAnyActiveSessionFlow
+            ) { pttConnected, pttConnecting, callActive, camActive, liveKitActive ->
+                pttConnected || pttConnecting || callActive || camActive || liveKitActive ||
+                    LivePttSessionManager.hasAnyActiveAudioOrVideoSession()
             }
             combine(
                 LivePttSessionManager.isAppInBackground,
                 LivePttSessionManager.isVolumeDownPttEnabled,
-                threadPresentFlow,
+                hasActiveSessionFlow,
                 LivePttSessionManager.isLockScreenVolumeAdjustActive,
                 isPttModeFlow
-            ) { inBackground, volumeDownEnabled, hasThread, volumeAdjustActive, pttActive ->
-                inBackground && volumeDownEnabled && hasThread && !volumeAdjustActive && pttActive
+            ) { inBackground, volumeDownEnabled, hasActiveSession, volumeAdjustActive, pttActive ->
+                inBackground && volumeDownEnabled && hasActiveSession && !volumeAdjustActive && pttActive
             }.collect { shouldCaptureVolumeDown ->
                 if (shouldCaptureVolumeDown) {
                     activateBackgroundVolumePttMonitor()
@@ -830,11 +831,7 @@ class PrivateCallForegroundService : Service() {
             LivePttSessionManager.isAppInBackground.value &&
             DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
-            (
-                !LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
-                    !LivePttSessionManager.volumeDownVttTargetThreadId.value.isNullOrBlank() ||
-                    currentThreadId.isNotBlank()
-                )
+            LivePttSessionManager.hasAnyActiveAudioOrVideoSession()
         if (!shouldArm) return
         if (!volumePttReceiverRegistered) {
             activateBackgroundVolumePttMonitor()
@@ -1462,7 +1459,11 @@ class PrivateCallForegroundService : Service() {
         minBumpedOriginalVolumeByStream.clear()
         baselineVolumeByStream.clear()
         restoringUntilMsByStream.clear()
-        LivePttSessionManager.reapplyAudioRouteIfConnected()
+        if (LivePttSessionManager.hasAnyActiveAudioOrVideoSession()) {
+            LivePttSessionManager.reapplyAudioRouteIfConnected()
+        } else {
+            AudioOutputRouteManager.releaseToSystemMediaMode(this)
+        }
     }
 
     private fun launchLockScreenPttActivity() {
@@ -3284,6 +3285,13 @@ class PrivateCallForegroundService : Service() {
         ) {
             try {
                 val appContext = context.applicationContext
+                if (threadId.isBlank()) {
+                    // Never start a foreground service ("VOX Lock Screen Active") without an active PTT thread.
+                    if (isRunning && isPttMode && activeThreadId.isNullOrBlank()) {
+                        stop(appContext)
+                    }
+                    return
+                }
                 if (!canStartForegroundNow(appContext)) {
                     Log.w(TAG, "Skipping PTT foreground service start (ineligible state or missing mic permission)")
                     return

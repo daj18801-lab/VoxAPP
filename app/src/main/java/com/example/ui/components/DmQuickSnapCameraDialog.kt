@@ -138,6 +138,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -353,6 +354,7 @@ fun DmQuickSnapCameraDialog(
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
@@ -830,6 +832,7 @@ private fun QuickSnapCameraCapturePane(
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecordingVideo by remember { mutableStateOf(false) }
+    var isFinalizingVideo by remember { mutableStateOf(false) }
     var recordingStartMs by remember { mutableLongStateOf(0L) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
@@ -837,7 +840,11 @@ private fun QuickSnapCameraCapturePane(
 
     val latestLensFacing by rememberUpdatedState(lensFacing)
     val latestHasAudio by rememberUpdatedState(hasAudioPermission)
-    val latestIsCapturing by rememberUpdatedState(isCapturing)
+    val latestIsCapturing by rememberUpdatedState(isCapturing || isFinalizingVideo)
+    val latestOnCaptureStarted by rememberUpdatedState(onCaptureStarted)
+    val latestOnPhotoCaptured by rememberUpdatedState(onPhotoCaptured)
+    val latestOnVideoCaptured by rememberUpdatedState(onVideoCaptured)
+    val latestOnCaptureError by rememberUpdatedState(onCaptureError)
 
     fun bindCamera(provider: ProcessCameraProvider, previewView: PreviewView) {
         try {
@@ -876,43 +883,63 @@ private fun QuickSnapCameraCapturePane(
                 videoCapture = null
             }
         } catch (e: Exception) {
-            onCaptureError(e.message ?: "Could not start camera preview.")
+            latestOnCaptureError(e.message ?: "Could not start camera preview.")
         }
+    }
+
+    fun capturePreviewFallbackBitmap(): Bitmap? {
+        val pv = previewViewRef ?: return null
+        return runCatching { pv.bitmap }.getOrNull()
     }
 
     fun takeStillPhoto() {
         val capture = imageCapture
         if (capture == null) {
-            onCaptureError("Camera is still starting…")
+            val fallback = capturePreviewFallbackBitmap()
+            if (fallback != null) {
+                latestOnPhotoCaptured(fallback)
+            } else {
+                latestOnCaptureError("Camera is still starting…")
+            }
             return
         }
-        onCaptureStarted()
+        latestOnCaptureStarted()
         val mirror = latestLensFacing == CameraSelector.LENS_FACING_FRONT
         capture.takePicture(
             mainExecutor,
             object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
                     val bmp = decodeImageProxyToBitmap(image, mirrorHorizontal = mirror)
+                        ?: capturePreviewFallbackBitmap()
                     image.close()
                     if (bmp != null) {
-                        onPhotoCaptured(bmp)
+                        latestOnPhotoCaptured(bmp)
                     } else {
-                        onCaptureError("Could not capture photo. Try again.")
+                        latestOnCaptureError("Could not capture photo. Try again.")
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    onCaptureError(exception.message ?: "Camera capture failed.")
+                    val fallback = capturePreviewFallbackBitmap()
+                    if (fallback != null) {
+                        latestOnPhotoCaptured(fallback)
+                    } else {
+                        latestOnCaptureError(exception.message ?: "Camera capture failed.")
+                    }
                 }
             }
         )
     }
 
-    fun stopActiveVideoRecording() {
+    fun stopActiveVideoRecording(markFinalizing: Boolean = true) {
         val rec = activeRecording
         if (rec != null) {
             activeRecording = null
+            if (markFinalizing) {
+                isFinalizingVideo = true
+            }
             runCatching { rec.stop() }
+                .onFailure { isFinalizingVideo = false }
         }
         isRecordingVideo = false
     }
@@ -920,10 +947,10 @@ private fun QuickSnapCameraCapturePane(
     fun startHoldVideoRecording() {
         val vc = videoCapture
         if (vc == null) {
-            onCaptureError("Video recording is unavailable on this camera.")
+            latestOnCaptureError("Video recording is unavailable on this camera.")
             return
         }
-        if (activeRecording != null || isRecordingVideo) return
+        if (activeRecording != null || isRecordingVideo || isFinalizingVideo) return
         val outFile = DmQuickVideoHelper.createTempRecordingFile(context)
         val outputOptions = FileOutputOptions.Builder(outFile)
             .setDurationLimitMillis(DmQuickVideoHelper.MAX_VIDEO_DURATION_MS)
@@ -939,6 +966,7 @@ private fun QuickSnapCameraCapturePane(
         recordingStartMs = System.currentTimeMillis()
         recordingElapsedMs = 0L
         isRecordingVideo = true
+        isFinalizingVideo = false
         val started = pending.start(mainExecutor) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
@@ -946,6 +974,7 @@ private fun QuickSnapCameraCapturePane(
                 }
                 is VideoRecordEvent.Finalize -> {
                     isRecordingVideo = false
+                    isFinalizingVideo = false
                     activeRecording = null
                     val acceptableFinalize = !event.hasError() ||
                         event.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
@@ -954,15 +983,15 @@ private fun QuickSnapCameraCapturePane(
                         val statsSec = (event.recordingStats.recordedDurationNanos / 1_000_000_000L)
                         val fallbackSec = ((System.currentTimeMillis() - recordingStartMs) / 1000L)
                         val durSec = (if (statsSec > 0L) statsSec else fallbackSec).coerceIn(1L, 15L)
-                        onVideoCaptured(outFile, durSec)
+                        latestOnVideoCaptured(outFile, durSec)
                     } else {
                         runCatching { outFile.delete() }
                         if (event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA ||
                             event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
                         ) {
-                            onCaptureError("Hold the button a moment longer to record video.")
+                            latestOnCaptureError("Hold the button a moment longer to record video.")
                         } else {
-                            onCaptureError("Could not save video. Please try again.")
+                            latestOnCaptureError("Could not save video. Please try again.")
                         }
                     }
                 }
@@ -981,7 +1010,7 @@ private fun QuickSnapCameraCapturePane(
                 .coerceIn(0L, DmQuickVideoHelper.MAX_VIDEO_DURATION_MS)
             recordingElapsedMs = elapsed
             if (elapsed >= DmQuickVideoHelper.MAX_VIDEO_DURATION_MS) {
-                stopActiveVideoRecording()
+                stopActiveVideoRecording(markFinalizing = true)
                 break
             }
             delay(50L)
@@ -990,7 +1019,7 @@ private fun QuickSnapCameraCapturePane(
 
     LaunchedEffect(lensFacing, previewViewRef) {
         val pv = previewViewRef ?: return@LaunchedEffect
-        stopActiveVideoRecording()
+        stopActiveVideoRecording(markFinalizing = false)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
             {
@@ -999,7 +1028,7 @@ private fun QuickSnapCameraCapturePane(
                     cameraProviderRef = provider
                     bindCamera(provider, pv)
                 }.onFailure { err ->
-                    onCaptureError(err.message ?: "Camera unavailable on this device.")
+                    latestOnCaptureError(err.message ?: "Camera unavailable on this device.")
                 }
             },
             mainExecutor
@@ -1012,7 +1041,7 @@ private fun QuickSnapCameraCapturePane(
 
     DisposableEffect(Unit) {
         onDispose {
-            stopActiveVideoRecording()
+            stopActiveVideoRecording(markFinalizing = false)
             runCatching { cameraProviderRef?.unbindAll() }
         }
     }
@@ -1261,13 +1290,13 @@ private fun QuickSnapCameraCapturePane(
                         .background(
                             when {
                                 isRecordingVideo -> LiveCoral
-                                isCapturing -> Color.White.copy(alpha = 0.55f)
+                                isCapturing || isFinalizingVideo -> Color.White.copy(alpha = 0.55f)
                                 else -> Color.White
                             }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isCapturing) {
+                    if (isCapturing || isFinalizingVideo) {
                         CircularProgressIndicator(
                             color = Color.Black,
                             strokeWidth = 3.dp,
@@ -1278,10 +1307,11 @@ private fun QuickSnapCameraCapturePane(
             }
 
             Text(
-                text = if (isRecordingVideo) {
-                    "Recording · Release finger to preview & send (15s max)"
-                } else {
-                    "Tap for photo · Hold for 15s video"
+                text = when {
+                    isFinalizingVideo -> "Preparing video to send…"
+                    isCapturing -> "Capturing photo…"
+                    isRecordingVideo -> "Recording · Release to preview & send (15s max)"
+                    else -> "Tap to take photo · Hold to record video"
                 },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = Color.White.copy(alpha = 0.92f),
@@ -1704,18 +1734,25 @@ private fun QuickSnapPhotoEditorPane(
             )
         }
 
-        // Bottom Quick Send bar
-        Row(
+        // Raised, high-visibility Send Photo dock well clear of bottom navigation bar
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF141824),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 36.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.LocalFireDepartment,
@@ -1724,47 +1761,75 @@ private fun QuickSnapPhotoEditorPane(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "View-Once Snap",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
+                        text = "Photo ready · Send to ${peerName.take(20)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = "Deletes after ${peerName.take(18)} views it",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
-            }
 
-            Button(
-                onClick = onQuickSend,
-                enabled = !isExporting,
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SnapBlue,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("dm_quick_snap_send_button")
-            ) {
-                if (isExporting) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sending…", fontWeight = FontWeight.Bold)
-                } else {
-                    Text("Send Now", fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send photo now",
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRetake,
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("dm_quick_snap_bottom_retake_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Retake photo",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Retake",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Button(
+                        onClick = onQuickSend,
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SnapBlue,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("dm_quick_snap_send_button")
+                    ) {
+                        if (isExporting) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sending…", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Send Photo", fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send photo in DM",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1963,56 +2028,102 @@ private fun QuickSnapVideoPreviewPane(
             )
         }
 
-        // Bottom Send Now bar
-        Row(
+        // Raised, high-visibility Send Video dock well clear of bottom navigation bar
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF141824),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 36.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Video Clip Ready",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-                Text(
-                    text = "Send to ${peerName.take(20)} · 0:%02d".format(durationSec.coerceIn(1L, 15L)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
-                )
-            }
-
-            Button(
-                onClick = onSendNow,
-                enabled = !isExporting,
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SnapBlue,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+            Column(
                 modifier = Modifier
-                    .height(48.dp)
-                    .testTag("dm_quick_video_send_now_button")
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isExporting) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sending…", fontWeight = FontWeight.Bold)
-                } else {
-                    Text("Send Now", fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send video now",
-                        modifier = Modifier.size(18.dp)
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = SnapBlue,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Text(
+                        text = "Video ready (0:%02d) · Send to ${peerName.take(18)}".format(durationSec.coerceIn(1L, 15L)),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRetake,
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("dm_quick_video_bottom_retake_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Retake video",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Retake",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Button(
+                        onClick = onSendNow,
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SnapBlue,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("dm_quick_video_send_now_button")
+                    ) {
+                        if (isExporting) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sending…", fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Send Video", fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send video in DM",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2082,24 +2193,28 @@ private fun decodeImageProxyToBitmap(
     mirrorHorizontal: Boolean
 ): Bitmap? {
     return runCatching {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buffer: ByteBuffer = plane.buffer
-        val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
-
-        // Downsample very large camera captures up-front to keep editing snappy and low-memory
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-        var sample = 1
-        while (boundsOpts.outWidth / sample > 1600 || boundsOpts.outHeight / sample > 1600) {
-            sample *= 2
-        }
-        val raw = BitmapFactory.decodeByteArray(
-            bytes,
-            0,
-            bytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        ) ?: return null
+        val raw: Bitmap = runCatching {
+            val plane = image.planes.firstOrNull()
+            val buffer: ByteBuffer? = plane?.buffer
+            if (buffer != null && image.planes.size == 1) {
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+                var sample = 1
+                while (boundsOpts.outWidth / sample > 1600 || boundsOpts.outHeight / sample > 1600) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeByteArray(
+                    bytes,
+                    0,
+                    bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            } else {
+                null
+            }
+        }.getOrNull() ?: image.toBitmap()
 
         val rotation = image.imageInfo.rotationDegrees
         if (rotation == 0 && !mirrorHorizontal) return raw

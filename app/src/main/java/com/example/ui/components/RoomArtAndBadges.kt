@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Stars
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -151,6 +152,19 @@ val LocalOpenSafetyReportsByUserId = compositionLocalOf<Map<String, List<SafetyR
  */
 val LocalLiveDisplayNamesByUserId = compositionLocalOf<Map<String, String>> { emptyMap() }
 
+/**
+ * App-wide CompositionLocal containing user IDs of App Admins who currently have an active
+ * Custom Identity Disguise. Whenever a userId is in this set, real Admin identity cues
+ * (ADMIN badge, red admin color, profile photo, spotlight frame, real profile data) are hidden.
+ */
+val LocalDisguisedAdminUserIds = compositionLocalOf<Set<String>> { emptySet() }
+
+/**
+ * App-wide CompositionLocal mapping userId -> effective displayed StaffTier (resolving disguised
+ * admins to regular USER or chosen non-Admin disguise tier).
+ */
+val LocalEffectiveStaffTiersByUserId = compositionLocalOf<Map<String, StaffTier>> { emptyMap() }
+
 @Composable
 fun resolveLiveDisplayName(userId: String?, fallback: String): String {
     if (userId.isNullOrBlank()) return fallback
@@ -215,13 +229,18 @@ fun usernameColor(
     if (!customHex.isNullOrBlank()) {
         return parseHexColor(customHex).readableOnCurrentTheme()
     }
+    val effectiveTier = if (!userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current) {
+        LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+    } else {
+        tier
+    }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val proIds = LocalProUserIds.current
     val resolvedPro = isPro || (userId != null && userId in proIds)
     val resolvedBusinessGold = isBusinessGoldForStaff(userId, isBusiness)
     return when {
-        tier == StaffTier.ADMIN -> if (isDark) AdminNameRedDark else AdminNameRedLight
-        tier == StaffTier.SUPPORT -> if (isDark) SupportNameGreenDark else SupportNameGreenLight
+        effectiveTier == StaffTier.ADMIN -> if (isDark) AdminNameRedDark else AdminNameRedLight
+        effectiveTier == StaffTier.SUPPORT -> if (isDark) SupportNameGreenDark else SupportNameGreenLight
         resolvedBusinessGold -> if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
         isRoomLeader -> if (isDark) RoomLeaderPurpleDark else RoomLeaderPurpleLight
         resolvedPro -> if (isDark) UserNameBlueDark else UserNameBlueLight
@@ -335,13 +354,18 @@ fun StaffTierBadge(
     modifier: Modifier = Modifier,
     userId: String? = null
 ) {
-    if (tier == StaffTier.USER) {
+    val effectiveTier = if (!userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current) {
+        LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+    } else {
+        tier
+    }
+    if (effectiveTier == StaffTier.USER) {
         if (!userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current) {
             VipInlineBadge(modifier = modifier)
         }
         return
     }
-    val tint = usernameColor(tier)
+    val tint = usernameColor(effectiveTier)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
@@ -349,7 +373,7 @@ fun StaffTierBadge(
         border = BorderStroke(1.dp, tint.copy(alpha = 0.5f))
     ) {
         Text(
-            text = tier.label.uppercase(),
+            text = effectiveTier.label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = tint,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -490,10 +514,16 @@ fun SpeakingAvatarCircle(
     userId: String? = null,
     spotlightColorHex: String? = null
 ) {
+    val isDisguisedAdmin = !userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current
+    val effectivePhotoBase64 = if (isDisguisedAdmin) "" else photoBase64
     val accent = parseHexColor(colorHex)
     val spotlightMap = LocalSpotlightFrameByUserId.current
-    val resolvedSpotlightHex = spotlightColorHex?.takeIf { it.isNotBlank() }
-        ?: userId?.let { spotlightMap[it] }?.takeIf { it.isNotBlank() }
+    val resolvedSpotlightHex = if (isDisguisedAdmin) {
+        null
+    } else {
+        spotlightColorHex?.takeIf { it.isNotBlank() }
+            ?: userId?.let { spotlightMap[it] }?.takeIf { it.isNotBlank() }
+    }
     val hasSpotlight = !resolvedSpotlightHex.isNullOrBlank()
     val spotlightColor = remember(resolvedSpotlightHex) {
         if (resolvedSpotlightHex != null) parseHexColor(resolvedSpotlightHex, VoiceCyan) else VoiceCyan
@@ -517,7 +547,7 @@ fun SpeakingAvatarCircle(
         .take(2)
         .joinToString("") { it.first().uppercase() }
         .ifBlank { "?" }
-    val photoBitmap = rememberBase64ImageBitmap(photoBase64)
+    val photoBitmap = rememberBase64ImageBitmap(effectivePhotoBase64)
 
     val spotlightModifier = if (hasSpotlight) {
         val infiniteTransition = rememberInfiniteTransition(label = "spotlight_frame")
@@ -620,16 +650,26 @@ fun TalkStreakBadge(
     streakDays: Int,
     expiringToday: Boolean = false,
     compact: Boolean = false,
+    isRewardDm: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (streakDays < 3) return
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val flameTint = if (expiringToday) ModAmber else LiveCoral
     val towerTint = if (isDark) VoiceCyan else ElectricIndigoBright
-    val bgColor = flameTint.copy(alpha = if (isDark) 0.20f else 0.13f)
-    val borderColor = flameTint.copy(alpha = if (expiringToday) 0.72f else 0.46f)
+    val bgColor = if (isRewardDm) {
+        SafetyEmerald.copy(alpha = if (isDark) 0.18f else 0.12f)
+    } else {
+        flameTint.copy(alpha = if (isDark) 0.20f else 0.13f)
+    }
+    val borderColor = if (isRewardDm) {
+        SafetyEmerald.copy(alpha = 0.65f)
+    } else {
+        flameTint.copy(alpha = if (expiringToday) 0.72f else 0.46f)
+    }
     val a11yText = buildString {
         append("$streakDays-day mutual Talk Streak")
+        if (isRewardDm) append(". Active reward-earning DM (1 DM limit)")
         if (expiringToday) append(". Send a message or PTT clip today to keep it alive")
     }
 
@@ -665,6 +705,15 @@ fun TalkStreakBadge(
                 fontWeight = FontWeight.ExtraBold,
                 color = flameTint
             )
+            if (isRewardDm) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Stars,
+                    contentDescription = "Reward DM",
+                    tint = SafetyEmerald,
+                    modifier = Modifier.size(if (compact) 11.dp else 12.dp)
+                )
+            }
         }
     }
 }

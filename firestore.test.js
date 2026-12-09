@@ -9747,6 +9747,170 @@ test("Lock-screen DM own-message edit and delete-for-everyone update thread prev
   );
 });
 
+// REELS: Create (<= 30s video/photo with overlays/filters), Edit, Like, Save, Comment, Share, Promote, Delete
+test("Reels allow valid create/edit/like/save/comment/share/promote/delete and block tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, { pointsBalance: 0 }))
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      pointsBalance: 10,
+      totalSpentCents: 1000,
+      updatedAt: pastDate(3900),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, { pointsBalance: 0 }))
+  );
+
+  const reelId = "reel_alice_1";
+  const validReel = {
+    authorId: ALICE_UID,
+    authorName: "Alice",
+    authorHandle: "alice_vox",
+    authorColorHex: "#1E6BFF",
+    authorPhotoBase64: "",
+    authorTier: "USER",
+    mediaType: "PHOTO",
+    caption: "Check out my sunset reel!",
+    thumbnailBase64: "dGh1bWI=",
+    durationSec: 12,
+    chunkCount: 3,
+    mimeType: "image/jpeg",
+    overlayText: "Golden Hour",
+    overlayTextColorHex: "#FFFFFF",
+    overlayTextBgStyle: "PILL",
+    overlayTextPosition: "CENTER",
+    overlayTextSizeSp: 24,
+    filterPreset: "WARM",
+    brightnessAdjust: 0.05,
+    playbackSpeed: 1.0,
+    slideDurationSec: 4,
+    overlayImageBase64: "",
+    overlayImagePosition: "TOP_RIGHT",
+    boostedAtMillis: 0,
+    boostedUntilMillis: 0,
+    likedByUserIds: [],
+    savedByUserIds: [],
+    commentCount: 0,
+    shareCount: 0,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertFails(unauthDb.collection("reels").doc(reelId).get());
+  await assertFails(unauthDb.collection("reels").doc(reelId).set(validReel));
+  await assertFails(
+    aliceDb.collection("reels").doc("reel_too_long").set({ ...validReel, durationSec: 31 })
+  );
+
+  await assertSucceeds(aliceDb.collection("reels").doc(reelId).set(validReel));
+  await assertSucceeds(
+    aliceDb.collection("reels").doc(reelId).collection("chunks").doc("chunk_0").set({
+      reelId,
+      authorId: ALICE_UID,
+      chunkIndex: 0,
+      dataBase64: "ZnJhbWUw",
+      createdAt: ts,
+    })
+  );
+
+  await assertSucceeds(bobDb.collection("reels").doc(reelId).get());
+  await assertSucceeds(
+    bobDb.collection("reels").doc(reelId).update({
+      likedByUserIds: [BOB_UID],
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("reels").doc(reelId).update({
+      savedByUserIds: [BOB_UID],
+      updatedAt: pastDate(2900),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("reels").doc(reelId).collection("comments").doc("c1").set({
+      reelId,
+      authorId: BOB_UID,
+      authorName: "Bob",
+      authorHandle: "bob_vox",
+      authorColorHex: "#14B8A6",
+      authorTier: "USER",
+      text: "Awesome reel!",
+      createdAt: pastDate(2800),
+      updatedAt: pastDate(2800),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("reels").doc(reelId).update({
+      commentCount: 1,
+      updatedAt: pastDate(2700),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("reels").doc(reelId).update({
+      shareCount: 1,
+      updatedAt: pastDate(2600),
+    })
+  );
+  await assertFails(
+    bobDb.collection("reels").doc(reelId).update({
+      caption: "Hacked caption",
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertFails(bobDb.collection("reels").doc(reelId).delete());
+
+  await assertSucceeds(
+    aliceDb.collection("reels").doc(reelId).update({
+      caption: "Updated caption",
+      overlayText: "Updated overlay",
+      filterPreset: "VIVID",
+      updatedAt: pastDate(2400),
+    })
+  );
+
+  const nowMs = Date.now();
+  await assertFails(
+    aliceDb.collection("reels").doc(reelId).update({
+      boostedAtMillis: nowMs,
+      boostedUntilMillis: nowMs + 86400000,
+      updatedAt: pastDate(2200),
+    })
+  );
+  const boostBatch = aliceDb.batch();
+  boostBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    pointsBalance: 5,
+    updatedAt: pastDate(2100),
+  });
+  boostBatch.update(aliceDb.collection("reels").doc(reelId), {
+    boostedAtMillis: nowMs,
+    boostedUntilMillis: nowMs + 86400000,
+    updatedAt: pastDate(2100),
+  });
+  boostBatch.set(aliceDb.collection("pointTransactions").doc("tx_boost_reel_1"), {
+    type: "BOOST_REEL",
+    buyerId: ALICE_UID,
+    buyerName: "Alice",
+    creatorId: "",
+    creatorName: "",
+    postId: reelId,
+    pointsDelta: -5,
+    grossCents: 500,
+    creatorShareCents: 0,
+    platformShareCents: 500,
+    createdAt: pastDate(2100),
+  });
+  await assertSucceeds(boostBatch.commit());
+
+  await assertSucceeds(aliceDb.collection("reels").doc(reelId).delete());
+});
+
 
 
 

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.People
@@ -106,6 +107,7 @@ import com.example.data.Friendship
 import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
+import com.example.data.Reel
 import com.example.data.ReelChunk
 import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
@@ -137,9 +139,12 @@ import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.LocalMinutePackGiftController
 import com.example.ui.components.MinutePackGiftTarget
+import com.example.ui.components.PromoteOwnReelPickerDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.computeTop10Reels
+import com.example.ui.components.discoverTopReelsTabItems
 import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
@@ -257,6 +262,12 @@ fun DiscoverUsersScreen(
     onReportContent: ((ProfilePost, String, ReportCategory, String, PostComment?, () -> Unit) -> Unit)? = null,
     onLoadUserRecentPosts: (suspend (String) -> List<ProfilePost>)? = null,
     onOpenPost: ((ProfilePost) -> Unit)? = null,
+    reelsState: UiState<List<Reel>> = UiState.Success(emptyList()),
+    onOpenReelInFeed: (String) -> Unit = {},
+    onToggleLikeReel: (Reel) -> Unit = {},
+    onToggleSaveReel: (Reel) -> Unit = {},
+    onBoostReel: (Reel, () -> Unit) -> Unit = { _, _ -> },
+    onOpenCreateReel: () -> Unit = {},
     canNavigateBackTab: Boolean = false,
     onNavigateBackTab: (() -> Unit)? = null
 ) {
@@ -328,9 +339,13 @@ fun DiscoverUsersScreen(
     var showPhotosFilters by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
     var profilePeekUserId by remember { mutableStateOf<String?>(null) }
+    var confirmPromoteReel by remember { mutableStateOf<Reel?>(null) }
+    var showPromoteReelPicker by remember { mutableStateOf(false) }
 
     val hasAnyOpenOverlay = profilePeekUserId != null ||
         reportTarget != null ||
+        confirmPromoteReel != null ||
+        showPromoteReelPicker ||
         viewingStoryGroupIndex != null ||
         previewPhotoPostId != null ||
         reactionUsersTarget != null ||
@@ -355,6 +370,8 @@ fun DiscoverUsersScreen(
         when {
             profilePeekUserId != null -> profilePeekUserId = null
             reportTarget != null -> reportTarget = null
+            confirmPromoteReel != null -> confirmPromoteReel = null
+            showPromoteReelPicker -> showPromoteReelPicker = false
             viewingStoryGroupIndex != null -> {
                 viewingStoryGroupIndex = null
                 viewingStoryInitialSlideIndex = 0
@@ -441,6 +458,21 @@ fun DiscoverUsersScreen(
     }
     val unviewedDiscoveryStoriesCount = remember(discoveryStoryGroups) {
         discoveryStoryGroups.count { it.hasUnviewed }
+    }
+    val allDiscoverReels = remember(reelsState) {
+        (reelsState as? UiState.Success)?.data.orEmpty()
+    }
+    val top10DiscoverReels = remember(allDiscoverReels, currentUserId, blockedUserIds, nowMillis, searchQuery) {
+        computeTop10Reels(
+            allReels = allDiscoverReels,
+            currentUserId = currentUserId,
+            blockedUserIds = blockedUserIds,
+            nowMs = nowMillis,
+            searchQuery = searchQuery
+        )
+    }
+    val myDiscoverReels = remember(allDiscoverReels, currentUserId) {
+        allDiscoverReels.filter { it.authorId == currentUserId }
     }
     val outgoingRequests = remember(friendships, currentUserId) {
         friendships.filter { it.isOutgoingFor(currentUserId) }
@@ -733,6 +765,7 @@ fun DiscoverUsersScreen(
                                     3 -> "${suggestedFriends.size} mutual suggestions"
                                     4 -> "${acceptedFriends.size} friends"
                                     7 -> "${discoveryStoryGroups.size} active stories"
+                                    8 -> "Top ${top10DiscoverReels.size} trending & promoted Reels"
                                     else -> when (selectedTop10Mode) {
                                         1 -> "Top 10 PTT minutes used"
                                         2 -> "Top 10 newest users"
@@ -838,6 +871,18 @@ fun DiscoverUsersScreen(
                                     .testTag("discover_tab_2")
                             )
                             DiscoverChatStylePill(
+                                label = "Top Reels",
+                                selected = selectedTab == 8,
+                                icon = Icons.Rounded.LocalFireDepartment,
+                                selectedColor = LiveCoral,
+                                badgeText = if (top10DiscoverReels.isNotEmpty()) top10DiscoverReels.size.toString() else null,
+                                compact = true,
+                                onClick = { selectDiscoverTab(8) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("discover_tab_top_reels")
+                            )
+                            DiscoverChatStylePill(
                                 label = "Stories",
                                 selected = selectedTab == 7,
                                 icon = Icons.Rounded.AutoAwesome,
@@ -849,6 +894,11 @@ fun DiscoverUsersScreen(
                                     .weight(1f)
                                     .testTag("discover_tab_stories")
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             DiscoverChatStylePill(
                                 label = "People",
                                 selected = selectedTab == 0,
@@ -859,11 +909,6 @@ fun DiscoverUsersScreen(
                                     .weight(1f)
                                     .testTag("discover_tab_0")
                             )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
                             DiscoverChatStylePill(
                                 label = "Suggested",
                                 selected = selectedTab == 3,
@@ -2789,6 +2834,24 @@ fun DiscoverUsersScreen(
                         }
                     }
                 }
+
+                8 -> {
+                    discoverTopReelsTabItems(
+                        reelsState = reelsState,
+                        top10Reels = top10DiscoverReels,
+                        myReels = myDiscoverReels,
+                        currentUserId = currentUserId,
+                        nowMillis = nowMillis,
+                        isStaff = staffCapabilities.isStaff,
+                        onOpenReelInFeed = onOpenReelInFeed,
+                        onToggleLikeReel = onToggleLikeReel,
+                        onToggleSaveReel = onToggleSaveReel,
+                        onRequestPromoteReel = { reel -> confirmPromoteReel = reel },
+                        onOpenPromotePicker = { showPromoteReelPicker = true },
+                        onOpenCreateReel = onOpenCreateReel,
+                        onOpenUserProfile = { uid -> profilePeekUserId = uid }
+                    )
+                }
             }
 
             item(key = "discover_bottom_spacer") {
@@ -2796,6 +2859,65 @@ fun DiscoverUsersScreen(
             }
             }
         }
+    }
+
+    if (showPromoteReelPicker && myDiscoverReels.isNotEmpty()) {
+        PromoteOwnReelPickerDialog(
+            myReels = myDiscoverReels,
+            pointsBalance = myPointsBalance,
+            isStaff = staffCapabilities.isStaff,
+            onSelectReelToPromote = { selected ->
+                showPromoteReelPicker = false
+                confirmPromoteReel = selected
+            },
+            onDismiss = { showPromoteReelPicker = false }
+        )
+    }
+
+    val promoteTarget = confirmPromoteReel
+    if (promoteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { confirmPromoteReel = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.LocalFireDepartment,
+                    contentDescription = null,
+                    tint = ModAmber,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = { Text("Promote Reel to Top 10") },
+            text = {
+                Text(
+                    if (staffCapabilities.isStaff) {
+                        "Feature your Reel in Discovery's Top 10 Reels for 24 hours? (Free Staff Perk)"
+                    } else {
+                        "Spend 5 points (\$5) to feature your Reel in Discovery's Top 10 Reels for 24 hours?\n\nYour current balance: $myPointsBalance pts."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = promoteTarget
+                        confirmPromoteReel = null
+                        onBoostReel(target) {
+                            buyPointsNeededCount = Reel.BOOST_PRICE_POINTS.toInt()
+                            showBuyPointsDialog = true
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                    modifier = Modifier.testTag("discover_confirm_promote_reel_btn")
+                ) {
+                    Text(if (staffCapabilities.isStaff) "Promote Free" else "Promote (5 pts)")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPromoteReel = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showBuyPointsDialog) {

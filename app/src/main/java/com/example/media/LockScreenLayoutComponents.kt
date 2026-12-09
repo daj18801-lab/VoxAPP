@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,12 +29,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -66,6 +75,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +83,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -104,6 +115,8 @@ internal data class LockScreenStageUiState(
     val isCustomBgUnlocked: Boolean = false,
     val isLayoutsUnlocked: Boolean,
     val showRecentDm: Boolean,
+    val isControlsLocked: Boolean = false,
+    val isControlsExpanded: Boolean = false,
     val voiceReplyModeActive: Boolean,
     val hasLivePttConnection: Boolean,
     val isLocalPttVttOnlyMode: Boolean,
@@ -164,7 +177,8 @@ internal data class LockScreenStageActions(
     val onSetPhoneVolumePercent: (Int) -> Unit,
     val onStartVoiceToTextReply: (LockScreenRecentDm) -> Unit,
     val onStopVoiceToTextReply: (Boolean) -> Unit,
-    val onShowReadOnlyNotice: () -> Unit
+    val onShowReadOnlyNotice: () -> Unit,
+    val onSetControlsExpanded: (Boolean) -> Unit = {}
 )
 
 @Composable
@@ -541,14 +555,18 @@ internal fun CleanStudioGlassLockScreenStage(
                     Surface(
                         onClick = actions.onToggleShowRecentDm,
                         shape = CircleShape,
-                        color = if (state.showRecentDm) {
-                            Color(0xFF38BDF8).copy(alpha = 0.22f)
-                        } else {
-                            Color.White.copy(alpha = 0.11f)
+                        color = when {
+                            state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.30f)
+                            state.showRecentDm -> Color(0xFF38BDF8).copy(alpha = 0.22f)
+                            else -> Color.White.copy(alpha = 0.11f)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (state.showRecentDm) Color(0xFF7DD3FC).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.28f)
+                            when {
+                                state.isControlsLocked -> Color(0xFFFBBF24).copy(alpha = 0.85f)
+                                state.showRecentDm -> Color(0xFF7DD3FC).copy(alpha = 0.65f)
+                                else -> Color.White.copy(alpha = 0.28f)
+                            }
                         ),
                         modifier = Modifier
                             .size(48.dp)
@@ -556,13 +574,21 @@ internal fun CleanStudioGlassLockScreenStage(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (state.showRecentDm) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                                contentDescription = if (state.showRecentDm) {
-                                    "Hide recent DM on lock screen"
-                                } else {
-                                    "Show recent DM on lock screen"
+                                imageVector = when {
+                                    state.isControlsLocked -> Icons.Filled.Lock
+                                    state.showRecentDm -> Icons.Filled.Visibility
+                                    else -> Icons.Filled.VisibilityOff
                                 },
-                                tint = if (state.showRecentDm) Color(0xFFE0F2FE) else Color.White.copy(alpha = 0.85f),
+                                contentDescription = when {
+                                    state.isControlsLocked -> "Unlock lock-screen buttons"
+                                    state.showRecentDm -> "Hide recent DM on lock screen"
+                                    else -> "Lock lock-screen buttons"
+                                },
+                                tint = when {
+                                    state.isControlsLocked -> Color(0xFFFBBF24)
+                                    state.showRecentDm -> Color(0xFFE0F2FE)
+                                    else -> Color.White.copy(alpha = 0.85f)
+                                },
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -570,11 +596,13 @@ internal fun CleanStudioGlassLockScreenStage(
 
                     Surface(
                         onClick = actions.onClose,
+                        enabled = !state.isControlsLocked,
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.11f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .size(48.dp)
+                            .alpha(if (state.isControlsLocked) 0.35f else 1f)
                             .testTag("lock_screen_ptt_close_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -866,6 +894,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                     icon = Icons.Filled.NotificationsActive,
                                     active = state.beepCooldownSec > 0,
                                     accentColor = if (state.beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
+                                    enabled = !state.isControlsLocked,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("lock_screen_studio_quick_beep"),
@@ -880,6 +909,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                     },
                                     active = state.isLoudspeakerEnabled,
                                     accentColor = Color(0xFF38BDF8),
+                                    enabled = !state.isControlsLocked,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("lock_screen_studio_quick_speaker"),
@@ -890,6 +920,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                     icon = Icons.Filled.Subtitles,
                                     active = state.isPttVoiceToTextEnabled,
                                     accentColor = Color(0xFF10B981),
+                                    enabled = !state.isControlsLocked,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("lock_screen_studio_quick_vtt"),
@@ -900,6 +931,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                     icon = Icons.Filled.DoNotDisturbOn,
                                     active = state.isDndEffectivelyOn,
                                     accentColor = Color(0xFFE11D48),
+                                    enabled = !state.isControlsLocked,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("lock_screen_studio_quick_dnd"),
@@ -1017,10 +1049,18 @@ internal fun ExecutiveCompactLockScreenStage(
                 Surface(
                     onClick = actions.onToggleShowRecentDm,
                     shape = RoundedCornerShape(12.dp),
-                    color = if (state.showRecentDm) Color(0xFF0EA5E9).copy(alpha = 0.24f) else slateCardBg,
+                    color = when {
+                        state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.28f)
+                        state.showRecentDm -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
+                        else -> slateCardBg
+                    },
                     border = BorderStroke(
                         1.dp,
-                        if (state.showRecentDm) Color(0xFF38BDF8).copy(alpha = 0.65f) else slateBorder
+                        when {
+                            state.isControlsLocked -> Color(0xFFFBBF24).copy(alpha = 0.85f)
+                            state.showRecentDm -> Color(0xFF38BDF8).copy(alpha = 0.65f)
+                            else -> slateBorder
+                        }
                     ),
                     modifier = Modifier
                         .size(48.dp)
@@ -1028,13 +1068,21 @@ internal fun ExecutiveCompactLockScreenStage(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (state.showRecentDm) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                            contentDescription = if (state.showRecentDm) {
-                                "Hide recent DM on lock screen"
-                            } else {
-                                "Show recent DM on lock screen"
+                            imageVector = when {
+                                state.isControlsLocked -> Icons.Filled.Lock
+                                state.showRecentDm -> Icons.Filled.Visibility
+                                else -> Icons.Filled.VisibilityOff
                             },
-                            tint = if (state.showRecentDm) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.82f),
+                            contentDescription = when {
+                                state.isControlsLocked -> "Unlock lock-screen buttons"
+                                state.showRecentDm -> "Hide recent DM on lock screen"
+                                else -> "Lock lock-screen buttons"
+                            },
+                            tint = when {
+                                state.isControlsLocked -> Color(0xFFFBBF24)
+                                state.showRecentDm -> Color(0xFF7DD3FC)
+                                else -> Color.White.copy(alpha = 0.82f)
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1042,11 +1090,13 @@ internal fun ExecutiveCompactLockScreenStage(
 
                 Surface(
                     onClick = actions.onClose,
+                    enabled = !state.isControlsLocked,
                     shape = RoundedCornerShape(12.dp),
                     color = slateCardBg,
                     border = BorderStroke(1.dp, slateBorder),
                     modifier = Modifier
                         .size(48.dp)
+                        .alpha(if (state.isControlsLocked) 0.35f else 1f)
                         .testTag("lock_screen_ptt_close_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1208,6 +1258,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                 icon = Icons.Filled.NotificationsActive,
                                 isActive = state.beepCooldownSec > 0,
                                 accentColor = if (state.beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
+                                enabled = !state.isControlsLocked,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -1223,6 +1274,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                 },
                                 isActive = state.isLoudspeakerEnabled,
                                 accentColor = Color(0xFF38BDF8),
+                                enabled = !state.isControlsLocked,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -1234,6 +1286,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                 icon = Icons.Filled.Subtitles,
                                 isActive = state.isPttVoiceToTextEnabled,
                                 accentColor = Color(0xFF10B981),
+                                enabled = !state.isControlsLocked,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -1245,6 +1298,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                 icon = Icons.Filled.DoNotDisturbOn,
                                 isActive = state.isDndEffectivelyOn,
                                 accentColor = Color(0xFFE11D48),
+                                enabled = !state.isControlsLocked,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -1362,17 +1416,21 @@ private fun StudioGlassQuickTile(
     active: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         color = if (active) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.09f),
         border = BorderStroke(
             width = 1.dp,
             color = if (active) accentColor.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.20f)
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .alpha(if (enabled) 1f else 0.35f)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -1404,17 +1462,21 @@ private fun ExecutiveCompactActionTile(
     isActive: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         color = if (isActive) accentColor.copy(alpha = 0.24f) else Color(0xFF0A1220).copy(alpha = 0.82f),
         border = BorderStroke(
             width = if (isActive) 1.5.dp else 1.dp,
             color = if (isActive) accentColor else Color.White.copy(alpha = 0.16f)
         ),
-        modifier = modifier.heightIn(min = 44.dp)
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .alpha(if (enabled) 1f else 0.35f)
     ) {
         Row(
             modifier = Modifier
@@ -1565,7 +1627,7 @@ internal fun LockScreenControlsDrawer(
     actions: LockScreenStageActions,
     glassStyle: Boolean = false
 ) {
-    var controlsExpanded by remember { mutableStateOf(false) }
+    val controlsExpanded = state.isControlsExpanded && !state.isControlsLocked
     val activeStatusSummary = remember(
         state.isLoudspeakerEnabled,
         state.isPttSilentMode,
@@ -1591,6 +1653,7 @@ internal fun LockScreenControlsDrawer(
         Surface(
             shape = RoundedCornerShape(if (glassStyle) 18.dp else 14.dp),
             color = when {
+                state.isControlsLocked -> Color.White.copy(alpha = 0.06f)
                 glassStyle && controlsExpanded -> Color.White.copy(alpha = 0.16f)
                 glassStyle -> Color.White.copy(alpha = 0.10f)
                 controlsExpanded -> Color.White.copy(alpha = 0.16f)
@@ -1599,6 +1662,7 @@ internal fun LockScreenControlsDrawer(
             border = BorderStroke(
                 1.dp,
                 when {
+                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.35f)
                     controlsExpanded -> Color(0xFF38BDF8).copy(alpha = 0.65f)
                     glassStyle -> Color.White.copy(alpha = 0.28f)
                     else -> Color.White.copy(alpha = 0.22f)
@@ -1606,7 +1670,10 @@ internal fun LockScreenControlsDrawer(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { controlsExpanded = !controlsExpanded }
+                .alpha(if (state.isControlsLocked) 0.42f else 1f)
+                .clickable(enabled = !state.isControlsLocked) {
+                    actions.onSetControlsExpanded(!state.isControlsExpanded)
+                }
                 .testTag("lock_screen_controls_dropdown_toggle")
         ) {
             Row(
@@ -1622,20 +1689,28 @@ internal fun LockScreenControlsDrawer(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Tune,
+                        imageVector = if (state.isControlsLocked) Icons.Filled.Lock else Icons.Filled.Tune,
                         contentDescription = null,
-                        tint = Color(0xFF38BDF8),
+                        tint = if (state.isControlsLocked) Color(0xFFFBBF24) else Color(0xFF38BDF8),
                         modifier = Modifier.size(18.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (controlsExpanded) "Hide Controls" else "Controls",
+                            text = when {
+                                state.isControlsLocked -> "Controls Locked"
+                                controlsExpanded -> "Hide Controls"
+                                else -> "Controls"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
                         Text(
-                            text = activeStatusSummary,
+                            text = if (state.isControlsLocked) {
+                                "Tap the top lock icon to unlock"
+                            } else {
+                                activeStatusSummary
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.72f),
                             maxLines = 1,
@@ -1644,19 +1719,23 @@ internal fun LockScreenControlsDrawer(
                     }
                 }
                 Icon(
-                    imageVector = if (controlsExpanded) {
-                        Icons.Filled.KeyboardArrowUp
-                    } else {
-                        Icons.Filled.KeyboardArrowDown
+                    imageVector = when {
+                        state.isControlsLocked -> Icons.Filled.Lock
+                        controlsExpanded -> Icons.Filled.KeyboardArrowDown
+                        else -> Icons.Filled.KeyboardArrowUp
                     },
-                    contentDescription = if (controlsExpanded) "Collapse controls" else "Expand controls",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    contentDescription = when {
+                        state.isControlsLocked -> "Controls locked"
+                        controlsExpanded -> "Collapse controls"
+                        else -> "Expand controls"
+                    },
+                    tint = if (state.isControlsLocked) Color(0xFFFBBF24) else Color.White,
+                    modifier = Modifier.size(if (state.isControlsLocked) 18.dp else 22.dp)
                 )
             }
         }
 
-        if (state.isVolumeDownPttEnabled && state.isVolumeAdjustMode && !controlsExpanded) {
+        if (!state.isControlsLocked && state.isVolumeDownPttEnabled && state.isVolumeAdjustMode && !controlsExpanded) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = Color(0xFFF59E0B).copy(alpha = 0.16f),
@@ -1716,420 +1795,561 @@ internal fun LockScreenControlsDrawer(
                 }
             }
         }
+    }
+}
 
-        AnimatedVisibility(visible = controlsExpanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+@Composable
+internal fun LockScreenControlsOverlaySheet(
+    visible: Boolean,
+    context: Context,
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    onDismiss: () -> Unit
+) {
+    val activeStatusSummary = remember(
+        state.isLoudspeakerEnabled,
+        state.isPttSilentMode,
+        state.isPttVoiceToTextEnabled,
+        state.isDndEffectivelyOn,
+        state.isBeepSilenced,
+        state.isVolumeAdjustMode
+    ) {
+        buildList {
+            if (state.isLoudspeakerEnabled) add("Loud") else add("Earpiece")
+            if (state.isPttSilentMode) add("Silent")
+            if (state.isPttVoiceToTextEnabled) add("VTT")
+            if (state.isDndEffectivelyOn) add("DND")
+            if (state.isBeepSilenced) add("No Beep")
+            if (state.isVolumeAdjustMode) add("Vol")
+        }.joinToString(" · ")
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(start = 14.dp, end = 14.dp, top = 28.dp, bottom = 56.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut()
             ) {
-                // Quick Layout & Theme switcher inside the expanded drawer (Same as App available to everyone)
-                val availableLayouts = remember(state.isLayoutsUnlocked) {
-                    LockScreenLayoutOption.entries.filter {
-                        !it.requiresVipProOrStaff || state.isLayoutsUnlocked
-                    }
-                }
-                val availableThemes = remember(state.isCustomBgUnlocked) {
-                    LockScreenBackgroundPreset.entries.filter {
-                        it != LockScreenBackgroundPreset.CUSTOM_PHOTO &&
-                            (!it.requiresPro || state.isCustomBgUnlocked)
-                    }
-                }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.White.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF0A1224).copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f)),
+                    shadowElevation = 18.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("lock_screen_layout_switcher_bar")
+                        .widthIn(max = 560.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .testTag("lock_screen_controls_overlay_sheet")
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Subtle drag indicator pill
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(40.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.24f))
+                        )
+
+                        // Header bar with quick close
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Layout:",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.padding(start = 4.dp, end = 2.dp)
-                            )
-                            availableLayouts.forEach { option ->
-                                val selected = state.selectedLayoutOption == option
-                                val chipLabel = if (option == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
-                                    "Same as App (${state.matchedAppLayoutLabel})"
-                                } else {
-                                    option.label
-                                }
-                                Surface(
-                                    onClick = { actions.onSelectLayout(option) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) {
-                                        Color(0xFF0EA5E9).copy(alpha = 0.32f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.10f)
-                                    },
-                                    border = BorderStroke(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.18f)
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 32.dp)
-                                        .testTag("lock_screen_layout_switcher_chip_${option.id.lowercase()}")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = chipLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .testTag("lock_screen_theme_switcher_bar"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Theme:",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.padding(start = 4.dp, end = 2.dp)
-                            )
-                            availableThemes.forEach { preset ->
-                                val selected = state.selectedBgPreset == preset
-                                val chipLabel = if (preset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
-                                    "Same as App (${state.matchedAppThemeLabel})"
-                                } else {
-                                    preset.label
-                                }
-                                Surface(
-                                    onClick = { actions.onSelectBgPreset(preset) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) {
-                                        Color(0xFF10B981).copy(alpha = 0.32f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.10f)
-                                    },
-                                    border = BorderStroke(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) Color(0xFF34D399) else Color.White.copy(alpha = 0.18f)
-                                    ),
-                                    modifier = Modifier
-                                        .heightIn(min = 32.dp)
-                                        .testTag("lock_screen_theme_switcher_chip_${preset.id.lowercase()}")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = chipLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LockScreenQuickControlButton(
-                        title = if (state.beepCooldownSec > 0) "Beep Limit" else "Beep",
-                        subtitle = if (state.beepCooldownSec > 0) {
-                            "Wait ${formatBeepCooldown(state.beepCooldownSec)} (0/5)"
-                        } else {
-                            "Beep & vibrate (${state.remainingBeeps}/5)"
-                        },
-                        icon = Icons.Filled.NotificationsActive,
-                        isActive = state.beepCooldownSec > 0,
-                        accentColor = if (state.beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_ptt_beep_button"),
-                        onClick = actions.onSendBeep
-                    )
-                    LockScreenQuickControlButton(
-                        title = if (state.isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker",
-                        subtitle = if (state.isLoudspeakerEnabled) "Tap for earpiece" else "Tap for loud",
-                        icon = if (state.isLoudspeakerEnabled) {
-                            Icons.AutoMirrored.Filled.VolumeUp
-                        } else {
-                            Icons.Filled.PhoneInTalk
-                        },
-                        isActive = state.isLoudspeakerEnabled,
-                        accentColor = Color(0xFF38BDF8),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_ptt_speaker_toggle"),
-                        onClick = { LivePttSessionManager.toggleLoudspeaker(context) }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LockScreenQuickControlButton(
-                        title = if (state.isPttSilentMode) "PTT Silent ON" else "PTT Silent",
-                        subtitle = if (state.isPttSilentMode) {
-                            "No audio • PTT → Text"
-                        } else {
-                            "Silent + PTT → Text"
-                        },
-                        icon = if (state.isPttSilentMode) {
-                            Icons.AutoMirrored.Filled.VolumeOff
-                        } else {
-                            Icons.Filled.Hearing
-                        },
-                        isActive = state.isPttSilentMode,
-                        accentColor = Color(0xFFF97316),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_ptt_silent_toggle"),
-                        onClick = { LivePttSessionManager.togglePttSilentMode(context) }
-                    )
-                    LockScreenQuickControlButton(
-                        title = if (state.isBeepSilenced) "Beeps Silenced" else "Beep Sound ON",
-                        subtitle = if (state.isBeepSilenced) "Tap to allow beeps" else "Tap to silence beep",
-                        icon = if (state.isBeepSilenced) {
-                            Icons.Filled.NotificationsOff
-                        } else {
-                            Icons.Filled.Notifications
-                        },
-                        isActive = state.isBeepSilenced,
-                        accentColor = Color(0xFFA855F7),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_ptt_silence_beep_toggle"),
-                        onClick = { LivePttSessionManager.toggleBeepSilenced(context) }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LockScreenQuickControlButton(
-                        title = if (state.isPttVoiceToTextEnabled) "Voice-to-Text ON" else "Voice-to-Text",
-                        subtitle = if (state.isPttVoiceToTextEnabled) {
-                            "No audio • Sends text"
-                        } else {
-                            "PTT sends text only"
-                        },
-                        icon = Icons.Filled.Subtitles,
-                        isActive = state.isPttVoiceToTextEnabled,
-                        accentColor = Color(0xFF10B981),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_vtt_toggle_button"),
-                        onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
-                    )
-                    LockScreenQuickControlButton(
-                        title = if (state.isDndEffectivelyOn) "Do Not Disturb ON" else "Do Not Disturb",
-                        subtitle = if (state.isDndEffectivelyOn) {
-                            "Incoming PTT → Text"
-                        } else {
-                            "Incoming PTT as text"
-                        },
-                        icon = Icons.Filled.DoNotDisturbOn,
-                        isActive = state.isDndEffectivelyOn,
-                        accentColor = Color(0xFFE11D48),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("lock_screen_dnd_toggle_button"),
-                        onClick = {
-                            LivePttSessionManager.toggleLockScreenDnd(
-                                context = context,
-                                targetThreadId = state.effectivePttThreadId ?: state.recentDm?.threadId
-                            )
-                        }
-                    )
-                }
-                if (state.isVolumeDownPttEnabled) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LockScreenQuickControlButton(
-                            title = "Vol Down PTT: ON",
-                            subtitle = if (state.isVolumeAdjustMode) {
-                                "Paused for volume"
-                            } else {
-                                "Hold Vol Down to talk"
-                            },
-                            icon = Icons.AutoMirrored.Filled.VolumeDown,
-                            isActive = !state.isVolumeAdjustMode,
-                            accentColor = Color(0xFF38BDF8),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("lock_screen_volume_down_ptt_toggle"),
-                            onClick = {
-                                if (state.isVolumeAdjustMode) {
-                                    actions.onToggleVolumeAdjustMode()
-                                }
-                                LivePttSessionManager.toggleVolumeDownPtt(context)
-                            }
-                        )
-                        LockScreenQuickControlButton(
-                            title = if (state.isVolumeAdjustMode) "Volume Mode ON" else "Adjust Volume",
-                            subtitle = if (state.isVolumeAdjustMode) {
-                                "Vol keys adjust (${state.phoneVolumePercent}%)"
-                            } else {
-                                "Unlock Vol keys (${state.phoneVolumePercent}%)"
-                            },
-                            icon = Icons.Filled.Tune,
-                            isActive = state.isVolumeAdjustMode,
-                            accentColor = Color(0xFFF59E0B),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("lock_screen_volume_adjust_toggle"),
-                            onClick = actions.onToggleVolumeAdjustMode
-                        )
-                    }
-                    AnimatedVisibility(visible = state.isVolumeAdjustMode) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFF59E0B).copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .testTag("lock_screen_volume_slider_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (state.isLoudspeakerEnabled) "Loudspeaker Volume" else "Earpiece Volume",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "Lock Screen Controls",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "${state.phoneVolumePercent}%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFFBBF24)
+                                        text = activeStatusSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.70f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            }
+                            FilledTonalIconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("lock_screen_controls_sheet_close"),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Hide Controls",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // Scrollable controls body so bottom buttons always have full height & breathing room
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val availableLayouts = remember(state.isLayoutsUnlocked) {
+                                LockScreenLayoutOption.entries.filter {
+                                    !it.requiresVipProOrStaff || state.isLayoutsUnlocked
+                                }
+                            }
+                            val availableThemes = remember(state.isCustomBgUnlocked) {
+                                LockScreenBackgroundPreset.entries.filter {
+                                    it != LockScreenBackgroundPreset.CUSTOM_PHOTO &&
+                                        (!it.requiresPro || state.isCustomBgUnlocked)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lock_screen_layout_switcher_bar")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    FilledTonalIconButton(
-                                        onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
+                                    Row(
                                         modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("lock_screen_volume_minus_button"),
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = Color.White.copy(alpha = 0.14f),
-                                            contentColor = Color.White
-                                        )
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Remove,
-                                            contentDescription = "Lower phone volume",
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = "Layout:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            modifier = Modifier.padding(start = 4.dp, end = 2.dp)
                                         )
+                                        availableLayouts.forEach { option ->
+                                            val selected = state.selectedLayoutOption == option
+                                            val chipLabel = if (option == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
+                                                "Same as App (${state.matchedAppLayoutLabel})"
+                                            } else {
+                                                option.label
+                                            }
+                                            Surface(
+                                                onClick = { actions.onSelectLayout(option) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (selected) {
+                                                    Color(0xFF0EA5E9).copy(alpha = 0.32f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.10f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.18f)
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 32.dp)
+                                                    .testTag("lock_screen_layout_switcher_chip_${option.id.lowercase()}")
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = chipLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                    Slider(
-                                        value = state.phoneVolumePercent / 100f,
-                                        onValueChange = { fraction ->
-                                            actions.onSetPhoneVolumePercent((fraction * 100f).toInt())
-                                        },
-                                        valueRange = 0f..1f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color(0xFFFBBF24),
-                                            activeTrackColor = Color(0xFFF59E0B),
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                                        ),
+
+                                    Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("lock_screen_volume_slider")
-                                    )
-                                    FilledTonalIconButton(
-                                        onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("lock_screen_volume_plus_button"),
-                                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                            containerColor = Color.White.copy(alpha = 0.14f),
-                                            contentColor = Color.White
-                                        )
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .testTag("lock_screen_theme_switcher_bar"),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Add,
-                                            contentDescription = "Raise phone volume",
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = "Theme:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            modifier = Modifier.padding(start = 4.dp, end = 2.dp)
                                         )
+                                        availableThemes.forEach { preset ->
+                                            val selected = state.selectedBgPreset == preset
+                                            val chipLabel = if (preset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
+                                                "Same as App (${state.matchedAppThemeLabel})"
+                                            } else {
+                                                preset.label
+                                            }
+                                            Surface(
+                                                onClick = { actions.onSelectBgPreset(preset) },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (selected) {
+                                                    Color(0xFF10B981).copy(alpha = 0.32f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.10f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) Color(0xFF34D399) else Color.White.copy(alpha = 0.18f)
+                                                ),
+                                                modifier = Modifier
+                                                    .heightIn(min = 32.dp)
+                                                    .testTag("lock_screen_theme_switcher_chip_${preset.id.lowercase()}")
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = chipLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LockScreenQuickControlButton(
+                                    title = if (state.beepCooldownSec > 0) "Beep Limit" else "Beep",
+                                    subtitle = if (state.beepCooldownSec > 0) {
+                                        "Wait ${formatBeepCooldown(state.beepCooldownSec)} (0/5)"
+                                    } else {
+                                        "Beep & vibrate (${state.remainingBeeps}/5)"
+                                    },
+                                    icon = Icons.Filled.NotificationsActive,
+                                    isActive = state.beepCooldownSec > 0,
+                                    accentColor = if (state.beepCooldownSec > 0) Color(0xFFEF4444) else Color(0xFFF59E0B),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_ptt_beep_button"),
+                                    onClick = actions.onSendBeep
+                                )
+                                LockScreenQuickControlButton(
+                                    title = if (state.isLoudspeakerEnabled) "Loudspeaker" else "Phone Speaker",
+                                    subtitle = if (state.isLoudspeakerEnabled) "Tap for earpiece" else "Tap for loud",
+                                    icon = if (state.isLoudspeakerEnabled) {
+                                        Icons.AutoMirrored.Filled.VolumeUp
+                                    } else {
+                                        Icons.Filled.PhoneInTalk
+                                    },
+                                    isActive = state.isLoudspeakerEnabled,
+                                    accentColor = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_ptt_speaker_toggle"),
+                                    onClick = { LivePttSessionManager.toggleLoudspeaker(context) }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LockScreenQuickControlButton(
+                                    title = if (state.isPttSilentMode) "PTT Silent ON" else "PTT Silent",
+                                    subtitle = if (state.isPttSilentMode) {
+                                        "No audio • PTT → Text"
+                                    } else {
+                                        "Silent + PTT → Text"
+                                    },
+                                    icon = if (state.isPttSilentMode) {
+                                        Icons.AutoMirrored.Filled.VolumeOff
+                                    } else {
+                                        Icons.Filled.Hearing
+                                    },
+                                    isActive = state.isPttSilentMode,
+                                    accentColor = Color(0xFFF97316),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_ptt_silent_toggle"),
+                                    onClick = { LivePttSessionManager.togglePttSilentMode(context) }
+                                )
+                                LockScreenQuickControlButton(
+                                    title = if (state.isBeepSilenced) "Beeps Silenced" else "Beep Sound ON",
+                                    subtitle = if (state.isBeepSilenced) "Tap to allow beeps" else "Tap to silence beep",
+                                    icon = if (state.isBeepSilenced) {
+                                        Icons.Filled.NotificationsOff
+                                    } else {
+                                        Icons.Filled.Notifications
+                                    },
+                                    isActive = state.isBeepSilenced,
+                                    accentColor = Color(0xFFA855F7),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_ptt_silence_beep_toggle"),
+                                    onClick = { LivePttSessionManager.toggleBeepSilenced(context) }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LockScreenQuickControlButton(
+                                    title = if (state.isPttVoiceToTextEnabled) "Voice-to-Text ON" else "Voice-to-Text",
+                                    subtitle = if (state.isPttVoiceToTextEnabled) {
+                                        "No audio • Sends text"
+                                    } else {
+                                        "PTT sends text only"
+                                    },
+                                    icon = Icons.Filled.Subtitles,
+                                    isActive = state.isPttVoiceToTextEnabled,
+                                    accentColor = Color(0xFF10B981),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_vtt_toggle_button"),
+                                    onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
+                                )
+                                LockScreenQuickControlButton(
+                                    title = if (state.isDndEffectivelyOn) "Do Not Disturb ON" else "Do Not Disturb",
+                                    subtitle = if (state.isDndEffectivelyOn) {
+                                        "Hiding DMs, calls & alerts"
+                                    } else {
+                                        "Hide DMs, calls & alerts"
+                                    },
+                                    icon = Icons.Filled.DoNotDisturbOn,
+                                    isActive = state.isDndEffectivelyOn,
+                                    accentColor = Color(0xFFE11D48),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_dnd_toggle_button"),
+                                    onClick = {
+                                        LivePttSessionManager.toggleLockScreenDnd(
+                                            context = context,
+                                            targetThreadId = state.effectivePttThreadId ?: state.recentDm?.threadId
+                                        )
+                                    }
+                                )
+                            }
+                            if (state.isVolumeDownPttEnabled) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    LockScreenQuickControlButton(
+                                        title = "Vol Down PTT: ON",
+                                        subtitle = if (state.isVolumeAdjustMode) {
+                                            "Paused for volume"
+                                        } else {
+                                            "Hold Vol Down to talk"
+                                        },
+                                        icon = Icons.AutoMirrored.Filled.VolumeDown,
+                                        isActive = !state.isVolumeAdjustMode,
+                                        accentColor = Color(0xFF38BDF8),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("lock_screen_volume_down_ptt_toggle"),
+                                        onClick = {
+                                            if (state.isVolumeAdjustMode) {
+                                                actions.onToggleVolumeAdjustMode()
+                                            }
+                                            LivePttSessionManager.toggleVolumeDownPtt(context)
+                                        }
+                                    )
+                                    LockScreenQuickControlButton(
+                                        title = if (state.isVolumeAdjustMode) "Volume Mode ON" else "Adjust Volume",
+                                        subtitle = if (state.isVolumeAdjustMode) {
+                                            "Vol keys adjust (${state.phoneVolumePercent}%)"
+                                        } else {
+                                            "Unlock Vol keys (${state.phoneVolumePercent}%)"
+                                        },
+                                        icon = Icons.Filled.Tune,
+                                        isActive = state.isVolumeAdjustMode,
+                                        accentColor = Color(0xFFF59E0B),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("lock_screen_volume_adjust_toggle"),
+                                        onClick = actions.onToggleVolumeAdjustMode
+                                    )
+                                }
+                                AnimatedVisibility(visible = state.isVolumeAdjustMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                            .testTag("lock_screen_volume_slider_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (state.isLoudspeakerEnabled) "Loudspeaker Volume" else "Earpiece Volume",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                                Text(
+                                                    text = "${state.phoneVolumePercent}%",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFFFBBF24)
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FilledTonalIconButton(
+                                                    onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .testTag("lock_screen_volume_minus_button"),
+                                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                        containerColor = Color.White.copy(alpha = 0.14f),
+                                                        contentColor = Color.White
+                                                    )
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Remove,
+                                                        contentDescription = "Lower phone volume",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                Slider(
+                                                    value = state.phoneVolumePercent / 100f,
+                                                    onValueChange = { fraction ->
+                                                        actions.onSetPhoneVolumePercent((fraction * 100f).toInt())
+                                                    },
+                                                    valueRange = 0f..1f,
+                                                    colors = SliderDefaults.colors(
+                                                        thumbColor = Color(0xFFFBBF24),
+                                                        activeTrackColor = Color(0xFFF59E0B),
+                                                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                                    ),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("lock_screen_volume_slider")
+                                                )
+                                                FilledTonalIconButton(
+                                                    onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .testTag("lock_screen_volume_plus_button"),
+                                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                                        containerColor = Color.White.copy(alpha = 0.14f),
+                                                        contentColor = Color.White
+                                                    )
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Add,
+                                                        contentDescription = "Raise phone volume",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                LockScreenQuickControlButton(
+                                    title = "Volume Down Key PTT: OFF",
+                                    subtitle = "Off — Volume Down adjusts sound normally",
+                                    icon = Icons.AutoMirrored.Filled.VolumeOff,
+                                    isActive = false,
+                                    accentColor = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("lock_screen_volume_down_ptt_toggle"),
+                                    onClick = { LivePttSessionManager.toggleVolumeDownPtt(context) }
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    state.isVolumeDownPttEnabled && state.isVolumeAdjustMode ->
+                                        "Volume Mode ON — Use Volume Up/Down keys or the slider to adjust phone volume. Tap Volume Mode again for PTT."
+                                    state.voiceReplyModeActive -> "Press or hold PTT to reply to the selected DM as voice-to-text (no live audio)."
+                                    state.isPttSilentMode -> "PTT Silent is ON — live audio is off; pressing PTT sends voice-to-text instead."
+                                    state.isPttVoiceToTextEnabled -> "Voice-to-Text is ON — pressing PTT sends a text message without transmitting audio."
+                                    !state.isVolumeDownPttEnabled -> "Hold PTT button to talk (Volume Down PTT is OFF). Beep pings peer (5 per 3 min)."
+                                    else -> "Hold PTT or Volume Down to talk. Tap Adjust Volume anytime to change phone volume."
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+                                color = Color.White.copy(alpha = 0.68f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                } else {
-                    LockScreenQuickControlButton(
-                        title = "Volume Down Key PTT: OFF",
-                        subtitle = "Off — Volume Down adjusts sound normally",
-                        icon = Icons.AutoMirrored.Filled.VolumeOff,
-                        isActive = false,
-                        accentColor = Color(0xFF38BDF8),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lock_screen_volume_down_ptt_toggle"),
-                        onClick = { LivePttSessionManager.toggleVolumeDownPtt(context) }
-                    )
                 }
-                Text(
-                    text = when {
-                        state.isVolumeDownPttEnabled && state.isVolumeAdjustMode ->
-                            "Volume Mode ON — Use Volume Up/Down keys or the slider to adjust phone volume. Tap Volume Mode again for PTT."
-                        state.voiceReplyModeActive -> "Press or hold PTT to reply to the selected DM as voice-to-text (no live audio)."
-                        state.isPttSilentMode -> "PTT Silent is ON — live audio is off; pressing PTT sends voice-to-text instead."
-                        state.isPttVoiceToTextEnabled -> "Voice-to-Text is ON — pressing PTT sends a text message without transmitting audio."
-                        !state.isVolumeDownPttEnabled -> "Hold PTT button to talk (Volume Down PTT is OFF). Beep pings peer (5 per 3 min)."
-                        else -> "Hold PTT or Volume Down to talk. Tap Adjust Volume anytime to change phone volume."
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 13.sp),
-                    color = Color.White.copy(alpha = 0.68f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
             }
         }
     }

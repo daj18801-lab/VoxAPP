@@ -1499,58 +1499,38 @@ fun ReportSafetyDialog(
 
     VoxCompactDialog(
         onDismissRequest = onDismiss,
-        maxWidth = 352.dp,
+        maxWidth = 312.dp,
+        widthFraction = 0.84f,
         accentBorderColor = LiveCoral
     ) {
         VoxCompactDialogHeader(
             title = "Report $targetName",
-            subtitle = "Select concern and add brief context",
+            subtitle = "Pick a reason & add context",
             icon = Icons.Rounded.Security,
-            accentColor = ModAmber,
+            accentColor = LiveCoral,
             onDismiss = onDismiss
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                ReportCategory.entries.forEach { cat ->
-                    val selected = category == cat
-                    Surface(
-                        onClick = { category = cat },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            width = if (selected) 1.25.dp else 1.dp,
-                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        )
-                    ) {
-                        Text(
-                            text = cat.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) LiveCoral else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
+            com.example.ui.components.ReportCategoryCompactGrid(
+                selectedCategory = category,
+                onSelectCategory = { category = it },
+                testTagPrefix = "report_safety_category"
+            )
             OutlinedTextField(
                 value = details,
                 onValueChange = { details = it.take(400) },
-                label = { Text("Incident Details", style = MaterialTheme.typography.labelMedium) },
-                placeholder = { Text("Describe what happened…", style = MaterialTheme.typography.bodySmall) },
+                label = { Text("What happened?", style = MaterialTheme.typography.labelSmall) },
+                placeholder = { Text("Brief incident details…", style = MaterialTheme.typography.bodySmall) },
                 textStyle = MaterialTheme.typography.bodySmall,
-                minLines = 2,
+                minLines = 1,
                 maxLines = 3,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(9.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("report_details_input")
@@ -1560,7 +1540,7 @@ fun ReportSafetyDialog(
         VoxCompactDialogFooter(
             dismissLabel = "Cancel",
             onDismiss = onDismiss,
-            confirmLabel = "Submit Report",
+            confirmLabel = "Submit",
             confirmEnabled = details.trim().isNotEmpty(),
             confirmContainerColor = LiveCoral,
             confirmContentColor = Color.White,

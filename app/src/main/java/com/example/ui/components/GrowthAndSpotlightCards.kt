@@ -416,6 +416,53 @@ fun DailyLoginStreakCard(
                     )
                 }
             }
+
+            // DM Talk Streak Rewards (strictly 1 DM thread per user)
+            val rewardDmLinked = !userProfile?.dmStreakRewardThreadId.isNullOrBlank()
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (rewardDmLinked) SafetyEmerald.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dm_streak_reward_rule_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "DM Streak Reward Points (1 DM Max)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (rewardDmLinked) SafetyEmerald.copy(alpha = 0.16f) else ModAmber.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (rewardDmLinked) "1/1 DM Active" else "0/1 DM Set",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (rewardDmLinked) SafetyEmerald else ModAmber,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Every 7-day mutual 1:1 DM streak awards +0.5 pt — limited to 1 DM only. Other DMs keep their streak flame but cannot earn extra reward points.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }

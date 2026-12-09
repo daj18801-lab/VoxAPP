@@ -326,24 +326,29 @@ fun RoomScreen(
     var viewedCameraUserIds by remember { mutableStateOf<List<String>>(emptyList()) }
     val globalFloatingVideo by com.example.media.GlobalFloatingVideoManager.activeSession.collectAsStateWithLifecycle()
     val pendingGlobalDockTarget by com.example.media.GlobalFloatingVideoManager.pendingDockTarget.collectAsStateWithLifecycle()
-    val floatingCameraUserId = remember(globalFloatingVideo, viewModel.roomId) {
+    val floatingCameraUserIds = remember(globalFloatingVideo, viewModel.roomId) {
         globalFloatingVideo
             ?.takeIf {
                 it.sourceType == com.example.media.FloatingVideoSourceType.ROOM &&
                     it.sourceId == viewModel.roomId
             }
-            ?.targetUserId
+            ?.floatingUserIds()
+            .orEmpty()
     }
     LaunchedEffect(pendingGlobalDockTarget, viewModel.roomId) {
-        val dockedUid = com.example.media.GlobalFloatingVideoManager.consumePendingDockFor(viewModel.roomId)
-        if (!dockedUid.isNullOrBlank()) {
-            viewedCameraUserIds = if (dockedUid in viewedCameraUserIds) {
-                viewedCameraUserIds
-            } else if (viewedCameraUserIds.size >= MAX_VIEWED_CAMERAS) {
-                viewedCameraUserIds.drop(1) + dockedUid
-            } else {
-                viewedCameraUserIds + dockedUid
+        val dockedUids = com.example.media.GlobalFloatingVideoManager.consumePendingDockListFor(viewModel.roomId)
+        if (dockedUids.isNotEmpty()) {
+            var updated = viewedCameraUserIds
+            dockedUids.forEach { dockedUid ->
+                if (dockedUid.isNotBlank() && dockedUid !in updated) {
+                    updated = if (updated.size >= MAX_VIEWED_CAMERAS) {
+                        updated.drop(1) + dockedUid
+                    } else {
+                        updated + dockedUid
+                    }
+                }
             }
+            viewedCameraUserIds = updated
             stageExpanded = true
         }
     }
@@ -637,8 +642,8 @@ fun RoomScreen(
         if (viewedCameraUserIds.any { it !in activeIds }) {
             viewedCameraUserIds = viewedCameraUserIds.filter { it in activeIds }
         }
-        if (floatingCameraUserId != null && floatingCameraUserId !in activeIds) {
-            com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
+        if (floatingCameraUserIds.any { it !in activeIds }) {
+            com.example.media.GlobalFloatingVideoManager.pruneInactiveCameras(viewModel.roomId, activeIds)
         }
         if (dismissedVideoUserIds.any { it !in activeIds }) {
             dismissedVideoUserIds = dismissedVideoUserIds.intersect(activeIds)
@@ -650,8 +655,8 @@ fun RoomScreen(
     }
 
     fun openRoomMiniVideoNow(uid: String) {
-        if (floatingCameraUserId == uid) {
-            com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.roomId)
+        if (uid in floatingCameraUserIds) {
+            com.example.media.GlobalFloatingVideoManager.removeCameraFromFloating(viewModel.roomId, uid)
         }
         if (uid !in viewedCameraUserIds) {
             if (viewedCameraUserIds.size >= MAX_VIEWED_CAMERAS) {
@@ -697,9 +702,58 @@ fun RoomScreen(
         dismissedVideoUserIds = dismissedVideoUserIds - uid
     }
 
+    fun popOutRoomFloatingBlockNow(blockEntries: List<RoomVideoStreamEntry>) {
+        val capped = blockEntries.take(MAX_VIEWED_CAMERAS)
+        if (capped.isEmpty()) return
+        if (capped.size == 1) {
+            popOutRoomFloatingVideoNow(capped.first().userId)
+            return
+        }
+        val activeRoom = room
+        val floatingEntries = capped.map { entry ->
+            val matchedStreamId = entry.remoteTrack?.let { targetTrack ->
+                remoteVideoStreams.firstOrNull { it.track === targetTrack }?.identity
+            }.orEmpty()
+            com.example.media.FloatingCameraEntry(
+                userId = entry.userId,
+                displayName = entry.displayName,
+                avatarColorHex = entry.avatarColorHex,
+                staffTier = entry.staffTier,
+                isSelf = entry.userId == viewModel.currentUserId,
+                matchedStreamIdentity = matchedStreamId
+            )
+        }
+        val primary = floatingEntries.first()
+        com.example.media.GlobalFloatingVideoManager.startFloatingFromRoom(
+            session = com.example.media.FloatingVideoSession(
+                sourceType = com.example.media.FloatingVideoSourceType.ROOM,
+                sourceId = viewModel.roomId,
+                sourceTitle = activeRoom?.title?.ifBlank { "Live Room" } ?: "Live Room",
+                targetUserId = primary.userId,
+                matchedStreamIdentity = primary.matchedStreamIdentity,
+                displayName = primary.displayName,
+                avatarColorHex = primary.avatarColorHex,
+                staffTier = primary.staffTier,
+                isSelf = primary.isSelf,
+                viewerUserId = viewModel.currentUserId,
+                viewerDisplayName = userProfile.effectiveDisplayName(),
+                viewerStaffTier = staffCapabilities.tier,
+                viewerDisplayedTier = userProfile.displayedStaffTier(staffCapabilities.tier),
+                roomWasInvisible = isCurrentlyInvisible,
+                roomParticipantCount = activeRoom?.participantCount ?: visibleParticipants.size.toLong(),
+                useFrontCamera = useFrontCamera,
+                cameraEntries = floatingEntries
+            ),
+            liveKitManager = viewModel.liveKitManager
+        )
+        val floatedIds = floatingEntries.mapTo(mutableSetOf()) { it.userId }
+        viewedCameraUserIds = viewedCameraUserIds.filterNot { it in floatedIds }
+        dismissedVideoUserIds = dismissedVideoUserIds - floatedIds
+    }
+
     val onToggleMiniVideoUser: (String) -> Unit = { uid ->
         when {
-            floatingCameraUserId == uid -> {
+            uid in floatingCameraUserIds -> {
                 openRoomMiniVideoNow(uid)
             }
             uid in viewedCameraUserIds -> {
@@ -723,7 +777,7 @@ fun RoomScreen(
     }
 
     val onPopOutFloatingVideo: (String) -> Unit = { uid ->
-        val alreadyViewing = uid in viewedCameraUserIds || floatingCameraUserId == uid
+        val alreadyViewing = uid in viewedCameraUserIds || uid in floatingCameraUserIds
         if (uid != viewModel.currentUserId && isPttActive && !alreadyViewing) {
             val targetName = videoStreamEntries.firstOrNull { it.userId == uid }?.displayName
                 ?.ifBlank { "this user" } ?: "this user"
@@ -1077,10 +1131,10 @@ fun RoomScreen(
                         }
 
                         // Adaptive Stage + Chat Body
-                        val activeChatBoxVideoEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+                        val activeChatBoxVideoEntries = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserIds) {
                             viewedCameraUserIds.mapNotNull { uid ->
                                 videoStreamEntries.firstOrNull {
-                                    it.userId == uid && it.userId != floatingCameraUserId
+                                    it.userId == uid && it.userId !in floatingCameraUserIds
                                 }
                             }.take(MAX_VIEWED_CAMERAS)
                         }
@@ -1100,7 +1154,7 @@ fun RoomScreen(
                                         liveKitRoom = viewModel.liveKitManager.room,
                                         videoStreamEntries = videoStreamEntries,
                                         viewedCameraUserIds = viewedCameraUserIds,
-                                        floatingCameraUserId = floatingCameraUserId,
+                                        floatingCameraUserIds = floatingCameraUserIds,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
                                         isCamActive = isCamActive,
@@ -1192,6 +1246,7 @@ fun RoomScreen(
                                                 liveAmplitude = liveVoiceAmplitude,
                                                 selfPreviewEntry = roomSelfPipEntry,
                                                 onDoubleTapPopOut = { entry -> onPopOutFloatingVideo(entry.userId) },
+                                                onDoubleTapPopOutBlock = { blockEntries -> popOutRoomFloatingBlockNow(blockEntries) },
                                                 onFlipCamera = { viewModel.flipCamera() },
                                                 onCloseCamera = onCloseSingleChatBoxVideo,
                                                 onCloseAll = onCloseAllChatBoxVideos,
@@ -1207,7 +1262,7 @@ fun RoomScreen(
                                         liveKitRoom = viewModel.liveKitManager.room,
                                         videoStreamEntries = videoStreamEntries,
                                         viewedCameraUserIds = viewedCameraUserIds,
-                                        floatingCameraUserId = floatingCameraUserId,
+                                        floatingCameraUserIds = floatingCameraUserIds,
                                         participants = visibleParticipants,
                                         currentUserId = viewModel.currentUserId,
                                         isCamActive = isCamActive,
@@ -1297,6 +1352,7 @@ fun RoomScreen(
                                                 liveAmplitude = liveVoiceAmplitude,
                                                 selfPreviewEntry = roomSelfPipEntry,
                                                 onDoubleTapPopOut = { entry -> onPopOutFloatingVideo(entry.userId) },
+                                                onDoubleTapPopOutBlock = { blockEntries -> popOutRoomFloatingBlockNow(blockEntries) },
                                                 onFlipCamera = { viewModel.flipCamera() },
                                                 onCloseCamera = onCloseSingleChatBoxVideo,
                                                 onCloseAll = onCloseAllChatBoxVideos,
@@ -3092,7 +3148,7 @@ private fun StageSection(
     liveKitRoom: Room,
     videoStreamEntries: List<RoomVideoStreamEntry>,
     viewedCameraUserIds: List<String>,
-    floatingCameraUserId: String?,
+    floatingCameraUserIds: Set<String>,
     participants: List<RoomParticipant>,
     currentUserId: String,
     isCamActive: Boolean,
@@ -3112,9 +3168,9 @@ private fun StageSection(
 ) {
     val stageParticipants = participants.filter { it.onStage() }
     val hasActiveStageMic = room.adminMicPriorityActive || participants.any { it.micActive }
-    val activeViewedCount = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserId) {
+    val activeViewedCount = remember(videoStreamEntries, viewedCameraUserIds, floatingCameraUserIds) {
         val viewedSet = viewedCameraUserIds.toSet()
-        videoStreamEntries.count { it.userId in viewedSet && it.userId != floatingCameraUserId }
+        videoStreamEntries.count { it.userId in viewedSet && it.userId !in floatingCameraUserIds }
     }
 
     Surface(
@@ -3258,8 +3314,8 @@ private fun StageSection(
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
                         items(videoStreamEntries, key = { "cam_${it.userId}" }) { entry ->
-                            val isMiniOpen = entry.userId in viewedCameraUserIds && entry.userId != floatingCameraUserId
-                            val isFloating = entry.userId == floatingCameraUserId
+                            val isFloating = entry.userId in floatingCameraUserIds
+                            val isMiniOpen = entry.userId in viewedCameraUserIds && !isFloating
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = when {

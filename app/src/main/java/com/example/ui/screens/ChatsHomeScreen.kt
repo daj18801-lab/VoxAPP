@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -202,6 +203,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatsTopBarIconButton(
     icon: ImageVector,
@@ -211,10 +213,57 @@ private fun ChatsTopBarIconButton(
     iconTint: Color,
     tag: String,
     compact: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val iconContent: @Composable () -> Unit = {
+        if (badgeCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ) {
+                        Text(
+                            text = if (badgeCount > 9) "9+" else "$badgeCount",
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+
     Box(
-        modifier = Modifier.size(width = if (compact) 34.dp else 38.dp, height = 48.dp),
+        modifier = Modifier
+            .size(width = if (compact) 34.dp else 38.dp, height = 48.dp)
+            .let { base ->
+                if (onLongClick != null) {
+                    base
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick
+                        )
+                        .testTag(tag)
+                } else {
+                    base
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -222,40 +271,21 @@ private fun ChatsTopBarIconButton(
             color = containerColor,
             modifier = Modifier.size(if (compact) 30.dp else 32.dp)
         ) {
-            IconButton(
-                onClick = onClick,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag(tag)
-            ) {
-                if (badgeCount > 0) {
-                    BadgedBox(
-                        badge = {
-                            Badge(
-                                containerColor = LiveCoral,
-                                contentColor = Color.White
-                            ) {
-                                Text(
-                                    text = if (badgeCount > 9) "9+" else "$badgeCount",
-                                    fontSize = 9.sp
-                                )
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = contentDescription,
-                            tint = iconTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = contentDescription,
-                        tint = iconTint,
-                        modifier = Modifier.size(16.dp)
-                    )
+            if (onLongClick != null) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    iconContent()
+                }
+            } else {
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(tag)
+                ) {
+                    iconContent()
                 }
             }
         }
@@ -869,21 +899,53 @@ fun ChatsHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (isLockScreenPttEnabled) {
-                                    ChatsTopBarIconButton(
-                                        icon = Icons.Rounded.Lock,
-                                        contentDescription = "Open lock screen",
-                                        badgeCount = 0,
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTint = MaterialTheme.colorScheme.primary,
-                                        tag = "chats_open_lock_screen_button",
-                                        compact = isNarrowPane,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                ChatsTopBarIconButton(
+                                    icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                    contentDescription = if (isLockScreenPttEnabled) {
+                                        "Open lock screen. Long press to disable lock screen"
+                                    } else {
+                                        "Lock screen disabled. Long press to enable lock screen"
+                                    },
+                                    badgeCount = 0,
+                                    containerColor = if (isLockScreenPttEnabled) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    iconTint = if (isLockScreenPttEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                    },
+                                    tag = "chats_open_lock_screen_button",
+                                    compact = isNarrowPane,
+                                    onLongClick = {
+                                        val nextEnabled = !isLockScreenPttEnabled
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        LivePttSessionManager.setLockScreenPttEnabled(context, nextEnabled)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (nextEnabled) {
+                                                "Lock screen enabled"
+                                            } else {
+                                                "Lock screen disabled — long press to re-enable"
+                                            },
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (isLockScreenPttEnabled) {
                                             com.example.media.LockScreenPttActivity.launchPreview(context)
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Lock screen is disabled. Long press the lock icon to enable it.",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
                                         }
-                                    )
-                                }
+                                    }
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = if (isDndOn) LiveCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
@@ -917,21 +979,53 @@ fun ChatsHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 0.dp else 2.dp)
                             ) {
-                                if (isLockScreenPttEnabled) {
-                                    ChatsTopBarIconButton(
-                                        icon = Icons.Rounded.Lock,
-                                        contentDescription = "Open lock screen",
-                                        badgeCount = 0,
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        iconTint = MaterialTheme.colorScheme.primary,
-                                        tag = "chats_open_lock_screen_button",
-                                        compact = isNarrowPane,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                ChatsTopBarIconButton(
+                                    icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                    contentDescription = if (isLockScreenPttEnabled) {
+                                        "Open lock screen. Long press to disable lock screen"
+                                    } else {
+                                        "Lock screen disabled. Long press to enable lock screen"
+                                    },
+                                    badgeCount = 0,
+                                    containerColor = if (isLockScreenPttEnabled) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    iconTint = if (isLockScreenPttEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                    },
+                                    tag = "chats_open_lock_screen_button",
+                                    compact = isNarrowPane,
+                                    onLongClick = {
+                                        val nextEnabled = !isLockScreenPttEnabled
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        LivePttSessionManager.setLockScreenPttEnabled(context, nextEnabled)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (nextEnabled) {
+                                                "Lock screen enabled"
+                                            } else {
+                                                "Lock screen disabled — long press to re-enable"
+                                            },
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (isLockScreenPttEnabled) {
                                             com.example.media.LockScreenPttActivity.launchPreview(context)
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Lock screen is disabled. Long press the lock icon to enable it.",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
                                         }
-                                    )
-                                }
+                                    }
+                                )
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.Add,
                                     contentDescription = "Add friends",
@@ -1832,89 +1926,82 @@ fun ChatsHomeScreen(
                             Triple("Resolved", resolvedOnlyTickets.size, 2),
                             Triple("Staff", staffMembers.size, 3)
                         )
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            subTabs.chunked(2).forEach { rowTabs ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            subTabs.forEach { (label, count, idx) ->
+                                val isSel = supportSubFilter == idx
+                                val isOpenAlert = idx == 1 && count > 0
+                                val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
+                                val onActiveColor = activeColor.contrastingForeground()
+                                Surface(
+                                    onClick = { supportSubFilter = idx },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = when {
+                                        isSel -> activeColor
+                                        isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
+                                        else -> MaterialTheme.colorScheme.surface
+                                    },
+                                    border = if (isSel) null else BorderStroke(
+                                        0.75.dp,
+                                        if (isOpenAlert) LiveCoral.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .testTag("chats_support_filter_$idx")
                                 ) {
-                                    rowTabs.forEach { (label, count, idx) ->
-                                        val isSel = supportSubFilter == idx
-                                        val isOpenAlert = idx == 1 && count > 0
-                                        val activeColor = if (isOpenAlert) LiveCoral else MaterialTheme.colorScheme.primary
-                                        val onActiveColor = activeColor.contrastingForeground()
-                                        Surface(
-                                            onClick = { supportSubFilter = idx },
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = when {
-                                                isSel -> activeColor
-                                                isOpenAlert -> LiveCoral.copy(alpha = 0.14f)
-                                                else -> MaterialTheme.colorScheme.surface
-                                            },
-                                            border = if (isSel) null else BorderStroke(
-                                                1.dp,
-                                                if (isOpenAlert) LiveCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.5.sp,
+                                                fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 40.dp)
-                                                .testTag("chats_support_filter_$idx")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                                            color = when {
+                                                isSel -> onActiveColor
+                                                isOpenAlert -> LiveCoral
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (count > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = when {
+                                                    isSel -> onActiveColor.copy(alpha = 0.22f)
+                                                    isOpenAlert -> LiveCoral
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                                }
                                             ) {
                                                 Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (isSel || isOpenAlert) FontWeight.Bold else FontWeight.SemiBold
+                                                    text = count.toString(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
                                                     ),
                                                     color = when {
                                                         isSel -> onActiveColor
-                                                        isOpenAlert -> LiveCoral
-                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                        isOpenAlert -> Color.White
+                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                                     },
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp),
                                                     maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    softWrap = false
                                                 )
-                                                if (count > 0) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = when {
-                                                            isSel -> onActiveColor.copy(alpha = 0.22f)
-                                                            isOpenAlert -> LiveCoral
-                                                            else -> MaterialTheme.colorScheme.surfaceVariant
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            text = count.toString(),
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold
-                                                            ),
-                                                            color = when {
-                                                                isSel -> onActiveColor
-                                                                isOpenAlert -> Color.White
-                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                            },
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
-                                                }
                                             }
                                         }
                                     }
@@ -2942,9 +3029,12 @@ fun ChatsHomeScreen(
 
     viewingReportsTarget?.let { item ->
         val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
+        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
         StaffUserReportsDialog(
-            targetName = item.displayName,
-            reports = freshReports.ifEmpty { item.reports },
+            targetName = freshItem.displayName,
+            reports = freshItem.reports,
+            onOpenActions = { longPressedReportUser = freshItem },
+            onResolve = { resolvingReportTarget = freshItem },
             onDismiss = { viewingReportsTarget = null }
         )
     }

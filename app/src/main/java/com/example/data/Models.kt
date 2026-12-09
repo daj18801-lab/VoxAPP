@@ -637,6 +637,9 @@ data class UserProfile(
     val loginStreakDays: Int = 0,
     val lastLoginDayKey: String = "",
     val lastStreakRewardDayKey: String = "",
+    val dmStreakRewardThreadId: String = "",
+    val lastDmStreakRewardDayKey: String = "",
+    val lastDmStreakRewardMillis: Long = 0L,
     val referralCode: String = "",
     val referredByUserId: String = "",
     val referralBonusClaimed: Boolean = false,
@@ -684,13 +687,36 @@ data class UserProfile(
 ) {
     fun hasCustomIdentityDisguise(): Boolean =
         customDisplayName.isNotBlank() || customNameColorHex.isNotBlank() || customMembershipTier.isNotBlank()
+    fun isAdminIdentityDisguised(realTier: StaffTier): Boolean =
+        realTier == StaffTier.ADMIN && hasCustomIdentityDisguise()
     fun effectiveDisplayName(): String =
         customDisplayName.trim().ifBlank { displayName }
-    fun displayedStaffTier(realTier: StaffTier): StaffTier = when (customMembershipTier.uppercase()) {
-        "ADMIN" -> StaffTier.ADMIN
-        "SUPPORT" -> StaffTier.SUPPORT
-        "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
-        else -> realTier
+    fun effectiveHandle(realTier: StaffTier): String {
+        if (!isAdminIdentityDisguised(realTier)) return handle
+        val derived = effectiveDisplayName()
+            .lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(24)
+        return if (derived.length >= 2) derived else "vox_member"
+    }
+    fun effectivePhotoBase64(realTier: StaffTier): String =
+        if (isAdminIdentityDisguised(realTier)) "" else photoBase64
+    fun displayedStaffTier(realTier: StaffTier): StaffTier {
+        if (isAdminIdentityDisguised(realTier)) {
+            return if (customMembershipTier.equals("SUPPORT", ignoreCase = true)) {
+                StaffTier.SUPPORT
+            } else {
+                StaffTier.USER
+            }
+        }
+        return when (customMembershipTier.uppercase()) {
+            "ADMIN" -> StaffTier.ADMIN
+            "SUPPORT" -> StaffTier.SUPPORT
+            "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
+            else -> realTier
+        }
     }
     fun isFeaturePermanentlyDisabled(feature: RestrictableFeature): Boolean {
         if (disabledFeatures.contains(feature.key)) return true
@@ -846,6 +872,32 @@ data class UserProfile(
             maxOf(ownCap, ChatRoom.VIP_PRO_MAX_PRIVATE_USERS)
         } else {
             ownCap
+        }
+    }
+
+    fun dailyReelPostLimit(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (tier.isStaff()) return Reel.STAFF_DAILY_LIMIT
+        if (companySubAccount) return Reel.FREE_DAILY_LIMIT
+        return when (effectiveProTier(tier, nowMs)) {
+            ProTier.VIP_PRO, ProTier.BUSINESS -> Reel.VIP_PRO_DAILY_LIMIT
+            ProTier.PRO -> Reel.PRO_DAILY_LIMIT
+            ProTier.FREE -> Reel.FREE_DAILY_LIMIT
+        }
+    }
+
+    fun reelTierLabel(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        if (tier.isStaff()) return "Staff"
+        if (companySubAccount) return "Free"
+        return when (effectiveProTier(tier, nowMs)) {
+            ProTier.VIP_PRO, ProTier.BUSINESS -> "VIP Pro"
+            ProTier.PRO -> "VOX Pro"
+            ProTier.FREE -> "Free"
         }
     }
 
@@ -1287,7 +1339,7 @@ data class RoomParticipant(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun roleEnum(): ParticipantRole = ParticipantRole.fromRaw(role)
-    fun staffTierEnum(): StaffTier = StaffTier.fromRaw(staffTier)
+    fun staffTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(userId, StaffTier.fromRaw(staffTier))
     fun onStage(): Boolean = !invisible && roleEnum() != ParticipantRole.LISTENER
 }
 
@@ -1314,7 +1366,7 @@ data class ChatMessage(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun messageTypeEnum(): MessageType = MessageType.fromRaw(messageType)
-    fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+    fun senderTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(senderId, StaffTier.fromRaw(senderTier))
     fun hasVoiceNote(): Boolean = audioBase64.isNotBlank()
     fun hasReacted(emoji: String, uid: String): Boolean =
         reactionsByEmoji[emoji]?.contains(uid) == true
@@ -1397,17 +1449,32 @@ data class VipProNameColorOption(
  * Strictly excludes Red (Admin), Green (Support), and Purple (Room Leader).
  */
 val VipProNameColorPalette: List<VipProNameColorOption> = listOf(
+    // Blues, Cyans & Teals
     VipProNameColorOption("Cyan", "#00D4FF"),
-    VipProNameColorOption("Sky Blue", "#38BDF8"),
-    VipProNameColorOption("Electric Blue", "#2563EB"),
+    VipProNameColorOption("Aqua Glow", "#22D3EE"),
+    VipProNameColorOption("Turquoise", "#06B6D4"),
     VipProNameColorOption("Ice Blue", "#7DD3FC"),
+    VipProNameColorOption("Sky Blue", "#38BDF8"),
+    VipProNameColorOption("Ocean Blue", "#0284C7"),
+    VipProNameColorOption("Electric Blue", "#2563EB"),
+    VipProNameColorOption("Cobalt Blue", "#1D4ED8"),
     VipProNameColorOption("Teal", "#14B8A6"),
-    VipProNameColorOption("Gold", "#F59E0B"),
-    VipProNameColorOption("Amber Orange", "#F97316"),
+    VipProNameColorOption("Deep Teal", "#0D9488"),
+    // Golds, Yellows, Oranges & Warm Tones
+    VipProNameColorOption("Lemon Glow", "#FDE047"),
+    VipProNameColorOption("Champagne Gold", "#FCD34D"),
     VipProNameColorOption("Sunshine Yellow", "#EAB308"),
+    VipProNameColorOption("Gold", "#F59E0B"),
+    VipProNameColorOption("Peach Glow", "#FDBA74"),
+    VipProNameColorOption("Tangerine", "#FB923C"),
+    VipProNameColorOption("Amber Orange", "#F97316"),
+    VipProNameColorOption("Copper", "#EA580C"),
     VipProNameColorOption("Warm Bronze", "#D97706"),
-    VipProNameColorOption("Hot Pink", "#EC4899"),
+    // Pinks & Silvers
+    VipProNameColorOption("Bubblegum Pink", "#F9A8D4"),
     VipProNameColorOption("Rose Pink", "#F472B6"),
+    VipProNameColorOption("Hot Pink", "#EC4899"),
+    VipProNameColorOption("Magenta Pink", "#DB2777"),
     VipProNameColorOption("Silver White", "#E2E8F0")
 )
 
@@ -1535,22 +1602,64 @@ data class DirectoryEntry(
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun isAdminIdentityDisguised(): Boolean =
+        StaffTier.fromRaw(staffTier) == StaffTier.ADMIN && (
+            customDisplayName.isNotBlank() ||
+                customNameColorHex.isNotBlank() ||
+                (customMembershipTier.isNotBlank() && !customMembershipTier.equals("ADMIN", ignoreCase = true))
+            )
     fun effectiveDisplayName(): String = customDisplayName.trim().ifBlank { displayName }
-    fun tierEnum(): StaffTier = when (customMembershipTier.uppercase()) {
-        "ADMIN" -> StaffTier.ADMIN
-        "SUPPORT" -> StaffTier.SUPPORT
-        "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
-        else -> StaffTier.fromRaw(staffTier)
+    fun effectiveHandle(): String {
+        if (!isAdminIdentityDisguised()) return handle
+        val derived = effectiveDisplayName()
+            .lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(24)
+        return if (derived.length >= 2) derived else "vox_member"
     }
-    fun isProActive(nowMs: Long = System.currentTimeMillis()): Boolean = when (customMembershipTier.uppercase()) {
-        "FREE" -> false
-        "SUPPORT", "ADMIN", "PRO", "VIP_PRO", "BUSINESS" -> true
-        else -> tierEnum().isStaff() ||
-            proLifetime ||
-            (proMember && proExpiresAtMillis > nowMs) ||
-            (!companySubAccount && GlobalVipProEventState.isActive(nowMs))
+    fun effectiveBio(): String = if (isAdminIdentityDisguised()) "" else bio
+    fun effectivePhotoBase64(): String = if (isAdminIdentityDisguised()) "" else photoBase64
+    fun tierEnum(): StaffTier {
+        if (isAdminIdentityDisguised()) {
+            return if (customMembershipTier.equals("SUPPORT", ignoreCase = true)) {
+                StaffTier.SUPPORT
+            } else {
+                StaffTier.USER
+            }
+        }
+        return when (customMembershipTier.uppercase()) {
+            "ADMIN" -> StaffTier.ADMIN
+            "SUPPORT" -> StaffTier.SUPPORT
+            "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
+            else -> StaffTier.fromRaw(staffTier)
+        }
+    }
+    fun isProActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isAdminIdentityDisguised()) {
+            return when (customMembershipTier.uppercase()) {
+                "SUPPORT", "PRO", "VIP_PRO", "BUSINESS" -> true
+                else -> false
+            }
+        }
+        return when (customMembershipTier.uppercase()) {
+            "FREE" -> false
+            "SUPPORT", "ADMIN", "PRO", "VIP_PRO", "BUSINESS" -> true
+            else -> tierEnum().isStaff() ||
+                proLifetime ||
+                (proMember && proExpiresAtMillis > nowMs) ||
+                (!companySubAccount && GlobalVipProEventState.isActive(nowMs))
+        }
     }
     fun effectiveProTier(nowMs: Long = System.currentTimeMillis()): ProTier {
+        if (isAdminIdentityDisguised()) {
+            return when (customMembershipTier.uppercase()) {
+                "PRO" -> ProTier.PRO
+                "VIP_PRO", "ELITE_PRO", "BUSINESS", "SUPPORT" -> ProTier.VIP_PRO
+                else -> ProTier.FREE
+            }
+        }
         when (customMembershipTier.uppercase()) {
             "FREE" -> return ProTier.FREE
             "PRO" -> return ProTier.PRO
@@ -1576,8 +1685,12 @@ data class DirectoryEntry(
         val eff = effectiveProTier(nowMs)
         return tierEnum().isStaff() || eff == ProTier.VIP_PRO || tempNameColorUntilMillis > nowMs
     }
-    fun hasVipProfileBadge(nowMs: Long = System.currentTimeMillis()): Boolean =
-        !tierEnum().isStaff() && (effectiveProTier(nowMs).hasVipProfileBadge || tempVipBadgeUntilMillis > nowMs)
+    fun hasVipProfileBadge(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (isAdminIdentityDisguised()) {
+            return customMembershipTier.equals("VIP_PRO", ignoreCase = true)
+        }
+        return !tierEnum().isStaff() && (effectiveProTier(nowMs).hasVipProfileBadge || tempVipBadgeUntilMillis > nowMs)
+    }
     fun maxGroupDmMembers(nowMs: Long = System.currentTimeMillis()): Int =
         if (tierEnum().isStaff()) 50 else effectiveProTier(nowMs).maxGroupDmMembers
     fun maxPrivateRoomUsers(nowMs: Long = System.currentTimeMillis()): Int {
@@ -1595,9 +1708,9 @@ data class DirectoryEntry(
         return effectiveProTier(nowMs).maxPrivateRoomUsers
     }
     fun isProfileBoosted(nowMs: Long = System.currentTimeMillis()): Boolean =
-        profileBoostedUntilMillis > nowMs
+        !isAdminIdentityDisguised() && profileBoostedUntilMillis > nowMs
     fun hasActiveSpotlightFrame(nowMs: Long = System.currentTimeMillis()): Boolean =
-        spotlightFrameUntilMillis > nowMs
+        !isAdminIdentityDisguised() && spotlightFrameUntilMillis > nowMs
     fun activeSpotlightColorHex(nowMs: Long = System.currentTimeMillis()): String? =
         if (hasActiveSpotlightFrame(nowMs)) spotlightFrameColorHex else null
     fun dmPolicyEnum(): DmPolicy = DmPolicy.fromRaw(dmPolicy)
@@ -1767,8 +1880,9 @@ data class Friendship(
     }
     fun otherHandle(myUid: String): String = if (requesterId == myUid) recipientHandle else requesterHandle
     fun otherColorHex(myUid: String): String = if (requesterId == myUid) recipientColorHex else requesterColorHex
-    fun otherTier(myUid: String): StaffTier = StaffTier.fromRaw(
-        if (requesterId == myUid) recipientTier else requesterTier
+    fun otherTier(myUid: String): StaffTier = LiveDisplayNameRegistry.resolveTier(
+        otherUserId(myUid),
+        StaffTier.fromRaw(if (requesterId == myUid) recipientTier else requesterTier)
     )
 }
 
@@ -1878,8 +1992,9 @@ data class DirectThread(
         return LiveDisplayNameRegistry.resolve(otherUid, stored)
     }
     fun otherColorHex(myUid: String): String = if (userAId == myUid) userBColorHex else userAColorHex
-    fun otherTier(myUid: String): StaffTier = StaffTier.fromRaw(
-        if (userAId == myUid) userBTier else userATier
+    fun otherTier(myUid: String): StaffTier = LiveDisplayNameRegistry.resolveTier(
+        otherUserId(myUid),
+        StaffTier.fromRaw(if (userAId == myUid) userBTier else userATier)
     )
     fun activeLiveActivities(
         myUid: String,
@@ -1907,6 +2022,7 @@ data class DirectThread(
         if (active.isEmpty()) return null
         val dominantType = when {
             active.any { it.second == DmLiveActivityType.RECORDING_PTT } -> DmLiveActivityType.RECORDING_PTT
+            active.any { it.second == DmLiveActivityType.VOICE_TO_TEXT } -> DmLiveActivityType.VOICE_TO_TEXT
             active.any { it.second == DmLiveActivityType.LISTENING_CLIP } -> DmLiveActivityType.LISTENING_CLIP
             else -> DmLiveActivityType.TYPING
         }
@@ -1930,6 +2046,12 @@ data class DirectThread(
                 1 -> "${names[0]} is recording PTT..."
                 2 -> "${names[0]} and ${names[1]} are recording PTT..."
                 else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are recording PTT..."
+            }
+            DmLiveActivityType.VOICE_TO_TEXT -> when (names.size) {
+                0 -> null
+                1 -> "${names[0]} is using Voice-to-Text..."
+                2 -> "${names[0]} and ${names[1]} are using Voice-to-Text..."
+                else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are using Voice-to-Text..."
             }
             DmLiveActivityType.LISTENING_CLIP -> when (names.size) {
                 0 -> null
@@ -2196,6 +2318,7 @@ data class DirectThread(
 
         const val ACTIVITY_OFFSET_RECORDING_PTT = 100_000_000_000_000L
         const val ACTIVITY_OFFSET_LISTENING_CLIP = 200_000_000_000_000L
+        const val ACTIVITY_OFFSET_VOICE_TO_TEXT = 300_000_000_000_000L
 
         fun encodeLiveActivityValue(
             type: DmLiveActivityType,
@@ -2204,9 +2327,12 @@ data class DirectThread(
             DmLiveActivityType.TYPING -> expiresAtMillis
             DmLiveActivityType.RECORDING_PTT -> expiresAtMillis + ACTIVITY_OFFSET_RECORDING_PTT
             DmLiveActivityType.LISTENING_CLIP -> expiresAtMillis + ACTIVITY_OFFSET_LISTENING_CLIP
+            DmLiveActivityType.VOICE_TO_TEXT -> expiresAtMillis + ACTIVITY_OFFSET_VOICE_TO_TEXT
         }
 
         fun decodeLiveActivityEntry(rawValue: Long): Pair<DmLiveActivityType, Long> = when {
+            rawValue >= ACTIVITY_OFFSET_VOICE_TO_TEXT ->
+                DmLiveActivityType.VOICE_TO_TEXT to (rawValue - ACTIVITY_OFFSET_VOICE_TO_TEXT)
             rawValue >= ACTIVITY_OFFSET_LISTENING_CLIP ->
                 DmLiveActivityType.LISTENING_CLIP to (rawValue - ACTIVITY_OFFSET_LISTENING_CLIP)
             rawValue >= ACTIVITY_OFFSET_RECORDING_PTT ->
@@ -2220,6 +2346,7 @@ data class DirectThread(
 enum class DmLiveActivityType {
     TYPING,
     RECORDING_PTT,
+    VOICE_TO_TEXT,
     LISTENING_CLIP
 }
 
@@ -2320,7 +2447,7 @@ data class DirectMessage(
     val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
-    fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+    fun senderTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(senderId, StaffTier.fromRaw(senderTier))
     fun resolvedSenderName(isOfficialVoxThread: Boolean = false): String {
         if (isOfficialVoxThread || senderId == DirectThread.VOX_OFFICIAL_SENDER_ID) return senderName
         return LiveDisplayNameRegistry.resolve(senderId, senderName)
@@ -2444,7 +2571,7 @@ data class ProfilePost(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun authorTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(authorId, StaffTier.fromRaw(authorTier))
     fun resolvedAuthorName(): String = LiveDisplayNameRegistry.resolve(authorId, authorName)
     fun resolvedSharedFromAuthorName(): String =
         LiveDisplayNameRegistry.resolve(sharedFromAuthorId, sharedFromAuthorName)
@@ -2667,7 +2794,7 @@ data class PostComment(
     val edited: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
-    fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun authorTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(authorId, StaffTier.fromRaw(authorTier))
     fun resolvedAuthorName(): String = LiveDisplayNameRegistry.resolve(authorId, authorName)
     fun resolvedReplyToAuthorName(): String =
         LiveDisplayNameRegistry.resolve(replyToAuthorId, replyToAuthorName)
@@ -2700,6 +2827,7 @@ enum class PointTransactionType(val label: String) {
     BUY_PTT_ITEM("Custom PTT Theme / Walkie Chirp"),
     BUY_SPOTLIGHT_FRAME("24h Neon Spotlight Frame (5 pts)"),
     DAILY_STREAK_BONUS("7-Day Login Streak (+0.5 pt)"),
+    DM_STREAK_BONUS("7-Day DM Streak (+0.5 pt)"),
     REFERRAL_BONUS("Invite-a-Friend Bonus (+1 pt)"),
     UNLOCK_DM("Paid Private Message (\$5)"),
     PRO_MEMBERSHIP("VOX Pro (\$7.99/mo)"),
@@ -2717,6 +2845,11 @@ enum class PointTransactionType(val label: String) {
     fun isMinutePackTransaction(): Boolean =
         this == BUY_PTT_MINUTES ||
             this == BUY_VOICE_MINUTES ||
+            this == GIFT_PTT_MINUTES ||
+            this == GIFT_VOICE_MINUTES
+
+    fun isUserGiftTransaction(): Boolean =
+        this == GIFT_PRO_PASS ||
             this == GIFT_PTT_MINUTES ||
             this == GIFT_VOICE_MINUTES
 
@@ -2910,6 +3043,35 @@ data class PointTransaction(
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun typeEnum(): PointTransactionType = PointTransactionType.fromRaw(type)
+
+    fun isUserGift(): Boolean =
+        typeEnum().isUserGiftTransaction() &&
+            buyerId.isNotBlank() &&
+            creatorId.isNotBlank() &&
+            buyerId != creatorId
+
+    fun canRefundPointsToSender(): Boolean = pointsDelta < 0L
+
+    fun spentPointsAmount(): Long = kotlin.math.abs(pointsDelta.coerceAtMost(0L))
+
+    fun giftItemTitle(): String = when (typeEnum()) {
+        PointTransactionType.GIFT_PRO_PASS -> "1-Month VOX Pro Pass"
+        PointTransactionType.GIFT_PTT_MINUTES,
+        PointTransactionType.GIFT_VOICE_MINUTES ->
+            MinutePackType.fromRaw(postId)?.title ?: typeEnum().label
+        else -> typeEnum().label
+    }
+}
+
+enum class GiftReturnMode(val label: String, val subtitle: String) {
+    REFUND_POINTS(
+        label = "Return Spent Points to Gifter",
+        subtitle = "Remove the gift from the recipient and credit the spent VOX Points back to the gifter so they can re-gift it."
+    ),
+    TRANSFER_GIFT_TO_SENDER(
+        label = "Transfer Gift Directly to Gifter",
+        subtitle = "Remove the gift from the recipient and apply the Pro Pass or Minute Pack directly to the original gifter's account."
+    )
 }
 
 @Keep
@@ -3092,6 +3254,21 @@ fun formatUsdCents(cents: Long): String {
     return if (rem == 0L) "$$dollars" else "$$dollars.${rem.toString().padStart(2, '0')}"
 }
 
+data class ReelEditOptions(
+    val caption: String = "",
+    val overlayText: String = "",
+    val overlayTextColorHex: String = "#FFFFFF",
+    val overlayTextBgStyle: String = "PILL",
+    val overlayTextPosition: String = "CENTER",
+    val overlayTextSizeSp: Int = 22,
+    val filterPreset: String = "NORMAL",
+    val brightnessAdjust: Float = 0f,
+    val playbackSpeed: Float = 1f,
+    val slideDurationSec: Int = 4,
+    val overlayImageBase64: String = "",
+    val overlayImagePosition: String = "TOP_RIGHT"
+)
+
 @Keep
 @IgnoreExtraProperties
 data class Reel(
@@ -3102,23 +3279,54 @@ data class Reel(
     val authorColorHex: String = "#1E6BFF",
     val authorPhotoBase64: String = "",
     val authorTier: String = StaffTier.USER.name,
+    val mediaType: String = MEDIA_TYPE_VIDEO,
     val caption: String = "",
     val thumbnailBase64: String = "",
     val durationSec: Long = 1L,
     val chunkCount: Long = 1L,
     val mimeType: String = "video/mp4",
+    val overlayText: String = "",
+    val overlayTextColorHex: String = "#FFFFFF",
+    val overlayTextBgStyle: String = "PILL",
+    val overlayTextPosition: String = "CENTER",
+    val overlayTextSizeSp: Int = 22,
+    val filterPreset: String = "NORMAL",
+    val brightnessAdjust: Float = 0f,
+    val playbackSpeed: Float = 1f,
+    val slideDurationSec: Int = 4,
+    val overlayImageBase64: String = "",
+    val overlayImagePosition: String = "TOP_RIGHT",
     val boostedAtMillis: Long = 0L,
     val boostedUntilMillis: Long = 0L,
     val likedByUserIds: List<String> = emptyList(),
+    val savedByUserIds: List<String> = emptyList(),
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun authorTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(authorId, StaffTier.fromRaw(authorTier))
+    fun isPhotoReel(): Boolean = mediaType.equals(MEDIA_TYPE_PHOTO, ignoreCase = true)
     fun isLikedBy(uid: String): Boolean = likedByUserIds.contains(uid)
+    fun isSavedBy(uid: String): Boolean = savedByUserIds.contains(uid)
     fun isCurrentlyBoosted(nowMs: Long = System.currentTimeMillis()): Boolean =
         boostedUntilMillis > nowMs
+    fun topReelScore(): Long =
+        likedByUserIds.size * 3L + commentCount * 4L + savedByUserIds.size * 3L + shareCount * 2L
+    fun toEditOptions(): ReelEditOptions = ReelEditOptions(
+        caption = caption,
+        overlayText = overlayText,
+        overlayTextColorHex = overlayTextColorHex.ifBlank { "#FFFFFF" },
+        overlayTextBgStyle = overlayTextBgStyle.ifBlank { "PILL" },
+        overlayTextPosition = overlayTextPosition.ifBlank { "CENTER" },
+        overlayTextSizeSp = overlayTextSizeSp.coerceIn(16, 34),
+        filterPreset = filterPreset.ifBlank { "NORMAL" },
+        brightnessAdjust = brightnessAdjust.coerceIn(-0.25f, 0.25f),
+        playbackSpeed = playbackSpeed.coerceIn(0.5f, 2f),
+        slideDurationSec = slideDurationSec.coerceIn(2, 6),
+        overlayImageBase64 = overlayImageBase64,
+        overlayImagePosition = overlayImagePosition.ifBlank { "TOP_RIGHT" }
+    )
     fun boostRemainingLabel(nowMs: Long = System.currentTimeMillis()): String {
         val diff = (boostedUntilMillis - nowMs).coerceAtLeast(0L)
         val hours = diff / 3_600_000L
@@ -3135,8 +3343,15 @@ data class Reel(
     }
 
     companion object {
+        const val MEDIA_TYPE_VIDEO = "VIDEO"
+        const val MEDIA_TYPE_PHOTO = "PHOTO"
         const val MAX_DURATION_SECONDS = 30
+        const val MAX_PHOTO_SLIDES = 5
         const val BOOST_PRICE_POINTS = 5L
+        const val FREE_DAILY_LIMIT = 1
+        const val PRO_DAILY_LIMIT = 3
+        const val VIP_PRO_DAILY_LIMIT = 6
+        const val STAFF_DAILY_LIMIT = 50
     }
 }
 
@@ -3165,7 +3380,7 @@ data class ReelComment(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun authorTierEnum(): StaffTier = StaffTier.fromRaw(authorTier)
+    fun authorTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(authorId, StaffTier.fromRaw(authorTier))
 }
 
 /**
@@ -3239,7 +3454,7 @@ data class ProfileViewRecord(
     val viewedDayKey: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun viewerTierEnum(): StaffTier = StaffTier.fromRaw(viewerTier)
+    fun viewerTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(viewerId, StaffTier.fromRaw(viewerTier))
     fun isToday(todayKey: String = utcDayKey()): Boolean = viewedDayKey == todayKey
 
     companion object {

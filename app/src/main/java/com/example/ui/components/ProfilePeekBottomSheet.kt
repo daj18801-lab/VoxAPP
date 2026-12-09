@@ -207,44 +207,89 @@ fun ProfilePeekBottomSheet(
     val isFavorite = favoriteFriendIds.contains(targetUserId)
 
     val isSelf = targetUserId == currentUserId
+    val isDisguisedAdminForViewer = !isSelf && (
+        directoryEntry?.isAdminIdentityDisguised() == true ||
+            targetUserId in LocalDisguisedAdminUserIds.current
+        )
     val resolvedName = directoryEntry?.effectiveDisplayName()?.ifBlank { null }
-        ?: fallbackDisplayName.ifBlank { "Member" }
-    val resolvedHandle = directoryEntry?.handle?.trim().orEmpty()
-    val resolvedBio = directoryEntry?.bio?.trim().orEmpty()
+        ?: resolveLiveDisplayName(targetUserId, fallbackDisplayName).ifBlank { "Member" }
+    val resolvedHandle = if (isDisguisedAdminForViewer) {
+        directoryEntry?.effectiveHandle()?.trim().orEmpty()
+    } else {
+        directoryEntry?.handle?.trim().orEmpty()
+    }
+    val resolvedBio = if (isDisguisedAdminForViewer) {
+        ""
+    } else {
+        directoryEntry?.effectiveBio()?.trim().orEmpty()
+    }
     val resolvedColorHex = directoryEntry?.avatarColorHex?.ifBlank { null }
         ?: fallbackColorHex.ifBlank { "#0088FF" }
-    val resolvedPhoto = directoryEntry?.photoBase64?.ifBlank { null }
-        ?: fallbackPhotoBase64
-    val resolvedTier = directoryEntry?.tierEnum() ?: fallbackTier
+    val resolvedPhoto = if (isDisguisedAdminForViewer) {
+        ""
+    } else {
+        directoryEntry?.effectivePhotoBase64()?.ifBlank { null }
+            ?: fallbackPhotoBase64
+    }
+    val rawResolvedTier = directoryEntry?.tierEnum() ?: fallbackTier
+    val resolvedTier = if (isDisguisedAdminForViewer) {
+        LocalEffectiveStaffTiersByUserId.current[targetUserId]
+            ?.takeIf { it != StaffTier.ADMIN }
+            ?: rawResolvedTier.takeIf { it != StaffTier.ADMIN }
+            ?: StaffTier.USER
+    } else {
+        rawResolvedTier
+    }
+    val effectiveRoleSubtitle = if (isDisguisedAdminForViewer && (
+            roleSubtitle.contains("Admin", ignoreCase = true) ||
+                roleSubtitle.contains("Owner", ignoreCase = true)
+            )
+    ) {
+        ""
+    } else {
+        roleSubtitle
+    }
     val isProActive = directoryEntry?.isProActive() == true
     val effectiveProTier = directoryEntry?.effectiveProTier() ?: ProTier.FREE
-    val isBoosted = directoryEntry?.isProfileBoosted() == true
+    val isBoosted = !isDisguisedAdminForViewer && directoryEntry?.isProfileBoosted() == true
     val nowMillis = rememberPresenceClockMillis(intervalMs = 15_000L)
+    val effectiveViewerStaffForPresence = isViewerStaff && !isDisguisedAdminForViewer
     val presenceStatus = directoryEntry?.displayedStatusFor(
-        viewerIsStaff = isViewerStaff,
+        viewerIsStaff = effectiveViewerStaffForPresence,
         nowMillis = nowMillis
     ) ?: PresenceStatus.OFFLINE
     val lastSeenLabel = directoryEntry?.lastSeenText(
-        viewerIsStaff = isViewerStaff,
+        viewerIsStaff = effectiveViewerStaffForPresence,
         nowMillis = nowMillis
     )
     val isDnd = directoryEntry?.doNotDisturb == true
 
-    val initialUserPosts = remember(targetUserId, recentPosts) {
-        recentPosts
-            .filter { it.authorId == targetUserId && !it.isStory() }
-            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-            .take(3)
+    val initialUserPosts = remember(targetUserId, recentPosts, isDisguisedAdminForViewer) {
+        if (isDisguisedAdminForViewer) {
+            emptyList()
+        } else {
+            recentPosts
+                .filter { it.authorId == targetUserId && !it.isStory() }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .take(3)
+        }
     }
-    var loadedUserPosts by remember(targetUserId) { mutableStateOf(initialUserPosts) }
-    var isLoadingRecentPosts by remember(targetUserId) { mutableStateOf(false) }
+    var loadedUserPosts by remember(targetUserId, isDisguisedAdminForViewer) { mutableStateOf(initialUserPosts) }
+    var isLoadingRecentPosts by remember(targetUserId, isDisguisedAdminForViewer) { mutableStateOf(false) }
 
-    LaunchedEffect(targetUserId, initialUserPosts) {
-        if (initialUserPosts.isNotEmpty() && loadedUserPosts.isEmpty()) {
+    LaunchedEffect(targetUserId, initialUserPosts, isDisguisedAdminForViewer) {
+        if (isDisguisedAdminForViewer) {
+            loadedUserPosts = emptyList()
+        } else if (initialUserPosts.isNotEmpty() && loadedUserPosts.isEmpty()) {
             loadedUserPosts = initialUserPosts
         }
     }
-    LaunchedEffect(targetUserId, onLoadRecentPosts) {
+    LaunchedEffect(targetUserId, onLoadRecentPosts, isDisguisedAdminForViewer) {
+        if (isDisguisedAdminForViewer) {
+            loadedUserPosts = emptyList()
+            isLoadingRecentPosts = false
+            return@LaunchedEffect
+        }
         if (onLoadRecentPosts != null && targetUserId.isNotBlank()) {
             isLoadingRecentPosts = loadedUserPosts.isEmpty()
             val fetched = runCatching { onLoadRecentPosts(targetUserId) }
@@ -276,20 +321,25 @@ fun ProfilePeekBottomSheet(
         resolvedName,
         resolvedColorHex,
         resolvedPhoto,
-        resolvedTier
+        resolvedTier,
+        isDisguisedAdminForViewer
     ) {
-        buildStoryGroupForTargetUser(
-            targetUserId = targetUserId,
-            activeStories = activeStories,
-            directoryEntry = directoryEntry,
-            currentUserId = currentUserId,
-            isViewerStaff = isViewerStaff,
-            isAcceptedFriend = friendAccepted,
-            fallbackDisplayName = resolvedName,
-            fallbackColorHex = resolvedColorHex,
-            fallbackPhotoBase64 = resolvedPhoto,
-            fallbackTier = resolvedTier
-        )
+        if (isDisguisedAdminForViewer) {
+            null
+        } else {
+            buildStoryGroupForTargetUser(
+                targetUserId = targetUserId,
+                activeStories = activeStories,
+                directoryEntry = directoryEntry,
+                currentUserId = currentUserId,
+                isViewerStaff = isViewerStaff,
+                isAcceptedFriend = friendAccepted,
+                fallbackDisplayName = resolvedName,
+                fallbackColorHex = resolvedColorHex,
+                fallbackPhotoBase64 = resolvedPhoto,
+                fallbackTier = resolvedTier
+            )
+        }
     }
 
     LaunchedEffect(context) {
@@ -420,7 +470,7 @@ fun ProfilePeekBottomSheet(
                             text = when {
                                 isDnd && !lastSeenLabel.isNullOrBlank() -> "Do Not Disturb · $lastSeenLabel"
                                 isDnd -> "Do Not Disturb"
-                                isViewerStaff && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !lastSeenLabel.isNullOrBlank() ->
+                                effectiveViewerStaffForPresence && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !lastSeenLabel.isNullOrBlank() ->
                                     "Online (Appearing ${directoryEntry.appearanceStatusEnum().label} · $lastSeenLabel)"
                                 presenceStatus != PresenceStatus.ONLINE && !lastSeenLabel.isNullOrBlank() ->
                                     "${presenceStatus.label} · $lastSeenLabel"
@@ -471,17 +521,17 @@ fun ProfilePeekBottomSheet(
             }
 
             // Tier & Status Badges Row
-            val hasTempVipBadge = directoryEntry?.hasVipProfileBadge() == true
-            val showBadges = roleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
+            val hasTempVipBadge = !isDisguisedAdminForViewer && directoryEntry?.hasVipProfileBadge() == true
+            val showBadges = effectiveRoleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
             if (showBadges) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (roleSubtitle.isNotBlank()) {
+                    if (effectiveRoleSubtitle.isNotBlank()) {
                         ProfilePeekBadgePill(
-                            label = roleSubtitle,
+                            label = effectiveRoleSubtitle,
                             tint = if (isRoomLeader) VoiceCyan else MaterialTheme.colorScheme.primary
                         )
                     }
@@ -538,7 +588,7 @@ fun ProfilePeekBottomSheet(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (directoryEntry != null && (directoryEntry.postCount > 0L || directoryEntry.totalTimeSpentSec >= 60L)) {
+                    if (!isDisguisedAdminForViewer && directoryEntry != null && (directoryEntry.postCount > 0L || directoryEntry.totalTimeSpentSec >= 60L)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -600,7 +650,7 @@ fun ProfilePeekBottomSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    val hasAnyPostsToView = loadedUserPosts.isNotEmpty() || (directoryEntry?.postCount ?: 0L) > 0L
+                    val hasAnyPostsToView = !isDisguisedAdminForViewer && (loadedUserPosts.isNotEmpty() || (directoryEntry?.postCount ?: 0L) > 0L)
                     if (hasAnyPostsToView && (miniUserPostsController != null || onOpenFullProfile != null)) {
                         Text(
                             text = "View all posts",
@@ -1133,6 +1183,7 @@ fun ProfilePeekBottomSheet(
             // Staff / Admin quick access button for elevated controls
             val staffQuickActions = LocalStaffUserQuickActions.current
             val canOpenStaffAdminMenu = !isSelf &&
+                !isDisguisedAdminForViewer &&
                 targetUserId.isNotBlank() &&
                 ((staffQuickActions != null && staffQuickActions.isStaff) ||
                     (isViewerStaff && onOpenStaffAdminMenu != null))

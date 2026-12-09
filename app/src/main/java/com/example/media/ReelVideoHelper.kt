@@ -9,6 +9,7 @@ import com.example.data.Reel
 import com.example.data.ReelChunk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -17,7 +18,9 @@ data class PreparedReelVideo(
     val durationSec: Long,
     val thumbnailBase64: String,
     val chunksBase64: List<String>,
-    val mimeType: String = "video/mp4"
+    val mimeType: String = "video/mp4",
+    val mediaType: String = Reel.MEDIA_TYPE_VIDEO,
+    val localPreviewFile: File? = null
 )
 
 /**
@@ -115,7 +118,8 @@ object ReelVideoHelper {
                     durationSec = durationSec,
                     thumbnailBase64 = thumbnailBase64,
                     chunksBase64 = chunks,
-                    mimeType = "video/mp4"
+                    mimeType = "video/mp4",
+                    mediaType = Reel.MEDIA_TYPE_VIDEO
                 )
             )
         } catch (e: Exception) {
@@ -123,6 +127,119 @@ object ReelVideoHelper {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    suspend fun prepareRecordedVideoFileForUpload(
+        context: Context,
+        file: File
+    ): Result<PreparedReelVideo> {
+        val base = prepareVideoForUpload(context, Uri.fromFile(file))
+        return base.map { it.copy(localPreviewFile = file) }
+    }
+
+    suspend fun preparePhotoReelForUpload(
+        context: Context,
+        uris: List<Uri>,
+        slideDurationSec: Int = 4
+    ): Result<PreparedReelVideo> = withContext(Dispatchers.IO) {
+        val picked = uris.take(Reel.MAX_PHOTO_SLIDES)
+        if (picked.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Please select at least 1 picture."))
+        }
+        try {
+            val framesBase64 = mutableListOf<String>()
+            var coverThumb = ""
+            picked.forEachIndexed { index, uri ->
+                val bmp = decodeScaledBitmap(context, uri, maxDim = 960)
+                    ?: return@forEachIndexed
+                if (index == 0) {
+                    val thumbCopy = bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false)
+                    coverThumb = encodeThumbnail(thumbCopy)
+                }
+                val encodedFrame = encodeJpegUnderBound(bmp, maxChars = 420_000, startQuality = 82)
+                if (encodedFrame.isNotBlank()) {
+                    framesBase64.add(encodedFrame)
+                }
+            }
+            if (framesBase64.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Could not load selected pictures."))
+            }
+            val safeSlideSec = slideDurationSec.coerceIn(2, 6)
+            val totalDuration = (framesBase64.size * safeSlideSec).toLong()
+                .coerceIn(1L, Reel.MAX_DURATION_SECONDS.toLong())
+            Result.success(
+                PreparedReelVideo(
+                    durationSec = totalDuration,
+                    thumbnailBase64 = coverThumb.ifBlank { framesBase64.first().take(125_000) },
+                    chunksBase64 = framesBase64,
+                    mimeType = "image/jpeg",
+                    mediaType = Reel.MEDIA_TYPE_PHOTO
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException(e.message ?: "Failed to prepare picture Reel."))
+        }
+    }
+
+    suspend fun encodeOverlayStickerImage(
+        context: Context,
+        uri: Uri
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val bmp = decodeScaledBitmap(context, uri, maxDim = 420)
+                ?: return@withContext Result.failure(IllegalArgumentException("Could not read selected picture."))
+            val encoded = encodeJpegUnderBound(bmp, maxChars = 110_000, startQuality = 76)
+            if (encoded.isBlank()) {
+                Result.failure(IllegalArgumentException("Picture could not be encoded."))
+            } else {
+                Result.success(encoded)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException(e.message ?: "Failed to load picture."))
+        }
+    }
+
+    private fun decodeScaledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        val origW = bounds.outWidth
+        val origH = bounds.outHeight
+        if (origW <= 0 || origH <= 0) return null
+        var sample = 1
+        while (origW / sample > maxDim * 2 || origH / sample > maxDim * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
+        if (scale >= 1f) return decoded
+        val scaled = Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * scale).toInt().coerceAtLeast(1),
+            (decoded.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+        if (scaled !== decoded) runCatching { decoded.recycle() }
+        return scaled
+    }
+
+    private fun encodeJpegUnderBound(bitmap: Bitmap, maxChars: Int, startQuality: Int): String {
+        val baos = ByteArrayOutputStream()
+        var quality = startQuality
+        var encoded = ""
+        while (quality >= 32) {
+            baos.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            if (encoded.length <= maxChars) break
+            quality -= 10
+        }
+        runCatching { bitmap.recycle() }
+        return encoded
     }
 
     private fun encodeThumbnail(bitmap: Bitmap): String {
