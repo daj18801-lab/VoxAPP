@@ -1,26 +1,41 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.auth.AuthScreen
 import com.example.data.AppConfig
+import com.example.data.DirectThread
+import com.example.data.DirectoryEntry
 import com.example.data.Reel
+import com.example.data.ReportStatus
+import com.example.data.SafetyReport
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
+import com.example.data.SupportTicket
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.VoxStageRepository
 import com.example.media.AppConnectionShutdownManager
 import com.example.media.LivePttSessionManager
+import com.example.notifications.DirectMessageNotificationHelper
+import com.example.notifications.PostActivityNotificationEvent
 import com.example.ui.components.NewUserPermissionsSetupDialog
 import com.example.ui.screens.ChatsHomeScreen
 import com.example.ui.screens.ReelsScreen
+import com.example.ui.theme.AppLayoutOption
+import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.VoxStageTheme
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,6 +57,8 @@ class AppLaunchSmokeTest {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         LivePttSessionManager.onAppForegrounded(appContext)
         AppConnectionShutdownManager.resetLoginSessionState()
+        AppLayoutPreferences.setLayout(appContext, AppLayoutOption.FLOATING_PILL)
+        DirectMessageNotificationHelper.clearInMemoryBellState()
     }
 
     @Test
@@ -68,6 +85,30 @@ class AppLaunchSmokeTest {
             )
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun authenticatedVoxStageApp_adminOwnerLogin_sideRailCompactPhone_composesCleanly() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        AppLayoutPreferences.setLayout(appContext, AppLayoutOption.SIDE_RAIL)
+        composeTestRule.setContent {
+            Box(modifier = Modifier.size(width = 360.dp, height = 740.dp)) {
+                AuthenticatedVoxStageApp(
+                    currentUserId = "admin_owner_smoke_uid",
+                    initialDisplayName = "App Owner",
+                    initialEmail = VoxStageRepository.BOOTSTRAPPED_ADMIN_EMAIL,
+                    initialEmailVerified = true,
+                    pendingDmThreadId = null,
+                    onConsumePendingDmThread = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // Switch through all remaining layouts while logged in as Admin Owner
+        for (layout in AppLayoutOption.entries) {
+            AppLayoutPreferences.setLayout(appContext, layout)
+            composeTestRule.waitForIdle()
+        }
     }
 
     @Test
@@ -107,23 +148,71 @@ class AppLaunchSmokeTest {
     }
 
     @Test
-    fun chatsHomeScreen_composesAndOpensNotificationBellCleanly() {
+    fun chatsHomeScreen_adminPopulatedWithBellHistoryAndDuplicates_composesCleanly() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val adminUid = "admin_chats_smoke_1"
+        DirectMessageNotificationHelper.recordBellNotification(
+            context = appContext,
+            currentUserId = adminUid,
+            event = PostActivityNotificationEvent(
+                id = "bell_smoke_1",
+                postId = "post_1",
+                actorId = "peer_1",
+                actorName = "Peer One",
+                title = "Peer One liked your reel",
+                body = "Nice clip!",
+                badgeEmoji = "❤️",
+                isPicture = false,
+                timestampMillis = System.currentTimeMillis()
+            )
+        )
+        val duplicateThreadA = DirectThread(
+            id = "dm_1",
+            participantIds = listOf(adminUid, "peer_1"),
+            userAId = adminUid,
+            userAName = "Admin",
+            userBId = "peer_1",
+            userBName = "Peer One",
+            lastMessageText = "Hey there!"
+        )
+        val duplicateStaff = DirectoryEntry(
+            id = "staff_1",
+            userId = "staff_1",
+            displayName = "Support Agent",
+            staffTier = StaffTier.SUPPORT.name
+        )
+        val duplicateTicket = SupportTicket(
+            id = "ticket_1",
+            requesterId = "peer_1",
+            requesterName = "Peer One",
+            subject = "Login help",
+            details = "Testing support desk"
+        )
+        val duplicateReport = SafetyReport(
+            id = "report_1",
+            reporterId = "peer_2",
+            targetUserId = "peer_3",
+            targetName = "Reported User",
+            status = ReportStatus.OPEN.name
+        )
         composeTestRule.setContent {
             VoxStageTheme {
                 ChatsHomeScreen(
-                    currentUserId = "user_smoke_1",
+                    currentUserId = adminUid,
                     userProfile = UserProfile(
-                        userId = "user_smoke_1",
-                        displayName = "Smoke Tester",
-                        handle = "@smoke"
+                        userId = adminUid,
+                        displayName = "Admin",
+                        handle = "@admin"
                     ),
-                    staffCapabilities = StaffCapabilities(StaffTier.USER, false),
-                    directThreadsState = UiState.Success(emptyList()),
+                    staffCapabilities = StaffCapabilities(StaffTier.ADMIN, true),
+                    directThreadsState = UiState.Success(listOf(duplicateThreadA, duplicateThreadA)),
                     friendships = emptyList(),
-                    directoryEntries = emptyList(),
-                    liveRoomsCount = 0,
+                    directoryEntries = listOf(duplicateStaff, duplicateStaff),
+                    liveRoomsCount = 1,
                     isPublishingPost = false,
                     viewerIsAdultVerified = true,
+                    openSafetyReports = listOf(duplicateReport, duplicateReport),
+                    supportTickets = listOf(duplicateTicket, duplicateTicket),
                     onOpenThread = {},
                     onStartChatWithUser = { _, _, _, _ -> },
                     onCreateQuickPost = { _, _, _, _, _, _ -> },
@@ -137,6 +226,46 @@ class AppLaunchSmokeTest {
             }
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun bellNotificationHistory_handlesCorruptedPrefsAndPreservesReadHistory() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val uid = "bell_corrupt_recovery_uid"
+        appContext.getSharedPreferences("voxstage_dm_notif_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("bell_notif_history_$uid", "{not valid json!!!")
+            .apply()
+
+        DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
+        assertTrue(DirectMessageNotificationHelper.recentPostActivities.value.isEmpty())
+
+        DirectMessageNotificationHelper.recordBellNotification(
+            context = appContext,
+            currentUserId = uid,
+            event = PostActivityNotificationEvent(
+                id = "evt_1",
+                postId = "post_evt_1",
+                actorId = "u2",
+                actorName = "Alex",
+                title = "Alex liked your post",
+                body = "Awesome!",
+                badgeEmoji = "❤️",
+                isPicture = false,
+                timestampMillis = 1000L
+            )
+        )
+        assertEquals(1, DirectMessageNotificationHelper.unreadPostActivityCount.value)
+
+        DirectMessageNotificationHelper.markBellNotificationsSeen(appContext, uid, listOf("evt_1"))
+        assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
+        assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
+
+        // Reload from SharedPreferences and verify read item remains in bell history with 0 unread badge
+        DirectMessageNotificationHelper.clearInMemoryBellState()
+        DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
+        assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
+        assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
     }
 
     @Test

@@ -65,8 +65,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Assignment
@@ -637,16 +639,18 @@ class MainActivity : ComponentActivity() {
         }.onFailure { err ->
             Log.w("MainActivity", "handleNotificationIntent failed safely", err)
         }
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                ),
+                navigationBarStyle = SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
             )
-        )
+        }
         setContent {
             val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
             val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
@@ -916,24 +920,26 @@ fun VoxStageRoot(
             AppThemePreferences.resolveTheme(selectedSignedOutTheme, nightModeEnabled = false)
         }
         LaunchedEffect(activeSignedOutTheme.isDark) {
-            (context as? ComponentActivity)?.enableEdgeToEdge(
-                statusBarStyle = if (!activeSignedOutTheme.isDark) {
-                    SystemBarStyle.light(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    )
-                } else {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                },
-                navigationBarStyle = if (!activeSignedOutTheme.isDark) {
-                    SystemBarStyle.light(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    )
-                } else {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                }
-            )
+            runCatching {
+                (context as? ComponentActivity)?.enableEdgeToEdge(
+                    statusBarStyle = if (!activeSignedOutTheme.isDark) {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (!activeSignedOutTheme.isDark) {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
         }
         val currentTrial = activeTrialSession
         VoxStageTheme(
@@ -1507,26 +1513,30 @@ internal fun AuthenticatedVoxStageApp(
         if (activePopupAlert == null && nextPendingUserAlert != null) {
             activePopupAlert = nextPendingUserAlert
             val bellAlertId = "user_alert_${nextPendingUserAlert.id}_${nextPendingUserAlert.updatedAt?.seconds ?: 0L}"
-            DirectMessageNotificationHelper.recordBellNotification(
-                context = context,
-                currentUserId = currentUserId,
-                event = com.example.notifications.PostActivityNotificationEvent(
-                    id = bellAlertId,
-                    postId = "",
-                    actorId = nextPendingUserAlert.senderId,
-                    actorName = nextPendingUserAlert.senderName.ifBlank { "VOX" },
-                    title = nextPendingUserAlert.title.ifBlank { "VOX Alert" },
-                    body = nextPendingUserAlert.message,
-                    badgeEmoji = "🔔",
-                    isPicture = false,
-                    timestampMillis = nextPendingUserAlert.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-                ),
-                emitForegroundEvent = false
-            )
-            DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellAlertId))
+            runCatching {
+                DirectMessageNotificationHelper.recordBellNotification(
+                    context = context,
+                    currentUserId = currentUserId,
+                    event = com.example.notifications.PostActivityNotificationEvent(
+                        id = bellAlertId,
+                        postId = "",
+                        actorId = nextPendingUserAlert.senderId,
+                        actorName = nextPendingUserAlert.senderName.ifBlank { "VOX" },
+                        title = nextPendingUserAlert.title.ifBlank { "VOX Alert" },
+                        body = nextPendingUserAlert.message,
+                        badgeEmoji = "🔔",
+                        isPicture = false,
+                        timestampMillis = nextPendingUserAlert.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                    ),
+                    emitForegroundEvent = false
+                )
+                DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellAlertId))
+            }
             if (nextPendingUserAlert.severityEnum() != AlertSeverity.URGENT) {
                 val key = "${nextPendingUserAlert.id}_${nextPendingUserAlert.updatedAt?.seconds ?: 0L}"
-                DirectMessageNotificationPrefs.markNonUrgentAlertDismissed(context, currentUserId, key)
+                runCatching {
+                    DirectMessageNotificationPrefs.markNonUrgentAlertDismissed(context, currentUserId, key)
+                }
                 dismissedNonUrgentAlertKeys = dismissedNonUrgentAlertKeys + key
             }
         }
@@ -1553,25 +1563,29 @@ internal fun AuthenticatedVoxStageApp(
         if (activePopupAlert == null && activePopupBroadcast == null && nextUnreadAppBroadcast != null) {
             activePopupBroadcast = nextUnreadAppBroadcast
             val bellBroadcastId = "app_broadcast_${nextUnreadAppBroadcast.id}"
-            DirectMessageNotificationHelper.recordBellNotification(
-                context = context,
-                currentUserId = currentUserId,
-                event = com.example.notifications.PostActivityNotificationEvent(
-                    id = bellBroadcastId,
-                    postId = "",
-                    actorId = nextUnreadAppBroadcast.senderId,
-                    actorName = nextUnreadAppBroadcast.senderName.ifBlank { "VOX Announcement" },
-                    title = nextUnreadAppBroadcast.title.ifBlank { "VOX Broadcast" },
-                    body = nextUnreadAppBroadcast.message,
-                    badgeEmoji = "📣",
-                    isPicture = false,
-                    timestampMillis = nextUnreadAppBroadcast.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                ),
-                emitForegroundEvent = false
-            )
-            DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellBroadcastId))
+            runCatching {
+                DirectMessageNotificationHelper.recordBellNotification(
+                    context = context,
+                    currentUserId = currentUserId,
+                    event = com.example.notifications.PostActivityNotificationEvent(
+                        id = bellBroadcastId,
+                        postId = "",
+                        actorId = nextUnreadAppBroadcast.senderId,
+                        actorName = nextUnreadAppBroadcast.senderName.ifBlank { "VOX Announcement" },
+                        title = nextUnreadAppBroadcast.title.ifBlank { "VOX Broadcast" },
+                        body = nextUnreadAppBroadcast.message,
+                        badgeEmoji = "📣",
+                        isPicture = false,
+                        timestampMillis = nextUnreadAppBroadcast.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                    ),
+                    emitForegroundEvent = false
+                )
+                DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellBroadcastId))
+            }
             if (nextUnreadAppBroadcast.severityEnum() != AlertSeverity.URGENT) {
-                DirectMessageNotificationPrefs.markBroadcastDismissed(context, currentUserId, nextUnreadAppBroadcast.id)
+                runCatching {
+                    DirectMessageNotificationPrefs.markBroadcastDismissed(context, currentUserId, nextUnreadAppBroadcast.id)
+                }
                 dismissedBroadcastIds = dismissedBroadcastIds + nextUnreadAppBroadcast.id
             }
         }
@@ -1813,80 +1827,92 @@ internal fun AuthenticatedVoxStageApp(
     }
     LaunchedEffect(adminNotifications, unreadAlerts, isAppOwner, currentUserId) {
         if (!isAppOwner || currentUserId.isBlank()) return@LaunchedEffect
-        adminNotifications
-            .filter {
-                !it.read &&
+        runCatching {
+            adminNotifications
+                .filter {
+                    !it.read &&
+                        it.id.isNotBlank() &&
+                        it.typeEnum() == com.example.data.AdminNotificationType.OWNER_PROTECTION_ALERT
+                }
+                .forEach { notif ->
+                    DirectMessageNotificationHelper.showOwnerProtectionNotification(
+                        context = context,
+                        ownerUserId = currentUserId,
+                        alertId = "admin_${notif.id}",
+                        title = notif.title,
+                        message = notif.message
+                    )
+                }
+            unreadAlerts
+                .filter {
                     it.id.isNotBlank() &&
-                    it.typeEnum() == com.example.data.AdminNotificationType.OWNER_PROTECTION_ALERT
-            }
-            .forEach { notif ->
-                DirectMessageNotificationHelper.showOwnerProtectionNotification(
-                    context = context,
-                    ownerUserId = currentUserId,
-                    alertId = "admin_${notif.id}",
-                    title = notif.title,
-                    message = notif.message
-                )
-            }
-        unreadAlerts
-            .filter {
-                it.id.isNotBlank() &&
-                    it.title.equals("App Owner Protection Alert", ignoreCase = true)
-            }
-            .forEach { alert ->
-                DirectMessageNotificationHelper.showOwnerProtectionNotification(
-                    context = context,
-                    ownerUserId = currentUserId,
-                    alertId = "alert_${alert.id}",
-                    title = alert.title,
-                    message = alert.message
-                )
-            }
+                        it.title.equals("App Owner Protection Alert", ignoreCase = true)
+                }
+                .forEach { alert ->
+                    DirectMessageNotificationHelper.showOwnerProtectionNotification(
+                        context = context,
+                        ownerUserId = currentUserId,
+                        alertId = "alert_${alert.id}",
+                        title = alert.title,
+                        message = alert.message
+                    )
+                }
+        }.onFailure { err ->
+            Log.w("MainActivity", "Owner protection notification check failed", err)
+        }
     }
     LaunchedEffect(visibleAdminNotifications, staffCapabilities.isAdmin, currentUserId) {
         if (!staffCapabilities.isAdmin || currentUserId.isBlank()) return@LaunchedEffect
-        visibleAdminNotifications
-            .filter {
-                !it.read &&
-                    it.id.isNotBlank() &&
-                    it.typeEnum() in setOf(
-                        com.example.data.AdminNotificationType.STAFF_ADMIN_ESCALATION,
-                        com.example.data.AdminNotificationType.STAFF_BAN_REQUEST,
-                        com.example.data.AdminNotificationType.DM_HELP_REQUEST,
-                        com.example.data.AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
+        runCatching {
+            visibleAdminNotifications
+                .filter {
+                    !it.read &&
+                        it.id.isNotBlank() &&
+                        it.typeEnum() in setOf(
+                            com.example.data.AdminNotificationType.STAFF_ADMIN_ESCALATION,
+                            com.example.data.AdminNotificationType.STAFF_BAN_REQUEST,
+                            com.example.data.AdminNotificationType.DM_HELP_REQUEST,
+                            com.example.data.AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
+                        )
+                }
+                .forEach { notif ->
+                    DirectMessageNotificationHelper.showAdminEscalationNotification(
+                        context = context,
+                        adminUserId = currentUserId,
+                        notifDocId = notif.id,
+                        title = notif.title,
+                        message = notif.message
                     )
-            }
-            .forEach { notif ->
-                DirectMessageNotificationHelper.showAdminEscalationNotification(
-                    context = context,
-                    adminUserId = currentUserId,
-                    notifDocId = notif.id,
-                    title = notif.title,
-                    message = notif.message
-                )
-            }
+                }
+        }.onFailure { err ->
+            Log.w("MainActivity", "Admin escalation notification check failed", err)
+        }
     }
     LaunchedEffect(businessHelpThreads, staffCapabilities.isStaff, currentUserId) {
         if (!staffCapabilities.isStaff || currentUserId.isBlank()) return@LaunchedEffect
-        businessHelpThreads
-            .filter { it.staffHelpRequested && it.id.isNotBlank() && it.lastMessageSenderId != currentUserId }
-            .forEach { helpThread ->
-                val isAdminReq = helpThread.isAdminEscalationRequested()
-                if (isAdminReq && !staffCapabilities.isAdmin) return@forEach
-                val chatLabel = if (helpThread.isGroup) {
-                    helpThread.groupName.ifBlank { "Group DM" }
-                } else {
-                    "${helpThread.userAName.ifBlank { "User" }} & ${helpThread.userBName.ifBlank { "User" }}"
+        runCatching {
+            businessHelpThreads
+                .filter { it.staffHelpRequested && it.id.isNotBlank() && it.lastMessageSenderId != currentUserId }
+                .forEach { helpThread ->
+                    val isAdminReq = helpThread.isAdminEscalationRequested()
+                    if (isAdminReq && !staffCapabilities.isAdmin) return@forEach
+                    val chatLabel = if (helpThread.isGroup) {
+                        helpThread.groupName.ifBlank { "Group DM" }
+                    } else {
+                        "${helpThread.userAName.ifBlank { "User" }} & ${helpThread.userBName.ifBlank { "User" }}"
+                    }
+                    val notifKey = "dm_help_${helpThread.id}_${helpThread.staffHelpRequestedAtMillis}"
+                    DirectMessageNotificationHelper.showAdminEscalationNotification(
+                        context = context,
+                        adminUserId = currentUserId,
+                        notifDocId = notifKey,
+                        title = if (isAdminReq) "Admin Requested in DM ($chatLabel)" else "DM Help Requested ($chatLabel)",
+                        message = helpThread.staffHelpReason.ifBlank { "Tap Safety Center to join this DM and assist." }
+                    )
                 }
-                val notifKey = "dm_help_${helpThread.id}_${helpThread.staffHelpRequestedAtMillis}"
-                DirectMessageNotificationHelper.showAdminEscalationNotification(
-                    context = context,
-                    adminUserId = currentUserId,
-                    notifDocId = notifKey,
-                    title = if (isAdminReq) "Admin Requested in DM ($chatLabel)" else "DM Help Requested ($chatLabel)",
-                    message = helpThread.staffHelpReason.ifBlank { "Tap Safety Center to join this DM and assist." }
-                )
-            }
+        }.onFailure { err ->
+            Log.w("MainActivity", "Business help DM notification check failed", err)
+        }
     }
     val unreadAdminNotificationsCount = remember(visibleAdminNotifications) {
         visibleAdminNotifications.count { !it.read }
@@ -2066,24 +2092,26 @@ internal fun AuthenticatedVoxStageApp(
     }
 
     LaunchedEffect(effectiveDarkTheme) {
-        (context as? ComponentActivity)?.enableEdgeToEdge(
-            statusBarStyle = if (!effectiveDarkTheme) {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
-            } else {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            },
-            navigationBarStyle = if (!effectiveDarkTheme) {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
-            } else {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            }
-        )
+        runCatching {
+            (context as? ComponentActivity)?.enableEdgeToEdge(
+                statusBarStyle = if (!effectiveDarkTheme) {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                },
+                navigationBarStyle = if (!effectiveDarkTheme) {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+            )
+        }
     }
 
     var discoverPostsResetToken by remember { mutableIntStateOf(0) }
@@ -2364,7 +2392,7 @@ internal fun AuthenticatedVoxStageApp(
 
     DisposableEffect(lifecycleOwner, currentUserId) {
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            PresenceCoordinator.onAppOpenedOrForegrounded(context)
+            runCatching { PresenceCoordinator.onAppOpenedOrForegrounded(context) }
         }
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             foregroundSessionStartMs.compareAndSet(0L, System.currentTimeMillis())
@@ -2479,10 +2507,12 @@ internal fun AuthenticatedVoxStageApp(
                 currentUserId = currentUserId
             )
         }
-        val hasMicPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasMicPermission = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         val micBlocked = (!staffCapabilities.isAdmin && userProfile?.disableMic == true) || isSubPttBlocked
         val activeTid = LivePttSessionManager.activeThreadId.value
         val myName = userProfile?.effectiveDisplayName()?.ifBlank { initialDisplayName } ?: initialDisplayName
@@ -2667,10 +2697,12 @@ internal fun AuthenticatedVoxStageApp(
 
         handledAlwaysPttThreadIds.add(candidate.id)
 
-        val hasMicPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasMicPermission = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         val threadTitle = candidate.displayTitle(currentUserId).ifBlank { "Private Chat" }
         if (!hasMicPermission) {
             scope.launch {
@@ -8420,6 +8452,7 @@ private fun CompactPhoneSideRail(
             modifier = Modifier
                 .width(56.dp)
                 .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 10.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)

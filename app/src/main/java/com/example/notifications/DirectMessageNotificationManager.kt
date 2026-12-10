@@ -1082,34 +1082,38 @@ object DirectMessageNotificationPrefs {
         items: List<PostActivityNotificationEvent>
     ) {
         if (uid.isBlank()) return
-        val trimmed = items
-            .distinctBy { it.id }
-            .sortedByDescending { it.timestampMillis }
-            .take(MAX_BELL_NOTIF_HISTORY)
-        val arr = org.json.JSONArray()
-        trimmed.forEach { item ->
-            arr.put(
-                org.json.JSONObject().apply {
-                    put("id", item.id)
-                    put("postId", item.postId)
-                    put("actorId", item.actorId)
-                    put("actorName", item.actorName)
-                    put("title", item.title)
-                    put("body", item.body)
-                    put("badgeEmoji", item.badgeEmoji)
-                    put("isPicture", item.isPicture)
-                    put("isStory", item.isStory)
-                    put("isComment", item.isComment)
-                    put("timestampMillis", item.timestampMillis)
-                    put("targetThreadId", item.targetThreadId)
-                    put("targetRoomId", item.targetRoomId)
-                    put("isFollower", item.isFollower)
-                }
-            )
+        runCatching {
+            val trimmed = items
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestampMillis }
+                .take(MAX_BELL_NOTIF_HISTORY)
+            val arr = org.json.JSONArray()
+            trimmed.forEach { item ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("id", item.id)
+                        put("postId", item.postId)
+                        put("actorId", item.actorId)
+                        put("actorName", item.actorName)
+                        put("title", item.title)
+                        put("body", item.body)
+                        put("badgeEmoji", item.badgeEmoji)
+                        put("isPicture", item.isPicture)
+                        put("isStory", item.isStory)
+                        put("isComment", item.isComment)
+                        put("timestampMillis", item.timestampMillis)
+                        put("targetThreadId", item.targetThreadId)
+                        put("targetRoomId", item.targetRoomId)
+                        put("isFollower", item.isFollower)
+                    }
+                )
+            }
+            prefs(context).edit()
+                .putString("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid", arr.toString())
+                .apply()
+        }.onFailure { err ->
+            Log.w("DmNotifPrefs", "Failed saving bell notification history", err)
         }
-        prefs(context).edit()
-            .putString("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid", arr.toString())
-            .apply()
     }
 
     fun clearBellNotificationHistory(context: Context, uid: String) {
@@ -1359,25 +1363,29 @@ object DirectMessageNotificationHelper {
     }
 
     fun loadBellNotificationsForUser(context: Context, userId: String) {
-        val cleanUid = userId.trim()
-        if (cleanUid.isBlank()) {
-            clearInMemoryBellState()
-            return
+        runCatching {
+            val cleanUid = userId.trim()
+            if (cleanUid.isBlank()) {
+                clearInMemoryBellState()
+                return
+            }
+            val persisted = DirectMessageNotificationPrefs.getBellNotificationHistory(context, cleanUid)
+            val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
+            val merged = if (loadedBellUserId == cleanUid) {
+                (persisted + _recentPostActivities.value)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestampMillis }
+                    .take(500)
+            } else {
+                persisted
+            }
+            loadedBellUserId = cleanUid
+            _recentPostActivities.value = merged
+            _seenBellNotificationIds.value = seenAll
+            _unreadPostActivityCount.value = merged.count { it.id !in seenAll }.coerceAtMost(99)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed loading bell notifications for user", err)
         }
-        val persisted = DirectMessageNotificationPrefs.getBellNotificationHistory(context, cleanUid)
-        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
-        val merged = if (loadedBellUserId == cleanUid) {
-            (persisted + _recentPostActivities.value)
-                .distinctBy { it.id }
-                .sortedByDescending { it.timestampMillis }
-                .take(500)
-        } else {
-            persisted
-        }
-        loadedBellUserId = cleanUid
-        _recentPostActivities.value = merged
-        _seenBellNotificationIds.value = seenAll
-        _unreadPostActivityCount.value = merged.count { it.id !in seenAll }.coerceAtMost(99)
     }
 
     fun clearInMemoryBellState() {
@@ -1393,28 +1401,32 @@ object DirectMessageNotificationHelper {
         event: PostActivityNotificationEvent,
         emitForegroundEvent: Boolean = false
     ) {
-        val cleanUid = currentUserId.trim()
-        if (cleanUid.isBlank() || event.id.isBlank()) return
-        if (loadedBellUserId != cleanUid) {
-            loadBellNotificationsForUser(context, cleanUid)
-        }
-        val existing = _recentPostActivities.value
-        val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
-        _seenBellNotificationIds.value = seenAll
-        if (existing.any { it.id == event.id }) {
-            _unreadPostActivityCount.value = existing.count { it.id !in seenAll }.coerceAtMost(99)
-            return
-        }
-        val isBrandNew = event.id !in seenAll
-        val updated = (listOf(event) + existing)
-            .distinctBy { it.id }
-            .sortedByDescending { it.timestampMillis }
-            .take(500)
-        _recentPostActivities.value = updated
-        DirectMessageNotificationPrefs.saveBellNotificationHistory(context, cleanUid, updated)
-        _unreadPostActivityCount.value = updated.count { it.id !in seenAll }.coerceAtMost(99)
-        if (isBrandNew && emitForegroundEvent && VoxStageNotificationState.isAppInForeground) {
-            _postActivityEvents.tryEmit(event)
+        runCatching {
+            val cleanUid = currentUserId.trim()
+            if (cleanUid.isBlank() || event.id.isBlank()) return
+            if (loadedBellUserId != cleanUid) {
+                loadBellNotificationsForUser(context, cleanUid)
+            }
+            val existing = _recentPostActivities.value
+            val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
+            _seenBellNotificationIds.value = seenAll
+            if (existing.any { it.id == event.id }) {
+                _unreadPostActivityCount.value = existing.count { it.id !in seenAll }.coerceAtMost(99)
+                return
+            }
+            val isBrandNew = event.id !in seenAll
+            val updated = (listOf(event) + existing)
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestampMillis }
+                .take(500)
+            _recentPostActivities.value = updated
+            DirectMessageNotificationPrefs.saveBellNotificationHistory(context, cleanUid, updated)
+            _unreadPostActivityCount.value = updated.count { it.id !in seenAll }.coerceAtMost(99)
+            if (isBrandNew && emitForegroundEvent && VoxStageNotificationState.isAppInForeground) {
+                _postActivityEvents.tryEmit(event)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed recording bell notification", err)
         }
     }
 
@@ -1427,22 +1439,26 @@ object DirectMessageNotificationHelper {
         userId: String,
         ids: Collection<String>
     ) {
-        val cleanUid = userId.trim()
-        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        if (cleanUid.isNotBlank() && cleanIds.isNotEmpty()) {
-            DirectMessageNotificationPrefs.markBellNotificationsSeen(context, cleanUid, cleanIds)
+        runCatching {
+            val cleanUid = userId.trim()
+            val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            if (cleanUid.isNotBlank() && cleanIds.isNotEmpty()) {
+                DirectMessageNotificationPrefs.markBellNotificationsSeen(context, cleanUid, cleanIds)
+            }
+            val seenAll = if (cleanUid.isNotBlank()) {
+                DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid) + cleanIds
+            } else {
+                _seenBellNotificationIds.value + cleanIds
+            }
+            _seenBellNotificationIds.value = seenAll
+            // Keep all notifications in _recentPostActivities so the user can always view history,
+            // while clearing the "new" alert badge for everything already seen.
+            _unreadPostActivityCount.value = _recentPostActivities.value
+                .count { it.id !in seenAll }
+                .coerceAtMost(99)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed marking bell notifications seen", err)
         }
-        val seenAll = if (cleanUid.isNotBlank()) {
-            DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid) + cleanIds
-        } else {
-            _seenBellNotificationIds.value + cleanIds
-        }
-        _seenBellNotificationIds.value = seenAll
-        // Keep all notifications in _recentPostActivities so the user can always view history,
-        // while clearing the "new" alert badge for everything already seen.
-        _unreadPostActivityCount.value = _recentPostActivities.value
-            .count { it.id !in seenAll }
-            .coerceAtMost(99)
     }
 
     fun dismissSeenBellNotifications(

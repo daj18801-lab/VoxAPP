@@ -138,6 +138,26 @@ class VoxStageRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
+    private fun <T : Any> com.google.firebase.firestore.QuerySnapshot.safeToObjects(
+        clazz: Class<T>,
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.NONE
+    ): List<T> = documents.mapNotNull { doc ->
+        runCatching { doc.toObject(clazz, behavior) }
+            .onFailure { err ->
+                android.util.Log.w("VoxStageRepository", "Skipping malformed ${clazz.simpleName} doc=${doc.id}", err)
+            }
+            .getOrNull()
+    }
+
+    private fun <T : Any> DocumentSnapshot.safeToObject(
+        clazz: Class<T>,
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.NONE
+    ): T? = runCatching { toObject(clazz, behavior) }
+        .onFailure { err ->
+            android.util.Log.w("VoxStageRepository", "Skipping malformed ${clazz.simpleName} doc=$id", err)
+        }
+        .getOrNull()
+
     fun isBootstrappedAdmin(email: String?, emailVerified: Boolean): Boolean =
         emailVerified && email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
 
@@ -397,7 +417,7 @@ class VoxStageRepository(
                     if (isBootstrappedAdmin(email, emailVerified)) {
                         StaffCapabilities(tier = StaffTier.ADMIN, canEnterInvisible = true)
                     } else if (snap.exists()) {
-                        val role = snap.toObject(
+                        val role = snap.safeToObject(
                             StaffRole::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
@@ -433,7 +453,7 @@ class VoxStageRepository(
             db.collection("staffRoles")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         StaffRole::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedWith(
@@ -458,7 +478,7 @@ class VoxStageRepository(
             db.collection("staffInvites")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         StaffInvite::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
@@ -693,7 +713,7 @@ class VoxStageRepository(
                 .whereEqualTo("targetUserId", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         UserAlert::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -717,7 +737,7 @@ class VoxStageRepository(
             db.collection("userAlerts")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         UserAlert::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
@@ -867,7 +887,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(
+                        snap.safeToObject(
                             UserProfile::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
@@ -890,7 +910,7 @@ class VoxStageRepository(
             db.collection("users")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         UserProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedBy { it.displayName.lowercase() }
@@ -2558,7 +2578,7 @@ class VoxStageRepository(
             .snapshots()
             .map { snapshot ->
                 if (!snapshot.exists()) null
-                else snapshot.toObject(BannedDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                else snapshot.safeToObject(BannedDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
             .catch { emit(null) }
     }
@@ -2678,7 +2698,7 @@ class VoxStageRepository(
             .snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
-                    doc.toObject(BannedDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    doc.safeToObject(BannedDevice::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }.sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
             }
             .catch { emit(emptyList()) }
@@ -6036,7 +6056,7 @@ class VoxStageRepository(
                 db.collection("safetyReports")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(
+                        snap.safeToObjects(
                             SafetyReport::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
@@ -6056,7 +6076,7 @@ class VoxStageRepository(
             .whereEqualTo("reporterId", userId)
             .snapshots()
             .map { snap ->
-                snap.toObjects(
+                snap.safeToObjects(
                     SafetyReport::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
@@ -6170,7 +6190,7 @@ class VoxStageRepository(
             db.collection("userDirectory")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         DirectoryEntry::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -6206,7 +6226,7 @@ class VoxStageRepository(
                 .whereArrayContains("userIds", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         Friendship::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -6389,7 +6409,7 @@ class VoxStageRepository(
                 .whereArrayContains("participantIds", userId)
                 .snapshots()
                 .map { snap ->
-                    val threads = snap.toObjects(
+                    val threads = snap.safeToObjects(
                         DirectThread::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
@@ -7694,7 +7714,7 @@ class VoxStageRepository(
                 .whereEqualTo("authorId", targetUserId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    snap.safeToObjects(
                         ProfilePost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -7722,7 +7742,7 @@ class VoxStageRepository(
                 .whereEqualTo("authorId", cleanTarget)
                 .get()
                 .await()
-                .toObjects(
+                .safeToObjects(
                     ProfilePost::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
@@ -7740,7 +7760,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    snap.toObjects(
+                    snap.safeToObjects(
                         ProfilePost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -7776,7 +7796,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    val allDocs = snap.toObjects(
+                    val allDocs = snap.safeToObjects(
                         ProfilePost::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
@@ -9155,7 +9175,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val cfg = if (snap.exists()) {
-                        snap.toObject(
+                        snap.safeToObject(
                             AppConfig::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ) ?: AppConfig()
@@ -9271,7 +9291,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        val transfer = snap.toObject(
+                        val transfer = snap.safeToObject(
                             RoomTransfer::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
@@ -10392,7 +10412,7 @@ class VoxStageRepository(
             query.snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(
+                        doc.safeToObject(
                             SupportTicket::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
@@ -12065,17 +12085,22 @@ class VoxStageRepository(
                     trySend(UiState.Error(error.message ?: "Unable to load Reels"))
                     return@addSnapshotListener
                 }
-                val nowMs = System.currentTimeMillis()
-                val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
-                    runCatching { doc.toObject(Reel::class.java) }.getOrNull()
+                runCatching {
+                    val nowMs = System.currentTimeMillis()
+                    val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        doc.safeToObject(Reel::class.java)
+                    }
+                        .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
+                        .sortedWith(
+                            compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
+                                .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
+                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                        )
+                    trySend(UiState.Success(items))
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeReels snapshot failed safely", err)
+                    trySend(UiState.Success(emptyList()))
                 }
-                    .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
-                    .sortedWith(
-                        compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
-                            .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                            .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                    )
-                trySend(UiState.Success(items))
             }
         awaitClose { listener.remove() }
     }
@@ -12530,10 +12555,14 @@ class VoxStageRepository(
                     handleFirestoreError(error, OperationType.LIST, "reels/$reelId/comments")
                     return@addSnapshotListener
                 }
-                val comments = snapshot?.documents.orEmpty().mapNotNull { doc ->
-                    runCatching { doc.toObject(ReelComment::class.java) }.getOrNull()
+                runCatching {
+                    val comments = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        doc.safeToObject(ReelComment::class.java)
+                    }
+                    trySend(comments)
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeReelComments snapshot failed safely", err)
                 }
-                trySend(comments)
             }
         awaitClose { listener.remove() }
     }
@@ -15132,9 +15161,14 @@ class VoxStageRepository(
                     trySend(null)
                     return@addSnapshotListener
                 }
-                if (snap != null && snap.exists()) {
-                    trySend(snap.toObject(UserModerationFile::class.java))
-                } else {
+                runCatching {
+                    if (snap != null && snap.exists()) {
+                        trySend(snap.safeToObject(UserModerationFile::class.java))
+                    } else {
+                        trySend(null)
+                    }
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeMyModerationFile failed safely", err)
                     trySend(null)
                 }
             }
@@ -15151,14 +15185,19 @@ class VoxStageRepository(
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snap?.documents.orEmpty()
-                    .mapNotNull { it.toObject(UserModerationFile::class.java) }
-                    .sortedWith(
-                        compareByDescending<UserModerationFile> { it.suspendedUntilInvestigationResolved }
-                            .thenByDescending { it.investigationActive }
-                            .thenByDescending { it.reportCount }
-                    )
-                trySend(list)
+                runCatching {
+                    val list = snap?.documents.orEmpty()
+                        .mapNotNull { it.safeToObject(UserModerationFile::class.java) }
+                        .sortedWith(
+                            compareByDescending<UserModerationFile> { it.suspendedUntilInvestigationResolved }
+                                .thenByDescending { it.investigationActive }
+                                .thenByDescending { it.reportCount }
+                        )
+                    trySend(list)
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeAllModerationFiles failed safely", err)
+                    trySend(emptyList())
+                }
             }
         awaitClose { listener.remove() }
     }
@@ -15180,9 +15219,14 @@ class VoxStageRepository(
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val notes = snap?.documents.orEmpty()
-                    .mapNotNull { it.toObject(UserFileNote::class.java) }
-                trySend(notes)
+                runCatching {
+                    val notes = snap?.documents.orEmpty()
+                        .mapNotNull { it.safeToObject(UserFileNote::class.java) }
+                    trySend(notes)
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeUserFileNotes failed safely", err)
+                    trySend(emptyList())
+                }
             }
         awaitClose { listener.remove() }
     }
@@ -15306,13 +15350,18 @@ class VoxStageRepository(
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
-                val list = snap?.documents.orEmpty()
-                    .mapNotNull { it.toObject(SuspensionRequest::class.java) }
-                    .sortedWith(
-                        compareByDescending<SuspensionRequest> { it.statusEnum() == SuspensionRequestStatus.PENDING }
-                            .thenByDescending { it.createdAt?.seconds ?: 0L }
-                    )
-                trySend(list)
+                runCatching {
+                    val list = snap?.documents.orEmpty()
+                        .mapNotNull { it.safeToObject(SuspensionRequest::class.java) }
+                        .sortedWith(
+                            compareByDescending<SuspensionRequest> { it.statusEnum() == SuspensionRequestStatus.PENDING }
+                                .thenByDescending { it.createdAt?.seconds ?: 0L }
+                        )
+                    trySend(list)
+                }.onFailure { err ->
+                    android.util.Log.w("VoxStageRepository", "observeSuspensionRequests failed safely", err)
+                    trySend(emptyList())
+                }
             }
         awaitClose { listener.remove() }
     }
@@ -16961,7 +17010,7 @@ class VoxStageRepository(
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(100)
                 .snapshots()
-                .map { snap -> snap.toObjects(RefundReport::class.java) }
+                .map { snap -> snap.safeToObjects(RefundReport::class.java) }
                 .catch { error ->
                     handleFirestoreError(error, OperationType.LIST, path)
                     throw error
@@ -16976,7 +17025,7 @@ class VoxStageRepository(
                 .orderBy("updatedAt", Query.Direction.DESCENDING)
                 .limit(100)
                 .snapshots()
-                .map { snap -> snap.toObjects(CreatorSubscription::class.java) }
+                .map { snap -> snap.safeToObjects(CreatorSubscription::class.java) }
                 .catch { error ->
                     handleFirestoreError(error, OperationType.LIST, path)
                     throw error
@@ -16991,7 +17040,7 @@ class VoxStageRepository(
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(100)
                 .snapshots()
-                .map { snap -> snap.toObjects(AdminNotification::class.java) }
+                .map { snap -> snap.safeToObjects(AdminNotification::class.java) }
                 .catch { error ->
                     handleFirestoreError(error, OperationType.LIST, path)
                     throw error
@@ -17283,7 +17332,7 @@ class VoxStageRepository(
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(150)
                 .snapshots()
-                .map { snap -> snap.toObjects(PerkGrant::class.java) }
+                .map { snap -> snap.safeToObjects(PerkGrant::class.java) }
                 .catch { error ->
                     handleFirestoreError(error, OperationType.LIST, path)
                     throw error
@@ -17302,7 +17351,7 @@ class VoxStageRepository(
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(500)
                 .snapshots()
-                .map { snap -> snap.toObjects(UsageLimitHit::class.java) }
+                .map { snap -> snap.safeToObjects(UsageLimitHit::class.java) }
                 .catch { error ->
                     handleFirestoreError(error, OperationType.LIST, path)
                     throw error
@@ -20704,7 +20753,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snapshot ->
                     if (!snapshot.exists()) null
-                    else snapshot.toObject(
+                    else snapshot.safeToObject(
                         GlobalChatNotice::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )

@@ -184,15 +184,23 @@ class MainViewModel(
             } else {
                 StaffCapabilities(StaffTier.USER, canEnterInvisible = false)
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = if (isBootstrappedAdmin) {
-                StaffCapabilities(StaffTier.ADMIN, true)
-            } else {
-                StaffCapabilities(StaffTier.USER, false)
+        }
+            .catch { error ->
+                Log.w(TAG, "Error combining staff capabilities", unwrapFirestoreError(error))
+                emit(
+                    if (isBootstrappedAdmin) StaffCapabilities(StaffTier.ADMIN, true)
+                    else StaffCapabilities(StaffTier.USER, false)
+                )
             }
-        )
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = if (isBootstrappedAdmin) {
+                    StaffCapabilities(StaffTier.ADMIN, true)
+                } else {
+                    StaffCapabilities(StaffTier.USER, false)
+                }
+            )
 
     private val isAdminFlow = realStaffCapabilities
         .map { it.isAdmin }
@@ -245,11 +253,17 @@ class MainViewModel(
                 }
                 UiState.Success(previewProfile)
             }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
+        }
+            .catch { error ->
+                val root = unwrapFirestoreError(error)
+                Log.w(TAG, "Error combining user profile state", root)
+                emit(UiState.Error(root.message ?: "Failed to load profile"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
 
     fun setAdminPreviewMode(mode: AdminPreviewMode) {
         if (!realStaffCapabilities.value.isAdmin) {
@@ -876,8 +890,12 @@ class MainViewModel(
 
     private val claimedReferralMilestonesInSession = mutableSetOf<Int>()
 
+    private val vmExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught MainViewModel coroutine error", throwable)
+    }
+
     init {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + vmExceptionHandler) {
             kotlinx.coroutines.delay(150L)
             val safeName = initialDisplayName.ifBlank { "Studio Host" }
             runCatching {
@@ -888,11 +906,13 @@ class MainViewModel(
                 )
             }
             val emailPrefix = initialEmail.substringBefore("@").ifBlank { "studio" }
-            repository.ensureUserProfile(
-                displayName = safeName,
-                emailPrefix = emailPrefix,
-                staffTier = staffCapabilities.value.tier
-            ).onSuccess { createdNewProfile ->
+            runCatching {
+                repository.ensureUserProfile(
+                    displayName = safeName,
+                    emailPrefix = emailPrefix,
+                    staffTier = staffCapabilities.value.tier
+                )
+            }.getOrElse { Result.failure(it) }.onSuccess { createdNewProfile ->
                 if (createdNewProfile) {
                     _isNewAccountSession.value = true
                 }
@@ -919,7 +939,7 @@ class MainViewModel(
             }
         }
         // Keep public directory bio, photo & staffTier synced whenever our staffCapabilities changes
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             staffCapabilities.collect { caps ->
                 val profile = (userProfileState.value as? UiState.Success)?.data ?: return@collect
                 runCatching {
@@ -939,7 +959,7 @@ class MainViewModel(
             }
         }
         // Keep acceptedFriendIds synced on our userDirectory entry for Friends-of-Friends suggestions
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             var lastSyncedFriends: List<String>? = null
             friendshipsState
                 .map { list ->
@@ -962,7 +982,7 @@ class MainViewModel(
                 }
         }
         // Track mutual DM Talk Streaks & complete any pending referral bonus
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             LivePttSessionManager.completedPttThreadEvents.collect { threadId ->
                 runCatching {
                     repository.recordLivePttTalkStreak(threadId, effectiveMyProfile().effectiveDisplayName())
@@ -993,54 +1013,66 @@ class MainViewModel(
             }
         }
         // Automatically claim 10-invite (2-day VOX Pro) and 25-invite (7-day VOX Pro) milestones
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             combine(invitedReferralsState, userProfileState) { invites, profileState ->
                 invites to (profileState as? UiState.Success)?.data
+            }.catch { err ->
+                Log.w(TAG, "Non-fatal referral milestone observer error", err)
             }.collect { (invites, profile) ->
                 if (profile == null) return@collect
-                val joinedCount = invites.count { it.isJoined() }
-                if (joinedCount >= ReferralRecord.MILESTONE_10_COUNT &&
-                    !profile.referralMilestone10Claimed &&
-                    claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_10_COUNT)
-                ) {
-                    claimReferralProMilestoneInternal(
-                        milestoneCount = ReferralRecord.MILESTONE_10_COUNT,
-                        reportFailure = false
-                    )
-                } else if (joinedCount >= ReferralRecord.MILESTONE_25_COUNT &&
-                    !profile.referralMilestone25Claimed &&
-                    claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_25_COUNT)
-                ) {
-                    claimReferralProMilestoneInternal(
-                        milestoneCount = ReferralRecord.MILESTONE_25_COUNT,
-                        reportFailure = false
-                    )
+                runCatching {
+                    val joinedCount = invites.count { it.isJoined() }
+                    if (joinedCount >= ReferralRecord.MILESTONE_10_COUNT &&
+                        !profile.referralMilestone10Claimed &&
+                        claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_10_COUNT)
+                    ) {
+                        claimReferralProMilestoneInternal(
+                            milestoneCount = ReferralRecord.MILESTONE_10_COUNT,
+                            reportFailure = false
+                        )
+                    } else if (joinedCount >= ReferralRecord.MILESTONE_25_COUNT &&
+                        !profile.referralMilestone25Claimed &&
+                        claimedReferralMilestonesInSession.add(ReferralRecord.MILESTONE_25_COUNT)
+                    ) {
+                        claimReferralProMilestoneInternal(
+                            milestoneCount = ReferralRecord.MILESTONE_25_COUNT,
+                            reportFailure = false
+                        )
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal referral milestone claim error", err)
                 }
             }
         }
         // Auto-claim 7-day mutual 1:1 DM Talk Streak bonus strictly for 1 DM per user
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             val attemptedDmRewardKeys = mutableSetOf<String>()
             combine(directThreadsState, userProfileState) { threadsState, profileState ->
                 (threadsState as? UiState.Success)?.data.orEmpty() to (profileState as? UiState.Success)?.data
+            }.catch { err ->
+                Log.w(TAG, "Non-fatal DM streak observer error", err)
             }.collect { (threads, profile) ->
                 if (profile == null) return@collect
-                val today = utcDayKey()
-                if (profile.lastDmStreakRewardDayKey == today) return@collect
-                val designatedId = profile.dmStreakRewardThreadId.trim()
-                val eligibleThread = threads.firstOrNull { thread ->
-                    !thread.isGroup &&
-                        !thread.voxOfficial &&
-                        thread.companyOwnerId.isBlank() &&
-                        !thread.hasAnyBlock() &&
-                        thread.talkStreakLastMutualDay == today &&
-                        thread.talkStreakCount >= 7 &&
-                        (thread.talkStreakCount % 7) == 0 &&
-                        (designatedId.isBlank() || designatedId == thread.id)
-                } ?: return@collect
-                val attemptKey = "${eligibleThread.id}:$today"
-                if (attemptedDmRewardKeys.add(attemptKey)) {
-                    checkDmStreakRewardForThread(eligibleThread)
+                runCatching {
+                    val today = utcDayKey()
+                    if (profile.lastDmStreakRewardDayKey == today) return@runCatching
+                    val designatedId = profile.dmStreakRewardThreadId.trim()
+                    val eligibleThread = threads.firstOrNull { thread ->
+                        !thread.isGroup &&
+                            !thread.voxOfficial &&
+                            thread.companyOwnerId.isBlank() &&
+                            !thread.hasAnyBlock() &&
+                            thread.talkStreakLastMutualDay == today &&
+                            thread.talkStreakCount >= 7 &&
+                            (thread.talkStreakCount % 7) == 0 &&
+                            (designatedId.isBlank() || designatedId == thread.id)
+                    } ?: return@runCatching
+                    val attemptKey = "${eligibleThread.id}:$today"
+                    if (attemptedDmRewardKeys.add(attemptKey)) {
+                        checkDmStreakRewardForThread(eligibleThread)
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal DM streak reward check error", err)
                 }
             }
         }
@@ -2483,6 +2515,7 @@ class MainViewModel(
 
     fun observeBannedDevice(deviceHash: String): Flow<BannedDevice?> =
         repository.observeBannedDevice(deviceHash)
+            .catch { emit(null) }
 
     fun syncSelfDeviceBanIfGloballyBanned(deviceHash: String) {
         if (deviceHash.isBlank()) return
@@ -4965,11 +4998,13 @@ class MainViewModel(
             (owned + supervised)
                 .distinctBy { it.id }
                 .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        }
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val incomingWorkOrdersState: StateFlow<List<WorkOrder>> =
         repository.observeIncomingWorkOrders(currentUserId)
@@ -4991,11 +5026,13 @@ class MainViewModel(
             (owned + supervised)
                 .distinctBy { it.id }
                 .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        }
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val myEmployeeRequestsState: StateFlow<List<EmployeeRequest>> =
         repository.observeMyEmployeeRequests(currentUserId)
@@ -5017,11 +5054,13 @@ class MainViewModel(
             (owned + supervised)
                 .distinctBy { it.id }
                 .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        }
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     fun openOrCreateCompanyGroupDm(
         companyName: String,

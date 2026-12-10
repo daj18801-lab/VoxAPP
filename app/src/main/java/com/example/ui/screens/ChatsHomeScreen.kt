@@ -508,12 +508,18 @@ fun ChatsHomeScreen(
     val clearedChirpsByThreadId by com.example.notifications.DirectMessageNotificationHelper.clearedChirpsByThreadId
         .collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
-        StoryViewTracker.load(context)
+        runCatching { StoryViewTracker.load(context) }
     }
     LaunchedEffect(currentUserId) {
-        com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
-        com.example.notifications.DirectMessageNotificationHelper.loadClearedChirpsForUser(context, currentUserId)
-        LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
+        runCatching {
+            com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
+        }
+        runCatching {
+            com.example.notifications.DirectMessageNotificationHelper.loadClearedChirpsForUser(context, currentUserId)
+        }
+        runCatching {
+            LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
+        }
     }
     LaunchedEffect(showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
         if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
@@ -1846,7 +1852,7 @@ fun ChatsHomeScreen(
                     } else {
                         itemsIndexed(
                             items = friendStoryGroups,
-                            key = { _, group -> "chat_friend_story_${group.authorId}" }
+                            key = { idx, group -> "chat_friend_story_${idx}_${group.authorId}" }
                         ) { idx, group ->
                             val latestStory = group.stories.last()
                             val storyCount = group.stories.size
@@ -2202,7 +2208,7 @@ fun ChatsHomeScreen(
                                 }
                             }
                         } else {
-                            items(staffMembers, key = { "chats_staff_${it.userId}" }) { member ->
+                            itemsIndexed(staffMembers, key = { idx, member -> "chats_staff_${idx}_${member.userId}" }) { _, member ->
                                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
                                     SupportStaffMemberCard(
                                         entry = member,
@@ -2253,7 +2259,7 @@ fun ChatsHomeScreen(
                                 }
                             }
                         } else {
-                            items(displayedTickets, key = { "chats_ticket_${it.id}" }) { ticket ->
+                            itemsIndexed(displayedTickets, key = { idx, ticket -> "chats_ticket_${idx}_${ticket.id}" }) { _, ticket ->
                                 Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
                                     SupportTicketCard(
                                         ticket = ticket,
@@ -2351,7 +2357,7 @@ fun ChatsHomeScreen(
                     } else {
                         itemsIndexed(
                             filteredReportedUsers,
-                            key = { _, item -> "open_report_user_${item.targetUserId}" }
+                            key = { idx, item -> "open_report_user_${idx}_${item.targetUserId}" }
                         ) { _, item ->
                             OpenReportedUserRow(
                                 item = item,
@@ -3579,7 +3585,7 @@ fun ChatsHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(7.dp),
                             contentPadding = PaddingValues(bottom = 6.dp)
                         ) {
-                            items(recentPostActivities.size, key = { recentPostActivities[it].id }) { idx ->
+                            items(recentPostActivities.size, key = { idx -> "bell_${idx}_${recentPostActivities[idx].id}" }) { idx ->
                                 val item = recentPostActivities[idx]
                                 val isNew = item.id in bellSheetNewlyOpenedIds
                                 val isFollowerNotif = (item.isFollower || item.id.startsWith("new_follower_")) &&
