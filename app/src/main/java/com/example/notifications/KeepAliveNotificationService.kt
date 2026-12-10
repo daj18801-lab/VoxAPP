@@ -131,6 +131,8 @@ class KeepAliveNotificationService : Service() {
         val enteredForeground = enterForegroundCompat(buildKeepAliveNotification())
         if (!enteredForeground) {
             shutdownAndStop()
+            // Keep in-process fallback loops active if the OS refused foreground promotion.
+            startFallbackProcessLoops(applicationContext)
             return START_NOT_STICKY
         }
 
@@ -448,6 +450,8 @@ class KeepAliveNotificationService : Service() {
             }
         }
 
+        private val syncInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
         /**
          * Starts or keeps running the `remoteMessaging` foreground service whenever the user is
          * signed in and "Keep App Awake" is enabled, so Android never freezes VOX after ~10 minutes
@@ -455,50 +459,69 @@ class KeepAliveNotificationService : Service() {
          * from a restricted background context on Android 12+.
          */
         fun syncWithPrefs(context: Context) {
-            val appContext = context.applicationContext
-            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)
-            if (uid.isNullOrBlank() || !keepAwakeOn) {
-                stop(appContext)
-                return
-            }
-
-            ensureKeepAliveChannel(appContext)
-            runCatching {
-                VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = false)
-                DirectMessageSyncWorker.schedule(appContext)
-                PresenceCoordinator.registerProcessReceiver(appContext)
-                PresenceCoordinator.ensureHeartbeatLoop(appContext)
-            }
-
-            if (isServiceForegroundActive) {
-                return
-            }
-
-            val pm = appContext.getSystemService(POWER_SERVICE) as? PowerManager
-            val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
-            val canStartForegroundService = VoxStageNotificationState.isAppInForeground ||
-                batteryUnrestricted ||
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-
-            if (canStartForegroundService) {
-                val started = runCatching {
-                    val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
-                        action = ACTION_START
-                    }
-                    ContextCompat.startForegroundService(appContext, intent)
-                    true
-                }.onFailure { err ->
-                    Log.w(TAG, "Foreground keep-alive start deferred; using fallback loop until foregrounded", err)
-                }.getOrDefault(false)
-                if (started) {
-                    isRunning = true
+            if (!syncInProgress.compareAndSet(false, true)) return
+            try {
+                val appContext = context.applicationContext
+                val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)
+                if (uid.isNullOrBlank() || !keepAwakeOn) {
+                    stop(appContext)
                     return
                 }
-            }
 
-            // Fallback while background-restricted on Android 12+: keep in-process loops + WorkManager active
-            // until the app next enters foreground and promotes KeepAliveNotificationService.
+                ensureKeepAliveChannel(appContext)
+                runCatching {
+                    VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = false)
+                    DirectMessageSyncWorker.schedule(appContext)
+                    PresenceCoordinator.registerProcessReceiver(appContext)
+                    PresenceCoordinator.ensureHeartbeatLoop(appContext)
+                }
+
+                if (isServiceForegroundActive) {
+                    return
+                }
+
+                val isInForeground = VoxStageNotificationState.isAppInForeground
+                val pm = appContext.getSystemService(POWER_SERVICE) as? PowerManager
+                val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+                val hasNotifPermission = DirectMessageNotificationHelper.hasNotificationPermission(appContext)
+                val canStartService = isInForeground ||
+                    (hasNotifPermission && (batteryUnrestricted || Build.VERSION.SDK_INT < Build.VERSION_CODES.S))
+
+                if (canStartService) {
+                    val started = runCatching {
+                        val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
+                            action = ACTION_START
+                        }
+                        if (isInForeground) {
+                            // Prefer regular startService() while foregrounded so onStartCommand()
+                            // can promote to foreground without risking ForegroundServiceDidNotStartInTimeException
+                            // if an OEM refuses FGS promotion.
+                            appContext.startService(intent)
+                        } else {
+                            ContextCompat.startForegroundService(appContext, intent)
+                        }
+                        true
+                    }.onFailure { err ->
+                        Log.w(TAG, "Foreground keep-alive start deferred; using fallback loop until foregrounded", err)
+                    }.getOrDefault(false)
+                    if (started) {
+                        isRunning = true
+                        return
+                    }
+                }
+
+                // Fallback while background-restricted on Android 12+: keep in-process loops + WorkManager active
+                // until the app next enters foreground and promotes KeepAliveNotificationService.
+                startFallbackProcessLoops(appContext)
+            } finally {
+                syncInProgress.set(false)
+            }
+        }
+
+        private fun startFallbackProcessLoops(appContext: Context) {
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            if (uid.isNullOrBlank() || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)) return
             if (!isRunning) {
                 isRunning = true
             }

@@ -18387,7 +18387,7 @@ class VoxStageRepository(
                 .whereEqualTo("ownerId", ownerUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
@@ -18407,7 +18407,7 @@ class VoxStageRepository(
                 .whereArrayContains("supervisorUids", supervisorUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18425,7 +18425,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        snap.safeToObject(CompanySubAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     } else null
                 }
                 .catch { emit(null) }
@@ -18501,7 +18501,7 @@ class VoxStageRepository(
                 .whereEqualTo("companyOwnerId", ownerUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filter { !it.isGroup }
                         .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
                 }
@@ -18754,7 +18754,7 @@ class VoxStageRepository(
                 .whereEqualTo("targetUserId", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18769,7 +18769,7 @@ class VoxStageRepository(
                 .whereEqualTo("companyOwnerId", ownerUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18784,7 +18784,7 @@ class VoxStageRepository(
                 .whereArrayContains("supervisorUids", supervisorUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(WorkOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18872,7 +18872,7 @@ class VoxStageRepository(
                 .whereEqualTo("requesterId", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18887,7 +18887,7 @@ class VoxStageRepository(
                 .whereEqualTo("companyOwnerId", ownerUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18902,7 +18902,7 @@ class VoxStageRepository(
                 .whereArrayContains("supervisorUids", supervisorUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(EmployeeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { emit(emptyList()) }
@@ -18953,7 +18953,7 @@ class VoxStageRepository(
                 .whereEqualTo("ownerId", ownerUid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(CompanyCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    snap.safeToObjects(CompanyCode::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filter { it.active }
                         .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
                 }

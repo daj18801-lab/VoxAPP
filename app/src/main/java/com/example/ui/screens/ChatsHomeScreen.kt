@@ -1274,10 +1274,18 @@ fun ChatsHomeScreen(
             }
 
             val globalVipEventUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
+            val recordedCrashReport by com.example.security.CrashDiagnosticsStore.lastCrash.collectAsStateWithLifecycle()
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 96.dp)
             ) {
+                if (recordedCrashReport != null) {
+                    item(key = "crash_diagnostics_banner_item") {
+                        com.example.ui.components.CrashDiagnosticsBanner(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 if (!isSubAccount && globalVipEventUntilMs > nowMillis) {
                     item(key = "global_vip_pro_giveaway_home_banner") {
                         val ownBaseTier = userProfile?.ownBaseProTier(staffCapabilities.tier, nowMillis) ?: com.example.data.ProTier.FREE

@@ -1079,8 +1079,8 @@ class MainViewModel(
     }
 
     fun setOnlinePresence(online: Boolean) {
-        viewModelScope.launch {
-            repository.updateOnlinePresence(online)
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching { repository.updateOnlinePresence(online) }
         }
     }
 
@@ -1209,17 +1209,19 @@ class MainViewModel(
     fun purgeExpiredDirectMessagesIfNeeded(threads: List<DirectThread>) {
         if (threads.isEmpty()) return
         // Quietly pre-warm the top recent DMs so tapping a thread opens instantly without a spinner.
-        viewModelScope.launch {
-            repository.prewarmRecentDirectThreads(threads)
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching { repository.prewarmRecentDirectThreads(threads) }
         }
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastExpiredDmPurgeMs < 15L * 60L * 1000L) return
         lastExpiredDmPurgeMs = nowMs
-        viewModelScope.launch {
-            repository.purgeExpiredDirectMessagesForThreads(
-                threads = threads,
-                isAdmin = staffCapabilities.value.isAdmin
-            )
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.purgeExpiredDirectMessagesForThreads(
+                    threads = threads,
+                    isAdmin = staffCapabilities.value.isAdmin
+                )
+            }
         }
     }
 
@@ -2508,8 +2510,8 @@ class MainViewModel(
 
     fun registerDeviceId(deviceHash: String) {
         if (deviceHash.isBlank()) return
-        viewModelScope.launch {
-            repository.recordUserDeviceId(deviceHash)
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching { repository.recordUserDeviceId(deviceHash) }
         }
     }
 
@@ -2521,12 +2523,14 @@ class MainViewModel(
         if (deviceHash.isBlank()) return
         val profile = (realUserProfileState.value as? UiState.Success)?.data ?: return
         if (!profile.globallyBanned) return
-        viewModelScope.launch {
-            repository.registerSelfDeviceBanIfGloballyBanned(
-                deviceHash = deviceHash,
-                displayName = profile.displayName,
-                reason = profile.suspensionReason
-            )
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.registerSelfDeviceBanIfGloballyBanned(
+                    deviceHash = deviceHash,
+                    displayName = profile.displayName,
+                    reason = profile.suspensionReason
+                )
+            }
         }
     }
 
@@ -2535,12 +2539,14 @@ class MainViewModel(
         if (realStaffCapabilities.value.isAdmin) return
         val profile = (realUserProfileState.value as? UiState.Success)?.data
         val name = profile?.displayName?.ifBlank { currentActorName() } ?: currentActorName()
-        viewModelScope.launch {
-            repository.syncReportedDeviceFlagForCurrentUser(
-                deviceHash = deviceHash,
-                displayName = name,
-                reportCount = reportCount
-            )
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.syncReportedDeviceFlagForCurrentUser(
+                    deviceHash = deviceHash,
+                    displayName = name,
+                    reportCount = reportCount
+                )
+            }
         }
     }
 
@@ -2551,12 +2557,14 @@ class MainViewModel(
         if (deviceHash.length < 16 || realStaffCapabilities.value.isStaff) return
         val profile = (realUserProfileState.value as? UiState.Success)?.data
         val name = profile?.displayName?.ifBlank { currentActorName() } ?: currentActorName()
-        viewModelScope.launch {
-            repository.flagReturningUserOnReportedDevice(
-                deviceHash = deviceHash,
-                returningUserName = name,
-                existingRecord = existingRecord
-            )
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.flagReturningUserOnReportedDevice(
+                    deviceHash = deviceHash,
+                    returningUserName = name,
+                    existingRecord = existingRecord
+                )
+            }
         }
     }
 
@@ -3471,8 +3479,8 @@ class MainViewModel(
 
     fun recordAppTimeSpent(deltaSeconds: Long) {
         if (deltaSeconds <= 0L) return
-        viewModelScope.launch {
-            repository.incrementTimeSpentOnApp(deltaSeconds)
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching { repository.incrementTimeSpentOnApp(deltaSeconds) }
         }
     }
 

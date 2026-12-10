@@ -2307,12 +2307,19 @@ internal fun AuthenticatedVoxStageApp(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !DirectMessageNotificationHelper.hasNotificationPermission(context)
             ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                delay(350L)
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }.onFailure { err ->
+                    Log.w("MainActivity", "Deferred POST_NOTIFICATIONS launcher failed safely", err)
+                }
             } else {
                 DirectMessageSyncWorker.schedule(context)
                 com.example.notifications.KeepAliveNotificationService.syncWithPrefs(context)
             }
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             Log.e("MainActivity", "Notification/SyncWorker init failed", e)
         }
     }

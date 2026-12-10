@@ -19,10 +19,12 @@ class VoxStageApplication : Application() {
     private var startedActivityCount = 0
     private var dmNotificationMonitor: DirectMessageNotificationMonitor? = null
     private var isMonitorStarted = false
+    private val monitorStartInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.example.security.CrashDiagnosticsStore.install(this)
 
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
@@ -56,7 +58,7 @@ class VoxStageApplication : Application() {
                             openedExplicitly = false
                         )
                     }
-                    startDmMonitorIfSignedIn()
+                    startDmMonitorIfSignedIn(syncKeepAlive = true)
                 }.onFailure { err ->
                     Log.w("VoxStageApp", "onActivityStarted startup hook handled safely", err)
                 }
@@ -73,7 +75,7 @@ class VoxStageApplication : Application() {
                             openedExplicitly = false
                         )
                     }
-                    startDmMonitorIfSignedIn()
+                    startDmMonitorIfSignedIn(syncKeepAlive = true)
                 }.onFailure { err ->
                     Log.w("VoxStageApp", "onActivityResumed hook handled safely", err)
                 }
@@ -82,13 +84,12 @@ class VoxStageApplication : Application() {
             override fun onActivityPaused(activity: Activity) {
                 runCatching {
                     if (activity !is com.example.media.LockScreenPttActivity) {
-                        // Ensure the remoteMessaging foreground service is started while still in a
-                        // foreground-eligible window so Android does not freeze message listeners
-                        // ~10 minutes after backgrounding.
-                        startDmMonitorIfSignedIn()
+                        // Keep the DM snapshot monitor healthy on pause without attempting to
+                        // start a new foreground service while the activity is losing focus.
+                        startDmMonitorIfSignedIn(syncKeepAlive = false)
                     }
                 }.onFailure { err ->
-                    Log.w("VoxStageApp", "onActivityPaused keep-alive sync handled safely", err)
+                    Log.w("VoxStageApp", "onActivityPaused monitor check handled safely", err)
                 }
             }
 
@@ -109,9 +110,13 @@ class VoxStageApplication : Application() {
         })
     }
 
-    private fun startDmMonitorIfSignedIn(forceRebind: Boolean = false) {
+    private fun startDmMonitorIfSignedIn(
+        forceRebind: Boolean = false,
+        syncKeepAlive: Boolean = true
+    ) {
+        if (!monitorStartInProgress.compareAndSet(false, true)) return
         try {
-            val uid = FirebaseAuth.getInstance().currentUser?.uid
+            val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
             if (!uid.isNullOrBlank()) {
                 val monitor = dmNotificationMonitor ?: DirectMessageNotificationMonitor(this).also {
                     dmNotificationMonitor = it
@@ -122,12 +127,16 @@ class VoxStageApplication : Application() {
                 } else {
                     monitor.ensureBoundAndHealthy(forceRebind = forceRebind)
                 }
-                KeepAliveNotificationService.syncWithPrefs(this)
-            } else {
+                if (syncKeepAlive) {
+                    KeepAliveNotificationService.syncWithPrefs(this)
+                }
+            } else if (syncKeepAlive) {
                 KeepAliveNotificationService.stop(this)
             }
-        } catch (e: Exception) {
-            Log.e("VoxStageApp", "Deferred DM monitor start failed", e)
+        } catch (t: Throwable) {
+            Log.e("VoxStageApp", "Deferred DM monitor start failed", t)
+        } finally {
+            monitorStartInProgress.set(false)
         }
     }
 
@@ -137,7 +146,8 @@ class VoxStageApplication : Application() {
 
         fun ensureNotificationMonitorAlive(context: Context, forceRebind: Boolean = false) {
             val app = instance ?: (context.applicationContext as? VoxStageApplication) ?: return
-            app.startDmMonitorIfSignedIn(forceRebind = forceRebind)
+            // Only bind/rebind the DM monitor; never recurse back into KeepAliveNotificationService.syncWithPrefs().
+            app.startDmMonitorIfSignedIn(forceRebind = forceRebind, syncKeepAlive = false)
         }
 
         fun checkMissedNotificationsNow(context: Context) {

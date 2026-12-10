@@ -172,6 +172,10 @@ fun AuthScreen(
             Column {
                 Spacer(modifier = Modifier.height(10.dp))
 
+                com.example.ui.components.CrashDiagnosticsBanner(
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
                 // Admin News & Updates Banner (editable in Admin Console)
                 if (appConfig.hasVisibleBanner()) {
                     Surface(

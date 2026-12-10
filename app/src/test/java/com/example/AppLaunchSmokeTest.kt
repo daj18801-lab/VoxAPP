@@ -59,6 +59,7 @@ class AppLaunchSmokeTest {
         AppConnectionShutdownManager.resetLoginSessionState()
         AppLayoutPreferences.setLayout(appContext, AppLayoutOption.FLOATING_PILL)
         DirectMessageNotificationHelper.clearInMemoryBellState()
+        com.example.security.CrashDiagnosticsStore.clear(appContext)
     }
 
     @Test
@@ -197,7 +198,8 @@ class AppLaunchSmokeTest {
         )
         composeTestRule.setContent {
             VoxStageTheme {
-                ChatsHomeScreen(
+                Box(modifier = Modifier.size(width = 304.dp, height = 740.dp)) {
+                    ChatsHomeScreen(
                     currentUserId = adminUid,
                     userProfile = UserProfile(
                         userId = adminUid,
@@ -220,9 +222,10 @@ class AppLaunchSmokeTest {
                     onOpenBuyPoints = {},
                     onOpenUserProfile = {},
                     onOpenFriendsTab = {},
-                    onOpenRoomsTab = {},
-                    onOpenProfileTab = {}
-                )
+                        onOpenRoomsTab = {},
+                        onOpenProfileTab = {}
+                    )
+                }
             }
         }
         composeTestRule.waitForIdle()
@@ -232,9 +235,9 @@ class AppLaunchSmokeTest {
     fun bellNotificationHistory_handlesCorruptedPrefsAndPreservesReadHistory() {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         val uid = "bell_corrupt_recovery_uid"
-        appContext.getSharedPreferences("voxstage_dm_notif_prefs", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("voxstage_dm_notifications", Context.MODE_PRIVATE)
             .edit()
-            .putString("bell_notif_history_$uid", "{not valid json!!!")
+            .putString("bell_notif_history_json_$uid", "{not valid json!!!")
             .apply()
 
         DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
@@ -266,6 +269,39 @@ class AppLaunchSmokeTest {
         DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
         assertEquals(1, DirectMessageNotificationHelper.recentPostActivities.value.size)
         assertEquals(0, DirectMessageNotificationHelper.unreadPostActivityCount.value)
+    }
+
+    @Test
+    fun keepAliveAndNotificationMonitor_doNotRecurseInfinitely() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = false)
+        com.example.notifications.KeepAliveNotificationService.syncWithPrefs(appContext)
+        VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = true)
+        com.example.notifications.KeepAliveNotificationService.syncWithPrefs(appContext)
+    }
+
+    @Test
+    fun crashDiagnosticsStore_recordsReloadsAndDismissesBannerCleanly() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        com.example.security.CrashDiagnosticsStore.clear(appContext)
+        com.example.security.CrashDiagnosticsStore.recordCrash(
+            context = appContext,
+            threadName = "main",
+            throwable = IllegalStateException("Simulated post-login failure")
+        )
+        val reloaded = com.example.security.CrashDiagnosticsStore.load(appContext)
+        assertNotNull(reloaded)
+        assertTrue(reloaded!!.formattedForClipboard().contains("Simulated post-login failure"))
+
+        composeTestRule.setContent {
+            VoxStageTheme {
+                com.example.ui.components.CrashDiagnosticsBanner()
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("crash_diagnostics_dismiss_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(null, com.example.security.CrashDiagnosticsStore.lastCrash.value)
     }
 
     @Test
