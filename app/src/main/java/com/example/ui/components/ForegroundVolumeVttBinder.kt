@@ -59,11 +59,15 @@ import com.example.ui.theme.SafetyEmerald
 fun RegisterVolumeDownVttWindowTarget(
     targetKey: String,
     enabled: Boolean,
-    onTranscriptReady: (String) -> Unit
+    onTranscriptReady: (String) -> Unit,
+    voiceNoteLabel: String = "",
+    onSendVoiceNote: ((com.example.media.RecordedVoiceNote) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnTranscriptReady by rememberUpdatedState(onTranscriptReady)
+    val latestVoiceNoteLabel by rememberUpdatedState(voiceNoteLabel)
+    val latestOnSendVoiceNote by rememberUpdatedState(onSendVoiceNote)
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -90,8 +94,9 @@ fun RegisterVolumeDownVttWindowTarget(
                 canTransmit = {
                     latestEnabled &&
                         LivePttSessionManager.isVolumeDownPttEnabled.value &&
-                        !LivePttSessionManager.isAnyPttOrVoiceCallLive() &&
-                        LivePttSessionManager.volumeDownVttTargetThreadId.value.isNullOrBlank()
+                        !LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive() &&
+                        LivePttSessionManager.volumeDownVttTargetThreadId.value.isNullOrBlank() &&
+                        LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value.isNullOrBlank()
                 },
                 onSetTransmitting = { pressed ->
                     if (pressed) {
@@ -139,7 +144,11 @@ fun RegisterVolumeDownVttWindowTarget(
                             }
                         }
                     }
-                }
+                },
+                voiceNoteLabel = latestVoiceNoteLabel,
+                onSendVoiceNote = if (onSendVoiceNote != null) {
+                    { recorded -> latestOnSendVoiceNote?.invoke(recorded) }
+                } else null
             )
         )
         onDispose {

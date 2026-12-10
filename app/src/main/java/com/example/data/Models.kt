@@ -447,7 +447,8 @@ enum class ProTier(
     val hasUnlimitedStories: Boolean,
     val hasCustomAppThemes: Boolean,
     val hasHdMediaPriority: Boolean,
-    val hasVipProfileBadge: Boolean
+    val hasVipProfileBadge: Boolean,
+    val maxAlwaysPttDms: Int
 ) {
     FREE(
         label = "Free",
@@ -465,7 +466,8 @@ enum class ProTier(
         hasUnlimitedStories = false,
         hasCustomAppThemes = false,
         hasHdMediaPriority = false,
-        hasVipProfileBadge = false
+        hasVipProfileBadge = false,
+        maxAlwaysPttDms = 1
     ),
     PRO(
         label = "VOX Pro",
@@ -483,7 +485,8 @@ enum class ProTier(
         hasUnlimitedStories = true,
         hasCustomAppThemes = true,
         hasHdMediaPriority = false,
-        hasVipProfileBadge = false
+        hasVipProfileBadge = false,
+        maxAlwaysPttDms = 3
     ),
     VIP_PRO(
         label = "VIP Pro",
@@ -501,7 +504,8 @@ enum class ProTier(
         hasUnlimitedStories = true,
         hasCustomAppThemes = true,
         hasHdMediaPriority = true,
-        hasVipProfileBadge = true
+        hasVipProfileBadge = true,
+        maxAlwaysPttDms = 5
     ),
     BUSINESS(
         label = "Business Account",
@@ -519,7 +523,8 @@ enum class ProTier(
         hasUnlimitedStories = true,
         hasCustomAppThemes = true,
         hasHdMediaPriority = true,
-        hasVipProfileBadge = true
+        hasVipProfileBadge = true,
+        maxAlwaysPttDms = 5
     );
 
     fun isPaidPro(): Boolean = this != FREE
@@ -682,6 +687,10 @@ data class UserProfile(
     val forceSessionResetAtMillis: Long = 0L,
     val forceSessionResetByName: String = "",
     val forceSessionResetReason: String = "",
+    val previousDisplayName: String = "",
+    val displayNameChangedAtMillis: Long = 0L,
+    val previousBio: String = "",
+    val bioChangedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -983,6 +992,11 @@ data class UserProfile(
         nowMs: Long = System.currentTimeMillis()
     ): Int = if (tier.isStaff()) 50 else effectiveProTier(tier, nowMs).maxGroupDmMembers
 
+    fun maxAlwaysPttDms(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = effectiveProTier(tier, nowMs).maxAlwaysPttDms
+
     fun proDaysRemaining(nowMs: Long = System.currentTimeMillis()): Int {
         if (companySubAccount) return 0
         if (proLifetime) return Int.MAX_VALUE
@@ -1244,6 +1258,10 @@ data class ChatRoom(
     val pinnedByUserId: String = "",
     val pinnedByName: String = "",
     val pinnedAtMillis: Long = 0L,
+    val previousTitle: String = "",
+    val titleChangedAtMillis: Long = 0L,
+    val previousTopic: String = "",
+    val topicChangedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1599,6 +1617,10 @@ data class DirectoryEntry(
     val companySubAccount: Boolean = false,
     val parentCompanyOwnerId: String = "",
     val doNotDisturb: Boolean = false,
+    val previousDisplayName: String = "",
+    val displayNameChangedAtMillis: Long = 0L,
+    val previousBio: String = "",
+    val bioChangedAtMillis: Long = 0L,
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1693,6 +1715,8 @@ data class DirectoryEntry(
     }
     fun maxGroupDmMembers(nowMs: Long = System.currentTimeMillis()): Int =
         if (tierEnum().isStaff()) 50 else effectiveProTier(nowMs).maxGroupDmMembers
+    fun maxAlwaysPttDms(nowMs: Long = System.currentTimeMillis()): Int =
+        effectiveProTier(nowMs).maxAlwaysPttDms
     fun maxPrivateRoomUsers(nowMs: Long = System.currentTimeMillis()): Int {
         if (tierEnum().isStaff()) return ChatRoom.ELITE_MAX_PRIVATE_USERS
         if (companySubAccount) return ChatRoom.FREE_MAX_PRIVATE_USERS

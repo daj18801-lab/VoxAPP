@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -337,7 +338,7 @@ fun TrialVoxStageApp(
                                     )
                                 }
                             } else {
-                                items(unlockedPosts, key = { it.id }) { post ->
+                                itemsIndexed(unlockedPosts, key = { idx, post -> "trial_post_${post.id}_$idx" }) { _, post ->
                                     TrialUnlockedPostCard(post = post)
                                 }
                             }
@@ -367,7 +368,7 @@ fun TrialVoxStageApp(
                                     )
                                 }
                             } else {
-                                items(publicRooms, key = { it.id }) { room ->
+                                itemsIndexed(publicRooms, key = { idx, room -> "trial_room_${room.id}_$idx" }) { _, room ->
                                     TrialPublicRoomCard(
                                         room = room,
                                         onTap = {
@@ -390,7 +391,7 @@ fun TrialVoxStageApp(
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                 }
-                                items(trialVisibleDirectory.take(20), key = { "dir_${it.userId}" }) { member ->
+                                itemsIndexed(trialVisibleDirectory.take(20), key = { idx, member -> "dir_${member.userId.ifBlank { member.id }}_$idx" }) { _, member ->
                                     val isOnline = member.isCurrentlyOnline(presenceClock)
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),

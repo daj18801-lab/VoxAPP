@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,6 +81,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -408,8 +410,23 @@ fun DiscoverUsersScreen(
 
     val nowMillis = rememberPresenceClockMillis()
 
-    val directoryByUid = remember(directoryEntries) {
-        directoryEntries.associateBy { it.userId }
+    val normalizedDirectoryEntries = remember(directoryEntries) {
+        directoryEntries
+            .map { entry ->
+                val resolvedUid = entry.userId.ifBlank { entry.id }
+                val resolvedId = entry.id.ifBlank { resolvedUid }
+                if (resolvedUid != entry.userId || resolvedId != entry.id) {
+                    entry.copy(id = resolvedId, userId = resolvedUid)
+                } else {
+                    entry
+                }
+            }
+            .filter { it.userId.isNotBlank() }
+            .distinctBy { it.userId }
+    }
+
+    val directoryByUid = remember(normalizedDirectoryEntries) {
+        normalizedDirectoryEntries.associateBy { it.userId }
     }
     val friendshipByOtherUid = remember(friendships, currentUserId) {
         friendships.associateBy { it.otherUserId(currentUserId) }
@@ -479,7 +496,7 @@ fun DiscoverUsersScreen(
     }
 
     val browseUsers = remember(
-        directoryEntries,
+        normalizedDirectoryEntries,
         currentUserId,
         searchQuery,
         peopleSexFilter,
@@ -488,7 +505,7 @@ fun DiscoverUsersScreen(
         nowMillis
     ) {
         val q = searchQuery.trim()
-        directoryEntries
+        normalizedDirectoryEntries
             .filter { it.userId != currentUserId }
             .filter { entry ->
                 q.isEmpty() ||
@@ -574,9 +591,9 @@ fun DiscoverUsersScreen(
             )
     }
 
-    val staffMembers = remember(directoryEntries, searchQuery, nowMillis) {
+    val staffMembers = remember(normalizedDirectoryEntries, searchQuery, nowMillis) {
         val q = searchQuery.trim()
-        directoryEntries
+        normalizedDirectoryEntries
             .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
             .filter { entry ->
                 q.isEmpty() ||
@@ -665,9 +682,9 @@ fun DiscoverUsersScreen(
         filteredRecentPhotoPosts.chunked(2)
     }
 
-    val top10FollowedUsers = remember(directoryEntries, followerCountsByUserId, searchQuery) {
+    val top10FollowedUsers = remember(normalizedDirectoryEntries, followerCountsByUserId, searchQuery) {
         val q = searchQuery.trim()
-        directoryEntries
+        normalizedDirectoryEntries
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -682,9 +699,9 @@ fun DiscoverUsersScreen(
             .take(10)
     }
 
-    val top10PttMinutesUsers = remember(directoryEntries, pttUsedSecondsByUserId, searchQuery) {
+    val top10PttMinutesUsers = remember(normalizedDirectoryEntries, pttUsedSecondsByUserId, searchQuery) {
         val q = searchQuery.trim()
-        directoryEntries
+        normalizedDirectoryEntries
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -701,9 +718,9 @@ fun DiscoverUsersScreen(
             .take(10)
     }
 
-    val top10NewestUsers = remember(directoryEntries, joinedAtMillisByUserId, searchQuery) {
+    val top10NewestUsers = remember(normalizedDirectoryEntries, joinedAtMillisByUserId, searchQuery) {
         val q = searchQuery.trim()
-        directoryEntries
+        normalizedDirectoryEntries
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -953,18 +970,24 @@ fun DiscoverUsersScreen(
                 }
             }
 
-            LazyColumn(
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = if (selectedTab == 0) 8.dp else 12.dp,
-                    bottom = 96.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(if (selectedTab == 0) 7.dp else 10.dp)
+                    .fillMaxWidth()
             ) {
+                key(selectedTab) {
+                    val tabListState = rememberLazyListState()
+                    LazyColumn(
+                        state = tabListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = if (selectedTab == 0) 8.dp else 12.dp,
+                            bottom = 96.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (selectedTab == 0) 7.dp else 10.dp)
+                    ) {
             when (selectedTab) {
                 // TAB 0: BROWSE USERS (Filter by Age, Male, Female, Online, Offline)
                 0 -> {
@@ -1078,7 +1101,10 @@ fun DiscoverUsersScreen(
                             }
                         }
                     } else {
-                        items(browseUsers, key = { "browse_${it.userId}" }) { person ->
+                        itemsIndexed(
+                            items = browseUsers,
+                            key = { idx, person -> "browse_${person.userId.ifBlank { person.id }}_$idx" }
+                        ) { _, person ->
                             DiscoverUserCard(
                                 entry = person,
                                 presenceStatus = person.displayedStatusFor(
@@ -1244,10 +1270,10 @@ fun DiscoverUsersScreen(
                                     }
                                 }
                             } else {
-                                items(
+                                itemsIndexed(
                                     items = filteredRecentPhotoRows,
-                                    key = { row -> "photo_row_${row.joinToString("_") { it.id }}" }
-                                ) { pair ->
+                                    key = { idx, row -> "photo_row_${idx}_${row.joinToString("_") { it.id }}" }
+                                ) { _, pair ->
                                     DiscoveryPhotoGridRow(
                                         pair = pair,
                                         directoryByUid = directoryByUid,
@@ -1405,7 +1431,10 @@ fun DiscoverUsersScreen(
                                     }
                                 }
                             } else {
-                                items(filteredPosts, key = { "feed_${it.id}" }) { post ->
+                                itemsIndexed(
+                                    items = filteredPosts,
+                                    key = { idx, post -> "feed_${post.id}_$idx" }
+                                ) { _, post ->
                                     val unlocked = post.isUnlockedFor(
                                         uid = currentUserId,
                                         subscribedCreatorIds = subscribedCreatorIds,
@@ -1526,7 +1555,10 @@ fun DiscoverUsersScreen(
                             }
                         }
                     } else {
-                        items(suggestedFriends, key = { "suggested_${it.entry.userId}" }) { suggestion ->
+                        itemsIndexed(
+                            items = suggestedFriends,
+                            key = { idx, suggestion -> "suggested_${suggestion.entry.userId}_$idx" }
+                        ) { _, suggestion ->
                             SuggestedFriendCard(
                                 suggestion = suggestion,
                                 presenceStatus = suggestion.entry.displayedStatusFor(
@@ -1558,7 +1590,10 @@ fun DiscoverUsersScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        items(incomingRequests, key = { "disc_in_${it.id}" }) { req ->
+                        itemsIndexed(
+                            items = incomingRequests,
+                            key = { idx, req -> "disc_in_${req.id}_$idx" }
+                        ) { _, req ->
                             val otherId = req.otherUserId(currentUserId)
                             val entry = directoryByUid[otherId]
                             val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
@@ -1728,7 +1763,10 @@ fun DiscoverUsersScreen(
                             }
                         }
                     } else {
-                        items(acceptedFriends, key = { "disc_fr_${it.id}" }) { friend ->
+                        itemsIndexed(
+                            items = acceptedFriends,
+                            key = { idx, friend -> "disc_fr_${friend.id}_$idx" }
+                        ) { _, friend ->
                             val otherId = friend.otherUserId(currentUserId)
                             val entry = directoryByUid[otherId]
                             val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
@@ -1886,7 +1924,10 @@ fun DiscoverUsersScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        items(outgoingRequests, key = { "disc_out_${it.id}" }) { req ->
+                        itemsIndexed(
+                            items = outgoingRequests,
+                            key = { idx, req -> "disc_out_${req.id}_$idx" }
+                        ) { _, req ->
                             val otherId = req.otherUserId(currentUserId)
                             val entry = directoryByUid[otherId]
                             val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
@@ -2212,7 +2253,10 @@ fun DiscoverUsersScreen(
                                 }
                             }
                         } else {
-                            items(staffMembers, key = { "staff_${it.userId}" }) { member ->
+                            itemsIndexed(
+                                items = staffMembers,
+                                key = { idx, member -> "staff_${member.userId}_$idx" }
+                            ) { _, member ->
                                 SupportStaffMemberCard(
                                     entry = member,
                                     presenceStatus = member.displayedStatusFor(
@@ -2259,7 +2303,10 @@ fun DiscoverUsersScreen(
                                 }
                             }
                         } else {
-                            items(displayedTickets, key = { "ticket_${it.id}" }) { ticket ->
+                            itemsIndexed(
+                                items = displayedTickets,
+                                key = { idx, ticket -> "ticket_${ticket.id}_$idx" }
+                            ) { _, ticket ->
                                 SupportTicketCard(
                                     ticket = ticket,
                                     currentUserId = currentUserId,
@@ -2406,7 +2453,7 @@ fun DiscoverUsersScreen(
                     } else {
                         itemsIndexed(
                             items = activeTop10Users,
-                            key = { _, entry -> "top10_${selectedTop10Mode}_${entry.userId}" }
+                            key = { idx, entry -> "top10_${selectedTop10Mode}_${entry.userId}_$idx" }
                         ) { index, entry ->
                             val rank = index + 1
                             val followerCount = followerCountsByUserId[entry.userId] ?: 0
@@ -2857,6 +2904,8 @@ fun DiscoverUsersScreen(
             item(key = "discover_bottom_spacer") {
                 Spacer(modifier = Modifier.height(24.dp))
             }
+                    }
+                }
             }
         }
     }
@@ -3414,7 +3463,7 @@ fun DiscoverUsersScreen(
 }
 
 private fun Color.contrastingForeground(): Color =
-    if (luminance() > 0.5f) Color(0xFF0F172A) else Color.White
+    if (this == Color.Unspecified) Color.White else if (luminance() > 0.5f) Color(0xFF0F172A) else Color.White
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable

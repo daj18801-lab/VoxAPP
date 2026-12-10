@@ -440,6 +440,7 @@ fun ProfileScreen(
         mutableStateOf(DirectMessageNotificationPrefs.isReadReceiptsEnabled(context))
     }
     val volumeDownPttEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
+    val volumeDownVoiceNoteEnabled by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
     val lockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
     var lockScreenRecentDmEnabled by remember {
         mutableStateOf(DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(context))
@@ -3251,6 +3252,22 @@ fun ProfileScreen(
                                                     checked = volumeDownPttEnabled,
                                                     onCheckedChange = { enable ->
                                                         LivePttSessionManager.setVolumeDownPttEnabled(context, enable)
+                                                    }
+                                                )
+                                            }
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                                            Box(modifier = Modifier.testTag("toggle_volume_down_voice_note")) {
+                                                ToggleSettingRow(
+                                                    title = "Volume Down PTT Voice Note",
+                                                    subtitle = if (volumeDownVoiceNoteEnabled) {
+                                                        "Vol Down sends voice notes anywhere on app or lock screen (paused in PTT/calls/video)"
+                                                    } else {
+                                                        "Send voice notes with Volume Down when not on PTT, voice, or video"
+                                                    },
+                                                    checked = volumeDownVoiceNoteEnabled,
+                                                    onCheckedChange = { enable ->
+                                                        LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, enable)
                                                     }
                                                 )
                                             }

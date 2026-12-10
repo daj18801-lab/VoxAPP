@@ -10,17 +10,19 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.R
+import com.example.VoxStageApplication
 import com.example.data.DirectThread
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
 
 /**
- * Play-Policy-compliant background WorkManager worker that periodically checks for unread
- * private messages so notifications still arrive even if Android freezes or restarts
- * the app process while in the background.
+ * Play-Policy-compliant background WorkManager worker that periodically checks live Firestore
+ * (`Source.SERVER`) for unread private/group messages, calls, and urgent alerts so notifications
+ * still arrive even if Android restarts or suspends the app process in deep Doze.
  */
 class DirectMessageSyncWorker(
     appContext: Context,
@@ -33,6 +35,13 @@ class DirectMessageSyncWorker(
         } catch (_: Exception) {
             null
         } ?: return Result.success()
+
+        // Ensure the live in-process listener (and KeepAlive service when permitted) are bound
+        // whenever WorkManager wakes the process.
+        runCatching {
+            VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
+            KeepAliveNotificationService.syncWithPrefs(applicationContext)
+        }
 
         if (!DirectMessageNotificationPrefs.isAppClosedByUser(applicationContext)) {
             runCatching {
@@ -48,14 +57,81 @@ class DirectMessageSyncWorker(
         return try {
             val databaseId = applicationContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
-            val snapshot = db.collection("directThreads")
-                .whereArrayContains("participantIds", currentUid)
-                .get()
-                .await()
+            runCatching { db.enableNetwork() }
+            val snapshot = try {
+                db.collection("directThreads")
+                    .whereArrayContains("participantIds", currentUid)
+                    .get(Source.SERVER)
+                    .await()
+            } catch (_: Exception) {
+                db.collection("directThreads")
+                    .whereArrayContains("participantIds", currentUid)
+                    .get()
+                    .await()
+            }
 
+            val nowMs = System.currentTimeMillis()
             val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(applicationContext, currentUid)
+            var newestIncomingThread: DirectThread? = null
+            var newestIncomingMs = 0L
+
             for (doc in snapshot.documents) {
-                val thread = doc.toObject(DirectThread::class.java) ?: continue
+                val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull() ?: continue
+                if (thread.hasAnyBlock() || thread.isUserKicked(currentUid)) continue
+
+                if (thread.isIncomingVoiceCallRingingFor(currentUid)) {
+                    DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
+                        context = applicationContext,
+                        thread = thread,
+                        currentUserId = currentUid
+                    )
+                }
+
+                if (baselineSeeded) {
+                    if (thread.lastAlertAtMillis > 0L &&
+                        thread.lastAlertSenderId != currentUid &&
+                        (nowMs - thread.lastAlertAtMillis) <= ALERT_FRESH_WINDOW_MS
+                    ) {
+                        DirectMessageNotificationHelper.notifyFriendAttentionAlertIfNew(
+                            context = applicationContext,
+                            thread = thread,
+                            currentUserId = currentUid
+                        )
+                    }
+                    if (thread.isGroup &&
+                        thread.lastGroupAlertAtMillis > 0L &&
+                        thread.lastGroupAlertSenderId != currentUid &&
+                        (nowMs - thread.lastGroupAlertAtMillis) <= ALERT_FRESH_WINDOW_MS
+                    ) {
+                        DirectMessageNotificationHelper.notifyGroupUrgentAlertIfNew(
+                            context = applicationContext,
+                            thread = thread,
+                            currentUserId = currentUid
+                        )
+                    }
+                    if (!thread.isGroup &&
+                        thread.hasActivePriorityChirpFor(currentUid) &&
+                        (nowMs - thread.lastPriorityChirpAtMillis) <= ALERT_FRESH_WINDOW_MS
+                    ) {
+                        DirectMessageNotificationHelper.notifyPriorityBreakInChirpIfNew(
+                            context = applicationContext,
+                            thread = thread,
+                            currentUserId = currentUid
+                        )
+                    }
+                }
+
+                if (thread.lastMessageSenderId.isNotBlank() &&
+                    thread.lastMessageSenderId != currentUid &&
+                    thread.lastMessageText.isNotBlank()
+                ) {
+                    val updatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                    if (newestIncomingThread == null || updatedMs >= newestIncomingMs) {
+                        newestIncomingThread = thread
+                        newestIncomingMs = updatedMs
+                    }
+                }
+
                 if (!dmNotifsEnabled) continue
                 if (!thread.isUnreadFor(currentUid) ||
                     thread.lastMessageSenderId.isBlank() ||
@@ -78,16 +154,30 @@ class DirectMessageSyncWorker(
                     )
                 }
             }
+            newestIncomingThread?.let { latest ->
+                DirectMessageNotificationHelper.updateRecentDmFromThread(
+                    context = applicationContext,
+                    thread = latest,
+                    currentUserId = currentUid
+                )
+            }
             if (!baselineSeeded) {
                 DirectMessageNotificationPrefs.markBaselineSeeded(applicationContext, currentUid)
             }
 
             // Also check pending Room Invites / Support DM Invites while app is backgrounded
             runCatching {
-                val transferSnap = db.collection("roomTransfers")
-                    .document(currentUid)
-                    .get()
-                    .await()
+                val transferSnap = try {
+                    db.collection("roomTransfers")
+                        .document(currentUid)
+                        .get(Source.SERVER)
+                        .await()
+                } catch (_: Exception) {
+                    db.collection("roomTransfers")
+                        .document(currentUid)
+                        .get()
+                        .await()
+                }
                 val transfer = transferSnap.toObject(com.example.data.RoomTransfer::class.java)
                 if (transfer != null && !transfer.consumed) {
                     val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
@@ -138,6 +228,7 @@ class DirectMessageSyncWorker(
     companion object {
         private const val TAG = "DirectMessageSyncWorker"
         private const val UNIQUE_WORK_NAME = "voxstage_dm_background_sync"
+        private const val ALERT_FRESH_WINDOW_MS = 20 * 60 * 1000L
 
         fun schedule(context: Context) {
             try {
@@ -145,7 +236,8 @@ class DirectMessageSyncWorker(
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
                 val request = PeriodicWorkRequestBuilder<DirectMessageSyncWorker>(
-                    15, TimeUnit.MINUTES
+                    15, TimeUnit.MINUTES,
+                    5, TimeUnit.MINUTES
                 )
                     .setConstraints(constraints)
                     .build()

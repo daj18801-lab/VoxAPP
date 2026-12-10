@@ -137,6 +137,9 @@ fun PersistentActiveSessionPill(
     onCycleAudioRoute: ((String) -> Unit)? = null,
     onAddUser: (() -> Unit)? = null,
     onBadgeClick: (() -> Unit)? = null,
+    showOpenFloatingPttButton: Boolean = false,
+    isFloatingPttOpen: Boolean = false,
+    onOpenFloatingPtt: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
@@ -455,6 +458,41 @@ fun PersistentActiveSessionPill(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    // Quick PTT button on live PTT banner: opens Floating PTT button and disables Volume Down
+                    if (current.kind == ActiveSessionPillKind.PTT_LIVE &&
+                        showOpenFloatingPttButton &&
+                        onOpenFloatingPtt != null
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenFloatingPtt)
+                                .padding(horizontal = 2.dp)
+                                .testTag("persistent_pill_open_floating_ptt_button")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isFloatingPttOpen) SnapBlue else VoiceCyan.copy(alpha = 0.22f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isFloatingPttOpen) Color.White.copy(alpha = 0.55f) else VoiceCyan.copy(alpha = 0.72f)
+                                )
+                            ) {
+                                Text(
+                                    text = "PTT",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 

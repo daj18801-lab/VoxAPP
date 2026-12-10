@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 /**
  * App-wide persistent Live Walkie-Talkie Push-to-Talk session manager.
@@ -179,6 +180,7 @@ object LivePttSessionManager {
     fun markUserOptedInPttForThread(threadId: String) {
         if (threadId.isBlank()) return
         clearVolumeDownVttTarget()
+        clearVolumeDownVoiceNoteTarget()
         _userOptedInPttThreadIds.value = _userOptedInPttThreadIds.value + threadId
     }
 
@@ -779,6 +781,15 @@ object LivePttSessionManager {
     private val _isPttSilentMode = MutableStateFlow(false)
     val isPttSilentMode: StateFlow<Boolean> = _isPttSilentMode.asStateFlow()
 
+    /**
+     * True = Chat-tab global PTT Mute mode is active: all incoming live PTT audio is muted on
+     * this device AND every DM/group DM marks this user in `pttDndUserIds` so remote senders'
+     * PTT transmissions are automatically converted and delivered as Voice-to-Text messages.
+     */
+    private val _isIncomingPttMutedToVtt = MutableStateFlow(false)
+    val isIncomingPttMutedToVtt: StateFlow<Boolean> = _isIncomingPttMutedToVtt.asStateFlow()
+    private val autoSyncedIncomingMuteThreadIds = ConcurrentHashMap.newKeySet<String>()
+
     /** True = Incoming PTT Beep noises are also silenced. */
     private val _isBeepSilenced = MutableStateFlow(false)
     val isBeepSilenced: StateFlow<Boolean> = _isBeepSilenced.asStateFlow()
@@ -820,6 +831,14 @@ object LivePttSessionManager {
     private val _isVolumeDownPttEnabled = MutableStateFlow(true)
     val isVolumeDownPttEnabled: StateFlow<Boolean> = _isVolumeDownPttEnabled.asStateFlow()
 
+    /** DM thread IDs where the user enabled "Always PTT" (keeps session open even when alone; releases Vol- when alone). */
+    private val _alwaysPttThreadIds = MutableStateFlow<Set<String>>(emptySet())
+    val alwaysPttThreadIds: StateFlow<Set<String>> = _alwaysPttThreadIds.asStateFlow()
+
+    /** True while an active live PTT session has no other participants connected (local user is solo). */
+    private val _isSoloInActivePttSession = MutableStateFlow(false)
+    val isSoloInActivePttSession: StateFlow<Boolean> = _isSoloInActivePttSession.asStateFlow()
+
     /** True = User temporarily toggled Adjust Volume on the lock screen so Volume keys adjust phone volume instead of PTT. */
     private val _isLockScreenVolumeAdjustActive = MutableStateFlow(false)
     val isLockScreenVolumeAdjustActive: StateFlow<Boolean> = _isLockScreenVolumeAdjustActive.asStateFlow()
@@ -844,10 +863,204 @@ object LivePttSessionManager {
         suppressInCommModeForBgVolumePtt &&
             _isAppInBackground.value &&
             _isVolumeDownPttEnabled.value &&
+            !_isSoloInActivePttSession.value &&
             !_isLockScreenVolumeAdjustActive.value &&
             !PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
             AudioOutputRouteManager.currentRoute.value != AudioOutputRoute.EARPIECE &&
             isActiveSessionUsingMediaAudioType()
+
+    fun loadAlwaysPttThreadsForUser(context: Context, userId: String) {
+        if (userId.isBlank()) {
+            _alwaysPttThreadIds.value = emptySet()
+            return
+        }
+        _alwaysPttThreadIds.value = DirectMessageNotificationPrefs.getAlwaysPttThreadIds(
+            context.applicationContext,
+            userId
+        )
+        recomputeSoloPttState(context.applicationContext)
+    }
+
+    fun isThreadAlwaysPtt(threadId: String?): Boolean {
+        val tid = threadId?.trim().orEmpty()
+        return tid.isNotBlank() && tid in _alwaysPttThreadIds.value
+    }
+
+    data class AlwaysPttToggleResult(
+        val success: Boolean,
+        val enabled: Boolean,
+        val activeCount: Int,
+        val maxAllowed: Int,
+        val errorMessage: String? = null
+    )
+
+    fun alwaysPttLimitMessage(maxAllowed: Int, tierLabel: String = ""): String {
+        val cleanTier = tierLabel.trim()
+        return when {
+            maxAllowed <= 1 ->
+                "Free users can only have 1 DM selected for Always PTT (1/1). Upgrade to VOX Pro (3) or VIP Pro (5), or turn off Always PTT on another DM."
+            maxAllowed <= 3 ->
+                "${cleanTier.ifBlank { "VOX Pro" }} allows up to $maxAllowed DMs for Always PTT ($maxAllowed/$maxAllowed). Upgrade to VIP Pro for 5, or turn off Always PTT on another DM."
+            else ->
+                "${cleanTier.ifBlank { "VIP Pro" }} allows up to $maxAllowed DMs for Always PTT ($maxAllowed/$maxAllowed). Turn off Always PTT on another DM first."
+        }
+    }
+
+    fun pruneAlwaysPttThreadsForUser(
+        context: Context,
+        userId: String,
+        validThreadIds: Set<String>
+    ) {
+        if (userId.isBlank() || validThreadIds.isEmpty()) return
+        val current = _alwaysPttThreadIds.value
+        val pruned = current.filter { it in validThreadIds }.toSet()
+        if (pruned.size != current.size) {
+            _alwaysPttThreadIds.value = pruned
+            DirectMessageNotificationPrefs.setAlwaysPttThreadIds(
+                context.applicationContext,
+                userId,
+                pruned
+            )
+            recomputeSoloPttState(context.applicationContext)
+        }
+    }
+
+    fun setThreadAlwaysPtt(
+        context: Context,
+        threadId: String,
+        enabled: Boolean,
+        userId: String = cachedMyUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() },
+        maxAllowed: Int = Int.MAX_VALUE,
+        tierLabel: String = "",
+        validThreadIds: Set<String>? = null
+    ): AlwaysPttToggleResult {
+        val tid = threadId.trim()
+        val effectiveMax = maxAllowed.coerceAtLeast(1)
+        if (tid.isBlank()) {
+            return AlwaysPttToggleResult(
+                success = false,
+                enabled = false,
+                activeCount = _alwaysPttThreadIds.value.size,
+                maxAllowed = effectiveMax,
+                errorMessage = "Invalid DM thread."
+            )
+        }
+        val appContext = context.applicationContext
+        val currentBase = if (!validThreadIds.isNullOrEmpty()) {
+            val pruned = _alwaysPttThreadIds.value.filter { it in validThreadIds }.toSet()
+            if (pruned.size != _alwaysPttThreadIds.value.size) {
+                _alwaysPttThreadIds.value = pruned
+                if (userId.isNotBlank()) {
+                    DirectMessageNotificationPrefs.setAlwaysPttThreadIds(appContext, userId, pruned)
+                }
+            }
+            pruned
+        } else {
+            _alwaysPttThreadIds.value
+        }
+
+        if (enabled && tid !in currentBase && currentBase.size >= effectiveMax) {
+            return AlwaysPttToggleResult(
+                success = false,
+                enabled = false,
+                activeCount = currentBase.size,
+                maxAllowed = effectiveMax,
+                errorMessage = alwaysPttLimitMessage(effectiveMax, tierLabel)
+            )
+        }
+
+        val updated = if (enabled) currentBase + tid else currentBase - tid
+        _alwaysPttThreadIds.value = updated
+        if (userId.isNotBlank()) {
+            DirectMessageNotificationPrefs.setAlwaysPttThreadIds(appContext, userId, updated)
+        }
+        recomputeSoloPttState(appContext)
+        if (!enabled &&
+            _activeThreadId.value == tid &&
+            (_isConnected.value || _isConnecting.value) &&
+            _isSoloInActivePttSession.value &&
+            activeSessionHadOtherParticipant
+        ) {
+            triggerSoloSessionAutoEnd(appContext, tid, "always_ptt_disabled_while_solo")
+        }
+        return AlwaysPttToggleResult(
+            success = true,
+            enabled = enabled,
+            activeCount = updated.size,
+            maxAllowed = effectiveMax
+        )
+    }
+
+    /**
+     * Checks whether the user is currently in another PTT session, voice call, or video session
+     * that conflicts with auto-connecting an Always PTT session on [targetThreadId].
+     * Returns a human-readable session description if a conflict exists, or null if clear to auto-connect.
+     */
+    fun detectActiveSessionConflictForAlwaysPtt(
+        targetThreadId: String,
+        currentUserId: String,
+        allThreads: List<DirectThread> = emptyList()
+    ): String? {
+        if (PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+            PrivateVoiceCallSessionManager.isConnecting.value
+        ) {
+            val peer = PrivateVoiceCallSessionManager.activePeerName.value.ifBlank { "another user" }
+            return "a voice call with $peer"
+        }
+        if (PrivateVoiceCallSessionManager.isCamActive.value ||
+            GlobalFloatingVideoManager.activeSession.value != null
+        ) {
+            return "a live video session"
+        }
+        val activeRoom = ActiveRoomSessionManager.activeSession.value
+        if (ActiveRoomSessionManager.isForegroundRoomCamActive.value ||
+            ActiveRoomSessionManager.isForegroundRoomViewingLiveVideo.value ||
+            activeRoom?.isCamActive == true
+        ) {
+            val roomLabel = activeRoom?.roomTitle?.takeIf { it.isNotBlank() }
+            return if (roomLabel != null) "a live video session in $roomLabel" else "a live video session"
+        }
+        if (activeRoom != null) {
+            val roomLabel = activeRoom.roomTitle.ifBlank { "Chat Room" }
+            return "a live room session ($roomLabel)"
+        }
+        if (hasAnotherActivePttSession(targetThreadId)) {
+            val peer = activePttConflictPeerName(targetThreadId).ifBlank { "another chat" }
+            return "a PTT session with $peer"
+        }
+        val optedInOther = allThreads.firstOrNull { other ->
+            other.id != targetThreadId &&
+                other.id !in _pendingDisablePttThreadIds.value &&
+                other.id in _userOptedInPttThreadIds.value &&
+                (other.isPttEnabledFor(currentUserId) || other.isPttListenOnlyEnabledFor(currentUserId))
+        }
+        if (optedInOther != null) {
+            val title = optedInOther.displayTitle(currentUserId).ifBlank { "another chat" }
+            return "a PTT session with $title"
+        }
+        return null
+    }
+
+    private fun recomputeSoloPttState(appContext: Context? = null) {
+        val activeTid = _activeThreadId.value
+        val hasLive = (_isConnected.value || _isConnecting.value) && !activeTid.isNullOrBlank()
+        if (!hasLive) {
+            _isSoloInActivePttSession.value = false
+            return
+        }
+        val liveKitOthers = liveKitManager?.remoteParticipantCount?.value ?: 0
+        val firestoreOthers = threadPttPolicyById[activeTid]?.otherActivePttCount ?: 0
+        val soloNow = (liveKitOthers <= 0 && firestoreOthers <= 0)
+        _isSoloInActivePttSession.value = soloNow
+        if (soloNow &&
+            isThreadAlwaysPtt(activeTid) &&
+            activeHardwareTargetId == "live_dm_ptt" &&
+            _isTransmitting.value &&
+            appContext != null
+        ) {
+            handleHardwarePttKey(appContext, pressed = false)
+        }
+    }
 
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
         _isLockScreenVolumeAdjustActive.value = active
@@ -972,10 +1185,90 @@ object LivePttSessionManager {
     private val _isVolVttBannerHidden = MutableStateFlow(false)
     val isVolVttBannerHidden: StateFlow<Boolean> = _isVolVttBannerHidden.asStateFlow()
 
+    /**
+     * Global Settings / PTT Controls option: when ON, Volume Key Down presses anywhere in the app
+     * or on the lockscreen record & send a Voice Note to the active DM/Room/lockscreen chat
+     * (unless the user is currently in a live PTT session, voice call session, or video session).
+     */
+    private val _isVolumeDownVoiceNoteEnabled = MutableStateFlow(false)
+    val isVolumeDownVoiceNoteEnabled: StateFlow<Boolean> = _isVolumeDownVoiceNoteEnabled.asStateFlow()
+
+    /**
+     * DM thread explicitly pinned by the user (via long-press in Chats -> "Voice Notes")
+     * so all hardware Volume Key Down presses record & send Voice Notes directly to that DM
+     * while navigating anywhere in the app or lockscreen.
+     */
+    private val _volumeDownVoiceNoteTargetThreadId = MutableStateFlow<String?>(null)
+    val volumeDownVoiceNoteTargetThreadId: StateFlow<String?> = _volumeDownVoiceNoteTargetThreadId.asStateFlow()
+
+    private val _volumeDownVoiceNoteTargetPeerName = MutableStateFlow("")
+    val volumeDownVoiceNoteTargetPeerName: StateFlow<String> = _volumeDownVoiceNoteTargetPeerName.asStateFlow()
+
+    /** True when the user chose to hide the idle bottom Vol- Voice Note banner while keeping it active. */
+    private val _isVolVoiceNoteBannerHidden = MutableStateFlow(false)
+    val isVolVoiceNoteBannerHidden: StateFlow<Boolean> = _isVolVoiceNoteBannerHidden.asStateFlow()
+
+    /** Live state for hardware Volume Down / lockscreen Voice Note recording & upload. */
+    private val _isRecordingVolVoiceNote = MutableStateFlow(false)
+    val isRecordingVolVoiceNote: StateFlow<Boolean> = _isRecordingVolVoiceNote.asStateFlow()
+
+    private val _isSendingVolVoiceNote = MutableStateFlow(false)
+    val isSendingVolVoiceNote: StateFlow<Boolean> = _isSendingVolVoiceNote.asStateFlow()
+
+    private val _volVoiceNoteTargetId = MutableStateFlow<String?>(null)
+    val volVoiceNoteTargetId: StateFlow<String?> = _volVoiceNoteTargetId.asStateFlow()
+
+    private val _volVoiceNoteTargetLabel = MutableStateFlow("")
+    val volVoiceNoteTargetLabel: StateFlow<String> = _volVoiceNoteTargetLabel.asStateFlow()
+
+    private val _volVoiceNoteElapsedSec = MutableStateFlow(0)
+    val volVoiceNoteElapsedSec: StateFlow<Int> = _volVoiceNoteElapsedSec.asStateFlow()
+
+    private val _voiceNoteSentEvents = MutableSharedFlow<Pair<String, Long>>(extraBufferCapacity = 8)
+    val voiceNoteSentEvents: SharedFlow<Pair<String, Long>> = _voiceNoteSentEvents.asSharedFlow()
+
+    private val _voiceNoteErrorEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val voiceNoteErrorEvents: SharedFlow<String> = _voiceNoteErrorEvents.asSharedFlow()
+
+    private var volVoiceNoteRecorder: VoiceNoteRecorder? = null
+    private var volVoiceNoteTickerJob: Job? = null
+    @Volatile
+    private var volVoiceNoteStartedAtMs: Long = 0L
+    @Volatile
+    private var volVoiceNoteCustomCallback: ((RecordedVoiceNote) -> Unit)? = null
+    @Volatile
+    private var volVoiceNoteDmThreadId: String? = null
+
     fun setVolVttBannerHidden(context: Context, hidden: Boolean) {
         val appContext = context.applicationContext
         _isVolVttBannerHidden.value = hidden
         DirectMessageNotificationPrefs.setVolVttBannerHidden(appContext, hidden)
+    }
+
+    fun setVolVoiceNoteBannerHidden(context: Context, hidden: Boolean) {
+        val appContext = context.applicationContext
+        _isVolVoiceNoteBannerHidden.value = hidden
+        DirectMessageNotificationPrefs.setVolVoiceNoteBannerHidden(appContext, hidden)
+    }
+
+    fun setVolumeDownVoiceNoteEnabled(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        _isVolumeDownVoiceNoteEnabled.value = enabled
+        DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, enabled)
+        if (enabled && !DirectMessageNotificationPrefs.isVolumeDownPttEnabled(appContext)) {
+            _isVolumeDownPttEnabled.value = true
+            DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, true)
+        }
+        if (!enabled && _volumeDownVoiceNoteTargetThreadId.value.isNullOrBlank()) {
+            cancelVolumeDownVoiceNote()
+        } else if (enabled) {
+            ensureVolumeDownPttStandbyIfEnabled(appContext)
+        }
+        triggerPttHaptic(appContext)
+    }
+
+    fun toggleVolumeDownVoiceNote(context: Context) {
+        setVolumeDownVoiceNoteEnabled(context, !_isVolumeDownVoiceNoteEnabled.value)
     }
 
     fun isAnyPttOrVoiceCallLive(): Boolean {
@@ -985,6 +1278,22 @@ object LivePttSessionManager {
             _isConnecting.value ||
             _userOptedInPttThreadIds.value.isNotEmpty() ||
             hasActiveLivePttSession()
+    }
+
+    /**
+     * Returns true when ANY live PTT session, private voice call, or live video session
+     * (DM camera/video watching, Room camera/video watching, or floating video window) is active.
+     * Volume Down PTT Voice Note mode automatically yields whenever this returns true.
+     */
+    fun isAnyPttVoiceOrVideoSessionLive(): Boolean {
+        val activeRoom = ActiveRoomSessionManager.activeSession.value
+        val hasRoomVideo = ActiveRoomSessionManager.isForegroundRoomCamActive.value ||
+            ActiveRoomSessionManager.isForegroundRoomViewingLiveVideo.value ||
+            activeRoom?.isCamActive == true
+        val hasPrivateVideo = PrivateVoiceCallSessionManager.isCamActive.value ||
+            PrivateVoiceCallSessionManager.isConnected.value ||
+            GlobalFloatingVideoManager.activeSession.value != null
+        return isAnyPttOrVoiceCallLive() || hasRoomVideo || hasPrivateVideo
     }
 
     /**
@@ -999,6 +1308,7 @@ object LivePttSessionManager {
         myDisplayName: String = cachedMyDisplayName
     ): Boolean {
         if (threadId.isBlank() || isAnyPttOrVoiceCallLive()) return false
+        clearVolumeDownVoiceNoteTarget()
         val appContext = context.applicationContext
         val cleanPeer = peerName.ifBlank { "Private Chat" }
         if (myUserId.isNotBlank()) cachedMyUserId = myUserId
@@ -1038,6 +1348,270 @@ object LivePttSessionManager {
         _volumeDownVttTargetThreadId.value = null
         _volumeDownVttTargetPeerName.value = ""
         com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
+    }
+
+    /**
+     * Pins [threadId] (via long-press on a DM -> "Voice Notes") so all hardware Volume Key Down
+     * presses record & send Voice Notes directly to this DM from anywhere in the app or lockscreen.
+     * Refused if a live PTT, voice call, or video session is active.
+     */
+    fun selectVolumeDownVoiceNoteTarget(
+        context: Context,
+        threadId: String,
+        peerName: String,
+        myUserId: String = cachedMyUserId,
+        myDisplayName: String = cachedMyDisplayName
+    ): Boolean {
+        if (threadId.isBlank() || isAnyPttVoiceOrVideoSessionLive()) return false
+        clearVolumeDownVttTarget()
+        val appContext = context.applicationContext
+        val cleanPeer = peerName.ifBlank { "Private Chat" }
+        if (myUserId.isNotBlank()) cachedMyUserId = myUserId
+        if (myDisplayName.isNotBlank()) cachedMyDisplayName = myDisplayName
+        threadPeerNameById[threadId] = cleanPeer
+        _volumeDownVoiceNoteTargetThreadId.value = threadId
+        _volumeDownVoiceNoteTargetPeerName.value = cleanPeer
+        _isVolVoiceNoteBannerHidden.value = DirectMessageNotificationPrefs.isVolVoiceNoteBannerHidden(appContext)
+        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(appContext)) {
+            _isVolumeDownPttEnabled.value = true
+            DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, true)
+        }
+        ensureVolumeDownPttStandbyIfEnabled(appContext)
+        triggerPttHaptic(appContext)
+        return true
+    }
+
+    /**
+     * Clears the pinned Volume Key Down Voice Notes DM target.
+     */
+    fun clearVolumeDownVoiceNoteTarget(ifMatchesThreadId: String? = null) {
+        val current = _volumeDownVoiceNoteTargetThreadId.value
+        if (ifMatchesThreadId != null && current != ifMatchesThreadId) return
+        if (current != null && _isRecordingVolVoiceNote.value && volVoiceNoteDmThreadId == current) {
+            cancelVolumeDownVoiceNote()
+        }
+        _volumeDownVoiceNoteTargetThreadId.value = null
+        _volumeDownVoiceNoteTargetPeerName.value = ""
+    }
+
+    /**
+     * Starts recording a Voice Note (for hardware Volume Down or Lockscreen Voice Notes button)
+     * targeting either a DM thread ([dmThreadId]) or a custom window sink ([customTargetId] + [onCustomRecorded],
+     * such as a Chat Room).
+     */
+    fun startVolumeDownVoiceNoteRecording(
+        context: Context,
+        dmThreadId: String? = null,
+        targetLabel: String,
+        customTargetId: String? = null,
+        onCustomRecorded: ((RecordedVoiceNote) -> Unit)? = null
+    ): Boolean {
+        val appContext = context.applicationContext
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            _voiceNoteErrorEvents.tryEmit("Microphone permission is required to record voice notes.")
+            return false
+        }
+        if (dmThreadId.isNullOrBlank() && onCustomRecorded == null) {
+            _voiceNoteErrorEvents.tryEmit("Open or select a chat first to send a voice note.")
+            return false
+        }
+        cancelVolumeDownVoiceNote()
+        val maxSec = _maxPttSeconds.value.coerceIn(5, VoiceNoteRecorder.PRO_MAX_DURATION_SECONDS)
+        val recorder = VoiceNoteRecorder(appContext)
+        val started = runCatching { recorder.startRecording(maxDurationSeconds = maxSec) }.getOrDefault(false)
+        if (!started) {
+            runCatching { recorder.cancel() }
+            _voiceNoteErrorEvents.tryEmit("Could not start voice note recording.")
+            return false
+        }
+        volVoiceNoteRecorder = recorder
+        volVoiceNoteDmThreadId = dmThreadId?.takeIf { it.isNotBlank() }
+        volVoiceNoteCustomCallback = onCustomRecorded
+        volVoiceNoteStartedAtMs = SystemClock.elapsedRealtime()
+        _volVoiceNoteTargetId.value = customTargetId ?: dmThreadId
+        _volVoiceNoteTargetLabel.value = targetLabel.ifBlank { "Private Chat" }
+        _volVoiceNoteElapsedSec.value = 0
+        _isSendingVolVoiceNote.value = false
+        _isRecordingVolVoiceNote.value = true
+        triggerPttHaptic(appContext)
+
+        volVoiceNoteTickerJob?.cancel()
+        volVoiceNoteTickerJob = scope.launch {
+            var sec = 0
+            while (isActive && _isRecordingVolVoiceNote.value && sec < maxSec) {
+                delay(1_000L)
+                if (!_isRecordingVolVoiceNote.value) break
+                sec += 1
+                _volVoiceNoteElapsedSec.value = sec
+            }
+            if (isActive && _isRecordingVolVoiceNote.value) {
+                stopAndSendVolumeDownVoiceNote(appContext)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Stops the active Volume Down / Lockscreen Voice Note recording and sends it to the target DM or Room.
+     */
+    fun stopAndSendVolumeDownVoiceNote(context: Context) {
+        val appContext = context.applicationContext
+        val recorder = volVoiceNoteRecorder ?: run {
+            _isRecordingVolVoiceNote.value = false
+            return
+        }
+        val targetDmId = volVoiceNoteDmThreadId
+        val customCallback = volVoiceNoteCustomCallback
+        val label = _volVoiceNoteTargetLabel.value.ifBlank { "Private Chat" }
+        val elapsedMs = SystemClock.elapsedRealtime() - volVoiceNoteStartedAtMs
+
+        volVoiceNoteTickerJob?.cancel()
+        volVoiceNoteTickerJob = null
+        volVoiceNoteRecorder = null
+        volVoiceNoteDmThreadId = null
+        volVoiceNoteCustomCallback = null
+        volVoiceNoteStartedAtMs = 0L
+        _isRecordingVolVoiceNote.value = false
+        _volVoiceNoteElapsedSec.value = 0
+
+        if (elapsedMs < 350L) {
+            runCatching { recorder.cancel() }
+            _volVoiceNoteTargetId.value = null
+            _voiceNoteErrorEvents.tryEmit("Hold a little longer to record a voice note.")
+            return
+        }
+
+        _isSendingVolVoiceNote.value = true
+        scope.launch {
+            try {
+                val recorded = runCatching { recorder.stopAndEncode() }.getOrNull()
+                if (recorded == null || recorded.audioBase64.isBlank()) {
+                    _voiceNoteErrorEvents.tryEmit("Recording was too short or could not be saved.")
+                    return@launch
+                }
+                if (customCallback != null) {
+                    withContext(Dispatchers.Main) {
+                        runCatching { customCallback(recorded) }
+                    }
+                    _voiceNoteSentEvents.tryEmit(label to recorded.durationSec)
+                } else if (!targetDmId.isNullOrBlank()) {
+                    val sentOk = postVolumeDownVoiceNoteToDm(
+                        appContext = appContext,
+                        threadId = targetDmId,
+                        audioBase64 = recorded.audioBase64,
+                        durationSec = recorded.durationSec
+                    )
+                    if (sentOk) {
+                        _voiceNoteSentEvents.tryEmit(label to recorded.durationSec)
+                    } else {
+                        _voiceNoteErrorEvents.tryEmit("Could not send voice note to $label.")
+                    }
+                }
+            } finally {
+                _isSendingVolVoiceNote.value = false
+                _volVoiceNoteTargetId.value = null
+            }
+        }
+    }
+
+    /**
+     * Cancels any active Volume Down / Lockscreen Voice Note recording without sending.
+     */
+    fun cancelVolumeDownVoiceNote() {
+        volVoiceNoteTickerJob?.cancel()
+        volVoiceNoteTickerJob = null
+        runCatching { volVoiceNoteRecorder?.cancel() }
+        volVoiceNoteRecorder = null
+        volVoiceNoteDmThreadId = null
+        volVoiceNoteCustomCallback = null
+        volVoiceNoteStartedAtMs = 0L
+        _isRecordingVolVoiceNote.value = false
+        _isSendingVolVoiceNote.value = false
+        _volVoiceNoteElapsedSec.value = 0
+        _volVoiceNoteTargetId.value = null
+    }
+
+    private suspend fun postVolumeDownVoiceNoteToDm(
+        appContext: Context,
+        threadId: String,
+        audioBase64: String,
+        durationSec: Long
+    ): Boolean {
+        return runCatching {
+            val uid = Firebase.auth.currentUser?.uid
+                ?: cachedMyUserId.takeIf { it.isNotBlank() }
+                ?: return false
+            val databaseId = appContext.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId)
+            val threadRef = db.collection("directThreads").document(threadId)
+            val thread = threadRef.get().await().toObject(DirectThread::class.java) ?: return false
+            if (thread.voxOfficial || !thread.participantIds.contains(uid)) return false
+            if (thread.isUserKicked(uid) || thread.hasAnyBlock()) return false
+            if (thread.isGroup && (thread.isMutedInGroup(uid) || thread.isBannedInGroup(uid) || thread.isBouncedInGroup(uid))) {
+                return false
+            }
+
+            val profileSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+            val staffSnap = runCatching { db.collection("staffRoles").document(uid).get().await() }.getOrNull()
+            val realTier = StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+            if (realTier != StaffTier.ADMIN &&
+                (profileSnap?.getBoolean("disableMessaging") == true ||
+                    profileSnap?.getBoolean("messagingDisabled") == true)
+            ) {
+                return false
+            }
+            val senderName = profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: cachedMyDisplayName.takeIf { it.isNotBlank() && it != "Member" }
+                ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: "Member"
+            val senderTier = when (profileSnap?.getString("customMembershipTier")?.trim()?.uppercase()) {
+                "ADMIN" -> if (realTier == StaffTier.ADMIN) StaffTier.ADMIN else realTier
+                "SUPPORT" -> if (realTier.isStaff()) StaffTier.SUPPORT else StaffTier.USER
+                "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
+                else -> realTier
+            }
+
+            val safeDur = durationSec.coerceIn(1L, 60L)
+            val previewLabel = "🎤 Voice note (${formatVoiceDuration(safeDur)})"
+            val msgRef = threadRef.collection("messages").document()
+            val msgPayload = mutableMapOf<String, Any>(
+                "threadId" to threadId,
+                "participantIds" to thread.participantIds,
+                "senderId" to uid,
+                "senderName" to senderName.take(40),
+                "senderTier" to senderTier.name,
+                "text" to "",
+                "audioBase64" to audioBase64,
+                "audioDurationSec" to safeDur,
+                "messageType" to DirectMessage.TYPE_TEXT,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (thread.companyOwnerId.isNotBlank()) {
+                msgPayload["companyOwnerId"] = thread.companyOwnerId
+            }
+            if (thread.disappearingDurationSec > 0L) {
+                msgPayload["expiresAtMillis"] = System.currentTimeMillis() + (thread.disappearingDurationSec * 1000L)
+            }
+            val unreadRecipients = thread.participantIds.filter { it != uid }
+            val threadUpdate = mutableMapOf<String, Any>(
+                "lastMessageText" to previewLabel,
+                "lastMessageSenderId" to uid,
+                "unreadByUserIds" to unreadRecipients,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(threadRef, threadUpdate)
+            batch.commit().await()
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "Failed posting Volume Down voice note to DM", err)
+        }.getOrDefault(false)
     }
 
     /** True while SpeechRecognizer is finalizing/sending the captured Voice-to-Text message after release. */
@@ -1139,11 +1713,19 @@ object LivePttSessionManager {
     }
 
     private fun recomputeRemoteAudioMute() {
-        val shouldMute = _isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value
+        val shouldMute = _isPttSilentMode.value ||
+            _isLockScreenDndEnabled.value ||
+            _isIncomingPttMutedToVtt.value ||
+            _threadDndActiveForMe.value
         liveKitManager?.setRemoteAudioMuted(shouldMute)
         secondaryConnections.values.forEach { sec ->
             val secDnd = threadPttPolicyById[sec.threadId]?.myDndActive == true
-            sec.manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || secDnd)
+            sec.manager.setRemoteAudioMuted(
+                _isPttSilentMode.value ||
+                    _isLockScreenDndEnabled.value ||
+                    _isIncomingPttMutedToVtt.value ||
+                    secDnd
+            )
         }
     }
 
@@ -1151,6 +1733,7 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         val speaker = DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(appContext)
         val silent = DirectMessageNotificationPrefs.isPttSilentModeEnabled(appContext)
+        val incomingMutedToVtt = DirectMessageNotificationPrefs.isIncomingPttMutedToVttEnabled(appContext)
         val beepSilent = DirectMessageNotificationPrefs.isPttBeepSilenced(appContext)
         val floatingEnabled = DirectMessageNotificationPrefs.isFloatingPttEnabled(appContext)
         val vttEnabled = DirectMessageNotificationPrefs.isPttVoiceToTextEnabled(appContext)
@@ -1158,6 +1741,8 @@ object LivePttSessionManager {
         val lockScreenPttEnabled = DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)
         val volumeDownPttEnabled = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(appContext)
         val volVttBannerHidden = DirectMessageNotificationPrefs.isVolVttBannerHidden(appContext)
+        val volumeDownVoiceNoteEnabled = DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(appContext)
+        val volVoiceNoteBannerHidden = DirectMessageNotificationPrefs.isVolVoiceNoteBannerHidden(appContext)
         AudioOutputRouteManager.ensureInitialized(appContext)
         val activeRoute = AudioOutputRouteManager.currentRoute.value
         _isLoudspeakerEnabled.value = if (activeRoute == AudioOutputRoute.BLUETOOTH) {
@@ -1166,6 +1751,7 @@ object LivePttSessionManager {
             activeRoute == AudioOutputRoute.SPEAKER
         }
         _isPttSilentMode.value = silent
+        _isIncomingPttMutedToVtt.value = incomingMutedToVtt
         _isBeepSilenced.value = beepSilent
         _isFloatingPttEnabled.value = floatingEnabled
         _isPttVoiceToTextEnabled.value = vttEnabled
@@ -1173,6 +1759,8 @@ object LivePttSessionManager {
         _isLockScreenPttEnabled.value = lockScreenPttEnabled
         _isVolumeDownPttEnabled.value = volumeDownPttEnabled
         _isVolVttBannerHidden.value = volVttBannerHidden
+        _isVolumeDownVoiceNoteEnabled.value = volumeDownVoiceNoteEnabled
+        _isVolVoiceNoteBannerHidden.value = volVoiceNoteBannerHidden
         liveKitManager?.setAudioOutputRoute(activeRoute)
         secondaryConnections.values.forEach { it.manager.setAudioOutputRoute(activeRoute) }
         recomputeRemoteAudioMute()
@@ -1219,12 +1807,22 @@ object LivePttSessionManager {
             hasAnyLiveListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId),
             anyNeedsVtt = thread.shouldAutoTranscribePttFrom(currentUserId),
             allOthersInDnd = thread.areAllOtherParticipantsInDnd(currentUserId),
-            myDndActive = thread.isPttDndEnabledFor(currentUserId),
+            myDndActive = thread.isPttDndEnabledFor(currentUserId) || _isIncomingPttMutedToVtt.value,
             myListenOnlyOn = thread.isPttListenOnlyEnabledFor(currentUserId),
             myPttEnabled = thread.isPttEnabledFor(currentUserId),
             otherActivePttCount = otherActivePttCount
         )
         threadPttPolicyById[thread.id] = policy
+        if (_isIncomingPttMutedToVtt.value &&
+            currentUserId.isNotBlank() &&
+            !thread.isPttDndEnabledFor(currentUserId) &&
+            !thread.hasAnyBlock() &&
+            !thread.isUserKicked(currentUserId) &&
+            thread.participantIds.contains(currentUserId) &&
+            autoSyncedIncomingMuteThreadIds.add(thread.id)
+        ) {
+            syncSelfThreadListFieldInFirestore(context.applicationContext, thread.id, "pttDndUserIds", true)
+        }
         val syncedPeerName = thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
         threadPeerNameById[thread.id] = syncedPeerName
         val activeTid = _activeThreadId.value
@@ -1247,6 +1845,7 @@ object LivePttSessionManager {
                 } else if (activeSessionHadOtherParticipant) {
                     triggerSoloSessionAutoEnd(context, thread.id, "firestore_peer_disconnected")
                 }
+                recomputeSoloPttState(context.applicationContext)
             }
         } else if (activeTid.isNullOrBlank()) {
             // Do NOT leak unrelated thread VTT/listener flags into global state when idle;
@@ -1267,7 +1866,8 @@ object LivePttSessionManager {
 
     /**
      * Automatically ends the active PTT session and closes any open floating PTT windows
-     * when the other participant(s) disconnect and the local user is the only one left.
+     * when the other participant(s) disconnect and the local user is the only one left,
+     * unless the user selected Always PTT for this DM.
      */
     private fun triggerSoloSessionAutoEnd(
         context: Context,
@@ -1275,6 +1875,13 @@ object LivePttSessionManager {
         reason: String
     ) {
         if (threadId.isBlank() || _activeThreadId.value != threadId) return
+        if (isThreadAlwaysPtt(threadId)) {
+            soloDisconnectGraceJob?.cancel()
+            soloDisconnectGraceJob = null
+            recomputeSoloPttState(context.applicationContext)
+            Log.d(TAG, "Keeping Always-PTT session open while solo for $threadId ($reason)")
+            return
+        }
         if (soloAutoEndTriggeredForThreadId == threadId) return
         soloAutoEndTriggeredForThreadId = threadId
         soloDisconnectGraceJob?.cancel()
@@ -1372,9 +1979,11 @@ object LivePttSessionManager {
             ?: _activeThreadId.value?.takeIf { it.isNotBlank() }
             ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
         if (!enabled) {
-            threadPttPolicyById.entries.forEach { (tid, policy) ->
-                if (policy.myDndActive) {
-                    threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+            if (!_isIncomingPttMutedToVtt.value) {
+                threadPttPolicyById.entries.forEach { (tid, policy) ->
+                    if (policy.myDndActive) {
+                        threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+                    }
                 }
             }
         } else if (!effectiveTid.isNullOrBlank()) {
@@ -1386,7 +1995,9 @@ object LivePttSessionManager {
         triggerPttHaptic(appContext)
         syncSelfDoNotDisturbInFirestore(appContext, enabled)
         if (!enabled) {
-            clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = effectiveTid)
+            if (!_isIncomingPttMutedToVtt.value) {
+                clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = effectiveTid)
+            }
             if (wasEnabled) {
                 com.example.notifications.DirectMessageNotificationHelper.onDndDisabledNotifyMissed(appContext)
             }
@@ -1500,6 +2111,81 @@ object LivePttSessionManager {
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Failed clearing DND across direct threads", err)
+            }
+        }
+    }
+
+    /**
+     * Marks this user in `pttDndUserIds` across all of their DM and group DM threads in Firestore
+     * so every remote participant automatically transcribes and sends PTT transmissions as
+     * Voice-to-Text messages while Incoming PTT Mute mode is active.
+     */
+    private fun syncMyPttDndAcrossAllThreadsInFirestore(appContext: Context) {
+        val cachedThreadIds = buildSet {
+            _activeThreadId.value?.takeIf { it.isNotBlank() }?.let { add(it) }
+            secondaryConnections.keys.forEach { if (it.isNotBlank()) add(it) }
+            getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }?.let { add(it) }
+            threadPttPolicyById.keys.forEach { if (it.isNotBlank()) add(it) }
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val uid = Firebase.auth.currentUser?.uid
+                    ?: cachedMyUserId.takeIf { it.isNotBlank() }
+                    ?: return@runCatching
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val updatedIds = HashSet<String>()
+                val querySnap = runCatching {
+                    db.collection("directThreads")
+                        .whereArrayContains("participantIds", uid)
+                        .get()
+                        .await()
+                }.getOrNull()
+                querySnap?.documents?.forEach { doc ->
+                    val thread = doc.toObject(DirectThread::class.java) ?: return@forEach
+                    if (!thread.pttDndUserIds.contains(uid) &&
+                        !thread.hasAnyBlock() &&
+                        !thread.isUserKicked(uid)
+                    ) {
+                        updatedIds.add(doc.id)
+                        autoSyncedIncomingMuteThreadIds.add(doc.id)
+                        runCatching {
+                            doc.reference.update(
+                                mapOf(
+                                    "pttDndUserIds" to (thread.pttDndUserIds + uid).distinct(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }.onFailure { err ->
+                            Log.w(TAG, "Failed enabling pttDndUserIds on ${doc.id}", err)
+                        }
+                    } else if (thread.pttDndUserIds.contains(uid)) {
+                        updatedIds.add(doc.id)
+                        autoSyncedIncomingMuteThreadIds.add(doc.id)
+                    }
+                }
+                cachedThreadIds.filter { it !in updatedIds }.forEach { tid ->
+                    runCatching {
+                        val ref = db.collection("directThreads").document(tid)
+                        val snap = ref.get().await()
+                        val thread = snap.toObject(DirectThread::class.java) ?: return@runCatching
+                        if (!thread.pttDndUserIds.contains(uid) &&
+                            !thread.hasAnyBlock() &&
+                            !thread.isUserKicked(uid) &&
+                            thread.participantIds.contains(uid)
+                        ) {
+                            autoSyncedIncomingMuteThreadIds.add(tid)
+                            ref.update(
+                                mapOf(
+                                    "pttDndUserIds" to (thread.pttDndUserIds + uid).distinct(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed enabling incoming PTT mute-to-VTT across direct threads", err)
             }
         }
     }
@@ -1699,6 +2385,8 @@ object LivePttSessionManager {
         }.ifBlank { "Private Chat" }
         if (!enabled) {
             clearVolumeDownVttTarget()
+            clearVolumeDownVoiceNoteTarget()
+            cancelVolumeDownVoiceNote()
             handleHardwarePttKey(appContext, pressed = false)
             if (!hasLive &&
                 !_isLockScreenPttEnabled.value &&
@@ -1724,6 +2412,56 @@ object LivePttSessionManager {
 
     fun toggleVolumeDownPtt(context: Context) {
         setVolumeDownPttEnabled(context, !_isVolumeDownPttEnabled.value)
+    }
+
+    /**
+     * Triggered from the PTT button on the Live Transmitting banner:
+     * Opens the floating PTT button and disables hardware Volume Down PTT.
+     */
+    fun openFloatingPttAndDisableVolumeDown(context: Context) {
+        val appContext = context.applicationContext
+        _pendingFloatingClosePrompt.value = null
+        _floatingButtonDockedThreadId.value = null
+        _isFloatingPttEnabled.value = true
+        DirectMessageNotificationPrefs.setFloatingPttEnabled(appContext, true)
+        _isVolumeDownPttEnabled.value = false
+        DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, false)
+        clearVolumeDownVttTarget()
+        clearVolumeDownVoiceNoteTarget()
+        cancelVolumeDownVoiceNote()
+        handleHardwarePttKey(appContext, pressed = false)
+        val hasLive = _isConnected.value || _isConnecting.value
+        val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
+        if (activeTid != null) {
+            val peer = _activePeerName.value.ifBlank {
+                threadPeerNameById[activeTid].orEmpty().ifBlank { "Private Chat" }
+            }
+            PrivateCallForegroundService.forceShowFloatingPttOverlay(
+                context = appContext,
+                threadId = activeTid,
+                peerName = peer,
+                isTransmitting = _isTransmitting.value
+            )
+        } else {
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
+        }
+        triggerPttHaptic(appContext)
+    }
+
+    /**
+     * Triggered when tapping the X button on the floating PTT button:
+     * Closes the floating PTT button and re-enables hardware Volume Down PTT.
+     */
+    fun closeFloatingPttAndReenableVolumeDown(context: Context) {
+        val appContext = context.applicationContext
+        if (_isTransmitting.value) {
+            setTransmitting(appContext, false)
+        }
+        _pendingFloatingClosePrompt.value = null
+        _floatingButtonDockedThreadId.value = null
+        setVolumeDownPttEnabled(appContext, true)
+        PrivateCallForegroundService.hideFloatingPttOverlay(appContext)
+        PrivateCallForegroundService.refreshOverlayVisibility(appContext)
     }
 
     fun clearPttTranscriptFeedback() {
@@ -2917,7 +3655,8 @@ object LivePttSessionManager {
                         }
                     }
 
-                    val hadThreadDnd = _isPttSilentMode.value || _threadDndActiveForMe.value
+                    val hadThreadDnd = (_isPttSilentMode.value || _threadDndActiveForMe.value) &&
+                        !_isIncomingPttMutedToVtt.value
                     if (hadThreadDnd) {
                         runCatching {
                             val freshSnap = threadRef.get().await()
@@ -3162,14 +3901,16 @@ object LivePttSessionManager {
         } else {
             _isLockScreenDndEnabled.value = false
             DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, false)
-            _threadDndActiveForMe.value = false
-            threadPttPolicyById.entries.forEach { (tid, policy) ->
-                if (policy.myDndActive) {
-                    threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+            if (!_isIncomingPttMutedToVtt.value) {
+                _threadDndActiveForMe.value = false
+                threadPttPolicyById.entries.forEach { (tid, policy) ->
+                    if (policy.myDndActive) {
+                        threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+                    }
                 }
-            }
-            if (!activeTid.isNullOrBlank()) {
-                clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = activeTid)
+                if (!activeTid.isNullOrBlank()) {
+                    clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = activeTid)
+                }
             }
         }
         recomputeRemoteAudioMute()
@@ -3185,6 +3926,46 @@ object LivePttSessionManager {
 
     fun togglePttSilentMode(context: Context) {
         setPttSilentMode(context, !_isPttSilentMode.value)
+    }
+
+    /**
+     * Toggles global Incoming PTT Mute -> Voice-to-Text mode (from the Chat tab top mute icon).
+     * When enabled:
+     *  - All incoming live PTT audio is immediately muted on this device (primary & secondary sessions).
+     *  - This user's UID is added to `pttDndUserIds` across all of their DM/group DM threads so
+     *    remote senders automatically convert & deliver their PTT transmissions as Voice-to-Text.
+     * When disabled:
+     *  - Live incoming PTT audio is restored and `pttDndUserIds` is cleared across threads
+     *    (unless explicit Lock Screen DND or Silent Mode is still active).
+     */
+    fun setIncomingPttMutedToVtt(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        _isIncomingPttMutedToVtt.value = enabled
+        DirectMessageNotificationPrefs.setIncomingPttMutedToVttEnabled(appContext, enabled)
+        autoSyncedIncomingMuteThreadIds.clear()
+        if (enabled) {
+            _threadDndActiveForMe.value = true
+            threadPttPolicyById.entries.forEach { (tid, policy) ->
+                if (!policy.myDndActive) {
+                    threadPttPolicyById[tid] = policy.copy(myDndActive = true)
+                }
+            }
+            syncMyPttDndAcrossAllThreadsInFirestore(appContext)
+        } else if (!_isLockScreenDndEnabled.value && !_isPttSilentMode.value) {
+            _threadDndActiveForMe.value = false
+            threadPttPolicyById.entries.forEach { (tid, policy) ->
+                if (policy.myDndActive) {
+                    threadPttPolicyById[tid] = policy.copy(myDndActive = false)
+                }
+            }
+            clearMyDndAcrossAllThreadsInFirestore(appContext)
+        }
+        recomputeRemoteAudioMute()
+        triggerPttHaptic(appContext)
+    }
+
+    fun toggleIncomingPttMutedToVtt(context: Context) {
+        setIncomingPttMutedToVtt(context, !_isIncomingPttMutedToVtt.value)
     }
 
     fun setBeepSilenced(context: Context, silenced: Boolean) {
@@ -3366,6 +4147,8 @@ object LivePttSessionManager {
         }
         _isAllPttPausedForVoiceCall.value = true
         clearVolumeDownVttTarget()
+        clearVolumeDownVoiceNoteTarget()
+        cancelVolumeDownVoiceNote()
         disconnectAllSecondaryConnectionsInternal()
         if (!currentTid.isNullOrBlank() || _isConnected.value || _isConnecting.value) {
             disconnectInternal(appContext, stopService = false)
@@ -3536,7 +4319,10 @@ object LivePttSessionManager {
     data class ForegroundPttTarget(
         val id: String,
         val canTransmit: () -> Boolean,
-        val onSetTransmitting: (Boolean) -> Unit
+        val onSetTransmitting: (Boolean) -> Unit,
+        val dmThreadId: String? = null,
+        val voiceNoteLabel: String = "",
+        val onSendVoiceNote: ((RecordedVoiceNote) -> Unit)? = null
     )
 
     const val CUSTOM_VTT_KEY_PREFIX = "custom_vtt_"
@@ -3683,6 +4469,11 @@ object LivePttSessionManager {
         if (pressed) {
             val activeLivePtt = resolveActiveLivePttSession()
             if (activeLivePtt != null) {
+                // Always-PTT solo guard: when the local user is the only one on an Always-PTT
+                // session, release Volume Down so it controls normal volume and does NOT transmit audio.
+                if (_isSoloInActivePttSession.value && isThreadAlwaysPtt(activeLivePtt.first)) {
+                    return false
+                }
                 val hasMic = ContextCompat.checkSelfPermission(
                     appContext,
                     Manifest.permission.RECORD_AUDIO
@@ -3726,6 +4517,36 @@ object LivePttSessionManager {
                 )
                 return true
             }
+
+            // If currently recording a Volume Down voice note (hands-free tap mode), pressing Vol- again stops & sends immediately.
+            if (_isRecordingVolVoiceNote.value) {
+                hardwarePttStoppedOnDown = true
+                activeHardwareTargetId = null
+                stopAndSendVolumeDownVoiceNote(context)
+                return true
+            }
+
+            // Priority 2: Pinned DM for Volume Down Voice Notes (disabled during any live PTT, voice call, or video session)
+            val pinnedVoiceNoteTid = if (!isAnyPttVoiceOrVideoSessionLive()) {
+                _volumeDownVoiceNoteTargetThreadId.value?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            if (pinnedVoiceNoteTid != null) {
+                val pinnedPeer = _volumeDownVoiceNoteTargetPeerName.value.ifBlank {
+                    threadPeerNameById[pinnedVoiceNoteTid].orEmpty().ifBlank { "Private Chat" }
+                }
+                hardwarePttStoppedOnDown = false
+                hardwarePttPressedAtMs = SystemClock.elapsedRealtime()
+                activeHardwareTargetId = "vol_voice_note"
+                return startVolumeDownVoiceNoteRecording(
+                    context = context,
+                    dmThreadId = pinnedVoiceNoteTid,
+                    targetLabel = pinnedPeer
+                )
+            }
+
+            // Priority 3: Pinned DM for Volume Down Voice-to-Text
             val pinnedVttTid = if (!_isConnected.value && !_isConnecting.value) {
                 _volumeDownVttTargetThreadId.value?.takeIf { it.isNotBlank() }
             } else {
@@ -3766,6 +4587,60 @@ object LivePttSessionManager {
                 )
                 return true
             }
+
+            // Priority 4: Global Settings -> "Volume Down PTT Voice Note" mode
+            // Sends voice notes to wherever the user currently is (open DM, open Chat Room, lockscreen, or last active DM)
+            // unless the user is currently in a live PTT session, voice call session, or video session.
+            val globalVolVoiceNoteOn = DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(appContext)
+            if (globalVolVoiceNoteOn && !isAnyPttVoiceOrVideoSessionLive()) {
+                val fgTarget = if (_isAppInBackground.value) null else findActiveForegroundPttTarget()
+                when {
+                    fgTarget != null && !fgTarget.dmThreadId.isNullOrBlank() -> {
+                        hardwarePttStoppedOnDown = false
+                        hardwarePttPressedAtMs = SystemClock.elapsedRealtime()
+                        activeHardwareTargetId = "vol_voice_note"
+                        return startVolumeDownVoiceNoteRecording(
+                            context = context,
+                            dmThreadId = fgTarget.dmThreadId,
+                            targetLabel = fgTarget.voiceNoteLabel.ifBlank {
+                                threadPeerNameById[fgTarget.dmThreadId].orEmpty().ifBlank { "Private Chat" }
+                            }
+                        )
+                    }
+                    fgTarget != null && fgTarget.onSendVoiceNote != null -> {
+                        hardwarePttStoppedOnDown = false
+                        hardwarePttPressedAtMs = SystemClock.elapsedRealtime()
+                        activeHardwareTargetId = "vol_voice_note"
+                        return startVolumeDownVoiceNoteRecording(
+                            context = context,
+                            dmThreadId = null,
+                            targetLabel = fgTarget.voiceNoteLabel.ifBlank { "Room Chat" },
+                            customTargetId = fgTarget.id,
+                            onCustomRecorded = fgTarget.onSendVoiceNote
+                        )
+                    }
+                    else -> {
+                        val fallbackTid = _activeThreadId.value?.takeIf { it.isNotBlank() }
+                            ?: getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
+                        if (!fallbackTid.isNullOrBlank()) {
+                            val fallbackPeer = _activePeerName.value.ifBlank {
+                                threadPeerNameById[fallbackTid].orEmpty().ifBlank {
+                                    getSavedLastPeerName(appContext).ifBlank { "Private Chat" }
+                                }
+                            }
+                            hardwarePttStoppedOnDown = false
+                            hardwarePttPressedAtMs = SystemClock.elapsedRealtime()
+                            activeHardwareTargetId = "vol_voice_note"
+                            return startVolumeDownVoiceNoteRecording(
+                                context = context,
+                                dmThreadId = fallbackTid,
+                                targetLabel = fallbackPeer
+                            )
+                        }
+                    }
+                }
+            }
+
             val target = if (_isAppInBackground.value) null else findActiveForegroundPttTarget()
             if (target != null) {
                 hardwarePttStoppedOnDown = false
@@ -3826,7 +4701,15 @@ object LivePttSessionManager {
             val activeId = activeHardwareTargetId ?: return false
             activeHardwareTargetId = null
             val matchedTarget = if (_isAppInBackground.value) null else findForegroundPttTargetById(activeId)
-            if (activeId == "pinned_dm_vtt") {
+            if (activeId == "vol_voice_note") {
+                if (_isRecordingVolVoiceNote.value) {
+                    val heldMs = SystemClock.elapsedRealtime() - hardwarePttPressedAtMs
+                    // Hold >= 400ms & release sends immediately; quick tap (< 400ms) keeps recording hands-free until next Vol- press or Send tap.
+                    if (heldMs >= 400L) {
+                        stopAndSendVolumeDownVoiceNote(context)
+                    }
+                }
+            } else if (activeId == "pinned_dm_vtt") {
                 if (_isVoiceToTextOnlyTransmitting.value) {
                     val heldMs = SystemClock.elapsedRealtime() - hardwarePttPressedAtMs
                     if (heldMs >= 400L) {
@@ -4094,6 +4977,8 @@ object LivePttSessionManager {
         }
 
         clearVolumeDownVttTarget()
+        clearVolumeDownVoiceNoteTarget()
+        cancelVolumeDownVoiceNote()
         connectingThreadId = threadId
         if (!hasStaffUnlimitedPtt() || _activeThreadId.value.isNullOrBlank()) {
             _activeThreadId.value = threadId
@@ -4157,6 +5042,8 @@ object LivePttSessionManager {
         }
 
         clearVolumeDownVttTarget()
+        clearVolumeDownVoiceNoteTarget()
+        cancelVolumeDownVoiceNote()
         connectingThreadId = threadId
         if (!hasStaffUnlimitedPtt() || _activeThreadId.value.isNullOrBlank()) {
             _activeThreadId.value = threadId
@@ -4312,6 +5199,7 @@ object LivePttSessionManager {
                     (nowMs - lastChimeAtMs) > 1_800L &&
                     !_isPttSilentMode.value &&
                     !_isLockScreenDndEnabled.value &&
+                    !_isIncomingPttMutedToVtt.value &&
                     !secDnd
                 ) {
                     val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
@@ -4356,8 +5244,19 @@ object LivePttSessionManager {
         )
         manager.setAudioOutputRoute(activeRoute)
         manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
+        if (_isIncomingPttMutedToVtt.value) {
+            threadPttPolicyById[threadId]?.let { prev ->
+                threadPttPolicyById[threadId] = prev.copy(myDndActive = true)
+            }
+            syncSelfThreadListFieldInFirestore(appContext, threadId, "pttDndUserIds", true)
+        }
         val secDnd = threadPttPolicyById[threadId]?.myDndActive == true
-        manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || secDnd)
+        manager.setRemoteAudioMuted(
+            _isPttSilentMode.value ||
+                _isLockScreenDndEnabled.value ||
+                _isIncomingPttMutedToVtt.value ||
+                secDnd
+        )
 
         val sec = SecondaryPttConnection(
             threadId = threadId,
@@ -4483,6 +5382,7 @@ object LivePttSessionManager {
                     (nowMs - lastChimeAtMs) > 1_800L &&
                     !_isPttSilentMode.value &&
                     !_isLockScreenDndEnabled.value &&
+                    !_isIncomingPttMutedToVtt.value &&
                     !_threadDndActiveForMe.value
                 ) {
                     val customChime = com.example.notifications.FriendCustomizationPrefs.getAlertChime(
@@ -4533,6 +5433,7 @@ object LivePttSessionManager {
                         }
                     }
                 }
+                recomputeSoloPttState(appContext)
             }
         }
     }
@@ -4576,6 +5477,7 @@ object LivePttSessionManager {
 
         val threadPolicy = threadPttPolicyById[threadId]
         activeSessionHadOtherParticipant = (threadPolicy?.otherActivePttCount ?: 0) > 0
+        recomputeSoloPttState(appContext)
         if (threadPolicy != null) {
             _threadRequiresVoiceToText.value = threadPolicy.anyNeedsVtt
             _threadDndActiveForMe.value = threadPolicy.myDndActive
@@ -4694,6 +5596,7 @@ object LivePttSessionManager {
             // Sync thread-scoped policy flags immediately for this active thread
             val threadPolicy = threadPttPolicyById[threadId]
             activeSessionHadOtherParticipant = (threadPolicy?.otherActivePttCount ?: 0) > 0
+            recomputeSoloPttState(appContext)
             if (threadPolicy != null) {
                 _threadRequiresVoiceToText.value = threadPolicy.anyNeedsVtt
                 _threadDndActiveForMe.value = threadPolicy.myDndActive
@@ -4706,7 +5609,7 @@ object LivePttSessionManager {
             }
 
             syncAudioPrefs(appContext)
-            if (_isPttSilentMode.value || _isLockScreenDndEnabled.value) {
+            if (_isPttSilentMode.value || _isLockScreenDndEnabled.value || _isIncomingPttMutedToVtt.value) {
                 _threadDndActiveForMe.value = true
                 threadPttPolicyById[threadId]?.let { prev ->
                     threadPttPolicyById[threadId] = prev.copy(myDndActive = true)
@@ -4721,7 +5624,12 @@ object LivePttSessionManager {
             )
             manager.setAudioOutputRoute(activeRoute)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
-            manager.setRemoteAudioMuted(_isPttSilentMode.value || _isLockScreenDndEnabled.value || _threadDndActiveForMe.value)
+            manager.setRemoteAudioMuted(
+                _isPttSilentMode.value ||
+                    _isLockScreenDndEnabled.value ||
+                    _isIncomingPttMutedToVtt.value ||
+                    _threadDndActiveForMe.value
+            )
             liveKitManager = manager
 
             attachPrimaryCollectors(appContext, manager, threadId, myUserId)
@@ -5364,7 +6272,7 @@ object LivePttSessionManager {
                         ).await()
                     }
                 }
-                if (thread.pttDndUserIds.contains(uid)) {
+                if (thread.pttDndUserIds.contains(uid) && !_isIncomingPttMutedToVtt.value) {
                     runCatching {
                         ref.update(
                             mapOf(
@@ -5686,6 +6594,7 @@ object LivePttSessionManager {
         }
         _activeThreadId.value = null
         _activePeerName.value = ""
+        _isSoloInActivePttSession.value = false
         _floatingButtonDockedThreadId.value = null
         _pendingFloatingClosePrompt.value = null
         val keepLockScreenStandby = allowLockScreenStandby &&

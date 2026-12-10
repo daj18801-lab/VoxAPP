@@ -262,12 +262,16 @@ class DirectChatViewModel(
 
     private var typingAutoClearJob: Job? = null
     private var liveActivityHeartbeatJob: Job? = null
+    private var activityPublishJob: Job? = null
+    private var hasPendingActivitySync: Boolean = false
     private var lastActivityHeartbeatMs: Long = 0L
     private var lastPublishedActivity: DmLiveActivityType? = null
     private var isLocallyTyping: Boolean = false
     private var isLocallyRecordingPtt: Boolean = false
     private var isLocallyUsingVoiceToText: Boolean = false
     private var isLocallyListeningClip: Boolean = false
+    private var listeningClipDurationMs: Long = 0L
+    private var listeningClipStartedAtMs: Long = 0L
     private var isLocallyMarkedBroadcastingVideo: Boolean = false
     private var lastCameraBroadcasterName: String = ""
     private var lastCameraBroadcasterTier: StaffTier = StaffTier.USER
@@ -312,17 +316,63 @@ class DirectChatViewModel(
         else -> null
     }
 
+    private fun computeCustomTtlMsFor(activity: DmLiveActivityType): Long? {
+        if (activity != DmLiveActivityType.LISTENING_CLIP) return null
+        val totalMs = listeningClipDurationMs
+        if (totalMs <= 0L) return 5_000L
+        val elapsedMs = (System.currentTimeMillis() - listeningClipStartedAtMs).coerceAtLeast(0L)
+        val remainingMs = (totalMs - elapsedMs).coerceAtLeast(0L)
+        return (remainingMs + 900L).coerceIn(1_500L, 6_000L)
+    }
+
+    private fun scheduleSerializedActivityPublish() {
+        hasPendingActivitySync = true
+        if (activityPublishJob?.isActive == true) return
+        activityPublishJob = viewModelScope.launch {
+            while (hasPendingActivitySync) {
+                hasPendingActivitySync = false
+                var target = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
+                var customTtlMs: Long? = null
+                if (target == DmLiveActivityType.LISTENING_CLIP && listeningClipDurationMs > 0L) {
+                    val elapsedMs = (System.currentTimeMillis() - listeningClipStartedAtMs).coerceAtLeast(0L)
+                    val remainingMs = listeningClipDurationMs - elapsedMs
+                    if (remainingMs <= 150L) {
+                        isLocallyListeningClip = false
+                        listeningClipDurationMs = 0L
+                        listeningClipStartedAtMs = 0L
+                        target = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
+                    } else {
+                        customTtlMs = (remainingMs + 900L).coerceIn(1_500L, 6_000L)
+                    }
+                } else if (target != null) {
+                    customTtlMs = computeCustomTtlMsFor(target)
+                }
+                if (target == null && lastPublishedActivity == null) {
+                    continue
+                }
+                lastPublishedActivity = target
+                lastActivityHeartbeatMs = if (target != null) System.currentTimeMillis() else 0L
+                repository.setDirectThreadActivity(
+                    threadId = threadId,
+                    activityType = target,
+                    customTtlMs = customTtlMs
+                )
+                // Re-check immediately after the network call in case local state changed while in flight
+                val latestDesired = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
+                if (latestDesired != target) {
+                    hasPendingActivitySync = true
+                }
+            }
+        }
+    }
+
     private fun syncLocalLiveActivity(forcePublish: Boolean = false) {
         val desired = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
         if (desired == null) {
             liveActivityHeartbeatJob?.cancel()
             liveActivityHeartbeatJob = null
-            if (lastPublishedActivity != null) {
-                lastPublishedActivity = null
-                lastActivityHeartbeatMs = 0L
-                viewModelScope.launch {
-                    repository.setDirectThreadActivity(threadId, activityType = null)
-                }
+            if (lastPublishedActivity != null || activityPublishJob?.isActive == true) {
+                scheduleSerializedActivityPublish()
             }
             return
         }
@@ -331,11 +381,7 @@ class DirectChatViewModel(
             lastPublishedActivity != desired ||
             (now - lastActivityHeartbeatMs) >= TYPING_HEARTBEAT_INTERVAL_MS
         if (needsPublish) {
-            lastPublishedActivity = desired
-            lastActivityHeartbeatMs = now
-            viewModelScope.launch {
-                repository.setDirectThreadActivity(threadId, activityType = desired)
-            }
+            scheduleSerializedActivityPublish()
         }
         if (desired == DmLiveActivityType.RECORDING_PTT ||
             desired == DmLiveActivityType.VOICE_TO_TEXT ||
@@ -344,7 +390,9 @@ class DirectChatViewModel(
             if (liveActivityHeartbeatJob?.isActive != true) {
                 liveActivityHeartbeatJob = viewModelScope.launch {
                     while (true) {
-                        delay(4500L)
+                        val currentDesired = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
+                        val intervalMs = if (currentDesired == DmLiveActivityType.LISTENING_CLIP) 2_500L else 4_500L
+                        delay(intervalMs)
                         val activeNow = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
                         if (activeNow != DmLiveActivityType.RECORDING_PTT &&
                             activeNow != DmLiveActivityType.VOICE_TO_TEXT &&
@@ -352,9 +400,17 @@ class DirectChatViewModel(
                         ) {
                             break
                         }
-                        lastPublishedActivity = activeNow
-                        lastActivityHeartbeatMs = System.currentTimeMillis()
-                        repository.setDirectThreadActivity(threadId, activityType = activeNow)
+                        if (activeNow == DmLiveActivityType.LISTENING_CLIP && listeningClipDurationMs > 0L) {
+                            val elapsedMs = System.currentTimeMillis() - listeningClipStartedAtMs
+                            if (elapsedMs >= listeningClipDurationMs) {
+                                isLocallyListeningClip = false
+                                listeningClipDurationMs = 0L
+                                listeningClipStartedAtMs = 0L
+                                scheduleSerializedActivityPublish()
+                                break
+                            }
+                        }
+                        scheduleSerializedActivityPublish()
                     }
                 }
             }
@@ -400,10 +456,17 @@ class DirectChatViewModel(
         syncLocalLiveActivity(forcePublish = true)
     }
 
-    fun setListeningClipActivity(active: Boolean, suppressed: Boolean = false) {
+    fun setListeningClipActivity(
+        active: Boolean,
+        suppressed: Boolean = false,
+        clipDurationMs: Long = 0L
+    ) {
         val next = active && !suppressed && !isActivityBroadcastBlocked()
-        if (isLocallyListeningClip == next) return
+        val safeDurMs = if (next) clipDurationMs.coerceAtLeast(0L) else 0L
+        if (isLocallyListeningClip == next && (!next || listeningClipDurationMs == safeDurMs)) return
         isLocallyListeningClip = next
+        listeningClipDurationMs = safeDurMs
+        listeningClipStartedAtMs = if (next) System.currentTimeMillis() else 0L
         syncLocalLiveActivity(forcePublish = true)
     }
 
@@ -412,6 +475,9 @@ class DirectChatViewModel(
         typingAutoClearJob = null
         liveActivityHeartbeatJob?.cancel()
         liveActivityHeartbeatJob = null
+        activityPublishJob?.cancel()
+        activityPublishJob = null
+        hasPendingActivitySync = false
         val hadAnyPublished = lastPublishedActivity != null ||
             isLocallyTyping ||
             isLocallyRecordingPtt ||
@@ -421,6 +487,8 @@ class DirectChatViewModel(
         isLocallyRecordingPtt = false
         isLocallyUsingVoiceToText = false
         isLocallyListeningClip = false
+        listeningClipDurationMs = 0L
+        listeningClipStartedAtMs = 0L
         lastPublishedActivity = null
         lastActivityHeartbeatMs = 0L
         if (!hadAnyPublished) return
@@ -1599,9 +1667,10 @@ class DirectChatViewModel(
                 threadId = threadId,
                 enabled = false
             )
-            if (LivePttSessionManager.isLockScreenDndEnabled.value ||
-                LivePttSessionManager.threadDndActiveForMe.value ||
-                thread.isPttDndEnabledFor(currentUserId)
+            if (!LivePttSessionManager.isIncomingPttMutedToVtt.value &&
+                (LivePttSessionManager.isLockScreenDndEnabled.value ||
+                    LivePttSessionManager.threadDndActiveForMe.value ||
+                    thread.isPttDndEnabledFor(currentUserId))
             ) {
                 LivePttSessionManager.setLockScreenDndEnabled(
                     context = appContext,
@@ -1626,7 +1695,11 @@ class DirectChatViewModel(
                         val updatedPtt = (thread.pttEnabledUserIds + currentUserId).distinct()
                         val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != currentUserId }
                         val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != currentUserId }
-                        val updatedDnd = thread.pttDndUserIds.filter { it != currentUserId }
+                        val updatedDnd = if (LivePttSessionManager.isIncomingPttMutedToVtt.value) {
+                            (thread.pttDndUserIds + currentUserId).distinct()
+                        } else {
+                            thread.pttDndUserIds.filter { it != currentUserId }
+                        }
                         LivePttSessionManager.syncActiveThreadPttFlags(
                             context = appContext,
                             thread = thread.copy(

@@ -49,6 +49,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
@@ -432,18 +434,27 @@ fun ChatsHomeScreen(
     val isPttLiveConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
     val isPttLiveConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
     val isLockScreenPttEnabled by LivePttSessionManager.isLockScreenPttEnabled.collectAsStateWithLifecycle()
+    val isIncomingPttMutedToVtt by LivePttSessionManager.isIncomingPttMutedToVtt.collectAsStateWithLifecycle()
     val volumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
     val isVolVttBannerHidden by LivePttSessionManager.isVolVttBannerHidden.collectAsStateWithLifecycle()
+    val volumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
+    val isVolVoiceNoteBannerHidden by LivePttSessionManager.isVolVoiceNoteBannerHidden.collectAsStateWithLifecycle()
+    val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val effectiveLivePttThreadId = if (isPttLiveConnected || isPttLiveConnecting) activePttThreadId else null
+    val pttRemoteSpeaker by LivePttSessionManager.remoteSpeakingName.collectAsStateWithLifecycle()
+    val pttActiveSessions by LivePttSessionManager.activePttSessions.collectAsStateWithLifecycle()
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val isPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
     val isAnyPttOrVoiceCallLive = isVoiceCallActive ||
+        isPrivateCamActive ||
         isPttLiveConnected ||
         isPttLiveConnecting ||
         userOptedInPttThreadIds.isNotEmpty() ||
-        LivePttSessionManager.hasActiveLivePttSession()
+        LivePttSessionManager.hasActiveLivePttSession() ||
+        LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
     var selectedFilter by remember { mutableIntStateOf(0) }
     val filterHistory = remember { mutableStateListOf<Int>() }
     fun selectChatsFilter(nextFilter: Int) {
@@ -502,6 +513,7 @@ fun ChatsHomeScreen(
     LaunchedEffect(currentUserId) {
         com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
         com.example.notifications.DirectMessageNotificationHelper.loadClearedChirpsForUser(context, currentUserId)
+        LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
     }
     LaunchedEffect(showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
         if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
@@ -635,6 +647,7 @@ fun ChatsHomeScreen(
         }
     }
     var pendingVolumeVttMicThread by remember { mutableStateOf<DirectThread?>(null) }
+    var pendingVolumeVoiceNoteMicThread by remember { mutableStateOf<DirectThread?>(null) }
     val selectThreadForVolumeDownVtt: (DirectThread) -> Unit = { targetThread ->
         val peerLabel = if (targetThread.isGroup) {
             targetThread.displayTitle(currentUserId)
@@ -664,6 +677,35 @@ fun ChatsHomeScreen(
             ).show()
         }
     }
+    val selectThreadForVolumeDownVoiceNote: (DirectThread) -> Unit = { targetThread ->
+        val peerLabel = if (targetThread.isGroup) {
+            targetThread.displayTitle(currentUserId)
+        } else {
+            val otherUid = targetThread.otherUserId(currentUserId)
+            val dirName = directoryEntries.firstOrNull { it.userId == otherUid }?.effectiveDisplayName().orEmpty()
+            val fallbackName = dirName.ifBlank { targetThread.displayTitle(currentUserId) }
+            com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                context = context,
+                friendUserId = otherUid,
+                fallbackName = fallbackName
+            )
+        }.ifBlank { "Private Chat" }
+        val myName = userProfile?.effectiveDisplayName().orEmpty().ifBlank { "Member" }
+        val selected = LivePttSessionManager.selectVolumeDownVoiceNoteTarget(
+            context = context,
+            threadId = targetThread.id,
+            peerName = peerLabel,
+            myUserId = currentUserId,
+            myDisplayName = myName
+        )
+        if (selected) {
+            android.widget.Toast.makeText(
+                context,
+                "Vol Down Voice Notes set to $peerLabel",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -671,6 +713,8 @@ fun ChatsHomeScreen(
         pendingPttMicThread = null
         val pendingVtt = pendingVolumeVttMicThread
         pendingVolumeVttMicThread = null
+        val pendingVoiceNote = pendingVolumeVoiceNoteMicThread
+        pendingVolumeVoiceNoteMicThread = null
         val pendingCall = pendingVoiceCallMicThread
         pendingVoiceCallMicThread = null
         if (granted) {
@@ -679,6 +723,9 @@ fun ChatsHomeScreen(
             }
             if (pendingVtt != null) {
                 selectThreadForVolumeDownVtt(pendingVtt)
+            }
+            if (pendingVoiceNote != null) {
+                selectThreadForVolumeDownVoiceNote(pendingVoiceNote)
             }
             if (pendingCall != null) {
                 onStartVoiceCallForThread(pendingCall)
@@ -900,6 +947,45 @@ fun ChatsHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 ChatsTopBarIconButton(
+                                    icon = if (isIncomingPttMutedToVtt) {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    },
+                                    contentDescription = if (isIncomingPttMutedToVtt) {
+                                        "Incoming PTT muted to Voice-to-Text. Tap to unmute"
+                                    } else {
+                                        "Mute incoming PTT audio to Voice-to-Text"
+                                    },
+                                    badgeCount = 0,
+                                    containerColor = if (isIncomingPttMutedToVtt) {
+                                        LiveCoral.copy(alpha = 0.18f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    iconTint = if (isIncomingPttMutedToVtt) {
+                                        LiveCoral
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    tag = "chats_mute_incoming_ptt_vtt_button",
+                                    compact = isNarrowPane,
+                                    onClick = {
+                                        val nextMuted = !isIncomingPttMutedToVtt
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        LivePttSessionManager.setIncomingPttMutedToVtt(context, nextMuted)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (nextMuted) {
+                                                "Incoming PTT muted — transmitting PTT audio will arrive as Voice-to-Text"
+                                            } else {
+                                                "Incoming PTT unmuted — live PTT audio restored"
+                                            },
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                                ChatsTopBarIconButton(
                                     icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                     contentDescription = if (isLockScreenPttEnabled) {
                                         "Open lock screen. Long press to disable lock screen"
@@ -979,6 +1065,45 @@ fun ChatsHomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 0.dp else 2.dp)
                             ) {
+                                ChatsTopBarIconButton(
+                                    icon = if (isIncomingPttMutedToVtt) {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    },
+                                    contentDescription = if (isIncomingPttMutedToVtt) {
+                                        "Incoming PTT muted to Voice-to-Text. Tap to unmute"
+                                    } else {
+                                        "Mute incoming PTT audio to Voice-to-Text"
+                                    },
+                                    badgeCount = 0,
+                                    containerColor = if (isIncomingPttMutedToVtt) {
+                                        LiveCoral.copy(alpha = 0.18f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    iconTint = if (isIncomingPttMutedToVtt) {
+                                        LiveCoral
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    tag = "chats_mute_incoming_ptt_vtt_button",
+                                    compact = isNarrowPane,
+                                    onClick = {
+                                        val nextMuted = !isIncomingPttMutedToVtt
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        LivePttSessionManager.setIncomingPttMutedToVtt(context, nextMuted)
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (nextMuted) {
+                                                "Incoming PTT muted — transmitting PTT audio will arrive as Voice-to-Text"
+                                            } else {
+                                                "Incoming PTT unmuted — live PTT audio restored"
+                                            },
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
                                 ChatsTopBarIconButton(
                                     icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                     contentDescription = if (isLockScreenPttEnabled) {
@@ -1086,6 +1211,53 @@ fun ChatsHomeScreen(
                                     circleSize = if (isNarrowPane) 30.dp else 32.dp,
                                     iconSize = 16.dp,
                                     touchWidth = if (isNarrowPane) 34.dp else 38.dp
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = isIncomingPttMutedToVtt,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(LiveCoral.copy(alpha = 0.12f))
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .testTag("chats_incoming_ptt_muted_vtt_banner"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                                contentDescription = "Incoming PTT muted to Voice-to-Text",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Incoming PTT Muted · Arriving as Voice-to-Text",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = LiveCoral,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    LivePttSessionManager.setIncomingPttMutedToVtt(context, false)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("chats_incoming_ptt_unmute_button")
+                            ) {
+                                Text(
+                                    text = "Unmute",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LiveCoral
                                 )
                             }
                         }
@@ -2335,6 +2507,17 @@ fun ChatsHomeScreen(
                                             confirmRemoveDmThread = thread
                                         }
                                     ) {
+                                        val prioritySpeaker = (if (effectiveLivePttThreadId == thread.id) {
+                                            pttRemoteSpeaker
+                                        } else {
+                                            pttActiveSessions.firstOrNull { it.threadId == thread.id }?.remoteSpeakerName
+                                        })?.trim()?.takeIf { it.isNotBlank() }
+                                        val priorityActivityLabel = prioritySpeaker?.let { "$it is recording PTT..." }
+                                            ?: thread.formatTypingLabel(
+                                                myUid = currentUserId,
+                                                nowMs = typingClockMs,
+                                                nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
+                                            )
                                         com.example.ui.components.PriorityChirpPinnedInboxCard(
                                             thread = thread,
                                             onOpenThread = {
@@ -2359,6 +2542,7 @@ fun ChatsHomeScreen(
                                             },
                                             isActiveVoiceOrPtt = isVoiceCallHere || isPttHere,
                                             activeVoiceOrPttLabel = activeStatusLabel,
+                                            typingLabel = priorityActivityLabel,
                                             isPinned = isThreadPinned,
                                             onTogglePin = if (!isSubAccount) {
                                                 {
@@ -2452,11 +2636,17 @@ fun ChatsHomeScreen(
                             fun renderThreadRow(thread: DirectThread) {
                                 val otherUid = thread.otherUserId(currentUserId)
                                 val otherDirEntry = if (thread.isGroup) null else directoryByUid[otherUid]
-                                val rowTypingLabel = thread.formatTypingLabel(
-                                    myUid = currentUserId,
-                                    nowMs = typingClockMs,
-                                    nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
-                                )
+                                val rowRemoteSpeaker = (if (effectiveLivePttThreadId == thread.id) {
+                                    pttRemoteSpeaker
+                                } else {
+                                    pttActiveSessions.firstOrNull { it.threadId == thread.id }?.remoteSpeakerName
+                                })?.trim()?.takeIf { it.isNotBlank() }
+                                val rowTypingLabel = rowRemoteSpeaker?.let { "$it is recording PTT..." }
+                                    ?: thread.formatTypingLabel(
+                                        myUid = currentUserId,
+                                        nowMs = typingClockMs,
+                                        nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
+                                    )
                                 val isVoiceCallHere = isThreadVoiceActive(thread)
                                 val isVideoHere = isThreadVideoActive(thread)
                                 val isPttHere = isThreadPttActive(thread)
@@ -2495,8 +2685,11 @@ fun ChatsHomeScreen(
                                         isActiveVideo = isVideoHere,
                                         hasFreshChirp = hasFreshChirpHere,
                                         isPinned = isPinnedHere,
+                                        isAlwaysPttSelected = thread.id in alwaysPttThreadIds,
                                         isVolumeDownVttTarget = !isAnyPttOrVoiceCallLive &&
                                             volumeDownVttTargetThreadId == thread.id,
+                                        isVolumeDownVoiceNoteTarget = !isAnyPttOrVoiceCallLive &&
+                                            volumeDownVoiceNoteTargetThreadId == thread.id,
                                         onTogglePin = if (!isSubAccount && !thread.voxOfficial) {
                                             {
                                                 swipedOpenThreadId = null
@@ -2847,6 +3040,12 @@ fun ChatsHomeScreen(
     longPressedThread?.let { selectedThread ->
         val freshThread = allThreads.firstOrNull { it.id == selectedThread.id } ?: selectedThread
         val isSelectedForVolVtt = !isAnyPttOrVoiceCallLive && volumeDownVttTargetThreadId == freshThread.id
+        val isSelectedForVolVoiceNote = !isAnyPttOrVoiceCallLive && volumeDownVoiceNoteTargetThreadId == freshThread.id
+        val isAlwaysPttOn = freshThread.id in alwaysPttThreadIds
+        val validThreadIdSet = allThreads.map { it.id }.toSet()
+        val alwaysPttMaxLimit = userProfile?.maxAlwaysPttDms(staffCapabilities.tier) ?: com.example.data.ProTier.FREE.maxAlwaysPttDms
+        val alwaysPttTierLabel = userProfile?.effectiveProTier(staffCapabilities.tier)?.label ?: com.example.data.ProTier.FREE.label
+        val alwaysPttActiveCount = alwaysPttThreadIds.count { it in validThreadIdSet }
         DirectThreadLongPressDialog(
             thread = freshThread,
             currentUserId = currentUserId,
@@ -2857,9 +3056,41 @@ fun ChatsHomeScreen(
             isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
             isSelectedForVolumeDownVtt = isSelectedForVolVtt,
             isVolVttBannerHidden = isVolVttBannerHidden,
+            isSelectedForVolumeDownVoiceNote = isSelectedForVolVoiceNote,
+            isVolVoiceNoteBannerHidden = isVolVoiceNoteBannerHidden,
+            isAlwaysPttSelected = isAlwaysPttOn,
+            alwaysPttCount = alwaysPttActiveCount,
+            alwaysPttMaxLimit = alwaysPttMaxLimit,
+            onToggleAlwaysPtt = {
+                longPressedThread = null
+                val nextAlways = !isAlwaysPttOn
+                val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
+                    context = context,
+                    threadId = freshThread.id,
+                    enabled = nextAlways,
+                    userId = currentUserId,
+                    maxAllowed = alwaysPttMaxLimit,
+                    tierLabel = alwaysPttTierLabel,
+                    validThreadIds = validThreadIdSet
+                )
+                android.widget.Toast.makeText(
+                    context,
+                    if (toggleResult.success) {
+                        if (toggleResult.enabled) {
+                            "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone hits PTT Live"
+                        } else {
+                            "Always PTT OFF"
+                        }
+                    } else {
+                        toggleResult.errorMessage ?: "Always PTT limit reached"
+                    },
+                    if (toggleResult.success) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG
+                ).show()
+            },
             onStartVoiceCall = {
                 longPressedThread = null
                 LivePttSessionManager.clearVolumeDownVttTarget()
+                LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
@@ -2907,6 +3138,42 @@ fun ChatsHomeScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             },
+            onToggleVolumeDownVoiceNoteTarget = {
+                longPressedThread = null
+                if (isSelectedForVolVoiceNote) {
+                    LivePttSessionManager.clearVolumeDownVoiceNoteTarget(ifMatchesThreadId = freshThread.id)
+                    android.widget.Toast.makeText(
+                        context,
+                        "Vol Down Voice Notes target cleared",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else if (!LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) {
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) {
+                        selectThreadForVolumeDownVoiceNote(freshThread)
+                    } else {
+                        pendingVolumeVoiceNoteMicThread = freshThread
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            },
+            onToggleVolVoiceNoteBannerHidden = {
+                longPressedThread = null
+                val nextHidden = !isVolVoiceNoteBannerHidden
+                LivePttSessionManager.setVolVoiceNoteBannerHidden(context, nextHidden)
+                android.widget.Toast.makeText(
+                    context,
+                    if (nextHidden) {
+                        "Vol- Voice Notes banner hidden — Vol Down still sends voice notes to this DM"
+                    } else {
+                        "Vol- Voice Notes banner shown"
+                    },
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
             onDismiss = { longPressedThread = null },
             onAddUserToGroup = {
                 longPressedThread = null
@@ -2923,6 +3190,7 @@ fun ChatsHomeScreen(
             onConnectPtt = {
                 longPressedThread = null
                 LivePttSessionManager.clearVolumeDownVttTarget()
+                LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
@@ -3214,8 +3482,8 @@ fun ChatsHomeScreen(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 340.dp)
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 420.dp)
                     .testTag("chats_notifications_window")
             ) {
                 Column(
@@ -3254,13 +3522,14 @@ fun ChatsHomeScreen(
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
                                         )
                                     }
-                                } else if (recentPostActivities.isNotEmpty()) {
+                                }
+                                if (recentPostActivities.isNotEmpty()) {
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant
                                     ) {
                                         Text(
-                                            text = "${recentPostActivities.size}",
+                                            text = "${recentPostActivities.size} All",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp
@@ -3272,48 +3541,23 @@ fun ChatsHomeScreen(
                                 }
                             }
                             Text(
-                                text = "Likes, comments, followers & alerts",
+                                text = "All notifications stay saved here · Only new ones alert you",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        IconButton(
+                            onClick = { closeBellSheet() },
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            if (recentPostActivities.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        com.example.notifications.DirectMessageNotificationHelper.clearPostActivities(
-                                            context = context,
-                                            userId = currentUserId
-                                        )
-                                        bellSheetNewlyOpenedIds = emptySet()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier
-                                        .height(30.dp)
-                                        .testTag("chats_post_activity_clear_button")
-                                ) {
-                                    Text(
-                                        text = "Clear",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { closeBellSheet() },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close notifications",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close notifications",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
@@ -3321,7 +3565,7 @@ fun ChatsHomeScreen(
 
                     if (recentPostActivities.isEmpty()) {
                         Text(
-                            text = "No notifications yet. Likes, comments, stories, followers, invites & alerts will stay here so you can check them anytime.",
+                            text = "No notifications yet. Likes, comments, stories, followers, invites & alerts will always stay saved here so you can scroll through them anytime.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 12.dp)
@@ -3330,10 +3574,10 @@ fun ChatsHomeScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 100.dp, max = 420.dp)
+                                .heightIn(min = 160.dp, max = 560.dp)
                                 .testTag("chats_post_activity_list"),
                             verticalArrangement = Arrangement.spacedBy(7.dp),
-                            contentPadding = PaddingValues(bottom = 4.dp)
+                            contentPadding = PaddingValues(bottom = 6.dp)
                         ) {
                             items(recentPostActivities.size, key = { recentPostActivities[it].id }) { idx ->
                                 val item = recentPostActivities[idx]
@@ -3422,6 +3666,15 @@ fun ChatsHomeScreen(
                                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                         )
                                                     }
+                                                } else {
+                                                    Text(
+                                                        text = "Read",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Medium,
+                                                            fontSize = 9.sp
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                    )
                                                 }
                                             }
                                             if (item.body.isNotBlank() && !isFollowerNotif) {
@@ -3929,7 +4182,9 @@ private fun SnapChatFeedRow(
     isActiveVideo: Boolean = false,
     hasFreshChirp: Boolean = false,
     isPinned: Boolean = false,
+    isAlwaysPttSelected: Boolean = false,
     isVolumeDownVttTarget: Boolean = false,
+    isVolumeDownVoiceNoteTarget: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
     onEndVoiceCall: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -3988,6 +4243,7 @@ private fun SnapChatFeedRow(
         hasVipBadge ||
         talkStreak >= 3 ||
         isVolumeDownVttTarget ||
+        isVolumeDownVoiceNoteTarget ||
         (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp)
 
     Surface(
@@ -3999,7 +4255,7 @@ private fun SnapChatFeedRow(
             width = when {
                 isVoxOfficial -> 1.8.dp
                 isActiveVoiceOrPtt -> 2.dp
-                isVolumeDownVttTarget -> 1.6.dp
+                isVolumeDownVttTarget || isVolumeDownVoiceNoteTarget -> 1.6.dp
                 hasFreshChirp -> 1.5.dp
                 isUnread -> 1.4.dp
                 isPinned -> 1.2.dp
@@ -4008,6 +4264,7 @@ private fun SnapChatFeedRow(
             color = when {
                 isVoxOfficial -> LiveCoral
                 isActiveVoiceOrPtt -> SafetyEmerald
+                isVolumeDownVoiceNoteTarget -> LiveCoral
                 isVolumeDownVttTarget -> SnapBlue
                 hasFreshChirp -> ModAmber
                 isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
@@ -4234,6 +4491,21 @@ private fun SnapChatFeedRow(
                                 )
                             }
                         }
+                        if (isAlwaysPttSelected && !isVoxOfficial) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SafetyEmerald.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, SafetyEmerald.copy(alpha = 0.48f)),
+                                modifier = Modifier.testTag("chat_always_ptt_badge_${thread.id}")
+                            ) {
+                                Text(
+                                    text = "ALWAYS PTT",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = SafetyEmerald,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                         if (isVolumeDownVttTarget && !isVoxOfficial) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
@@ -4245,6 +4517,21 @@ private fun SnapChatFeedRow(
                                     text = "VOL- VTT",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                     color = SnapBlue,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (isVolumeDownVoiceNoteTarget && !isVoxOfficial) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = LiveCoral.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, LiveCoral.copy(alpha = 0.48f)),
+                                modifier = Modifier.testTag("chat_vol_voice_note_badge_${thread.id}")
+                            ) {
+                                Text(
+                                    text = "VOL- VOICE NOTE",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = LiveCoral,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
@@ -4371,17 +4658,23 @@ private fun SnapChatFeedRow(
                 }
 
                 if (!typingLabel.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = typingLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SafetyEmerald,
                         modifier = Modifier.testTag("thread_typing_preview_${thread.id}")
-                    )
+                    ) {
+                        Text(
+                            text = typingLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
                 } else if (thread.lastMessageText.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

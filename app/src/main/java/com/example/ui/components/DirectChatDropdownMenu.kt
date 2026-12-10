@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
@@ -74,6 +75,9 @@ fun DirectChatExpandableMenuCard(
     isSubAccount: Boolean,
     isGroupLockedOut: Boolean,
     canUseListenOnlyLiveAudio: Boolean,
+    isAlwaysPttEnabled: Boolean = false,
+    alwaysPttCount: Int = 0,
+    alwaysPttMaxLimit: Int = 1,
     isFloatingPttEnabled: Boolean,
     isLockScreenPttEnabled: Boolean,
     isVolumeDownPttEnabled: Boolean,
@@ -96,6 +100,7 @@ fun DirectChatExpandableMenuCard(
     hasFriendCustomization: Boolean = false,
     onOpenFriendCustomization: (() -> Unit)? = null,
     onRequestAdminInDm: (() -> Unit)? = null,
+    onToggleAlwaysPtt: (Boolean) -> Unit = {},
     onToggleFloatingPtt: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleLockScreenPtt: (Boolean) -> Unit,
@@ -191,6 +196,22 @@ fun DirectChatExpandableMenuCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            DmDropdownToggleRow(
+                                icon = Icons.Rounded.AllInclusive,
+                                iconTint = if (isAlwaysPttEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "Always PTT",
+                                subtitle = if (isAlwaysPttEnabled) {
+                                    "Auto-connects on PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                } else {
+                                    "Auto-connect when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                },
+                                checked = isAlwaysPttEnabled,
+                                onCheckedChange = onToggleAlwaysPtt,
+                                testTag = "dm_toggle_always_ptt_button"
+                            )
+
+                            DmRowDivider()
+
                             DmDropdownToggleRow(
                                 icon = Icons.Rounded.GraphicEq,
                                 iconTint = if (isFloatingPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,

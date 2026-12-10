@@ -250,6 +250,154 @@ class LockScreenPttActivity : ComponentActivity() {
     private var isLockScreenVoiceCallBusy by mutableStateOf(false)
     private var voiceCallSignalListener: ListenerRegistration? = null
     private var outgoingCallTimeoutJob: Job? = null
+    private val lockScreenVoicePlayer by lazy { VoiceNotePlayer(applicationContext) }
+    private var activeLockScreenPhotoItem by mutableStateOf<LockScreenDmMessageItem?>(null)
+    private var activeLockScreenVideoItem by mutableStateOf<LockScreenDmMessageItem?>(null)
+    private var activeLockScreenViewOnceItem by mutableStateOf<LockScreenDmMessageItem?>(null)
+    private var volumeDownVoiceNotePressedAtMs = 0L
+    private var volumeDownVoiceNoteStoppedOnDown = false
+    private var pendingLockScreenVoiceNoteMic = false
+
+    private fun resolveLockScreenVoiceNoteTarget(): Pair<String, String>? {
+        val pinnedId = LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value
+        if (!pinnedId.isNullOrBlank()) {
+            val pinnedName = LivePttSessionManager.volumeDownVoiceNoteTargetPeerName.value
+                .ifBlank {
+                    recentDms.firstOrNull { it.threadId == pinnedId }
+                        ?.let { it.threadTitle.ifBlank { it.senderName } }
+                        .orEmpty()
+                }
+                .ifBlank { "Private Chat" }
+            return pinnedId to pinnedName
+        }
+        val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
+        if (activeDm != null && !activeDm.voxOfficial && activeDm.threadId.isNotBlank()) {
+            val label = activeDm.threadTitle.ifBlank { activeDm.senderName }.ifBlank { "Private Chat" }
+            return activeDm.threadId to label
+        }
+        val fallbackDm = recentDms.firstOrNull { !it.voxOfficial && it.threadId.isNotBlank() }
+        if (fallbackDm != null) {
+            val label = fallbackDm.threadTitle.ifBlank { fallbackDm.senderName }.ifBlank { "Private Chat" }
+            return fallbackDm.threadId to label
+        }
+        val liveTid = LivePttSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
+            ?: LivePttSessionManager.getSavedLastThreadId(this).takeIf { it.isNotBlank() }
+        if (!liveTid.isNullOrBlank()) {
+            val peer = LivePttSessionManager.activePeerName.value
+                .ifBlank { LivePttSessionManager.getSavedLastPeerName(this) }
+                .ifBlank { "Private Chat" }
+            return liveTid to peer
+        }
+        return null
+    }
+
+    private fun startLockScreenVoiceNoteRecording() {
+        val target = resolveLockScreenVoiceNoteTarget()
+        if (target == null) {
+            replyFeedbackIsError = true
+            replyFeedbackMessage = "Open a DM in VOX first to send a voice note."
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            pendingLockScreenVoiceNoteMic = true
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                204
+            )
+            return
+        }
+        lockScreenVoicePlayer.stop()
+        if (isDictating) cancelDictation()
+        if (LivePttSessionManager.isTransmitting.value) {
+            LivePttSessionManager.setTransmitting(this, false)
+        }
+        LivePttSessionManager.triggerPttHaptic(this)
+        LivePttSessionManager.startVolumeDownVoiceNoteRecording(
+            context = this,
+            dmThreadId = target.first,
+            targetLabel = target.second
+        )
+    }
+
+    private fun stopLockScreenVoiceNoteRecording() {
+        LivePttSessionManager.stopAndSendVolumeDownVoiceNote(this)
+    }
+
+    private fun cancelLockScreenVoiceNoteRecording() {
+        LivePttSessionManager.cancelVolumeDownVoiceNote()
+        replyFeedbackIsError = false
+        replyFeedbackMessage = "Voice note cancelled."
+    }
+
+    private fun togglePlayLockScreenVoiceNote(item: LockScreenDmMessageItem) {
+        if (!item.hasVoiceNote()) return
+        if (isDictating) cancelDictation()
+        if (LivePttSessionManager.isTransmitting.value) {
+            LivePttSessionManager.setTransmitting(this, false)
+        }
+        LivePttSessionManager.triggerPttHaptic(this)
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (uid.isNotBlank() && item.id.isNotBlank() && item.senderId != uid) {
+            PttReplayPrefs.markClipHeard(applicationContext, uid, item.id)
+        }
+        lockScreenVoicePlayer.togglePlay(
+            messageId = item.id.ifBlank { "ls_voice_${item.timestampMillis}" },
+            audioBase64 = item.audioBase64,
+            scope = activityScope,
+            onError = { errMsg ->
+                replyFeedbackIsError = true
+                replyFeedbackMessage = errMsg
+            }
+        )
+    }
+
+    private fun openLockScreenPhoto(item: LockScreenDmMessageItem) {
+        if (!item.hasPhoto()) return
+        LivePttSessionManager.triggerPttHaptic(this)
+        activeLockScreenPhotoItem = item
+    }
+
+    private fun openLockScreenVideo(item: LockScreenDmMessageItem) {
+        if (!item.isQuickVideo) return
+        lockScreenVoicePlayer.stop()
+        if (isDictating) cancelDictation()
+        LivePttSessionManager.triggerPttHaptic(this)
+        activeLockScreenVideoItem = item
+    }
+
+    private fun openLockScreenViewOnceSnap(item: LockScreenDmMessageItem) {
+        if (!item.isViewOnceSnap) return
+        LivePttSessionManager.triggerPttHaptic(this)
+        activeLockScreenViewOnceItem = item
+    }
+
+    private fun consumeLockScreenViewOnceSnap(item: LockScreenDmMessageItem, reactionEmoji: String?) {
+        activeLockScreenViewOnceItem = null
+        val tid = item.threadId.ifBlank { selectedDmThreadId.orEmpty() }
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (!reactionEmoji.isNullOrBlank() && tid.isNotBlank()) {
+            val targetDm = recentDms.firstOrNull { it.threadId == tid }
+            if (targetDm != null) {
+                reactToLockScreenDm(targetDm, reactionEmoji, item.id.takeIf { it.isNotBlank() })
+            }
+        }
+        if (tid.isBlank() || item.id.isBlank()) return
+        // Only consume/delete when viewed by a recipient (or remove locally for viewer)
+        if (uid.isNotBlank() && item.senderId != uid) {
+            activityScope.launch(Dispatchers.IO) {
+                runCatching { voiceCallRepository.consumeViewOnceSnap(tid, item.id) }
+                launch(Dispatchers.Main.immediate) {
+                    val isGroup = recentDms.firstOrNull { it.threadId == tid }?.isGroup == true
+                    loadLatestMessageReactionsForThread(tid, isGroup = isGroup)
+                }
+            }
+        }
+    }
 
     private fun clearLockScreenVoiceCallSignalTracking(stopRingtone: Boolean) {
         outgoingCallTimeoutJob?.cancel()
@@ -682,6 +830,15 @@ class LockScreenPttActivity : ComponentActivity() {
                 replyFeedbackIsError = true
                 replyFeedbackMessage = "Microphone permission is needed for voice calls."
             }
+        } else if (requestCode == 204) {
+            val pending = pendingLockScreenVoiceNoteMic
+            pendingLockScreenVoiceNoteMic = false
+            if (pending && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                startLockScreenVoiceNoteRecording()
+            } else if (pending) {
+                replyFeedbackIsError = true
+                replyFeedbackMessage = "Microphone permission is needed to record voice notes."
+            }
         }
     }
 
@@ -1080,6 +1237,25 @@ class LockScreenPttActivity : ComponentActivity() {
             }
         }
 
+        activityScope.launch {
+            LivePttSessionManager.voiceNoteSentEvents.collect { (sentThreadId, durationMs) ->
+                val sec = (durationMs / 1000L).coerceAtLeast(1L)
+                replyFeedbackIsError = false
+                replyFeedbackMessage = "Voice note sent (${sec}s)"
+                applySentMessageToRecentDm(
+                    threadId = sentThreadId,
+                    spokenText = "Voice note (${sec}s)"
+                )
+            }
+        }
+
+        activityScope.launch {
+            LivePttSessionManager.voiceNoteErrorEvents.collect { errMsg ->
+                replyFeedbackIsError = true
+                replyFeedbackMessage = errMsg
+            }
+        }
+
         setContent {
             VoxStageTheme(darkTheme = true) {
                 LockScreenPttContent(
@@ -1281,6 +1457,15 @@ class LockScreenPttActivity : ComponentActivity() {
                     onToggleVoiceCall = { threadId, peerName ->
                         toggleLockScreenVoiceCall(threadId, peerName)
                     },
+                    playingVoiceMessageId = lockScreenVoicePlayer.playingMessageId.collectAsStateWithLifecycle().value,
+                    voicePlaybackProgress = lockScreenVoicePlayer.progressFraction.collectAsStateWithLifecycle().value,
+                    onTogglePlayVoiceNote = { item -> togglePlayLockScreenVoiceNote(item) },
+                    onOpenPhoto = { item -> openLockScreenPhoto(item) },
+                    onOpenViewOnceSnap = { item -> openLockScreenViewOnceSnap(item) },
+                    onOpenVideo = { item -> openLockScreenVideo(item) },
+                    onStartVoiceNote = { startLockScreenVoiceNoteRecording() },
+                    onStopVoiceNote = { stopLockScreenVoiceNoteRecording() },
+                    onCancelVoiceNote = { cancelLockScreenVoiceNoteRecording() },
                     onClose = { dismissLockScreenUntilNextScreenOff() }
                 )
                 val observedLoudspeaker by LivePttSessionManager.isLoudspeakerEnabled.collectAsStateWithLifecycle()
@@ -1319,6 +1504,26 @@ class LockScreenPttActivity : ComponentActivity() {
                             ) {
                                 Text("Understood")
                             }
+                        }
+                    )
+                }
+                activeLockScreenPhotoItem?.let { photoItem ->
+                    LockScreenPhotoViewerDialog(
+                        item = photoItem,
+                        onDismiss = { activeLockScreenPhotoItem = null }
+                    )
+                }
+                activeLockScreenVideoItem?.let { videoItem ->
+                    com.example.ui.components.DmQuickVideoPlayerDialog(
+                        message = videoItem.toDirectMessage(),
+                        onDismiss = { activeLockScreenVideoItem = null }
+                    )
+                }
+                activeLockScreenViewOnceItem?.let { snapItem ->
+                    com.example.ui.components.DmViewOnceSnapViewerDialog(
+                        message = snapItem.toDirectMessage(),
+                        onFinishViewing = { selectedEmoji ->
+                            consumeLockScreenViewOnceSnap(snapItem, selectedEmoji)
                         }
                     )
                 }
@@ -1652,6 +1857,14 @@ class LockScreenPttActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            val activeAfterMerge = sortedMerged.firstOrNull { it.threadId == selectedDmThreadId }
+                                ?: sortedMerged.firstOrNull()
+                            if (activeAfterMerge != null && activeAfterMerge.threadId.isNotBlank()) {
+                                loadLatestMessageReactionsForThread(
+                                    threadId = activeAfterMerge.threadId,
+                                    isGroup = activeAfterMerge.isGroup
+                                )
+                            }
                         }
                         }.onFailure { err ->
                             Log.w(TAG, "Failed to merge recent DMs on lock screen", err)
@@ -1740,6 +1953,11 @@ class LockScreenPttActivity : ComponentActivity() {
         isGroup: Boolean
     ): String {
         val rawBody = when {
+            msg.isQuickVideo() -> "🎬 Video (${msg.audioDurationSec.coerceIn(1L, 15L)}s)"
+            msg.isViewOnceSnap() -> {
+                val cap = msg.viewOnceCaption().trim()
+                if (cap.isNotBlank()) "📸 View-once photo · $cap" else "📸 View-once photo"
+            }
             msg.text.isNotBlank() -> msg.text.trim()
             msg.imageBase64.isNotBlank() && msg.audioBase64.isNotBlank() ->
                 "📷 Photo & 🎤 Voice (${msg.audioDurationSec}s)"
@@ -1756,6 +1974,41 @@ class LockScreenPttActivity : ComponentActivity() {
         }.take(500)
     }
 
+    private fun buildHistoryItem(
+        threadId: String,
+        msg: DirectMessage,
+        currentUserId: String,
+        isGroup: Boolean
+    ): LockScreenDmMessageItem? {
+        val formatted = formatHistoryMessageText(msg, currentUserId, isGroup)
+        if (formatted.isBlank()) return null
+        val isQuickVid = msg.isQuickVideo()
+        val isViewOnce = msg.isViewOnceSnap()
+        return LockScreenDmMessageItem(
+            id = msg.id,
+            threadId = threadId,
+            senderId = msg.senderId,
+            senderName = msg.senderName,
+            messageText = formatted,
+            timestampMillis = msg.createdAt?.toDate()?.time ?: 0L,
+            reactionsByUserId = msg.reactionsByUserId,
+            rawText = when {
+                isQuickVid -> ""
+                isViewOnce -> msg.viewOnceCaption().trim()
+                else -> msg.text.trim()
+            },
+            messageType = msg.messageType,
+            isEdited = msg.edited,
+            audioBase64 = msg.audioBase64,
+            audioDurationSec = msg.audioDurationSec,
+            imageBase64 = msg.imageBase64,
+            isQuickVideo = isQuickVid,
+            isViewOnceSnap = isViewOnce,
+            viewOnceCaption = if (isViewOnce) msg.viewOnceCaption().trim() else "",
+            expiresAtMillis = msg.expiresAtMillis
+        )
+    }
+
     private fun loadLatestMessageReactionsForThread(threadId: String, isGroup: Boolean = false) {
         if (threadId.isBlank()) return
         val appContext = applicationContext
@@ -1769,31 +2022,18 @@ class LockScreenPttActivity : ComponentActivity() {
                     .whereArrayContains("participantIds", uid)
                     .get()
                     .await()
+                val nowMs = System.currentTimeMillis()
                 val ordered = snap.documents
                     .mapNotNull { doc -> runCatching { doc.toObject(DirectMessage::class.java) }.getOrNull() }
                     .filter { msg ->
-                        msg.id.isNotBlank() && !msg.isHiddenFor(uid) && !msg.isSystemNotice()
+                        msg.id.isNotBlank() &&
+                            !msg.isHiddenFor(uid) &&
+                            !msg.isSystemNotice() &&
+                            !msg.isExpired(nowMs = nowMs)
                     }
                     .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 val historyItems = ordered
-                    .mapNotNull { msg ->
-                        val formatted = formatHistoryMessageText(msg, uid, isGroup)
-                        if (formatted.isBlank()) {
-                            null
-                        } else {
-                            LockScreenDmMessageItem(
-                                id = msg.id,
-                                senderId = msg.senderId,
-                                senderName = msg.senderName,
-                                messageText = formatted,
-                                timestampMillis = msg.createdAt?.toDate()?.time ?: 0L,
-                                reactionsByUserId = msg.reactionsByUserId,
-                                rawText = msg.text.trim(),
-                                messageType = msg.messageType,
-                                isEdited = msg.edited
-                            )
-                        }
-                    }
+                    .mapNotNull { msg -> buildHistoryItem(threadId, msg, uid, isGroup) }
                     .take(30)
                 val latestMap = ordered.firstOrNull()?.reactionsByUserId.orEmpty()
                 launch(Dispatchers.Main.immediate) {
@@ -2123,18 +2363,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     }
                 }
                 val rebuiltHistory = remaining.mapNotNull { msg ->
-                    val formatted = formatHistoryMessageText(msg, uid, dm.isGroup)
-                    if (formatted.isBlank()) null else LockScreenDmMessageItem(
-                        id = msg.id,
-                        senderId = msg.senderId,
-                        senderName = msg.senderName,
-                        messageText = formatted,
-                        timestampMillis = msg.createdAt?.toDate()?.time ?: 0L,
-                        reactionsByUserId = msg.reactionsByUserId,
-                        rawText = msg.text.trim(),
-                        messageType = msg.messageType,
-                        isEdited = msg.edited
-                    )
+                    buildHistoryItem(dm.threadId, msg, uid, dm.isGroup)
                 }.take(30)
                 Triple(targetMsg.id, rebuiltHistory, nextLatest?.reactionsByUserId.orEmpty())
             }
@@ -2192,6 +2421,37 @@ class LockScreenPttActivity : ComponentActivity() {
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && volumeDownPttOn) {
+            val hasPinnedVoiceNote = !LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value.isNullOrBlank()
+            val isGlobalVolVoiceNote = DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(this)
+            val isAnyLiveSession = LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
+            if (!isAnyLiveSession && (hasPinnedVoiceNote || isGlobalVolVoiceNote)) {
+                when (event.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                                volumeDownVoiceNoteStoppedOnDown = true
+                                stopLockScreenVoiceNoteRecording()
+                            } else if (!LivePttSessionManager.isSendingVolVoiceNote.value) {
+                                volumeDownVoiceNoteStoppedOnDown = false
+                                volumeDownVoiceNotePressedAtMs = SystemClock.elapsedRealtime()
+                                startLockScreenVoiceNoteRecording()
+                            }
+                        }
+                        return true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (volumeDownVoiceNoteStoppedOnDown) {
+                            volumeDownVoiceNoteStoppedOnDown = false
+                        } else if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                            val heldMs = SystemClock.elapsedRealtime() - volumeDownVoiceNotePressedAtMs
+                            if (heldMs >= 400L) {
+                                stopLockScreenVoiceNoteRecording()
+                            }
+                        }
+                        return true
+                    }
+                }
+            }
             val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
             val hasLivePtt = (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
                 !LivePttSessionManager.activeThreadId.value.isNullOrBlank()
@@ -2261,6 +2521,10 @@ class LockScreenPttActivity : ComponentActivity() {
         if (LivePttSessionManager.isTransmitting.value) {
             LivePttSessionManager.setTransmitting(this, false)
         }
+        lockScreenVoicePlayer.stop()
+        if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+            LivePttSessionManager.cancelVolumeDownVoiceNote()
+        }
         cancelDictation()
     }
 
@@ -2271,6 +2535,7 @@ class LockScreenPttActivity : ComponentActivity() {
         LivePttSessionManager.setLockScreenOpen(this, false)
         isVolumeAdjustMode = false
         LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
+        lockScreenVoicePlayer.release()
         cancelStopGrace()
         cancelFallbackCommit()
         clearLockScreenVoiceCallSignalTracking(stopRingtone = !lockScreenOutgoingCallThreadId.isNullOrBlank())
@@ -2314,7 +2579,8 @@ class LockScreenPttActivity : ComponentActivity() {
             return
         }
 
-        // Only pause walkie audio / PTT speech capture if actively running so we avoid extra audio routing hops
+        // Stop any active lock-screen voice note playback and walkie/PTT capture before dictation
+        lockScreenVoicePlayer.stop()
         if (LivePttSessionManager.isSpeechCaptureActive()) {
             LivePttSessionManager.cancelPttSpeechCapture()
         }
@@ -2807,6 +3073,15 @@ private fun LockScreenPttContent(
     outgoingVoiceCallPeerName: String,
     isVoiceCallBusy: Boolean,
     onToggleVoiceCall: (threadId: String, peerName: String) -> Unit,
+    playingVoiceMessageId: String? = null,
+    voicePlaybackProgress: Float = 0f,
+    onTogglePlayVoiceNote: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenPhoto: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenViewOnceSnap: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenVideo: (LockScreenDmMessageItem) -> Unit = {},
+    onStartVoiceNote: () -> Unit = {},
+    onStopVoiceNote: () -> Unit = {},
+    onCancelVoiceNote: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2842,6 +3117,12 @@ private fun LockScreenPttContent(
     val lastIncomingBeep by LivePttSessionManager.lastIncomingBeep.collectAsStateWithLifecycle()
     val beepLimitVersion by LivePttSessionManager.beepLimitVersion.collectAsStateWithLifecycle()
     val cachedRecentDm by DirectMessageNotificationHelper.recentDmForLockScreen.collectAsStateWithLifecycle()
+    val isRecordingVoiceNote by LivePttSessionManager.isRecordingVolVoiceNote.collectAsStateWithLifecycle()
+    val isSendingVoiceNote by LivePttSessionManager.isSendingVolVoiceNote.collectAsStateWithLifecycle()
+    val voiceNoteElapsedSec by LivePttSessionManager.volVoiceNoteElapsedSec.collectAsStateWithLifecycle()
+    val isVolumeDownVoiceNoteEnabled by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
+    val pinnedVoiceNoteThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
+    val pinnedVoiceNotePeerName by LivePttSessionManager.volumeDownVoiceNoteTargetPeerName.collectAsStateWithLifecycle()
 
     val effectiveDmList = remember(recentDms, cachedRecentDm, typingReplyTargetDm, selectedDmThreadId) {
         val base = if (recentDms.isNotEmpty()) {
@@ -2888,7 +3169,14 @@ private fun LockScreenPttContent(
     val isDndEffectivelyOn = isLockScreenDndEnabled || threadDndActiveForMe
     val isVttEffectivelyOn = isPttVoiceToTextEnabled || threadRequiresVoiceToText
 
-    LaunchedEffect(showRecentDm, isDndEffectivelyOn, recentDm?.threadId, recentDm?.senderId, recentDm?.messageText) {
+    LaunchedEffect(
+        showRecentDm,
+        isDndEffectivelyOn,
+        recentDm?.threadId,
+        recentDm?.senderId,
+        recentDm?.messageText,
+        recentDm?.timestampMillis
+    ) {
         val visibleDm = recentDm
         if (showRecentDm && !isDndEffectivelyOn && visibleDm != null) {
             onMarkDmViewed(visibleDm)
@@ -3366,7 +3654,13 @@ private fun LockScreenPttContent(
                 },
                 onSendQuickTextReply = { quickText ->
                     recentDm?.let { onSendQuickTextReply(it, quickText) }
-                }
+                },
+                playingVoiceMessageId = playingVoiceMessageId,
+                voicePlaybackProgress = voicePlaybackProgress,
+                onTogglePlayVoiceNote = onTogglePlayVoiceNote,
+                onOpenPhoto = onOpenPhoto,
+                onOpenViewOnceSnap = onOpenViewOnceSnap,
+                onOpenVideo = onOpenVideo
             )
         } else {
             val isHiddenByDnd = isDndEffectivelyOn
@@ -3525,7 +3819,16 @@ private fun LockScreenPttContent(
             isVoiceCallRinging = isOutgoingVoiceCallRinging,
             isVoiceCallConnecting = isVoiceCallConnecting,
             activeVoiceCallThreadId = activeVoiceCallThreadId,
-            activeVoiceCallPeerName = activeVoiceCallPeerName.ifBlank { outgoingVoiceCallPeerName }
+            activeVoiceCallPeerName = activeVoiceCallPeerName.ifBlank { outgoingVoiceCallPeerName },
+            isRecordingVoiceNote = isRecordingVoiceNote,
+            isSendingVoiceNote = isSendingVoiceNote,
+            voiceNoteElapsedSec = voiceNoteElapsedSec,
+            isVolumeDownVoiceNoteEnabled = isVolumeDownVoiceNoteEnabled,
+            voiceNoteTargetName = when {
+                !pinnedVoiceNoteThreadId.isNullOrBlank() -> pinnedVoiceNotePeerName.ifBlank { "Pinned DM" }
+                recentDm != null && !recentDm.voxOfficial -> recentDm.threadTitle.ifBlank { recentDm.senderName }
+                else -> effectivePeerName
+            }
         )
         val stageActions = LockScreenStageActions(
             onSelectLayout = onSelectLockScreenLayout,
@@ -3554,6 +3857,9 @@ private fun LockScreenPttContent(
             onSetPhoneVolumePercent = onSetPhoneVolumePercent,
             onStartVoiceToTextReply = onStartVoiceToTextReply,
             onStopVoiceToTextReply = onStopVoiceToTextReply,
+            onStartVoiceNote = onStartVoiceNote,
+            onStopVoiceNote = onStopVoiceNote,
+            onCancelVoiceNote = onCancelVoiceNote,
             onShowReadOnlyNotice = onShowReadOnlyNotice,
             onSetControlsExpanded = { expanded -> isControlsExpanded = expanded }
         )
@@ -3651,6 +3957,14 @@ private fun LockScreenPttContent(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        LockScreenVoiceNoteIconButton(
+                            context = context,
+                            state = stageUiState,
+                            actions = stageActions,
+                            shape = CircleShape,
+                            idleContainerColor = Color.Black.copy(alpha = 0.36f),
+                            idleBorderColor = Color(0xFFFB923C).copy(alpha = 0.70f)
+                        )
                         LockScreenVoiceCallIconButton(
                             state = stageUiState,
                             actions = stageActions,
@@ -4186,7 +4500,16 @@ private fun LockScreenPttContent(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
+
+        LockScreenVoiceNoteActionPill(
+            context = context,
+            state = stageUiState,
+            actions = stageActions,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(Modifier.height(6.dp))
 
         LockScreenControlsDrawer(
             context = context,
@@ -4330,7 +4653,13 @@ internal fun LockScreenRecentDmCard(
     onTypedReplyChange: (String) -> Unit,
     onSendTypedReply: () -> Unit,
     onDismissTypedReply: () -> Unit,
-    onSendQuickTextReply: (String) -> Unit
+    onSendQuickTextReply: (String) -> Unit,
+    playingVoiceMessageId: String? = null,
+    voicePlaybackProgress: Float = 0f,
+    onTogglePlayVoiceNote: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenPhoto: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenViewOnceSnap: (LockScreenDmMessageItem) -> Unit = {},
+    onOpenVideo: (LockScreenDmMessageItem) -> Unit = {}
 ) {
     val accentBlue = Color(0xFF38BDF8)
     val isHighlighted = isSelected || isReactionPickerOpen || isOwnMessageActionsOpen || isEditingOwnMessageOpen || isTypingReplyOpen
@@ -4389,18 +4718,30 @@ internal fun LockScreenRecentDmCard(
                 )
             val currentItem = LockScreenDmMessageItem(
                 id = if (matchesTop) topHistory?.id.orEmpty() else "",
+                threadId = recentDm.threadId,
                 senderId = recentDm.senderId,
                 senderName = recentDm.senderName,
-                messageText = recentDm.messageText,
+                messageText = if (matchesTop && !topHistory?.messageText.isNullOrBlank()) {
+                    topHistory?.messageText.orEmpty()
+                } else {
+                    recentDm.messageText
+                },
                 timestampMillis = recentDm.timestampMillis,
                 reactionsByUserId = latestReactions,
-                rawText = if (matchesTop && !topHistory?.rawText.isNullOrBlank()) {
+                rawText = if (matchesTop) {
                     topHistory?.rawText.orEmpty()
                 } else {
                     recentDm.messageText.removePrefix("You: ").trim()
                 },
                 messageType = if (matchesTop) topHistory?.messageType ?: DirectMessage.TYPE_TEXT else DirectMessage.TYPE_TEXT,
-                isEdited = if (matchesTop) topHistory?.isEdited == true else false
+                isEdited = if (matchesTop) topHistory?.isEdited == true else false,
+                audioBase64 = if (matchesTop) topHistory?.audioBase64.orEmpty() else "",
+                audioDurationSec = if (matchesTop) topHistory?.audioDurationSec ?: 0L else 0L,
+                imageBase64 = if (matchesTop) topHistory?.imageBase64.orEmpty() else "",
+                isQuickVideo = if (matchesTop) topHistory?.isQuickVideo == true else false,
+                isViewOnceSnap = if (matchesTop) topHistory?.isViewOnceSnap == true else false,
+                viewOnceCaption = if (matchesTop) topHistory?.viewOnceCaption.orEmpty() else "",
+                expiresAtMillis = if (matchesTop) topHistory?.expiresAtMillis ?: 0L else 0L
             )
             val olderItems = if (matchesTop) threadHistory.drop(1) else threadHistory
             listOf(currentItem) + olderItems
@@ -5197,21 +5538,42 @@ internal fun LockScreenRecentDmCard(
                                                 pageScrollState.value < pageScrollState.maxValue
                                     }
                                 }
+                                val hasMedia = item?.hasAnyMedia() == true
+                                val showCaptionText = !hasMedia ||
+                                    (item != null && item.rawText.isNotBlank())
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 54.dp, max = 96.dp)
+                                        .heightIn(min = 54.dp, max = if (hasMedia) 128.dp else 96.dp)
                                         .verticalScroll(pageScrollState)
-                                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = pageText,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
-                                        color = Color.White.copy(alpha = 0.96f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("lock_screen_recent_dm_message_text")
-                                    )
+                                    if (item != null && hasMedia) {
+                                        val itemVoiceKey = item.id.ifBlank { "ls_voice_${item.timestampMillis}" }
+                                        val isPlayingThisVoice = !playingVoiceMessageId.isNullOrBlank() &&
+                                            playingVoiceMessageId == itemVoiceKey
+                                        LockScreenInlineMediaRow(
+                                            item = item,
+                                            isPlayingVoice = isPlayingThisVoice,
+                                            voicePlaybackProgress = if (isPlayingThisVoice) voicePlaybackProgress else 0f,
+                                            accentBlue = accentBlue,
+                                            onTogglePlayVoice = onTogglePlayVoiceNote,
+                                            onOpenPhoto = onOpenPhoto,
+                                            onOpenViewOnceSnap = onOpenViewOnceSnap,
+                                            onOpenVideo = onOpenVideo
+                                        )
+                                    }
+                                    if (showCaptionText) {
+                                        Text(
+                                            text = if (hasMedia && item != null) item.rawText else pageText,
+                                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                                            color = Color.White.copy(alpha = 0.96f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("lock_screen_recent_dm_message_text")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -5633,5 +5995,40 @@ internal data class LockScreenDmMessageItem(
     val reactionsByUserId: Map<String, String> = emptyMap(),
     val rawText: String = "",
     val messageType: String = DirectMessage.TYPE_TEXT,
-    val isEdited: Boolean = false
-)
+    val isEdited: Boolean = false,
+    val threadId: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
+    val imageBase64: String = "",
+    val isQuickVideo: Boolean = false,
+    val isViewOnceSnap: Boolean = false,
+    val viewOnceCaption: String = "",
+    val expiresAtMillis: Long = 0L
+) {
+    fun hasVoiceNote(): Boolean = audioBase64.isNotBlank() && !isQuickVideo
+    fun hasPhoto(): Boolean = imageBase64.isNotBlank() && !isQuickVideo && !isViewOnceSnap
+    fun hasAnyMedia(): Boolean = hasVoiceNote() || hasPhoto() || isQuickVideo || isViewOnceSnap
+
+    fun toDirectMessage(): DirectMessage = DirectMessage(
+        id = id,
+        threadId = threadId,
+        senderId = senderId,
+        senderName = senderName,
+        text = when {
+            isQuickVideo -> DirectMessage.QUICK_VIDEO_MARKER
+            isViewOnceSnap -> if (viewOnceCaption.isNotBlank()) {
+                "${DirectMessage.VIEW_ONCE_SNAP_MARKER} $viewOnceCaption"
+            } else {
+                DirectMessage.VIEW_ONCE_SNAP_MARKER
+            }
+            else -> rawText
+        },
+        imageBase64 = imageBase64,
+        audioBase64 = audioBase64,
+        audioDurationSec = audioDurationSec,
+        expiresAtMillis = expiresAtMillis,
+        messageType = messageType,
+        reactionsByUserId = reactionsByUserId,
+        edited = isEdited
+    )
+}

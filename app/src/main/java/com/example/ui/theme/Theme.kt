@@ -652,7 +652,7 @@ fun VoxStageTheme(
  * so text and icons on buttons, chips, and segmented tabs remain clearly legible in every theme.
  */
 fun Color.contrastingForeground(): Color =
-    if (luminance() > 0.34f) Color(0xFF071320) else Color.White
+    if (this == Color.Unspecified) Color.White else if (luminance() > 0.34f) Color(0xFF071320) else Color.White
 
 /**
  * Ensures any accent or custom text color remains clearly visible against the active theme's

@@ -75,11 +75,22 @@ private object Base64BitmapCache {
         cache.get(key)?.let { return it }
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxDim = 1280
+            var sampleSize = 1
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                while ((bounds.outWidth / sampleSize) > maxDim * 2 || (bounds.outHeight / sampleSize) > maxDim * 2) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
             val imageBitmap = bmp.asImageBitmap()
             cache.put(key, imageBitmap)
             imageBitmap
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }

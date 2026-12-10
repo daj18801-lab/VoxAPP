@@ -45,6 +45,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -387,10 +388,13 @@ object DirectMessageNotificationPrefs {
     private const val KEY_RECENT_DM_PEER_USER_ID = "lock_recent_dm_peer_user_id"
     private const val KEY_PTT_LOUDSPEAKER_ENABLED = "ptt_loudspeaker_enabled"
     private const val KEY_PTT_SILENT_MODE_ENABLED = "ptt_silent_mode_enabled"
+    private const val KEY_INCOMING_PTT_MUTED_TO_VTT = "incoming_ptt_muted_to_vtt"
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
     private const val KEY_FLOATING_PTT_ENABLED = "ptt_floating_overlay_enabled"
     private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
     private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
+    private const val KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED = "ptt_volume_down_voice_note_enabled"
+    private const val KEY_VOL_VOICE_NOTE_BANNER_HIDDEN = "vol_voice_note_banner_hidden"
     private const val KEY_LOCK_SCREEN_DND_ENABLED = "ptt_lock_screen_dnd_enabled"
     private const val KEY_DND_MISSED_ITEMS_JSON = "dnd_missed_items_json"
     private const val MAX_DND_MISSED_ITEMS = 50
@@ -410,7 +414,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_NOTIFIED_OWNER_PROTECTION_PREFIX = "notified_owner_protection_"
     private const val KEY_SEEN_BELL_NOTIF_IDS_PREFIX = "seen_bell_notif_ids_"
     private const val KEY_BELL_NOTIF_HISTORY_PREFIX = "bell_notif_history_json_"
-    private const val MAX_BELL_NOTIF_HISTORY = 100
+    private const val KEY_ALWAYS_PTT_THREAD_IDS_PREFIX = "always_ptt_thread_ids_"
+    private const val MAX_BELL_NOTIF_HISTORY = 500
     private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
     private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
     private const val KEY_LOCK_SCREEN_BG_PRESET = "lock_screen_bg_preset"
@@ -530,6 +535,13 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_PTT_SILENT_MODE_ENABLED, enabled).apply()
     }
 
+    fun isIncomingPttMutedToVttEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_INCOMING_PTT_MUTED_TO_VTT, false)
+
+    fun setIncomingPttMutedToVttEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_INCOMING_PTT_MUTED_TO_VTT, enabled).apply()
+    }
+
     fun isPttBeepSilenced(context: Context): Boolean =
         prefs(context).getBoolean(KEY_PTT_BEEP_SILENCED, false)
 
@@ -556,6 +568,20 @@ object DirectMessageNotificationPrefs {
 
     fun setVolVttBannerHidden(context: Context, hidden: Boolean) {
         prefs(context).edit().putBoolean(KEY_VOL_VTT_BANNER_HIDDEN, hidden).apply()
+    }
+
+    fun isVolumeDownVoiceNoteEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED, false)
+
+    fun setVolumeDownVoiceNoteEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED, enabled).apply()
+    }
+
+    fun isVolVoiceNoteBannerHidden(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_VOL_VOICE_NOTE_BANNER_HIDDEN, false)
+
+    fun setVolVoiceNoteBannerHidden(context: Context, hidden: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VOL_VOICE_NOTE_BANNER_HIDDEN, hidden).apply()
     }
 
     fun hasPromptedOverlayOnFirstOpen(context: Context): Boolean =
@@ -990,9 +1016,29 @@ object DirectMessageNotificationPrefs {
         val cleanIds = notifIds.map { it.trim() }.filter { it.isNotBlank() }
         if (cleanIds.isEmpty()) return
         val existing = getSeenBellNotificationIds(context, uid)
-        val updated = (existing + cleanIds).toList().takeLast(400).toSet()
+        val updated = (existing + cleanIds).toList().takeLast(2000).toSet()
         prefs(context).edit()
             .putStringSet("${KEY_SEEN_BELL_NOTIF_IDS_PREFIX}$uid", updated)
+            .apply()
+    }
+
+    fun getAlwaysPttThreadIds(context: Context, uid: String): Set<String> {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return emptySet()
+        return prefs(context)
+            .getStringSet("${KEY_ALWAYS_PTT_THREAD_IDS_PREFIX}$cleanUid", emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun setAlwaysPttThreadIds(context: Context, uid: String, threadIds: Set<String>) {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return
+        val clean = threadIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        prefs(context).edit()
+            .putStringSet("${KEY_ALWAYS_PTT_THREAD_IDS_PREFIX}$cleanUid", clean)
             .apply()
     }
 
@@ -1324,7 +1370,7 @@ object DirectMessageNotificationHelper {
             (persisted + _recentPostActivities.value)
                 .distinctBy { it.id }
                 .sortedByDescending { it.timestampMillis }
-                .take(100)
+                .take(500)
         } else {
             persisted
         }
@@ -1355,18 +1401,19 @@ object DirectMessageNotificationHelper {
         val existing = _recentPostActivities.value
         val seenAll = DirectMessageNotificationPrefs.getSeenBellNotificationIds(context, cleanUid)
         _seenBellNotificationIds.value = seenAll
-        if (existing.any { it.id == event.id } || event.id in seenAll) {
+        if (existing.any { it.id == event.id }) {
             _unreadPostActivityCount.value = existing.count { it.id !in seenAll }.coerceAtMost(99)
             return
         }
+        val isBrandNew = event.id !in seenAll
         val updated = (listOf(event) + existing)
             .distinctBy { it.id }
             .sortedByDescending { it.timestampMillis }
-            .take(100)
+            .take(500)
         _recentPostActivities.value = updated
         DirectMessageNotificationPrefs.saveBellNotificationHistory(context, cleanUid, updated)
         _unreadPostActivityCount.value = updated.count { it.id !in seenAll }.coerceAtMost(99)
-        if (emitForegroundEvent && VoxStageNotificationState.isAppInForeground) {
+        if (isBrandNew && emitForegroundEvent && VoxStageNotificationState.isAppInForeground) {
             _postActivityEvents.tryEmit(event)
         }
     }
@@ -2329,6 +2376,49 @@ object DirectMessageNotificationHelper {
         }
     }
 
+    fun fetchLatestVoiceNoteForBanner(
+        context: Context,
+        threadId: String,
+        expectedSenderId: String,
+        onResult: (messageId: String, audioBase64: String, durationSec: Long) -> Unit
+    ) {
+        if (threadId.isBlank()) {
+            onResult("", "", 0L)
+            return
+        }
+        runCatching {
+            val dbId = context.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(dbId)
+            db.collection("directThreads")
+                .document(threadId)
+                .collection("messages")
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(6)
+                .get()
+                .addOnSuccessListener { snap ->
+                    val docs = snap.documents
+                    val messages = docs.mapNotNull { doc ->
+                        runCatching {
+                            doc.toObject(com.example.data.DirectMessage::class.java)?.copy(id = doc.id)
+                        }.getOrNull()
+                    }
+                    val matched = messages.firstOrNull { msg ->
+                        msg.hasVoiceNote() && (expectedSenderId.isBlank() || msg.senderId == expectedSenderId)
+                    } ?: messages.firstOrNull { it.hasVoiceNote() }
+                    if (matched != null) {
+                        onResult(matched.id, matched.audioBase64, matched.audioDurationSec)
+                    } else {
+                        onResult("", "", 0L)
+                    }
+                }
+                .addOnFailureListener {
+                    onResult("", "", 0L)
+                }
+        }.onFailure {
+            onResult("", "", 0L)
+        }
+    }
+
     private fun maybeShowVolVttIncomingBanner(
         context: Context,
         thread: DirectThread,
@@ -2336,9 +2426,12 @@ object DirectMessageNotificationHelper {
         msgKey: String,
         isDeviceLockedOrScreenOff: Boolean
     ): Boolean {
-        val pinnedTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
-        if (pinnedTid.isNullOrBlank() || thread.id != pinnedTid) return false
-        if (LivePttSessionManager.isAnyPttOrVoiceCallLive()) return false
+        val pinnedVttTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
+        val pinnedVoiceNoteTid = LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value
+        val matchesVtt = !pinnedVttTid.isNullOrBlank() && thread.id == pinnedVttTid
+        val matchesVoiceNote = !pinnedVoiceNoteTid.isNullOrBlank() && thread.id == pinnedVoiceNoteTid
+        if (!matchesVtt && !matchesVoiceNote) return false
+        if (LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) return false
         if (isDeviceLockedOrScreenOff || VoxStageNotificationState.isLockScreenOpen) return false
         if (VoxStageNotificationState.isAppInForeground &&
             VoxStageNotificationState.activeDmThreadId == thread.id
@@ -2370,6 +2463,10 @@ object DirectMessageNotificationHelper {
             "#0088FF"
         }
         val messagePreview = thread.lastMessageText.ifBlank { "Sent you a message" }
+        val isVoiceNoteMsg = VolVttIncomingDmBannerEvent.looksLikeVoiceNotePreview(messagePreview)
+        val parsedDurationSec = if (isVoiceNoteMsg) {
+            VolVttIncomingDmBannerEvent.extractDurationSecFromPreview(messagePreview)
+        } else 0L
         val event = VolVttIncomingDmBannerEvent(
             threadId = thread.id,
             senderUserId = senderUserId,
@@ -2377,25 +2474,56 @@ object DirectMessageNotificationHelper {
             messageText = messagePreview,
             avatarColorHex = avatarColorHex,
             messageKey = msgKey,
-            timestampMillis = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            timestampMillis = thread.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+            isVoiceNoteTarget = matchesVoiceNote,
+            isVoiceNoteMessage = isVoiceNoteMsg,
+            voiceNoteDurationSec = parsedDurationSec
         )
 
-        if (VoxStageNotificationState.isAppInForeground) {
+        val shownInApp = if (VoxStageNotificationState.isAppInForeground) {
             lastShownVolVttBannerKeyByThread[thread.id] = msgKey
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             _volVttIncomingDmBannerEvents.tryEmit(event)
-            return true
+            true
+        } else {
+            false
         }
 
-        // App is in the background and screen is ON & unlocked: show floating overlay banner
-        // when overlay permission is granted (otherwise fall through to Android heads-up notification).
-        val shownOverlay = VolVttIncomingBannerOverlayManager.show(context, event)
-        if (shownOverlay) {
-            lastShownVolVttBannerKeyByThread[thread.id] = msgKey
-            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
-            return true
+        val shownOverlay = if (!shownInApp) {
+            val ok = VolVttIncomingBannerOverlayManager.show(context, event)
+            if (ok) {
+                lastShownVolVttBannerKeyByThread[thread.id] = msgKey
+                DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
+            }
+            ok
+        } else {
+            false
         }
-        return false
+
+        if ((shownInApp || shownOverlay) && isVoiceNoteMsg) {
+            fetchLatestVoiceNoteForBanner(
+                context = context,
+                threadId = thread.id,
+                expectedSenderId = senderUserId
+            ) { msgId, audioBase64, durationSec ->
+                if (audioBase64.isNotBlank()) {
+                    val enriched = event.copy(
+                        isVoiceNoteMessage = true,
+                        voiceNoteMessageId = msgId.ifBlank { msgKey },
+                        voiceNoteAudioBase64 = audioBase64,
+                        voiceNoteDurationSec = if (durationSec > 0L) durationSec else event.voiceNoteDurationSec
+                    )
+                    if (shownInApp) {
+                        _volVttIncomingDmBannerEvents.tryEmit(enriched)
+                    }
+                    if (shownOverlay) {
+                        VolVttIncomingBannerOverlayManager.updateVoiceNotePayload(context, enriched)
+                    }
+                }
+            }
+        }
+
+        return shownInApp || shownOverlay
     }
 
     /**
@@ -3393,6 +3521,8 @@ class DirectMessageNotificationMonitor(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastForceRebindElapsedMs: Long = 0L
+    private var lastLiveServerSnapshotElapsedMs: Long = 0L
+    private var pendingErrorRebindRunnable: Runnable? = null
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -3434,6 +3564,8 @@ class DirectMessageNotificationMonitor(
     }
 
     private fun rebindForUser(uid: String?) {
+        pendingErrorRebindRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingErrorRebindRunnable = null
         runCatching { threadsRegistration?.remove() }
         threadsRegistration = null
         runCatching { friendshipsRegistration?.remove() }
@@ -3510,9 +3642,17 @@ class DirectMessageNotificationMonitor(
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) {
                         if (error != null) {
-                            Log.w(TAG, "Background DM notification listener error", error)
+                            Log.w(TAG, "Background DM notification listener error; scheduling rebind", error)
+                            runOnMain {
+                                runCatching { threadsRegistration?.remove() }
+                                threadsRegistration = null
+                                scheduleErrorRecoveryRebind()
+                            }
                         }
                         return@addSnapshotListener
+                    }
+                    if (!snapshot.metadata.isFromCache) {
+                        lastLiveServerSnapshotElapsedMs = SystemClock.elapsedRealtime()
                     }
                     runCatching {
 
@@ -4420,10 +4560,20 @@ class DirectMessageNotificationMonitor(
         }
     }
 
+    private fun scheduleErrorRecoveryRebind() {
+        pendingErrorRebindRunnable?.let { mainHandler.removeCallbacks(it) }
+        val retry = Runnable {
+            pendingErrorRebindRunnable = null
+            ensureBoundAndHealthy(forceRebind = true)
+        }
+        pendingErrorRebindRunnable = retry
+        mainHandler.postDelayed(retry, 5_000L)
+    }
+
     /**
      * Ensures real-time Firestore listeners are bound for the currently signed-in user.
-     * When [forceRebind] is true (e.g. after Wi-Fi/cellular recovery), cleanly re-attaches
-     * listeners so stalled sockets never silently drop notifications.
+     * When [forceRebind] is true (e.g. after Wi-Fi/cellular recovery or background NAT timeout),
+     * cleanly re-attaches listeners so stalled sockets never silently drop notifications.
      */
     fun ensureBoundAndHealthy(forceRebind: Boolean = false) {
         runOnMain {
@@ -4447,8 +4597,10 @@ class DirectMessageNotificationMonitor(
     }
 
     /**
-     * Performs a lightweight one-shot server read of the signed-in user's DM threads to
-     * surface any missed unread private messages or urgent alerts immediately.
+     * Performs a lightweight one-shot server read (`Source.SERVER`) of the signed-in user's DM
+     * threads to surface any missed unread private/group messages, voice calls, or urgent alerts
+     * immediately — and proactively heals stale Firestore snapshot listeners if a missed message
+     * is discovered from the server.
      */
     fun checkMissedNotificationsNow() {
         val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
@@ -4456,14 +4608,20 @@ class DirectMessageNotificationMonitor(
         runCatching {
             val databaseId = appContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
+            runCatching { db.enableNetwork() }
             db.collection("directThreads")
                 .whereArrayContains("participantIds", uid)
-                .get()
+                .get(Source.SERVER)
                 .addOnSuccessListener { snapshot ->
                     runCatching {
                         val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
                         if (!baselineSeeded) return@runCatching
                         val dmNotifsEnabled = DirectMessageNotificationPrefs.isDmNotificationsEnabled(appContext)
+                        val nowMs = System.currentTimeMillis()
+                        var newestIncomingThread: DirectThread? = null
+                        var newestIncomingMs = 0L
+                        var foundMissedMessage = false
+
                         for (doc in snapshot.documents) {
                             val thread = runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
                                 ?: continue
@@ -4475,11 +4633,61 @@ class DirectMessageNotificationMonitor(
                                     currentUserId = uid
                                 )
                             }
+                            if (thread.lastAlertAtMillis > 0L &&
+                                thread.lastAlertSenderId != uid &&
+                                (nowMs - thread.lastAlertAtMillis) <= BACKGROUND_ALERT_FRESH_WINDOW_MS
+                            ) {
+                                DirectMessageNotificationHelper.notifyFriendAttentionAlertIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
+                            if (thread.isGroup &&
+                                thread.lastGroupAlertAtMillis > 0L &&
+                                thread.lastGroupAlertSenderId != uid &&
+                                (nowMs - thread.lastGroupAlertAtMillis) <= BACKGROUND_ALERT_FRESH_WINDOW_MS
+                            ) {
+                                DirectMessageNotificationHelper.notifyGroupUrgentAlertIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
+                            if (!thread.isGroup &&
+                                thread.hasActivePriorityChirpFor(uid) &&
+                                (nowMs - thread.lastPriorityChirpAtMillis) <= BACKGROUND_ALERT_FRESH_WINDOW_MS
+                            ) {
+                                DirectMessageNotificationHelper.notifyPriorityBreakInChirpIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
+                            if (thread.lastMessageSenderId.isNotBlank() &&
+                                thread.lastMessageSenderId != uid &&
+                                thread.lastMessageText.isNotBlank()
+                            ) {
+                                val updatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                                if (newestIncomingThread == null || updatedMs >= newestIncomingMs) {
+                                    newestIncomingThread = thread
+                                    newestIncomingMs = updatedMs
+                                }
+                            }
                             if (dmNotifsEnabled &&
                                 thread.isUnreadFor(uid) &&
                                 thread.lastMessageSenderId.isNotBlank() &&
                                 thread.lastMessageSenderId != uid
                             ) {
+                                val msgKey = DirectMessageNotificationPrefs.buildMessageKey(thread)
+                                val lastNotified = DirectMessageNotificationPrefs.getLastNotifiedKey(
+                                    context = appContext,
+                                    uid = uid,
+                                    threadId = thread.id
+                                )
+                                if (msgKey != lastNotified) {
+                                    foundMissedMessage = true
+                                }
                                 DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
                                     context = appContext,
                                     thread = thread,
@@ -4487,12 +4695,29 @@ class DirectMessageNotificationMonitor(
                                 )
                             }
                         }
+
+                        newestIncomingThread?.let { latest ->
+                            DirectMessageNotificationHelper.updateRecentDmFromThread(
+                                context = appContext,
+                                thread = latest,
+                                currentUserId = uid
+                            )
+                        }
+
+                        // If the server had a brand-new message that the live listener didn't deliver,
+                        // force-rebind the snapshot stream right away to heal any half-open socket.
+                        if (foundMissedMessage) {
+                            val nowElapsed = SystemClock.elapsedRealtime()
+                            if (nowElapsed - lastLiveServerSnapshotElapsedMs > 30_000L) {
+                                ensureBoundAndHealthy(forceRebind = true)
+                            }
+                        }
                     }.onFailure { err ->
                         Log.w(TAG, "Ignored error in checkMissedNotificationsNow", err)
                     }
                 }
                 .addOnFailureListener { err ->
-                    Log.w(TAG, "Keep-alive missed notification check failed", err)
+                    Log.w(TAG, "Keep-alive server missed notification check failed", err)
                 }
         }
     }
@@ -4500,6 +4725,7 @@ class DirectMessageNotificationMonitor(
     companion object {
         private const val TAG = "DMNotificationMonitor"
         private const val RECENT_ARRIVAL_WINDOW_MS = 45_000L
+        private const val BACKGROUND_ALERT_FRESH_WINDOW_MS = 10 * 60 * 1000L
         private const val FRIEND_ONLINE_STALE_MS = 3 * 60 * 1000L
         private const val FORCE_REBIND_COOLDOWN_MS = 15_000L
     }

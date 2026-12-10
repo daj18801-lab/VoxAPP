@@ -1367,7 +1367,7 @@ fun RoomScreen(
                         val roomVttTargetKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}room_${activeRoom.id}"
                         com.example.ui.components.RegisterVolumeDownVttWindowTarget(
                             targetKey = roomVttTargetKey,
-                            enabled = !isMicActive && !isCurrentlyInvisible && !isPttActive,
+                            enabled = !isMicActive && !isCamActive && !isViewingRoomLiveVideo && !isCurrentlyInvisible && !isPttActive,
                             onTranscriptReady = { spoken ->
                                 val maxLen = ChatMessage.maxMessageLengthFor(staffCapabilities.tier)
                                 val combined = if (messageInput.isBlank()) {
@@ -1383,6 +1383,10 @@ fun RoomScreen(
                                         messageInput = ""
                                     }
                                 }
+                            },
+                            voiceNoteLabel = activeRoom.title.ifBlank { "room chat" },
+                            onSendVoiceNote = { recorded ->
+                                viewModel.sendVoiceNoteMessage(recorded, userProfile)
                             }
                         )
                         com.example.ui.components.InlineVolumeDownVttListeningBar(

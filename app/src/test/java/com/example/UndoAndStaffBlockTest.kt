@@ -39,7 +39,7 @@ class UndoAndStaffBlockTest {
             onDeleteUserFileNote = { _, _, _ -> },
             onResolveInvestigation = { _, _, _, _, _ -> },
             onLoadUserProfile = { null },
-            onAdminEditUser = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+            onAdminEditUser = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
             onSetUserStaffTier = { _, _, _, _ -> },
             onSuspendUser = { _, _, _, _ -> },
             onAdminRemoveUserSuspension = { _, _ -> },

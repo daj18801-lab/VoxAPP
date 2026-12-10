@@ -668,6 +668,39 @@ class RoomViewModel(
         }
     }
 
+    fun sendVoiceNoteMessage(recorded: com.example.media.RecordedVoiceNote, profile: UserProfile?) {
+        if (recorded.audioBase64.isBlank()) return
+        val activeRoom = (roomState.value as? UiState.Success)?.data
+        val activeCaps = _staffCapabilities.value
+        val activeProfile = profile ?: latestProfile
+        viewModelScope.launch {
+            val participants = (participantsState.value as? UiState.Success)?.data.orEmpty()
+            val rawRole = participants.firstOrNull { it.userId == currentUserId }?.roleEnum()
+            val myRole = when {
+                activeRoom?.hostId == currentUserId -> ParticipantRole.HOST
+                activeCaps.isStaff -> ParticipantRole.SPEAKER
+                rawRole != null -> rawRole
+                activeRoom?.moderatorIds?.contains(currentUserId) == true -> ParticipantRole.MODERATOR
+                else -> ParticipantRole.SPEAKER
+            }
+            val senderName = activeProfile?.effectiveDisplayName()?.ifBlank { "Member" } ?: "Member"
+            val displayedTier = activeProfile?.displayedStaffTier(activeCaps.tier) ?: activeCaps.tier
+            val clipText = "🎤 Voice note (${formatVoiceDuration(recorded.durationSec)})"
+            repository.sendMessage(
+                roomId = roomId,
+                senderName = senderName,
+                senderRole = myRole,
+                senderTier = activeCaps.tier,
+                text = clipText,
+                messageType = MessageType.TEXT,
+                flaggedByAutoMod = false,
+                displayedSenderTier = displayedTier,
+                audioBase64 = recorded.audioBase64,
+                audioDurationSec = recorded.durationSec
+            )
+        }
+    }
+
     fun setCameraLive(active: Boolean) {
         val room = (roomState.value as? UiState.Success)?.data
         val caps = _staffCapabilities.value

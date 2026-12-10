@@ -103,6 +103,7 @@ class PrivateCallForegroundService : Service() {
     private var bannerTitleView: TextView? = null
     private var bannerLiveBadge: TextView? = null
     private var bannerSubtitleView: TextView? = null
+    private var bannerOpenPttBtn: TextView? = null
     private var bannerAddUserBtn: ImageView? = null
     private var bannerSpeakerBtn: ImageView? = null
     private var bannerMuteBtn: ImageView? = null
@@ -249,6 +250,25 @@ class PrivateCallForegroundService : Service() {
                         removeFloatingBannerOverlay()
                     }
                     syncOverlaysNow()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_FORCE_SHOW_FLOATING_PTT -> {
+                runCatching {
+                    overlayDismissedByUserForBackgroundCycle = false
+                    if (threadId.isNotBlank()) {
+                        currentThreadId = threadId
+                        currentThreadIdFlow.value = threadId
+                    }
+                    if (peerName.isNotBlank()) {
+                        currentPeerName = peerName
+                    }
+                    isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
+                    syncOverlaysNow()
+                    if (LivePttSessionManager.isAppInBackground.value && !isDeviceLockedOrOffFlow.value) {
+                        showOrUpdateFloatingOverlay()
+                    }
                 }
                 return START_NOT_STICKY
             }
@@ -808,14 +828,27 @@ class PrivateCallForegroundService : Service() {
                 pttConnected || pttConnecting || callActive || camActive || liveKitActive ||
                     LivePttSessionManager.hasAnyActiveAudioOrVideoSession()
             }
+            val soloAlwaysPttReleaseFlow = combine(
+                LivePttSessionManager.isSoloInActivePttSession,
+                LivePttSessionManager.activeThreadId,
+                LivePttSessionManager.alwaysPttThreadIds
+            ) { isSolo, activeTid, alwaysIds ->
+                isSolo && !activeTid.isNullOrBlank() && activeTid in alwaysIds
+            }
+            val effectiveCaptureEligibleFlow = combine(
+                hasActiveSessionFlow,
+                soloAlwaysPttReleaseFlow
+            ) { hasActiveSession, soloAlwaysPttRelease ->
+                hasActiveSession && !soloAlwaysPttRelease
+            }
             combine(
                 LivePttSessionManager.isAppInBackground,
                 LivePttSessionManager.isVolumeDownPttEnabled,
-                hasActiveSessionFlow,
+                effectiveCaptureEligibleFlow,
                 LivePttSessionManager.isLockScreenVolumeAdjustActive,
                 isPttModeFlow
-            ) { inBackground, volumeDownEnabled, hasActiveSession, volumeAdjustActive, pttActive ->
-                inBackground && volumeDownEnabled && hasActiveSession && !volumeAdjustActive && pttActive
+            ) { inBackground, volumeDownEnabled, captureEligible, volumeAdjustActive, pttActive ->
+                inBackground && volumeDownEnabled && captureEligible && !volumeAdjustActive && pttActive
             }.collect { shouldCaptureVolumeDown ->
                 if (shouldCaptureVolumeDown) {
                     activateBackgroundVolumePttMonitor()
@@ -827,9 +860,12 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun ensureBackgroundVolumePttArmedForFloatingWindow() {
+        val soloAlwaysPttRelease = LivePttSessionManager.isSoloInActivePttSession.value &&
+            LivePttSessionManager.isThreadAlwaysPtt(LivePttSessionManager.activeThreadId.value)
         val shouldArm = isPttMode &&
             LivePttSessionManager.isAppInBackground.value &&
             DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
+            !soloAlwaysPttRelease &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
             LivePttSessionManager.hasAnyActiveAudioOrVideoSession()
         if (!shouldArm) return
@@ -1736,6 +1772,36 @@ class PrivateCallForegroundService : Service() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
+        // 0. Open Floating PTT button (opens floating PTT & disables Volume Down)
+        val openPttBtn = TextView(this).apply {
+            text = "PTT"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            contentDescription = "Open floating PTT button and disable Volume Down"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(0x3800D2FF)
+                setStroke(dp(1), 0xB800D2FF.toInt())
+            }
+            setOnClickListener {
+                triggerShortHaptic()
+                overlayDismissedByUserForBackgroundCycle = false
+                LivePttSessionManager.openFloatingPttAndDisableVolumeDown(this@PrivateCallForegroundService)
+            }
+        }
+        bannerOpenPttBtn = openPttBtn
+        root.addView(
+            openPttBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(30)
+            ).apply { marginStart = dp(4) }
+        )
+
         // 1. Add user to PTT session (+)
         val addUserBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_add_user)
@@ -2105,7 +2171,14 @@ class PrivateCallForegroundService : Service() {
             ) { listenOnly, peer, route, theme ->
                 arrayOf<Any?>(listenOnly, peer, route, theme)
             }
-            combine(streamA, streamB) { a, b ->
+            val soloAlwaysPttFlow = combine(
+                LivePttSessionManager.isSoloInActivePttSession,
+                LivePttSessionManager.activeThreadId,
+                LivePttSessionManager.alwaysPttThreadIds
+            ) { isSolo, activeTid, alwaysIds ->
+                isSolo && !activeTid.isNullOrBlank() && activeTid in alwaysIds
+            }
+            combine(streamA, streamB, soloAlwaysPttFlow) { a, b, isSoloAlwaysPtt ->
                 BannerVisualState(
                     transmitting = a[0] as Boolean,
                     remoteSpeaker = a[1] as String?,
@@ -2114,7 +2187,8 @@ class PrivateCallForegroundService : Service() {
                     listenOnly = b[0] as Boolean,
                     peerName = b[1] as String,
                     audioRoute = b[2] as AudioOutputRoute,
-                    pttTheme = b[3] as com.example.data.PttThemeStyle
+                    pttTheme = b[3] as com.example.data.PttThemeStyle,
+                    isSoloAlwaysPtt = isSoloAlwaysPtt
                 )
             }.collect { state ->
                 val density = resources.displayMetrics.density
@@ -2135,10 +2209,23 @@ class PrivateCallForegroundService : Service() {
                 bannerTitleView?.text = state.peerName.ifBlank { currentPeerName }.ifBlank { "PTT Live" }
                 bannerLiveBadge?.visibility = if (state.transmitting) View.VISIBLE else View.GONE
 
+                bannerOpenPttBtn?.apply {
+                    visibility = if (state.listenOnly) View.GONE else View.VISIBLE
+                    (background as? GradientDrawable)?.apply {
+                        val isFloatingOpen = !state.volumeDownEnabled
+                        setColor(if (isFloatingOpen) COLOR_INCOMING_BLUE else 0x3800D2FF)
+                        setStroke(
+                            (1f * density).toInt().coerceAtLeast(1),
+                            if (isFloatingOpen) 0x8CFFFFFF.toInt() else 0xB800D2FF.toInt()
+                        )
+                    }
+                }
+
                 bannerSubtitleView?.apply {
                     text = when {
                         state.transmitting -> "LIVE TRANSMITTING · Release to stop"
                         !state.remoteSpeaker.isNullOrBlank() -> "${state.remoteSpeaker} talking · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
+                        state.isSoloAlwaysPtt -> "Always PTT · Standby (alone) · Vol- released"
                         state.silent -> "Muted · Voice-to-Text only · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
                         state.listenOnly -> "Listening live · Tap to open"
                         !state.volumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
@@ -2193,7 +2280,8 @@ class PrivateCallForegroundService : Service() {
         val listenOnly: Boolean,
         val peerName: String,
         val audioRoute: AudioOutputRoute,
-        val pttTheme: com.example.data.PttThemeStyle
+        val pttTheme: com.example.data.PttThemeStyle,
+        val isSoloAlwaysPtt: Boolean = false
     )
 
     private fun removeFloatingBannerOverlay() {
@@ -2221,6 +2309,7 @@ class PrivateCallForegroundService : Service() {
         bannerTitleView = null
         bannerLiveBadge = null
         bannerSubtitleView = null
+        bannerOpenPttBtn = null
         bannerAddUserBtn = null
         bannerSpeakerBtn = null
         bannerMuteBtn = null
@@ -2720,12 +2809,9 @@ class PrivateCallForegroundService : Service() {
             setPadding(dp(4), 0, dp(2), 0)
             contentDescription = "Close floating push to talk button"
             setOnClickListener {
-                LivePttSessionManager.setTransmitting(this@PrivateCallForegroundService, false)
-                if (!LivePttSessionManager.isAppInBackground.value) {
-                    LivePttSessionManager.requestFloatingPttClosePrompt(currentThreadId, currentPeerName)
-                } else {
-                    showCloseConfirmOverlay()
-                }
+                triggerShortHaptic()
+                overlayDismissedByUserForBackgroundCycle = false
+                LivePttSessionManager.closeFloatingPttAndReenableVolumeDown(this@PrivateCallForegroundService)
             }
         }
         pillRow.addView(peerLabel)
@@ -3128,6 +3214,7 @@ class PrivateCallForegroundService : Service() {
         private const val ACTION_START_PTT = "com.example.media.ACTION_START_LIVE_PTT"
         private const val ACTION_TOGGLE_PTT = "com.example.media.ACTION_TOGGLE_LIVE_PTT"
         private const val ACTION_HIDE_FLOATING_PTT = "com.example.media.ACTION_HIDE_FLOATING_PTT"
+        private const val ACTION_FORCE_SHOW_FLOATING_PTT = "com.example.media.ACTION_FORCE_SHOW_FLOATING_PTT"
         private const val ACTION_REFRESH_OVERLAY_VISIBILITY = "com.example.media.ACTION_REFRESH_OVERLAY_VISIBILITY"
         private const val ACTION_REFRESH_WAKE_LOCK = "com.example.media.ACTION_REFRESH_WAKE_LOCK"
         private const val ACTION_END_CALL = "com.example.media.ACTION_END_PRIVATE_CALL"
@@ -3308,6 +3395,36 @@ class PrivateCallForegroundService : Service() {
                 dispatchServiceIntent(appContext, intent)
             } catch (err: Exception) {
                 Log.w(TAG, "Failed to start Live PTT foreground service", err)
+            }
+        }
+
+        fun forceShowFloatingPttOverlay(
+            context: Context,
+            threadId: String,
+            peerName: String,
+            isTransmitting: Boolean
+        ) {
+            val appContext = context.applicationContext
+            if (!isRunning) {
+                startPtt(
+                    context = appContext,
+                    threadId = threadId,
+                    peerName = peerName,
+                    isTransmitting = isTransmitting,
+                    showFloatingOverlay = true
+                )
+                return
+            }
+            try {
+                val intent = Intent(appContext, PrivateCallForegroundService::class.java).apply {
+                    action = ACTION_FORCE_SHOW_FLOATING_PTT
+                    putExtra(EXTRA_THREAD_ID, threadId)
+                    putExtra(EXTRA_PEER_NAME, peerName)
+                }
+                appContext.startService(intent)
+            } catch (err: Exception) {
+                Log.w(TAG, "Failed to force-show floating PTT overlay", err)
+                if (err is IllegalStateException) isRunning = false
             }
         }
 

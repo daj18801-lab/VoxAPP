@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardVoice
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -205,6 +207,183 @@ fun VolumeDownVttTargetPill(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact app-wide indicator & live recording pill shown when the user has pinned a DM
+ * for Volume Key Down Voice Notes OR is actively recording/sending a Volume Down voice note
+ * anywhere in the app.
+ */
+@Composable
+fun VolumeDownVoiceNoteTargetPill(
+    visible: Boolean,
+    peerName: String,
+    isRecording: Boolean,
+    isSending: Boolean,
+    elapsedSec: Int,
+    bottomPadding: Dp,
+    onOpenTargetDm: (() -> Unit)?,
+    onSendNow: () -> Unit,
+    onCancelRecording: () -> Unit,
+    onHideBanner: (() -> Unit)? = null,
+    onClearTarget: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val activeCapture = isRecording || isSending
+    val accent = when {
+        isRecording -> LiveCoral
+        isSending -> SafetyEmerald
+        else -> LiveCoral
+    }
+    val formattedTimer = remember(elapsedSec) {
+        val m = elapsedSec / 60
+        val s = elapsedSec % 60
+        "$m:${s.toString().padStart(2, '0')}"
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(start = 14.dp, end = 14.dp, bottom = bottomPadding)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.70f)),
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(enabled = !activeCapture && onOpenTargetDm != null) {
+                    onOpenTargetDm?.invoke()
+                }
+                .testTag(if (activeCapture) "global_vol_voice_note_recording_pill" else "global_vol_voice_note_target_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (activeCapture) 0.24f else 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = if (activeCapture) "Recording voice note" else "Volume Down Voice Notes target",
+                        tint = accent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = when {
+                            isSending -> "Sending Voice Note → $peerName..."
+                            isRecording -> "Recording $formattedTimer → $peerName"
+                            else -> "Vol- Voice Notes → $peerName"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = if (activeCapture) accent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            isSending -> "Uploading audio clip..."
+                            isRecording -> "Release Vol- or tap Send to deliver"
+                            else -> "Hold Vol Down anywhere to send voice note"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isRecording) {
+                    IconButton(
+                        onClick = onSendNow,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("global_vol_voice_note_send_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(SafetyEmerald),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Send,
+                                contentDescription = "Send voice note now",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onCancelRecording,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("global_vol_voice_note_cancel_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancel voice note",
+                            tint = LiveCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else if (!isSending) {
+                    if (onHideBanner != null) {
+                        IconButton(
+                            onClick = onHideBanner,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("global_vol_voice_note_hide_banner_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = "Hide Volume Down Voice Notes banner",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (onClearTarget != null) {
+                        IconButton(
+                            onClick = onClearTarget,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("global_vol_voice_note_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear Volume Down Voice Notes target",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

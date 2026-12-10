@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -160,7 +161,12 @@ internal data class LockScreenStageUiState(
     val isVoiceCallRinging: Boolean = false,
     val isVoiceCallConnecting: Boolean = false,
     val activeVoiceCallThreadId: String? = null,
-    val activeVoiceCallPeerName: String = ""
+    val activeVoiceCallPeerName: String = "",
+    val isRecordingVoiceNote: Boolean = false,
+    val isSendingVoiceNote: Boolean = false,
+    val voiceNoteElapsedSec: Int = 0,
+    val isVolumeDownVoiceNoteEnabled: Boolean = false,
+    val voiceNoteTargetName: String = ""
 )
 
 internal data class LockScreenStageActions(
@@ -177,6 +183,9 @@ internal data class LockScreenStageActions(
     val onSetPhoneVolumePercent: (Int) -> Unit,
     val onStartVoiceToTextReply: (LockScreenRecentDm) -> Unit,
     val onStopVoiceToTextReply: (Boolean) -> Unit,
+    val onStartVoiceNote: () -> Unit = {},
+    val onStopVoiceNote: () -> Unit = {},
+    val onCancelVoiceNote: () -> Unit = {},
     val onShowReadOnlyNotice: () -> Unit,
     val onSetControlsExpanded: (Boolean) -> Unit = {}
 )
@@ -442,6 +451,228 @@ internal fun LockScreenVoiceCallIconButton(
     }
 }
 
+/**
+ * Easily accessible Voice Notes pill button rendered directly on the lock screen stage.
+ * Supports both hold-to-record (hold >= 400ms & release to send) and quick tap-to-record
+ * (tap to start, tap again to stop & send) with a live duration timer and 1-tap Cancel button.
+ */
+@Composable
+internal fun LockScreenVoiceNoteActionPill(
+    context: Context,
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    modifier: Modifier = Modifier
+) {
+    val latestIsRecording by rememberUpdatedState(state.isRecordingVoiceNote)
+    val latestIsSending by rememberUpdatedState(state.isSendingVoiceNote)
+    val latestOnStart by rememberUpdatedState(actions.onStartVoiceNote)
+    val latestOnStop by rememberUpdatedState(actions.onStopVoiceNote)
+
+    val formattedTimer = remember(state.voiceNoteElapsedSec) {
+        val m = state.voiceNoteElapsedSec / 60
+        val s = state.voiceNoteElapsedSec % 60
+        "$m:${s.toString().padStart(2, '0')}"
+    }
+    val containerColor = when {
+        state.isRecordingVoiceNote -> Color(0xFFEF4444).copy(alpha = 0.34f)
+        state.isSendingVoiceNote -> Color(0xFF10B981).copy(alpha = 0.28f)
+        else -> Color(0xFFF97316).copy(alpha = 0.22f)
+    }
+    val borderColor = when {
+        state.isRecordingVoiceNote -> Color(0xFFF87171).copy(alpha = 0.92f)
+        state.isSendingVoiceNote -> Color(0xFF34D399).copy(alpha = 0.85f)
+        else -> Color(0xFFFB923C).copy(alpha = 0.78f)
+    }
+    val iconTint = when {
+        state.isRecordingVoiceNote -> Color(0xFFFCA5A5)
+        state.isSendingVoiceNote -> Color(0xFF6EE7B7)
+        else -> Color(0xFFFDBA74)
+    }
+    val targetShort = state.voiceNoteTargetName.trim().take(16)
+    val pillText = when {
+        state.isSendingVoiceNote -> "Sending Voice Note..."
+        state.isRecordingVoiceNote -> "Recording $formattedTimer · Tap to Send"
+        targetShort.isNotBlank() -> "Voice Note · $targetShort"
+        else -> "Voice Notes"
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .height(48.dp)
+                .clip(RoundedCornerShape(50))
+                .background(containerColor)
+                .border(1.25.dp, borderColor, RoundedCornerShape(50))
+                .testTag("lock_screen_voice_note_button")
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        if (latestIsSending) {
+                            awaitPttPointerRelease(down.id)
+                            return@awaitEachGesture
+                        }
+                        LivePttSessionManager.triggerPttHaptic(context)
+                        val downAtMs = SystemClock.elapsedRealtime()
+                        if (latestIsRecording) {
+                            latestOnStop()
+                            awaitPttPointerRelease(down.id)
+                        } else {
+                            latestOnStart()
+                            awaitPttPointerRelease(down.id)
+                            val heldMs = SystemClock.elapsedRealtime() - downAtMs
+                            if (heldMs >= 400L && latestIsRecording) {
+                                latestOnStop()
+                            }
+                        }
+                    }
+                }
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (state.isSendingVoiceNote) {
+                    CircularProgressIndicator(
+                        color = iconTint,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (state.isRecordingVoiceNote) Icons.AutoMirrored.Filled.Send else Icons.Filled.Mic,
+                        contentDescription = if (state.isRecordingVoiceNote) {
+                            "Stop and send voice note"
+                        } else {
+                            "Hold or tap to record a voice note"
+                        },
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = pillText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (state.isRecordingVoiceNote) {
+            Surface(
+                onClick = actions.onCancelVoiceNote,
+                shape = CircleShape,
+                color = Color(0xFFEF4444).copy(alpha = 0.28f),
+                border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.80f)),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("lock_screen_voice_note_cancel_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel voice note recording",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact 48dp Voice Notes icon button for lockscreen layout header bars.
+ */
+@Composable
+internal fun LockScreenVoiceNoteIconButton(
+    context: Context,
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    shape: Shape = CircleShape,
+    idleContainerColor: Color = Color(0xFFF97316).copy(alpha = 0.20f),
+    idleBorderColor: Color = Color(0xFFFB923C).copy(alpha = 0.65f),
+    modifier: Modifier = Modifier
+) {
+    val latestIsRecording by rememberUpdatedState(state.isRecordingVoiceNote)
+    val latestIsSending by rememberUpdatedState(state.isSendingVoiceNote)
+    val latestOnStart by rememberUpdatedState(actions.onStartVoiceNote)
+    val latestOnStop by rememberUpdatedState(actions.onStopVoiceNote)
+
+    val containerColor = when {
+        state.isRecordingVoiceNote -> Color(0xFFEF4444).copy(alpha = 0.34f)
+        state.isSendingVoiceNote -> Color(0xFF10B981).copy(alpha = 0.26f)
+        else -> idleContainerColor
+    }
+    val borderColor = when {
+        state.isRecordingVoiceNote -> Color(0xFFF87171).copy(alpha = 0.90f)
+        state.isSendingVoiceNote -> Color(0xFF34D399).copy(alpha = 0.82f)
+        else -> idleBorderColor
+    }
+    val tintColor = when {
+        state.isRecordingVoiceNote -> Color(0xFFFCA5A5)
+        state.isSendingVoiceNote -> Color(0xFF6EE7B7)
+        else -> Color(0xFFFDBA74)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(containerColor)
+            .border(1.dp, borderColor, shape)
+            .testTag("lock_screen_voice_note_icon_button")
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    if (latestIsSending) {
+                        awaitPttPointerRelease(down.id)
+                        return@awaitEachGesture
+                    }
+                    LivePttSessionManager.triggerPttHaptic(context)
+                    val downAtMs = SystemClock.elapsedRealtime()
+                    if (latestIsRecording) {
+                        latestOnStop()
+                        awaitPttPointerRelease(down.id)
+                    } else {
+                        latestOnStart()
+                        awaitPttPointerRelease(down.id)
+                        val heldMs = SystemClock.elapsedRealtime() - downAtMs
+                        if (heldMs >= 400L && latestIsRecording) {
+                            latestOnStop()
+                        }
+                    }
+                }
+            }
+    ) {
+        if (state.isSendingVoiceNote) {
+            CircularProgressIndicator(
+                color = tintColor,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Icon(
+                imageVector = if (state.isRecordingVoiceNote) Icons.AutoMirrored.Filled.Send else Icons.Filled.Mic,
+                contentDescription = if (state.isRecordingVoiceNote) "Stop and send voice note" else "Record voice note",
+                tint = tintColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
 @Composable
 internal fun CleanStudioGlassLockScreenStage(
     context: Context,
@@ -538,6 +769,14 @@ internal fun CleanStudioGlassLockScreenStage(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    LockScreenVoiceNoteIconButton(
+                        context = context,
+                        state = state,
+                        actions = actions,
+                        shape = CircleShape,
+                        idleContainerColor = Color(0xFFF97316).copy(alpha = 0.20f),
+                        idleBorderColor = Color(0xFFFB923C).copy(alpha = 0.65f)
+                    )
                     LockScreenVoiceCallIconButton(
                         state = state,
                         actions = actions,
@@ -950,6 +1189,15 @@ internal fun CleanStudioGlassLockScreenStage(
 
             Spacer(Modifier.height(6.dp))
 
+            LockScreenVoiceNoteActionPill(
+                context = context,
+                state = state,
+                actions = actions,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(6.dp))
+
             LockScreenControlsDrawer(
                 context = context,
                 state = state,
@@ -1032,6 +1280,14 @@ internal fun ExecutiveCompactLockScreenStage(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                LockScreenVoiceNoteIconButton(
+                    context = context,
+                    state = state,
+                    actions = actions,
+                    shape = RoundedCornerShape(12.dp),
+                    idleContainerColor = slateCardBg,
+                    idleBorderColor = Color(0xFFFB923C).copy(alpha = 0.65f)
+                )
                 LockScreenVoiceCallIconButton(
                     state = state,
                     actions = actions,
@@ -1632,6 +1888,7 @@ internal fun LockScreenControlsDrawer(
         state.isLoudspeakerEnabled,
         state.isPttSilentMode,
         state.isPttVoiceToTextEnabled,
+        state.isVolumeDownVoiceNoteEnabled,
         state.isDndEffectivelyOn,
         state.isBeepSilenced,
         state.isVolumeAdjustMode
@@ -1640,6 +1897,7 @@ internal fun LockScreenControlsDrawer(
             if (state.isLoudspeakerEnabled) add("Loud") else add("Earpiece")
             if (state.isPttSilentMode) add("Silent")
             if (state.isPttVoiceToTextEnabled) add("VTT")
+            if (state.isVolumeDownVoiceNoteEnabled) add("Vol- VN")
             if (state.isDndEffectivelyOn) add("DND")
             if (state.isBeepSilenced) add("No Beep")
             if (state.isVolumeAdjustMode) add("Vol")
@@ -1810,6 +2068,7 @@ internal fun LockScreenControlsOverlaySheet(
         state.isLoudspeakerEnabled,
         state.isPttSilentMode,
         state.isPttVoiceToTextEnabled,
+        state.isVolumeDownVoiceNoteEnabled,
         state.isDndEffectivelyOn,
         state.isBeepSilenced,
         state.isVolumeAdjustMode
@@ -1818,6 +2077,7 @@ internal fun LockScreenControlsOverlaySheet(
             if (state.isLoudspeakerEnabled) add("Loud") else add("Earpiece")
             if (state.isPttSilentMode) add("Silent")
             if (state.isPttVoiceToTextEnabled) add("VTT")
+            if (state.isVolumeDownVoiceNoteEnabled) add("Vol- VN")
             if (state.isDndEffectivelyOn) add("DND")
             if (state.isBeepSilenced) add("No Beep")
             if (state.isVolumeAdjustMode) add("Vol")
@@ -2184,6 +2444,26 @@ internal fun LockScreenControlsOverlaySheet(
                                             targetThreadId = state.effectivePttThreadId ?: state.recentDm?.threadId
                                         )
                                     }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LockScreenQuickControlButton(
+                                    title = if (state.isVolumeDownVoiceNoteEnabled) "Vol- Voice Note ON" else "Vol- Voice Note",
+                                    subtitle = if (state.isVolumeDownVoiceNoteEnabled) {
+                                        "Vol Down sends voice notes"
+                                    } else {
+                                        "Send voice notes with Vol-"
+                                    },
+                                    icon = Icons.Filled.Mic,
+                                    isActive = state.isVolumeDownVoiceNoteEnabled,
+                                    accentColor = Color(0xFFF97316),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("lock_screen_vol_voice_note_toggle_button"),
+                                    onClick = { LivePttSessionManager.toggleVolumeDownVoiceNote(context) }
                                 )
                             }
                             if (state.isVolumeDownPttEnabled) {

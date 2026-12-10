@@ -1414,9 +1414,18 @@ private fun AuthenticatedVoxStageApp(
     val pttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
     val pttThreadDndActiveForMe by LivePttSessionManager.threadDndActiveForMe.collectAsStateWithLifecycle()
     val pttVolumeDownEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
+    val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+    val isSoloInActivePttSession by LivePttSessionManager.isSoloInActivePttSession.collectAsStateWithLifecycle()
     val pttVolumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
     val pttVolumeDownVttTargetPeerName by LivePttSessionManager.volumeDownVttTargetPeerName.collectAsStateWithLifecycle()
     val pttVolVttBannerHidden by LivePttSessionManager.isVolVttBannerHidden.collectAsStateWithLifecycle()
+    val pttVolumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
+    val pttVolumeDownVoiceNoteTargetPeerName by LivePttSessionManager.volumeDownVoiceNoteTargetPeerName.collectAsStateWithLifecycle()
+    val pttVolVoiceNoteBannerHidden by LivePttSessionManager.isVolVoiceNoteBannerHidden.collectAsStateWithLifecycle()
+    val isRecordingVolVoiceNote by LivePttSessionManager.isRecordingVolVoiceNote.collectAsStateWithLifecycle()
+    val isSendingVolVoiceNote by LivePttSessionManager.isSendingVolVoiceNote.collectAsStateWithLifecycle()
+    val volVoiceNoteTargetLabel by LivePttSessionManager.volVoiceNoteTargetLabel.collectAsStateWithLifecycle()
+    val volVoiceNoteElapsedSec by LivePttSessionManager.volVoiceNoteElapsedSec.collectAsStateWithLifecycle()
     val pttIsVoiceToTextOnly by LivePttSessionManager.isVoiceToTextOnlyTransmitting.collectAsStateWithLifecycle()
     val isLockScreenOpen by LivePttSessionManager.isLockScreenOpen.collectAsStateWithLifecycle()
     val activeMinimizedRoom by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
@@ -1426,9 +1435,10 @@ private fun AuthenticatedVoxStageApp(
     val activePrivateCallSpeakerMuted by PrivateVoiceCallSessionManager.isSpeakerMuted.collectAsStateWithLifecycle()
     val activePrivateCallRemoteSpeaker by PrivateVoiceCallSessionManager.remoteActiveSpeakerName.collectAsStateWithLifecycle()
     val activePrivateCallRemoteMutedNames by PrivateVoiceCallSessionManager.remoteMutedParticipantNames.collectAsStateWithLifecycle()
-    LaunchedEffect(context) {
+    LaunchedEffect(context, currentUserId) {
         try {
             LivePttSessionManager.syncAudioPrefs(context)
+            LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
         } catch (e: Exception) {
             Log.e("MainActivity", "syncAudioPrefs failed", e)
         }
@@ -1464,6 +1474,24 @@ private fun AuthenticatedVoxStageApp(
     LaunchedEffect(nextPendingUserAlert?.id, nextPendingUserAlert?.updatedAt, activePopupAlert?.id) {
         if (activePopupAlert == null && nextPendingUserAlert != null) {
             activePopupAlert = nextPendingUserAlert
+            val bellAlertId = "user_alert_${nextPendingUserAlert.id}_${nextPendingUserAlert.updatedAt?.seconds ?: 0L}"
+            DirectMessageNotificationHelper.recordBellNotification(
+                context = context,
+                currentUserId = currentUserId,
+                event = com.example.notifications.PostActivityNotificationEvent(
+                    id = bellAlertId,
+                    postId = "",
+                    actorId = nextPendingUserAlert.senderId,
+                    actorName = nextPendingUserAlert.senderName.ifBlank { "VOX" },
+                    title = nextPendingUserAlert.title.ifBlank { "VOX Alert" },
+                    body = nextPendingUserAlert.message,
+                    badgeEmoji = "🔔",
+                    isPicture = false,
+                    timestampMillis = nextPendingUserAlert.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                ),
+                emitForegroundEvent = false
+            )
+            DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellAlertId))
             if (nextPendingUserAlert.severityEnum() != AlertSeverity.URGENT) {
                 val key = "${nextPendingUserAlert.id}_${nextPendingUserAlert.updatedAt?.seconds ?: 0L}"
                 DirectMessageNotificationPrefs.markNonUrgentAlertDismissed(context, currentUserId, key)
@@ -1492,6 +1520,24 @@ private fun AuthenticatedVoxStageApp(
     LaunchedEffect(activePopupAlert?.id, nextUnreadAppBroadcast?.id, activePopupBroadcast?.id) {
         if (activePopupAlert == null && activePopupBroadcast == null && nextUnreadAppBroadcast != null) {
             activePopupBroadcast = nextUnreadAppBroadcast
+            val bellBroadcastId = "app_broadcast_${nextUnreadAppBroadcast.id}"
+            DirectMessageNotificationHelper.recordBellNotification(
+                context = context,
+                currentUserId = currentUserId,
+                event = com.example.notifications.PostActivityNotificationEvent(
+                    id = bellBroadcastId,
+                    postId = "",
+                    actorId = nextUnreadAppBroadcast.senderId,
+                    actorName = nextUnreadAppBroadcast.senderName.ifBlank { "VOX Announcement" },
+                    title = nextUnreadAppBroadcast.title.ifBlank { "VOX Broadcast" },
+                    body = nextUnreadAppBroadcast.message,
+                    badgeEmoji = "📣",
+                    isPicture = false,
+                    timestampMillis = nextUnreadAppBroadcast.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                ),
+                emitForegroundEvent = false
+            )
+            DirectMessageNotificationHelper.markBellNotificationsSeen(context, currentUserId, listOf(bellBroadcastId))
             if (nextUnreadAppBroadcast.severityEnum() != AlertSeverity.URGENT) {
                 DirectMessageNotificationPrefs.markBroadcastDismissed(context, currentUserId, nextUnreadAppBroadcast.id)
                 dismissedBroadcastIds = dismissedBroadcastIds + nextUnreadAppBroadcast.id
@@ -2376,6 +2422,7 @@ private fun AuthenticatedVoxStageApp(
         currentUserId,
         pendingDisablePttThreadIds,
         userOptedInPttThreadIds,
+        alwaysPttThreadIds,
         isAllPttPausedForVoiceCall,
         isAnyPrivateVoiceCallActive,
         isClearingOnLogin
@@ -2415,7 +2462,9 @@ private fun AuthenticatedVoxStageApp(
                     !thread.hasAnyBlock() &&
                     !thread.isUserKicked(currentUserId) &&
                     thread.isPttEnabledFor(currentUserId) &&
-                    (thread.hasAnyLiveAudioListenerOtherThan(currentUserId) || thread.isOtherPttEnabled(currentUserId)) &&
+                    (thread.hasAnyLiveAudioListenerOtherThan(currentUserId) ||
+                        thread.isOtherPttEnabled(currentUserId) ||
+                        thread.id in alwaysPttThreadIds) &&
                     !thread.isPttVoiceToTextEnabledFor(currentUserId)
             }
         } else {
@@ -2495,6 +2544,135 @@ private fun AuthenticatedVoxStageApp(
             !LivePttSessionManager.isSpeechCaptureActive()
         ) {
             LivePttSessionManager.disconnect(context)
+        }
+    }
+
+    var pendingAlwaysPttConflictPrompt by remember(currentUserId) {
+        mutableStateOf<AlwaysPttConflictPrompt?>(null)
+    }
+    val previousOtherPttUidsByThread = remember(currentUserId) {
+        mutableMapOf<String, Set<String>>()
+    }
+    val handledAlwaysPttThreadIds = remember(currentUserId) {
+        mutableSetOf<String>()
+    }
+
+    LaunchedEffect(
+        directThreadsState,
+        alwaysPttThreadIds,
+        userOptedInPttThreadIds,
+        pendingDisablePttThreadIds,
+        currentUserId,
+        isSuspendedNow,
+        isCompanySubAccountLockedOut,
+        isSubPttBlocked,
+        isClearingOnLogin,
+        isDndActive,
+        userProfile,
+        staffCapabilities.isAdmin
+    ) {
+        if (isClearingOnLogin || currentUserId.isBlank()) {
+            return@LaunchedEffect
+        }
+        val threads = (directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (threads.isNotEmpty()) {
+            LivePttSessionManager.pruneAlwaysPttThreadsForUser(
+                context = context,
+                userId = currentUserId,
+                validThreadIds = threads.map { it.id }.toSet()
+            )
+        }
+        var triggeredCandidate: DirectThread? = null
+        var triggeredByUid = ""
+        for (thread in threads) {
+            val otherPttUids = thread.pttEnabledUserIds
+                .filter { it.isNotBlank() && it != currentUserId }
+                .toSet()
+            val prevOtherUids = previousOtherPttUidsByThread[thread.id].orEmpty()
+            val newlyJoinedOtherUids = otherPttUids - prevOtherUids
+            previousOtherPttUidsByThread[thread.id] = otherPttUids
+
+            if (otherPttUids.isEmpty()) {
+                handledAlwaysPttThreadIds.remove(thread.id)
+                if (pendingAlwaysPttConflictPrompt?.thread?.id == thread.id) {
+                    pendingAlwaysPttConflictPrompt = null
+                }
+                continue
+            }
+
+            if (thread.id !in alwaysPttThreadIds) continue
+            if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) continue
+            if (thread.isGroup && (
+                    thread.isMutedInGroup(currentUserId) ||
+                        thread.isBannedInGroup(currentUserId) ||
+                        thread.isBouncedInGroup(currentUserId) ||
+                        thread.groupDisabled
+                    )
+            ) {
+                continue
+            }
+            if (thread.id in pendingDisablePttThreadIds) continue
+
+            val alreadyConnectedHere = (thread.id in userOptedInPttThreadIds && thread.isPttEnabledFor(currentUserId)) ||
+                LivePttSessionManager.isThreadActiveOrConnected(thread.id)
+            if (alreadyConnectedHere) {
+                handledAlwaysPttThreadIds.add(thread.id)
+                continue
+            }
+
+            val shouldTrigger = (thread.id !in handledAlwaysPttThreadIds) || newlyJoinedOtherUids.isNotEmpty()
+            if (shouldTrigger && triggeredCandidate == null) {
+                triggeredCandidate = thread
+                triggeredByUid = (newlyJoinedOtherUids.firstOrNull() ?: otherPttUids.firstOrNull()).orEmpty()
+            }
+        }
+
+        val candidate = triggeredCandidate ?: return@LaunchedEffect
+        if (isSuspendedNow || isCompanySubAccountLockedOut || isDndActive) return@LaunchedEffect
+        val micBlocked = (!staffCapabilities.isAdmin && userProfile?.disableMic == true) || isSubPttBlocked
+        if (micBlocked) return@LaunchedEffect
+        if (!com.example.media.UsageQuotaManager.canUsePttLive().first) return@LaunchedEffect
+
+        handledAlwaysPttThreadIds.add(candidate.id)
+
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val threadTitle = candidate.displayTitle(currentUserId).ifBlank { "Private Chat" }
+        if (!hasMicPermission) {
+            scope.launch {
+                snackbarHostState.showTopMessage(
+                    "$threadTitle went PTT Live — grant Microphone permission to auto-connect Always PTT."
+                )
+            }
+            return@LaunchedEffect
+        }
+
+        val triggerUserName = candidate.participantNamesById[triggeredByUid]?.takeIf { it.isNotBlank() }
+            ?: if (!candidate.isGroup) candidate.otherName(currentUserId).ifBlank { threadTitle } else "Someone"
+
+        val conflictSessionLabel = LivePttSessionManager.detectActiveSessionConflictForAlwaysPtt(
+            targetThreadId = candidate.id,
+            currentUserId = currentUserId,
+            allThreads = threads
+        )
+        if (conflictSessionLabel != null) {
+            pendingAlwaysPttConflictPrompt = AlwaysPttConflictPrompt(
+                thread = candidate,
+                triggerUserName = triggerUserName,
+                threadTitle = threadTitle,
+                currentSessionLabel = conflictSessionLabel
+            )
+        } else {
+            LivePttSessionManager.clearVolumeDownVttTarget()
+            LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
+            mainViewModel.connectPttForDirectThread(
+                context = context,
+                thread = candidate,
+                bypassSingleSessionCheck = false,
+                customConnectedMessage = "Always PTT auto-connected with $threadTitle"
+            )
         }
     }
 
@@ -4387,6 +4565,9 @@ private fun AuthenticatedVoxStageApp(
                                                  navigateForward("dm/$targetThreadId")
                                              } else if (targetRoomId.isNotBlank()) {
                                                  navigateForward("room/$targetRoomId", replaceRoom = true)
+                                             } else if ((event.id.startsWith("reel_like_") || event.id.startsWith("reel_comment_")) && postId.isNotBlank()) {
+                                                 pendingOpenReelId = postId
+                                                 navigateToTopTab(ROUTE_REELS)
                                              } else if ((event.isFollower || event.id.startsWith("new_follower_")) && event.actorId.isNotBlank()) {
                                                  navigateForward("user/${event.actorId}")
                                              } else if (postId.isBlank()) {
@@ -5305,10 +5486,21 @@ private fun AuthenticatedVoxStageApp(
                                             displayName = initialDisplayName.ifBlank { "Studio Host" }
                                         )
                                         val myAllDirectThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
+                                        val matchedDmThread = myAllDirectThreads.firstOrNull { it.id == threadId }
+                                        val initialOtherPhotoBase64 = if (
+                                            matchedDmThread != null &&
+                                            !matchedDmThread.isGroup &&
+                                            !matchedDmThread.voxOfficial
+                                        ) {
+                                            directoryPhotoByUid[matchedDmThread.otherUserId(currentUserId)].orEmpty()
+                                        } else {
+                                            ""
+                                        }
                                         DirectChatScreen(
                                             viewModel = dmViewModel,
                                             userProfile = activeProfile,
                                             myStaffTier = staffCapabilities.tier,
+                                            otherPhotoBase64 = initialOtherPhotoBase64,
                                             directoryEntries = directoryEntries,
                                             friendships = friendships,
                                             allDirectThreads = myAllDirectThreads,
@@ -6137,6 +6329,8 @@ private fun AuthenticatedVoxStageApp(
                     pttSilentMode,
                     pttThreadDndActiveForMe,
                     pttVolumeDownEnabled,
+                    alwaysPttThreadIds,
+                    isSoloInActivePttSession,
                     pttActiveSessions,
                     allDirectThreads,
                     currentUserId
@@ -6236,12 +6430,14 @@ private fun AuthenticatedVoxStageApp(
                                     !it.isPrimary && !it.remoteSpeakerName.isNullOrBlank()
                                 }
                                 val multiPttCount = pttActiveSessions.size
+                                val isSoloAlwaysPtt = pttTid in alwaysPttThreadIds && isSoloInActivePttSession
                                 val subtitle = when {
                                     pttIsTransmitting -> "LIVE TRANSMITTING · Release to stop"
                                     !pttRemoteSpeakerName.isNullOrBlank() ->
                                         "$pttRemoteSpeakerName talking · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
                                     secondarySpeakingSession != null ->
                                         "${secondarySpeakingSession.remoteSpeakerName} talking (${secondarySpeakingSession.peerName})"
+                                    isSoloAlwaysPtt -> "Always PTT · Standby (alone) · Vol- released"
                                     effectivePttMuted ->
                                         "Muted · Voice-to-Text only · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
                                     pttIsListenOnly -> "Listening live · Tap to open"
@@ -6394,6 +6590,14 @@ private fun AuthenticatedVoxStageApp(
                             snackbarHostState.showTopMessage("Audio output: $routeLabel")
                         }
                     },
+                    showOpenFloatingPttButton = persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE &&
+                        !pttIsListenOnly,
+                    isFloatingPttOpen = !pttVolumeDownEnabled &&
+                        pttFloatingEnabled &&
+                        pttFloatingDockedThreadId != pttActiveThreadId,
+                    onOpenFloatingPtt = {
+                        LivePttSessionManager.openFloatingPttAndDisableVolumeDown(context)
+                    },
                     onAddUser = when (persistentPillState?.kind) {
                         ActiveSessionPillKind.PTT_LIVE -> {
                             {
@@ -6487,16 +6691,35 @@ private fun AuthenticatedVoxStageApp(
                     }
                 }
 
+                LaunchedEffect(currentUserId) {
+                    LivePttSessionManager.voiceNoteSentEvents.collect { (targetLabel, durationSec) ->
+                        val m = durationSec / 60
+                        val s = durationSec % 60
+                        val durStr = "$m:${s.toString().padStart(2, '0')}"
+                        snackbarHostState.showTopMessage("Voice note ($durStr) sent to $targetLabel")
+                    }
+                }
+                LaunchedEffect(currentUserId) {
+                    LivePttSessionManager.voiceNoteErrorEvents.collect { errMsg ->
+                        if (errMsg.isNotBlank()) {
+                            snackbarHostState.showTopMessage(errMsg)
+                        }
+                    }
+                }
+
                 val isAnyLiveVoiceOrPttForVttPill = isAnyPrivateVoiceCallActive ||
                     isAnyPrivateCamActive ||
                     isAnyPrivateSessionConnected ||
                     pttIsConnected ||
                     pttIsConnecting ||
                     userOptedInPttThreadIds.isNotEmpty() ||
-                    LivePttSessionManager.hasActiveLivePttSession()
+                    LivePttSessionManager.hasActiveLivePttSession() ||
+                    LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
                 LaunchedEffect(isAnyLiveVoiceOrPttForVttPill) {
                     if (isAnyLiveVoiceOrPttForVttPill) {
                         LivePttSessionManager.clearVolumeDownVttTarget()
+                        LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
+                        LivePttSessionManager.cancelVolumeDownVoiceNote()
                     }
                 }
                 val activePinnedVttTid = if (!isAnyLiveVoiceOrPttForVttPill) {
@@ -6575,33 +6798,232 @@ private fun AuthenticatedVoxStageApp(
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
 
+                val activePinnedVoiceNoteTid = if (!isAnyLiveVoiceOrPttForVttPill) {
+                    pttVolumeDownVoiceNoteTargetThreadId?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val isActivelyCapturingVolVoiceNote = !isAnyLiveVoiceOrPttForVttPill &&
+                    (isRecordingVolVoiceNote || isSendingVolVoiceNote)
+                val pillVoiceNoteMatchedThread = remember(activePinnedVoiceNoteTid, allDirectThreads) {
+                    if (activePinnedVoiceNoteTid.isNullOrBlank()) null else allDirectThreads.firstOrNull { it.id == activePinnedVoiceNoteTid }
+                }
+                val pillVoiceNotePeerLabel = remember(
+                    isActivelyCapturingVolVoiceNote,
+                    volVoiceNoteTargetLabel,
+                    pillVoiceNoteMatchedThread,
+                    pttVolumeDownVoiceNoteTargetPeerName,
+                    currentUserId
+                ) {
+                    if (isActivelyCapturingVolVoiceNote && volVoiceNoteTargetLabel.isNotBlank()) {
+                        volVoiceNoteTargetLabel
+                    } else {
+                        pillVoiceNoteMatchedThread?.let { t ->
+                            if (t.isGroup) t.displayTitle(currentUserId)
+                            else com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+                                context = context,
+                                friendUserId = t.otherUserId(currentUserId),
+                                fallbackName = t.otherName(currentUserId).ifBlank { pttVolumeDownVoiceNoteTargetPeerName }
+                            )
+                        }?.ifBlank { null } ?: pttVolumeDownVoiceNoteTargetPeerName.ifBlank { "Private Chat" }
+                    }
+                }
+                val showGlobalVolVoiceNotePill = !isSuspendedNow &&
+                    !isReturningDeviceFlagged &&
+                    incomingVoiceCallThread == null &&
+                    !isLockScreenOpen &&
+                    persistentPillState == null &&
+                    (isActivelyCapturingVolVoiceNote ||
+                        (!activePinnedVoiceNoteTid.isNullOrBlank() &&
+                            currentViewedDmThreadId != activePinnedVoiceNoteTid &&
+                            !pttVolVoiceNoteBannerHidden))
+                com.example.ui.components.VolumeDownVoiceNoteTargetPill(
+                    visible = showGlobalVolVoiceNotePill,
+                    peerName = pillVoiceNotePeerLabel,
+                    isRecording = isRecordingVolVoiceNote,
+                    isSending = isSendingVolVoiceNote,
+                    elapsedSec = volVoiceNoteElapsedSec,
+                    bottomPadding = if (currentViewedDmThreadId == null && currentViewedRoomId == null) 84.dp else 72.dp,
+                    onOpenTargetDm = if (!activePinnedVoiceNoteTid.isNullOrBlank()) {
+                        {
+                            navController.navigate(dmRoute(activePinnedVoiceNoteTid)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    } else null,
+                    onSendNow = {
+                        LivePttSessionManager.stopAndSendVolumeDownVoiceNote(context)
+                    },
+                    onCancelRecording = {
+                        LivePttSessionManager.cancelVolumeDownVoiceNote()
+                    },
+                    onHideBanner = if (!activePinnedVoiceNoteTid.isNullOrBlank()) {
+                        {
+                            LivePttSessionManager.setVolVoiceNoteBannerHidden(context, true)
+                            android.widget.Toast.makeText(
+                                context,
+                                "Vol- Voice Notes banner hidden — Vol Down still sends voice notes to $pillVoiceNotePeerLabel (long-press DM to show)",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } else null,
+                    onClearTarget = if (!activePinnedVoiceNoteTid.isNullOrBlank()) {
+                        {
+                            LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
+                        }
+                    } else null,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+
                 var activeVolVttIncomingBanner by remember(currentUserId) {
                     mutableStateOf<com.example.notifications.VolVttIncomingDmBannerEvent?>(null)
                 }
+                val bannerVoicePlayer = remember(context) {
+                    com.example.media.VoiceNotePlayer(context.applicationContext)
+                }
+                DisposableEffect(bannerVoicePlayer) {
+                    onDispose { bannerVoicePlayer.release() }
+                }
+                val bannerPlaybackScope = rememberCoroutineScope()
+                val bannerPlayingVoiceId by bannerVoicePlayer.playingMessageId.collectAsStateWithLifecycle()
+                val bannerVoiceProgress by bannerVoicePlayer.progressFraction.collectAsStateWithLifecycle()
+                var isBannerVoiceNoteLoading by remember(currentUserId) { mutableStateOf(false) }
+                var pendingAutoPlayBannerMsgKey by remember(currentUserId) { mutableStateOf<String?>(null) }
+
+                fun startOrToggleBannerVoiceNote(event: com.example.notifications.VolVttIncomingDmBannerEvent) {
+                    val playId = event.voiceNoteMessageId.ifBlank { event.messageKey }
+                    if (bannerVoicePlayer.playingMessageId.value == playId) {
+                        bannerVoicePlayer.stop()
+                        pendingAutoPlayBannerMsgKey = null
+                        isBannerVoiceNoteLoading = false
+                        return
+                    }
+                    if (event.hasPlayableVoiceNote()) {
+                        isBannerVoiceNoteLoading = false
+                        pendingAutoPlayBannerMsgKey = null
+                        if (currentUserId.isNotBlank() && event.senderUserId != currentUserId) {
+                            com.example.media.PttReplayPrefs.markClipHeard(context, currentUserId, playId)
+                        }
+                        bannerVoicePlayer.togglePlay(
+                            messageId = playId,
+                            audioBase64 = event.voiceNoteAudioBase64,
+                            scope = bannerPlaybackScope,
+                            onError = { err ->
+                                android.widget.Toast.makeText(
+                                    context,
+                                    err,
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    } else {
+                        isBannerVoiceNoteLoading = true
+                        pendingAutoPlayBannerMsgKey = event.messageKey
+                        DirectMessageNotificationHelper.fetchLatestVoiceNoteForBanner(
+                            context = context,
+                            threadId = event.threadId,
+                            expectedSenderId = event.senderUserId
+                        ) { msgId, audioB64, durSec ->
+                            isBannerVoiceNoteLoading = false
+                            val currentBanner = activeVolVttIncomingBanner
+                            if (currentBanner == null || currentBanner.messageKey != event.messageKey) {
+                                pendingAutoPlayBannerMsgKey = null
+                                return@fetchLatestVoiceNoteForBanner
+                            }
+                            if (audioB64.isNotBlank()) {
+                                val resolvedId = msgId.ifBlank { currentBanner.messageKey }
+                                val enriched = currentBanner.copy(
+                                    isVoiceNoteMessage = true,
+                                    voiceNoteMessageId = resolvedId,
+                                    voiceNoteAudioBase64 = audioB64,
+                                    voiceNoteDurationSec = if (durSec > 0L) durSec else currentBanner.voiceNoteDurationSec
+                                )
+                                activeVolVttIncomingBanner = enriched
+                                if (pendingAutoPlayBannerMsgKey == enriched.messageKey) {
+                                    pendingAutoPlayBannerMsgKey = null
+                                    if (currentUserId.isNotBlank() && enriched.senderUserId != currentUserId) {
+                                        com.example.media.PttReplayPrefs.markClipHeard(context, currentUserId, resolvedId)
+                                    }
+                                    bannerVoicePlayer.togglePlay(
+                                        messageId = resolvedId,
+                                        audioBase64 = audioB64,
+                                        scope = bannerPlaybackScope,
+                                        onError = { err ->
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                err,
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    )
+                                }
+                            } else {
+                                pendingAutoPlayBannerMsgKey = null
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Voice note audio unavailable — tap banner to open DM",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                }
+
                 val latestLiveVoiceOrPttForBanner by rememberUpdatedState(isAnyLiveVoiceOrPttForVttPill)
                 val latestPinnedVttTidForBanner by rememberUpdatedState(activePinnedVttTid)
+                val latestPinnedVoiceNoteTidForBanner by rememberUpdatedState(activePinnedVoiceNoteTid)
                 val latestLockScreenOpenForBanner by rememberUpdatedState(isLockScreenOpen)
                 LaunchedEffect(currentUserId) {
                     DirectMessageNotificationHelper.volVttIncomingDmBannerEvents.collect { event ->
                         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                         val screenOnAndUnlocked = pm?.isInteractive != false && km?.isKeyguardLocked != true
+                        val matchesPinnedTarget =
+                            latestPinnedVttTidForBanner == event.threadId ||
+                                latestPinnedVoiceNoteTidForBanner == event.threadId
                         if (screenOnAndUnlocked &&
                             !latestLiveVoiceOrPttForBanner &&
                             !latestLockScreenOpenForBanner &&
-                            latestPinnedVttTidForBanner == event.threadId &&
+                            matchesPinnedTarget &&
                             latestViewedDmForVttToast != event.threadId
                         ) {
+                            val previous = activeVolVttIncomingBanner
+                            val isSameMessageEnrichment = previous != null &&
+                                previous.messageKey == event.messageKey &&
+                                previous.threadId == event.threadId
+                            if (!isSameMessageEnrichment) {
+                                bannerVoicePlayer.stop()
+                                isBannerVoiceNoteLoading = false
+                                pendingAutoPlayBannerMsgKey = null
+                            }
                             activeVolVttIncomingBanner = event
+                            if (isSameMessageEnrichment &&
+                                event.hasPlayableVoiceNote() &&
+                                pendingAutoPlayBannerMsgKey == event.messageKey
+                            ) {
+                                startOrToggleBannerVoiceNote(event)
+                            }
                         }
                     }
                 }
+                val activeBannerPlayId = activeVolVttIncomingBanner?.let { b ->
+                    b.voiceNoteMessageId.ifBlank { b.messageKey }
+                }
+                val isBannerVoiceNotePlaying =
+                    !activeBannerPlayId.isNullOrBlank() && bannerPlayingVoiceId == activeBannerPlayId
                 LaunchedEffect(
                     activeVolVttIncomingBanner?.messageKey,
-                    activeVolVttIncomingBanner?.timestampMillis
+                    activeVolVttIncomingBanner?.timestampMillis,
+                    isBannerVoiceNotePlaying,
+                    isBannerVoiceNoteLoading
                 ) {
-                    if (activeVolVttIncomingBanner != null) {
+                    if (activeVolVttIncomingBanner != null &&
+                        !isBannerVoiceNotePlaying &&
+                        !isBannerVoiceNoteLoading
+                    ) {
                         delay(8_000L)
+                        bannerVoicePlayer.stop()
+                        pendingAutoPlayBannerMsgKey = null
                         activeVolVttIncomingBanner = null
                     }
                 }
@@ -6609,15 +7031,21 @@ private fun AuthenticatedVoxStageApp(
                     currentViewedDmThreadId,
                     isAnyLiveVoiceOrPttForVttPill,
                     activePinnedVttTid,
+                    activePinnedVoiceNoteTid,
                     isLockScreenOpen
                 ) {
                     val banner = activeVolVttIncomingBanner ?: return@LaunchedEffect
+                    val matchesPinnedTarget =
+                        (!activePinnedVttTid.isNullOrBlank() && activePinnedVttTid == banner.threadId) ||
+                            (!activePinnedVoiceNoteTid.isNullOrBlank() && activePinnedVoiceNoteTid == banner.threadId)
                     if (isAnyLiveVoiceOrPttForVttPill ||
                         isLockScreenOpen ||
-                        activePinnedVttTid.isNullOrBlank() ||
-                        activePinnedVttTid != banner.threadId ||
+                        !matchesPinnedTarget ||
                         currentViewedDmThreadId == banner.threadId
                     ) {
+                        bannerVoicePlayer.stop()
+                        isBannerVoiceNoteLoading = false
+                        pendingAutoPlayBannerMsgKey = null
                         activeVolVttIncomingBanner = null
                     }
                 }
@@ -6654,8 +7082,7 @@ private fun AuthenticatedVoxStageApp(
                             }
                         },
                         onDismiss = {
-                            LivePttSessionManager.setTransmitting(context, false)
-                            LivePttSessionManager.requestFloatingPttClosePrompt(activeTid, pttPeerName)
+                            LivePttSessionManager.closeFloatingPttAndReenableVolumeDown(context)
                         },
                         pttTheme = pttActiveTheme,
                         modifier = Modifier.align(Alignment.BottomEnd)
@@ -6861,6 +7288,121 @@ private fun AuthenticatedVoxStageApp(
                                 modifier = Modifier.testTag("floating_ptt_confirm_keep_button")
                             ) {
                                 Text("No, Keep Open")
+                            }
+                        }
+                    )
+                }
+
+                // Always PTT Session Conflict Confirmation Dialog (when user is already in a PTT, Voice Call, or Video session)
+                val alwaysPttConflict = pendingAlwaysPttConflictPrompt
+                if (alwaysPttConflict != null) {
+                    AlertDialog(
+                        onDismissRequest = { pendingAlwaysPttConflictPrompt = null },
+                        modifier = Modifier.testTag("always_ptt_session_conflict_dialog"),
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = SafetyEmerald,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        },
+                        title = { Text("Always PTT · Switch Session?") },
+                        text = {
+                            val intro = if (alwaysPttConflict.thread.isGroup) {
+                                "${alwaysPttConflict.triggerUserName} in ${alwaysPttConflict.threadTitle} just hit PTT Live."
+                            } else {
+                                "${alwaysPttConflict.threadTitle} just hit PTT Live."
+                            }
+                            Text(
+                                text = "$intro You are currently in ${alwaysPttConflict.currentSessionLabel}. Do you want to end your current session first and connect to ${alwaysPttConflict.threadTitle}?",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    pendingAlwaysPttConflictPrompt = null
+                                    // 1. End any active voice / DM video call
+                                    val activeCallTid = PrivateVoiceCallSessionManager.activeThreadId.value
+                                    if (PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+                                        PrivateVoiceCallSessionManager.isConnecting.value ||
+                                        PrivateVoiceCallSessionManager.isCamActive.value ||
+                                        !activeCallTid.isNullOrBlank()
+                                    ) {
+                                        CallRingtoneEngine.stopAll()
+                                        if (!activeCallTid.isNullOrBlank()) {
+                                            GlobalFloatingVideoManager.clearFloatingStateOnly(activeCallTid)
+                                            val matchedCallThread = allDirectThreads.firstOrNull { it.id == activeCallTid }
+                                            if (matchedCallThread != null && !matchedCallThread.voxOfficial) {
+                                                mainViewModel.endVoiceCallSignal(
+                                                    thread = matchedCallThread,
+                                                    forceEndSession = !matchedCallThread.isGroup
+                                                )
+                                            }
+                                        }
+                                        PrivateVoiceCallSessionManager.endAnyActiveCall(context)
+                                    }
+                                    // 2. End any floating video session
+                                    if (GlobalFloatingVideoManager.activeSession.value != null) {
+                                        val resolvedVisibleRoute = when (currentRoute) {
+                                            ROUTE_ROOM -> backStackEntry?.arguments?.getString("roomId")?.let { "room/$it" } ?: currentRoute
+                                            ROUTE_DM -> backStackEntry?.arguments?.getString("threadId")?.let { "dm/$it" } ?: currentRoute
+                                            else -> currentRoute
+                                        }
+                                        GlobalFloatingVideoManager.closeFloatingAndEndFeed(
+                                            context = context,
+                                            repository = activeSessionRepo,
+                                            currentlyVisibleRoute = resolvedVisibleRoute
+                                        )
+                                    }
+                                    // 3. End any minimized or foreground live chat room session
+                                    if (ActiveRoomSessionManager.activeSession.value != null) {
+                                        ActiveRoomSessionManager.leaveMinimizedRoom(context, activeSessionRepo)
+                                    }
+                                    ActiveRoomSessionManager.setForegroundRoomCamActive(false)
+                                    ActiveRoomSessionManager.setForegroundRoomViewingLiveVideo(false)
+                                    if (currentRoute == ROUTE_ROOM) {
+                                        navController.popBackStack()
+                                    }
+                                    // 4. End any other active PTT session
+                                    val otherPttTid = LivePttSessionManager.activeThreadId.value
+                                    if (!otherPttTid.isNullOrBlank() ||
+                                        LivePttSessionManager.hasAnotherActivePttSession(alwaysPttConflict.thread.id) ||
+                                        userOptedInPttThreadIds.any { it != alwaysPttConflict.thread.id }
+                                    ) {
+                                        LivePttSessionManager.endPttSessionAndDisableInThread(
+                                            context = context,
+                                            threadId = otherPttTid,
+                                            disconnectAllDmThreads = true,
+                                            notifyDmUsers = true
+                                        )
+                                    }
+                                    // 5. Connect Always PTT target thread
+                                    LivePttSessionManager.clearVolumeDownVttTarget()
+                                    LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
+                                    mainViewModel.connectPttForDirectThread(
+                                        context = context,
+                                        thread = alwaysPttConflict.thread,
+                                        bypassSingleSessionCheck = true,
+                                        customConnectedMessage = "Always PTT connected with ${alwaysPttConflict.threadTitle}"
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SafetyEmerald,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("always_ptt_conflict_confirm_end_button")
+                            ) {
+                                Text("Yes, End & Connect")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { pendingAlwaysPttConflictPrompt = null },
+                                modifier = Modifier.testTag("always_ptt_conflict_keep_current_button")
+                            ) {
+                                Text("Keep Current")
                             }
                         }
                     )
@@ -7745,7 +8287,16 @@ private fun AuthenticatedVoxStageApp(
                         activeVolVttIncomingBanner
                     } else null,
                     senderPhotoBase64 = volVttBannerSenderPhoto,
+                    isVoiceNotePlaying = isBannerVoiceNotePlaying,
+                    isVoiceNoteLoading = isBannerVoiceNoteLoading,
+                    voiceNoteProgress = if (isBannerVoiceNotePlaying) bannerVoiceProgress else 0f,
+                    onTogglePlayVoiceNote = { bannerEvent ->
+                        startOrToggleBannerVoiceNote(bannerEvent)
+                    },
                     onOpenDm = { tid ->
+                        bannerVoicePlayer.stop()
+                        isBannerVoiceNoteLoading = false
+                        pendingAutoPlayBannerMsgKey = null
                         activeVolVttIncomingBanner = null
                         DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
                         if (tid.isNotBlank()) {
@@ -7754,7 +8305,12 @@ private fun AuthenticatedVoxStageApp(
                             }
                         }
                     },
-                    onDismiss = { activeVolVttIncomingBanner = null },
+                    onDismiss = {
+                        bannerVoicePlayer.stop()
+                        isBannerVoiceNoteLoading = false
+                        pendingAutoPlayBannerMsgKey = null
+                        activeVolVttIncomingBanner = null
+                    },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
 
@@ -7914,4 +8470,12 @@ private fun CompactPhoneSideRail(
         }
     }
 }
+
+private data class AlwaysPttConflictPrompt(
+    val thread: DirectThread,
+    val triggerUserName: String,
+    val threadTitle: String,
+    val currentSessionLabel: String
+)
+
 

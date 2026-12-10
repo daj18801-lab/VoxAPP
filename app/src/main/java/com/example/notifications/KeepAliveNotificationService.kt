@@ -16,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -26,6 +27,7 @@ import com.example.VoxStageApplication
 import com.example.media.AppConnectionShutdownManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -38,14 +40,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Lightweight, Google Play-compliant `remoteMessaging` foreground service that prevents Android
- * Doze / App Standby from putting VOX's real-time notification listeners to sleep while the user
- * is signed in and has "Keep App Awake" enabled (default ON).
+ * Lightweight, Google Play-compliant `remoteMessaging` foreground service that prevents Android's
+ * Cached App Freezer, App Standby, and Doze from suspending VOX's real-time Firestore message
+ * listeners after ~10 minutes in the background.
  *
- * - Holds a bounded, periodically renewed [PowerManager.PARTIAL_WAKE_LOCK] + [WifiManager.WifiLock]
- *   so Firestore listeners keep receiving instant DMs, voice-call rings, group alerts, and friend alerts.
- * - Watches network transitions via [ConnectivityManager.NetworkCallback] and immediately refreshes
- *   listeners + checks for missed unread messages whenever connectivity recovers.
+ * - Runs in foreground with a silent `IMPORTANCE_MIN` channel so Android never freezes the process
+ *   or drops network sockets while the user is signed in and "Keep App Awake" is enabled.
+ * - Holds a bounded, periodically renewed [PowerManager.PARTIAL_WAKE_LOCK] + [WifiManager.WifiLock].
+ * - Runs a 60-second server-first heartbeat (`Source.SERVER`) and periodic background listener
+ *   rebind every 8 minutes so carrier / Wi-Fi NAT idle timeouts (5-10 min) never silently drop DMs.
+ * - Watches network transitions via [ConnectivityManager.NetworkCallback] and immediately reconnects
+ *   Firestore + checks for missed unread messages whenever connectivity recovers.
  * - Stops cleanly if the user signs out, disables Keep App Awake, or swipes VOX away from Recents.
  */
 class KeepAliveNotificationService : Service() {
@@ -60,6 +65,7 @@ class KeepAliveNotificationService : Service() {
     private var healthHeartbeatJob: Job? = null
     private var networkRecoveryJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastBackgroundForceRebindElapsedMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,35 +99,223 @@ class KeepAliveNotificationService : Service() {
             .setColor(0xFF0088FF.toInt())
             .setOngoing(true)
             .setSilent(true)
+            .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentTitle("VOX · Connected")
-            .setContentText("Keeping instant messages & alerts awake")
+            .setContentText("Listening for instant messages & alerts")
             .setContentIntent(openPendingIntent)
             .addAction(0, "Allow Sleep", pausePendingIntent)
             .build()
     }
 
-    private fun enterForegroundCompat(notification: android.app.Notification) {
-        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-        } else {
-            0
-        }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+    private fun enterForegroundCompat(notification: android.app.Notification): Boolean {
+        return runCatching {
+            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to enter foreground for KeepAliveNotificationService", err)
+        }.getOrDefault(false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Never keep a persistent "VOX · Connected" foreground notification in the shade.
-        // If Android launched this service via startForegroundService(), satisfy the contract
-        // briefly only if needed and immediately tear down.
-        if (intent?.action == ACTION_PAUSE_KEEP_AWAKE) {
-            DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false)
-            stop(applicationContext)
+        // Always satisfy Android's foreground service contract immediately before checking actions
+        // so startForegroundService() can never throw ForegroundServiceDidNotStartInTimeException.
+        val enteredForeground = enterForegroundCompat(buildKeepAliveNotification())
+        if (!enteredForeground) {
+            shutdownAndStop()
+            return START_NOT_STICKY
         }
-        shutdownAndStop()
-        return START_NOT_STICKY
+
+        val action = intent?.action
+        if (action == ACTION_PAUSE_KEEP_AWAKE) {
+            DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false)
+            shutdownAndStop()
+            return START_NOT_STICKY
+        }
+        if (action == ACTION_STOP) {
+            shutdownAndStop()
+            return START_NOT_STICKY
+        }
+
+        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+        val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(this)
+        if (uid.isNullOrBlank() || !keepAwakeOn) {
+            shutdownAndStop()
+            return START_NOT_STICKY
+        }
+
+        // Foreground service now owns all keep-awake locks and loops; tear down any fallback in-process loop.
+        stopFallbackProcessLoopsOnly(applicationContext)
+        isServiceForegroundActive = true
+        isRunning = true
+
+        runCatching {
+            VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
+            DirectMessageSyncWorker.schedule(applicationContext)
+            PresenceCoordinator.registerProcessReceiver(applicationContext)
+            PresenceCoordinator.ensureHeartbeatLoop(applicationContext)
+            PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
+        }.onFailure { err ->
+            Log.w(TAG, "Non-fatal startup hook error in KeepAliveNotificationService", err)
+        }
+
+        acquireOrRenewServiceLocks()
+        startServiceWakeLockRenewalLoop()
+        registerServiceNetworkRecoveryCallback()
+        startServiceHeartbeatLoop()
+
+        return START_STICKY
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireOrRenewServiceLocks() {
+        runCatching {
+            val pm = getSystemService(POWER_SERVICE) as? PowerManager
+            if (pm != null) {
+                val lock = partialWakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "VOX:KeepAliveFgsCpuLock"
+                ).apply {
+                    setReferenceCounted(false)
+                    partialWakeLock = this
+                }
+                lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to acquire foreground CPU wake lock", err)
+        }
+
+        runCatching {
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+            if (wm != null) {
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                val lock = wifiLock ?: wm.createWifiLock(mode, "VOX:KeepAliveFgsWifiLock").apply {
+                    setReferenceCounted(false)
+                    wifiLock = this
+                }
+                if (!lock.isHeld) {
+                    lock.acquire()
+                }
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to acquire foreground Wi-Fi lock", err)
+        }
+    }
+
+    private fun startServiceWakeLockRenewalLoop() {
+        if (wakeLockRenewJob?.isActive == true) return
+        wakeLockRenewJob = serviceScope.launch {
+            while (isActive) {
+                delay(WAKE_LOCK_RENEW_INTERVAL_MS)
+                try {
+                    val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
+                    if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext)) {
+                        shutdownAndStop()
+                        break
+                    }
+                    acquireOrRenewServiceLocks()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    Log.w(TAG, "Foreground wake lock renewal tick failed", err)
+                }
+            }
+        }
+    }
+
+    private fun startServiceHeartbeatLoop() {
+        if (healthHeartbeatJob?.isActive == true) return
+        lastBackgroundForceRebindElapsedMs = SystemClock.elapsedRealtime()
+        healthHeartbeatJob = serviceScope.launch {
+            while (isActive) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                try {
+                    val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
+                    if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext)) {
+                        shutdownAndStop()
+                        break
+                    }
+                    nudgeFirestoreNetwork(applicationContext)
+
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val isBackgrounded = !VoxStageNotificationState.isAppInForeground
+                    val shouldPeriodicRebind = isBackgrounded &&
+                        (nowElapsed - lastBackgroundForceRebindElapsedMs >= BACKGROUND_REBIND_INTERVAL_MS)
+                    if (shouldPeriodicRebind) {
+                        lastBackgroundForceRebindElapsedMs = nowElapsed
+                    }
+                    VoxStageApplication.ensureNotificationMonitorAlive(
+                        context = applicationContext,
+                        forceRebind = shouldPeriodicRebind
+                    )
+                    VoxStageApplication.checkMissedNotificationsNow(applicationContext)
+                    PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    Log.w(TAG, "Foreground notification heartbeat tick failed", err)
+                }
+            }
+        }
+    }
+
+    private fun registerServiceNetworkRecoveryCallback() {
+        if (networkCallback != null) return
+        runCatching {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scheduleServiceNetworkRecovery()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        scheduleServiceNetworkRecovery()
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register foreground network recovery callback", err)
+        }
+    }
+
+    private fun scheduleServiceNetworkRecovery() {
+        networkRecoveryJob?.cancel()
+        networkRecoveryJob = serviceScope.launch {
+            try {
+                delay(1_500L)
+                nudgeFirestoreNetwork(applicationContext)
+                lastBackgroundForceRebindElapsedMs = SystemClock.elapsedRealtime()
+                VoxStageApplication.ensureNotificationMonitorAlive(
+                    context = applicationContext,
+                    forceRebind = true
+                )
+                VoxStageApplication.checkMissedNotificationsNow(applicationContext)
+                PresenceCoordinator.evaluateAndSyncAsync(applicationContext, forceWrite = true)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                Log.w(TAG, "Foreground network recovery check failed", err)
+            }
+        }
     }
 
     override fun onTimeout(startId: Int) {
@@ -133,6 +327,8 @@ class KeepAliveNotificationService : Service() {
     }
 
     private fun shutdownAndStop() {
+        isServiceForegroundActive = false
+        isRunning = false
         unregisterNetworkRecoveryCallback()
         releaseLocks()
         runCatching {
@@ -182,6 +378,8 @@ class KeepAliveNotificationService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceForegroundActive = false
+        isRunning = false
         unregisterNetworkRecoveryCallback()
         releaseLocks()
         serviceScope.cancel()
@@ -192,9 +390,10 @@ class KeepAliveNotificationService : Service() {
         private const val TAG = "KeepAliveNotifService"
         private const val CHANNEL_ID = "vox_keep_alive_connection_v1"
         private const val NOTIFICATION_ID = 9301
-        private const val WAKE_LOCK_TIMEOUT_MS = 25L * 60L * 1000L // 25 min bounded timeout
-        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 15L * 60L * 1000L // Renew every 15 min
-        private const val HEARTBEAT_INTERVAL_MS = 90L * 1000L // Check notification & presence health every 90s
+        private const val WAKE_LOCK_TIMEOUT_MS = 20L * 60L * 1000L // 20 min bounded timeout
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 10L * 60L * 1000L // Renew every 10 min
+        private const val HEARTBEAT_INTERVAL_MS = 60L * 1000L // Server-first check every 60s
+        private const val BACKGROUND_REBIND_INTERVAL_MS = 8L * 60L * 1000L // Refresh stream before 10m NAT timeout
 
         const val ACTION_START = "com.example.notifications.ACTION_KEEP_ALIVE_START"
         const val ACTION_STOP = "com.example.notifications.ACTION_KEEP_ALIVE_STOP"
@@ -202,6 +401,10 @@ class KeepAliveNotificationService : Service() {
 
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        @Volatile
+        var isServiceForegroundActive: Boolean = false
             private set
 
         private val processExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -215,28 +418,44 @@ class KeepAliveNotificationService : Service() {
         private var processNetworkRecoveryJob: Job? = null
         private var processNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
-        fun ensureKeepAliveChannel(context: Context) {
-            // Cancel any leftover "VOX · Connected" notification from older sessions without
-            // posting a new persistent notification.
+        private fun nudgeFirestoreNetwork(appContext: Context) {
             runCatching {
-                val nm = context.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.cancel(NOTIFICATION_ID)
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                FirebaseFirestore.getInstance(databaseId).enableNetwork()
+            }
+        }
+
+        fun ensureKeepAliveChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            runCatching {
+                val nm = context.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                val existing = nm.getNotificationChannel(CHANNEL_ID)
+                if (existing == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        "Background Message Connection",
+                        NotificationManager.IMPORTANCE_MIN
+                    ).apply {
+                        description = "Keeps VOX connected in the background so message and call notifications always arrive."
+                        setShowBadge(false)
+                        enableVibration(false)
+                        enableLights(false)
+                        setSound(null, null)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_SECRET
+                    }
+                    nm.createNotificationChannel(channel)
+                }
             }
         }
 
         /**
-         * Runs lightweight in-process keep-awake, network recovery, and notification health loops
-         * without starting a persistent foreground notification ("VOX · Connected" stays hidden).
+         * Starts or keeps running the `remoteMessaging` foreground service whenever the user is
+         * signed in and "Keep App Awake" is enabled, so Android never freezes VOX after ~10 minutes
+         * in the background. Falls back safely to in-process keep-awake + WorkManager if invoked
+         * from a restricted background context on Android 12+.
          */
         fun syncWithPrefs(context: Context) {
             val appContext = context.applicationContext
-            // Ensure no legacy foreground service or "VOX · Connected" notification remains visible.
-            runCatching {
-                val nm = appContext.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.cancel(NOTIFICATION_ID)
-                appContext.stopService(Intent(appContext, KeepAliveNotificationService::class.java))
-            }
-
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
             val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)
             if (uid.isNullOrBlank() || !keepAwakeOn) {
@@ -244,30 +463,52 @@ class KeepAliveNotificationService : Service() {
                 return
             }
 
-            if (isRunning) {
-                acquireOrRenewProcessLocks(appContext)
-                return
-            }
-
-            isRunning = true
+            ensureKeepAliveChannel(appContext)
             runCatching {
                 VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = false)
                 DirectMessageSyncWorker.schedule(appContext)
                 PresenceCoordinator.registerProcessReceiver(appContext)
                 PresenceCoordinator.ensureHeartbeatLoop(appContext)
-                PresenceCoordinator.evaluateAndSyncAsync(appContext)
-            }.onFailure { err ->
-                Log.w(TAG, "Non-fatal startup hook error in silent keep-awake coordinator", err)
             }
 
+            if (isServiceForegroundActive) {
+                return
+            }
+
+            val pm = appContext.getSystemService(POWER_SERVICE) as? PowerManager
+            val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+            val canStartForegroundService = VoxStageNotificationState.isAppInForeground ||
+                batteryUnrestricted ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+
+            if (canStartForegroundService) {
+                val started = runCatching {
+                    val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
+                        action = ACTION_START
+                    }
+                    ContextCompat.startForegroundService(appContext, intent)
+                    true
+                }.onFailure { err ->
+                    Log.w(TAG, "Foreground keep-alive start deferred; using fallback loop until foregrounded", err)
+                }.getOrDefault(false)
+                if (started) {
+                    isRunning = true
+                    return
+                }
+            }
+
+            // Fallback while background-restricted on Android 12+: keep in-process loops + WorkManager active
+            // until the app next enters foreground and promotes KeepAliveNotificationService.
+            if (!isRunning) {
+                isRunning = true
+            }
             acquireOrRenewProcessLocks(appContext)
             startProcessWakeLockRenewalLoop(appContext)
             registerProcessNetworkRecoveryCallback(appContext)
             startProcessHeartbeatLoop(appContext)
         }
 
-        fun stop(context: Context) {
-            val appContext = context.applicationContext
+        private fun stopFallbackProcessLoopsOnly(appContext: Context) {
             processWakeLockRenewJob?.cancel()
             processWakeLockRenewJob = null
             processHeartbeatJob?.cancel()
@@ -290,6 +531,11 @@ class KeepAliveNotificationService : Service() {
                 processWifiLock?.let { if (it.isHeld) it.release() }
             }
             processWifiLock = null
+        }
+
+        fun stop(context: Context) {
+            val appContext = context.applicationContext
+            stopFallbackProcessLoopsOnly(appContext)
             runCatching {
                 val nm = appContext.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
                 nm?.cancel(NOTIFICATION_ID)
@@ -297,6 +543,7 @@ class KeepAliveNotificationService : Service() {
             }.onFailure { err ->
                 Log.w(TAG, "Unable to stop KeepAliveNotificationService", err)
             }
+            isServiceForegroundActive = false
             isRunning = false
         }
 
@@ -315,7 +562,7 @@ class KeepAliveNotificationService : Service() {
                     lock.acquire(WAKE_LOCK_TIMEOUT_MS)
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Unable to acquire silent keep-awake CPU wake lock", err)
+                Log.w(TAG, "Unable to acquire fallback keep-awake CPU wake lock", err)
             }
 
             runCatching {
@@ -336,14 +583,14 @@ class KeepAliveNotificationService : Service() {
                     }
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Unable to acquire silent keep-awake Wi-Fi lock", err)
+                Log.w(TAG, "Unable to acquire fallback keep-awake Wi-Fi lock", err)
             }
         }
 
         private fun startProcessWakeLockRenewalLoop(appContext: Context) {
             if (processWakeLockRenewJob?.isActive == true) return
             processWakeLockRenewJob = processScope.launch {
-                while (isActive) {
+                while (isActive && !isServiceForegroundActive) {
                     delay(WAKE_LOCK_RENEW_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
@@ -351,11 +598,12 @@ class KeepAliveNotificationService : Service() {
                             stop(appContext)
                             break
                         }
+                        if (isServiceForegroundActive) break
                         acquireOrRenewProcessLocks(appContext)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (err: Throwable) {
-                        Log.w(TAG, "Silent wake lock renewal tick failed", err)
+                        Log.w(TAG, "Fallback wake lock renewal tick failed", err)
                     }
                 }
             }
@@ -364,7 +612,7 @@ class KeepAliveNotificationService : Service() {
         private fun startProcessHeartbeatLoop(appContext: Context) {
             if (processHeartbeatJob?.isActive == true) return
             processHeartbeatJob = processScope.launch {
-                while (isActive) {
+                while (isActive && !isServiceForegroundActive) {
                     delay(HEARTBEAT_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
@@ -372,13 +620,15 @@ class KeepAliveNotificationService : Service() {
                             stop(appContext)
                             break
                         }
+                        if (isServiceForegroundActive) break
+                        nudgeFirestoreNetwork(appContext)
                         VoxStageApplication.ensureNotificationMonitorAlive(appContext, forceRebind = false)
                         VoxStageApplication.checkMissedNotificationsNow(appContext)
                         PresenceCoordinator.evaluateAndSyncAsync(appContext)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (err: Throwable) {
-                        Log.w(TAG, "Silent notification heartbeat tick failed", err)
+                        Log.w(TAG, "Fallback notification heartbeat tick failed", err)
                     }
                 }
             }
@@ -390,10 +640,12 @@ class KeepAliveNotificationService : Service() {
                 val cm = appContext.getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
                 val callback = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
+                        if (isServiceForegroundActive) return
                         processNetworkRecoveryJob?.cancel()
                         processNetworkRecoveryJob = processScope.launch {
                             try {
-                                delay(2_000L)
+                                delay(1_500L)
+                                nudgeFirestoreNetwork(appContext)
                                 VoxStageApplication.ensureNotificationMonitorAlive(
                                     context = appContext,
                                     forceRebind = true
@@ -403,7 +655,7 @@ class KeepAliveNotificationService : Service() {
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (err: Throwable) {
-                                Log.w(TAG, "Silent network recovery check failed", err)
+                                Log.w(TAG, "Fallback network recovery check failed", err)
                             }
                         }
                     }
@@ -414,7 +666,7 @@ class KeepAliveNotificationService : Service() {
                 cm.registerNetworkCallback(request, callback)
                 processNetworkCallback = callback
             }.onFailure { err ->
-                Log.w(TAG, "Unable to register silent network recovery callback", err)
+                Log.w(TAG, "Unable to register fallback network recovery callback", err)
             }
         }
     }

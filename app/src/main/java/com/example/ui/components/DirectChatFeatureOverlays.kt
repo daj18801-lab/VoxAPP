@@ -702,6 +702,7 @@ fun PriorityChirpPinnedInboxCard(
     onLongClick: (() -> Unit)? = null,
     isActiveVoiceOrPtt: Boolean = false,
     activeVoiceOrPttLabel: String? = null,
+    typingLabel: String? = null,
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
     onQuickReply: ((String) -> Unit)? = null,
@@ -807,13 +808,33 @@ fun PriorityChirpPinnedInboxCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = thread.lastPriorityChirpMessage.ifBlank { "Tap to jump in!" },
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!typingLabel.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SafetyEmerald,
+                            modifier = Modifier.testTag("priority_thread_typing_preview_${thread.id}")
+                        ) {
+                            Text(
+                                text = typingLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = thread.lastPriorityChirpMessage.ifBlank { "Tap to jump in!" },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (onTogglePin != null) {
                     IconButton(

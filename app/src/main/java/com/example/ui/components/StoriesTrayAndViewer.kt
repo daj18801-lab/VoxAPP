@@ -438,7 +438,7 @@ fun StoriesTrayRow(
 
             itemsIndexed(
                 items = storyGroups,
-                key = { _, g -> "story_group_${g.authorId}" }
+                key = { idx, g -> "story_group_${g.authorId}_$idx" }
             ) { index, group ->
                 if (group.authorId != currentUserId) {
                     val hasVideo = group.stories.any { it.isVideoStory() }

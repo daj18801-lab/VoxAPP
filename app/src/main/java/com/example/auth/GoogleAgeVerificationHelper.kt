@@ -280,7 +280,7 @@ suspend fun requestPlayAgeSignalsCheck(
                         GoogleAgeCheckOutcome.UnderageBlocked(
                             ageYears = ageUpper,
                             sourceLabel = "Google Play Age Signals",
-                            reason = "Google Play Age Signals indicates this account is under 18 (${ageLower ?: 0}–$ageUpper). Locked 18+ photos are unavailable."
+                            reason = "Google Play Age Signals indicates this account is under 18 (${ageLower ?: 0}–$ageUpper). 18+ features are unavailable."
                         )
                     }
                     else -> {

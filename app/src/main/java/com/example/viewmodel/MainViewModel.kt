@@ -1503,7 +1503,9 @@ class MainViewModel(
 
     fun connectPttForDirectThread(
         context: android.content.Context,
-        thread: DirectThread
+        thread: DirectThread,
+        bypassSingleSessionCheck: Boolean = false,
+        customConnectedMessage: String? = null
     ) {
         val profile = effectiveMyProfile()
         val isAdmin = staffCapabilities.value.isAdmin
@@ -1524,7 +1526,7 @@ class MainViewModel(
             _snackbarEvents.tryEmit("Only speakers selected by the Group DM Admin can use PTT in this group.")
             return
         }
-        if (!isStaffOrAdmin) {
+        if (!isStaffOrAdmin && !bypassSingleSessionCheck) {
             val activeElsewhere = (directThreadsState.value as? UiState.Success)?.data.orEmpty().firstOrNull { other ->
                 other.id != thread.id &&
                     !other.hasAnyBlock() &&
@@ -1567,7 +1569,7 @@ class MainViewModel(
                         myUserId = currentUserId,
                         myDisplayName = myName
                     )
-                    _snackbarEvents.tryEmit("Push-to-Talk connected for $title")
+                    _snackbarEvents.tryEmit(customConnectedMessage ?: "Push-to-Talk connected for $title")
                 } else {
                     _snackbarEvents.tryEmit("PTT enabled for $title — ready when they turn on PTT.")
                 }
@@ -2211,7 +2213,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.verifyUserAge18Plus(birthYear)
                 .onSuccess {
-                    _snackbarEvents.tryEmit("18+ age verified via $verificationSource! You can now lock and unlock 18+ photos.")
+                    _snackbarEvents.tryEmit("18+ age verified via $verificationSource!")
                     onVerified()
                 }
                 .onFailure { err ->

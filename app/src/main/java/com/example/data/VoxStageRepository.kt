@@ -1180,6 +1180,32 @@ class VoxStageRepository(
             val resolvedDirPhoto = if (hasActiveAdminDisguise) "" else safePhoto
             val existingTempNameColor = (existing.get("tempNameColorUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
             val existingTempVipBadge = (existing.get("tempVipBadgeUntilMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val existingDirName = existing.getString("displayName").orEmpty().trim()
+            val existingDirBio = existing.getString("bio").orEmpty().trim()
+            val existingPrevName = existing.getString("previousDisplayName").orEmpty().trim().take(40)
+            val existingNameChangedAt = (existing.get("displayNameChangedAtMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val existingPrevBio = existing.getString("previousBio").orEmpty().trim().take(200)
+            val existingBioChangedAt = (existing.get("bioChangedAtMillis") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val effectivePrevName = if (!hasActiveAdminDisguise && existing.exists() && existingDirName.isNotBlank() && resolvedDirName != existingDirName) {
+                existingDirName.take(40)
+            } else {
+                existingPrevName
+            }
+            val effectiveNameChangedAt = if (!hasActiveAdminDisguise && existing.exists() && existingDirName.isNotBlank() && resolvedDirName != existingDirName) {
+                nowMs
+            } else {
+                existingNameChangedAt
+            }
+            val effectivePrevBio = if (!hasActiveAdminDisguise && existing.exists() && resolvedDirBio != existingDirBio) {
+                existingDirBio.take(200)
+            } else {
+                existingPrevBio
+            }
+            val effectiveBioChangedAt = if (!hasActiveAdminDisguise && existing.exists() && resolvedDirBio != existingDirBio) {
+                nowMs
+            } else {
+                existingBioChangedAt
+            }
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
                 "displayName" to resolvedDirName,
@@ -1215,6 +1241,14 @@ class VoxStageRepository(
                 "acceptedFriendIds" to existingFriends,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (effectivePrevName.isNotBlank() || effectiveNameChangedAt > 0L) {
+                payload["previousDisplayName"] = effectivePrevName
+                payload["displayNameChangedAtMillis"] = effectiveNameChangedAt
+            }
+            if (effectivePrevBio.isNotBlank() || effectiveBioChangedAt > 0L) {
+                payload["previousBio"] = effectivePrevBio
+                payload["bioChangedAtMillis"] = effectiveBioChangedAt
+            }
             if (isSelfSync) {
                 payload["lastActiveAt"] = FieldValue.serverTimestamp()
             } else {
@@ -1750,6 +1784,8 @@ class VoxStageRepository(
                 }
             }
 
+            val existingBio = currentUserDoc?.getString("bio")?.trim().orEmpty()
+            val editNowMs = System.currentTimeMillis()
             val updates = mutableMapOf<String, Any>(
                 "displayName" to safeName,
                 "handle" to safeHandle,
@@ -1762,6 +1798,14 @@ class VoxStageRepository(
                 "age" to age,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (existingName.isNotBlank() && safeName != existingName) {
+                updates["previousDisplayName"] = existingName.take(40)
+                updates["displayNameChangedAtMillis"] = editNowMs
+            }
+            if (currentUserDoc != null && safeBio != existingBio) {
+                updates["previousBio"] = existingBio.take(200)
+                updates["bioChangedAtMillis"] = editNowMs
+            }
             if (invisibleModePreferred != null) {
                 updates["invisibleModePreferred"] = invisibleModePreferred
             }
@@ -4073,14 +4117,22 @@ class VoxStageRepository(
             }
             val cleanTitle = newTitle.trim().take(60)
             val cleanTopic = newTopic.trim().take(160)
+            val roomEditNowMs = System.currentTimeMillis()
+            val roomUpdate = mutableMapOf<String, Any>(
+                "title" to cleanTitle,
+                "topic" to cleanTopic,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanTitle != room.title) {
+                roomUpdate["previousTitle"] = room.title.take(60)
+                roomUpdate["titleChangedAtMillis"] = roomEditNowMs
+            }
+            if (cleanTopic != room.topic) {
+                roomUpdate["previousTopic"] = room.topic.take(160)
+                roomUpdate["topicChangedAtMillis"] = roomEditNowMs
+            }
 
-            db.collection("rooms").document(room.id).update(
-                mapOf(
-                    "title" to cleanTitle,
-                    "topic" to cleanTopic,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            db.collection("rooms").document(room.id).update(roomUpdate).await()
             writeModLog(
                 roomId = room.id,
                 actorId = uid,
@@ -6113,7 +6165,19 @@ class VoxStageRepository(
                     snap.toObjects(
                         DirectoryEntry::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy { it.displayName.lowercase() }
+                    )
+                        .map { entry ->
+                            val resolvedUid = entry.userId.ifBlank { entry.id }
+                            val resolvedId = entry.id.ifBlank { resolvedUid }
+                            if (resolvedUid != entry.userId || resolvedId != entry.id) {
+                                entry.copy(id = resolvedId, userId = resolvedUid)
+                            } else {
+                                entry
+                            }
+                        }
+                        .filter { it.userId.isNotBlank() }
+                        .distinctBy { it.userId }
+                        .sortedBy { it.displayName.lowercase() }
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -6137,7 +6201,9 @@ class VoxStageRepository(
                     snap.toObjects(
                         Friendship::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                    )
+                        .distinctBy { it.id.ifBlank { "${it.requesterId}_${it.recipientId}" } }
+                        .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -7182,19 +7248,21 @@ class VoxStageRepository(
 
     suspend fun setDirectThreadActivity(
         threadId: String,
-        activityType: DmLiveActivityType?
+        activityType: DmLiveActivityType?,
+        customTtlMs: Long? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         if (threadId.isBlank()) return Result.success(Unit)
         return try {
             val value: Any = if (activityType != null) {
-                val ttlMs = when (activityType) {
+                val defaultTtlMs = when (activityType) {
                     DmLiveActivityType.TYPING -> DIRECT_TYPING_TTL_MS
+                    DmLiveActivityType.LISTENING_CLIP -> 6_000L
                     DmLiveActivityType.RECORDING_PTT,
-                    DmLiveActivityType.VOICE_TO_TEXT,
-                    DmLiveActivityType.LISTENING_CLIP -> 12_000L
+                    DmLiveActivityType.VOICE_TO_TEXT -> 12_000L
                 }
+                val ttlMs = customTtlMs?.coerceIn(1_500L, 12_000L) ?: defaultTtlMs
                 DirectThread.encodeLiveActivityValue(
                     type = activityType,
                     expiresAtMillis = System.currentTimeMillis() + ttlMs
@@ -7669,6 +7737,7 @@ class VoxStageRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                         .filterNot { it.isStory() }
+                        .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
                         .sortedWith(
                             compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
                                 .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
@@ -9421,6 +9490,17 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map { entry ->
+                            val resolvedUid = entry.userId.ifBlank { entry.id }
+                            val resolvedId = entry.id.ifBlank { resolvedUid }
+                            if (resolvedUid != entry.userId || resolvedId != entry.id) {
+                                entry.copy(id = resolvedId, userId = resolvedUid)
+                            } else {
+                                entry
+                            }
+                        }
+                        .filter { it.userId.isNotBlank() }
+                        .distinctBy { it.userId }
                         .sortedBy { it.displayName.lowercase() }
                 }
                 .catch { emit(emptyList()) }
@@ -9567,7 +9647,10 @@ class VoxStageRepository(
                     ).await()
                 }
             }
-            if (enabled && thread.pttDndUserIds.contains(uid)) {
+            if (enabled &&
+                thread.pttDndUserIds.contains(uid) &&
+                !com.example.media.LivePttSessionManager.isIncomingPttMutedToVtt.value
+            ) {
                 val updatedDnd = thread.pttDndUserIds.filter { it != uid }
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
@@ -11977,11 +12060,13 @@ class VoxStageRepository(
                 val nowMs = System.currentTimeMillis()
                 val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
                     runCatching { doc.toObject(Reel::class.java) }.getOrNull()
-                }.sortedWith(
-                    compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
-                        .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                        .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                )
+                }
+                    .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
+                    .sortedWith(
+                        compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
+                            .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
+                            .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    )
                 trySend(UiState.Success(items))
             }
         awaitClose { listener.remove() }

@@ -681,6 +681,14 @@ private fun ExtraLayoutTopHeaderBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            LockScreenVoiceNoteIconButton(
+                context = androidx.compose.ui.platform.LocalContext.current,
+                state = state,
+                actions = actions,
+                shape = RoundedCornerShape(12.dp),
+                idleContainerColor = cardBg,
+                idleBorderColor = Color(0xFFFB923C).copy(alpha = 0.65f)
+            )
             LockScreenVoiceCallIconButton(
                 state = state,
                 actions = actions,

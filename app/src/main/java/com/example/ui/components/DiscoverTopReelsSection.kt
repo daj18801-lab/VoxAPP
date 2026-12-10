@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -277,7 +274,7 @@ fun LazyListScope.discoverTopReelsTabItems(
                     }
                 }
             } else {
-                itemsIndexed(top10Reels, key = { _, reel -> "top_reel_${reel.id}" }) { index, reel ->
+                itemsIndexed(top10Reels, key = { idx, reel -> "top_reel_${reel.id}_$idx" }) { index, reel ->
                     DiscoverTopReelCard(
                         rank = index + 1,
                         reel = reel,
@@ -319,13 +316,7 @@ private fun DiscoverTopReelCard(
     }
     val rankFg = if (rank <= 3) Color.Black else MaterialTheme.colorScheme.onSurface
 
-    val thumbBitmap = remember(reel.thumbnailBase64) {
-        if (reel.thumbnailBase64.isBlank()) null
-        else runCatching {
-            val bytes = Base64.decode(reel.thumbnailBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
-    }
+    val thumbBitmap = rememberBase64ImageBitmap(reel.thumbnailBase64)
 
     Surface(
         onClick = onWatchClick,

@@ -87,6 +87,7 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Add
@@ -551,6 +552,7 @@ fun DirectChatScreen(
     var isRecordingVoiceNote by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     val playingVoiceMessageId by voicePlayer.playingMessageId.collectAsStateWithLifecycle()
+    val playingVoiceDurationMs by voicePlayer.playingDurationMs.collectAsStateWithLifecycle()
     val voicePlaybackProgress by voicePlayer.progressFraction.collectAsStateWithLifecycle()
 
     fun startVoiceNoteRecording() {
@@ -1233,6 +1235,9 @@ fun DirectChatScreen(
     val otherDirectoryEntry = remember(directoryEntries, otherUid) {
         directoryEntries.firstOrNull { it.userId == otherUid }
     }
+    val resolvedOtherPhotoBase64 = remember(otherPhotoBase64, otherDirectoryEntry?.photoBase64) {
+        otherDirectoryEntry?.photoBase64?.takeIf { it.isNotBlank() } ?: otherPhotoBase64
+    }
     LaunchedEffect(Unit) {
         com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)
     }
@@ -1682,6 +1687,7 @@ fun DirectChatScreen(
         if (threadState !is UiState.Success) return@LaunchedEffect
         if (!PendingDmVoiceCallStore.consumeForThread(viewModel.threadId)) return@LaunchedEffect
         LivePttSessionManager.clearVolumeDownVttTarget()
+        LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
         if (!PrivateVoiceCallSessionManager.isVoiceCallActiveFor(viewModel.threadId) && !isOutgoingRinging) {
             requestMicCallToggle()
         }
@@ -1841,7 +1847,10 @@ fun DirectChatScreen(
 
     val isMyPttVttOn = thread?.isPttVoiceToTextEnabledFor(viewModel.currentUserId) == true
     val isLockScreenDndOn by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
-    val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) || isLockScreenDndOn
+    val isIncomingPttMutedToVtt by LivePttSessionManager.isIncomingPttMutedToVtt.collectAsStateWithLifecycle()
+    val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) ||
+        isLockScreenDndOn ||
+        isIncomingPttMutedToVtt
     val isPeerOnDnd = !isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank() &&
         (otherDirectoryEntry?.doNotDisturb == true || thread?.isPttDndEnabledFor(otherUid) == true)
     val isMyGroupDndOn = isGroup && isMyThreadDndOn
@@ -1889,7 +1898,7 @@ fun DirectChatScreen(
             suppressed = suppressTypingBroadcast
         )
     }
-    LaunchedEffect(playingVoiceMessageId, messages, suppressTypingBroadcast) {
+    LaunchedEffect(playingVoiceMessageId, playingVoiceDurationMs, messages, suppressTypingBroadcast) {
         val activeMsgId = playingVoiceMessageId
         val isListeningToPeerClip = !activeMsgId.isNullOrBlank() &&
             messages.firstOrNull { it.id == activeMsgId }?.let { msg ->
@@ -1897,7 +1906,8 @@ fun DirectChatScreen(
             } == true
         viewModel.setListeningClipActivity(
             active = isListeningToPeerClip,
-            suppressed = suppressTypingBroadcast
+            suppressed = suppressTypingBroadcast,
+            clipDurationMs = if (isListeningToPeerClip) playingVoiceDurationMs else 0L
         )
     }
     val hasRemoteTypingEntry = thread?.typingByUserId?.any { (uid, _) ->
@@ -1908,7 +1918,7 @@ fun DirectChatScreen(
         typingClockMs = System.currentTimeMillis()
         if (!hasRemoteTypingEntry) return@LaunchedEffect
         while (true) {
-            delay(1000L)
+            delay(350L)
             typingClockMs = System.currentTimeMillis()
         }
     }
@@ -2017,9 +2027,11 @@ fun DirectChatScreen(
                 id = targetId,
                 canTransmit = {
                     val pinnedVttTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
+                    val pinnedVnTid = LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value
                     latestCanUseVolumeDownDmVtt &&
-                        !LivePttSessionManager.hasActiveLivePttSession() &&
-                        (pinnedVttTid.isNullOrBlank() || pinnedVttTid == viewModel.threadId)
+                        !LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive() &&
+                        (pinnedVttTid.isNullOrBlank() || pinnedVttTid == viewModel.threadId) &&
+                        (pinnedVnTid.isNullOrBlank() || pinnedVnTid == viewModel.threadId)
                 },
                 onSetTransmitting = { pressed ->
                     if (pressed) {
@@ -2078,7 +2090,9 @@ fun DirectChatScreen(
                             }
                         }
                     }
-                }
+                },
+                dmThreadId = viewModel.threadId,
+                voiceNoteLabel = latestOtherNameForVtt
             )
         )
         onDispose {
@@ -2252,7 +2266,7 @@ fun DirectChatScreen(
                             otherUid = otherUid,
                             otherName = otherName,
                             otherColorHex = otherColorHex,
-                            otherPhotoBase64 = otherPhotoBase64,
+                            otherPhotoBase64 = resolvedOtherPhotoBase64,
                             otherTier = otherTier,
                             otherDisplayedStatus = otherDisplayedStatus,
                             otherHidingTrueOnline = otherHidingTrueOnline,
@@ -2291,7 +2305,7 @@ fun DirectChatScreen(
                                         uid = otherUid,
                                         displayName = otherName,
                                         colorHex = otherColorHex,
-                                        photoBase64 = otherPhotoBase64,
+                                        photoBase64 = resolvedOtherPhotoBase64,
                                         staffTier = otherTier,
                                         status = otherDisplayedStatus,
                                         isSelf = false,
@@ -2571,7 +2585,7 @@ fun DirectChatScreen(
                     DmCompactLiveCallBar(
                         otherName = otherName,
                         otherColorHex = otherColorHex,
-                        otherPhotoBase64 = otherPhotoBase64,
+                        otherPhotoBase64 = resolvedOtherPhotoBase64,
                         isConnectingCall = isConnectingCall,
                         isCamActive = isCamActive,
                         isMicActive = isMicActive,
@@ -2609,7 +2623,7 @@ fun DirectChatScreen(
                     otherUid = otherUid,
                     otherName = otherName,
                     otherColorHex = otherColorHex,
-                    otherPhotoBase64 = otherPhotoBase64,
+                    otherPhotoBase64 = resolvedOtherPhotoBase64,
                     otherTier = otherTier,
                     userProfile = userProfile,
                     myStaffTier = myStaffTier,
@@ -2774,7 +2788,7 @@ fun DirectChatScreen(
         otherUid = otherUid,
         otherName = otherName,
         otherColorHex = otherColorHex,
-        otherPhotoBase64 = otherPhotoBase64,
+        otherPhotoBase64 = resolvedOtherPhotoBase64,
         otherTier = otherTier,
         nowMillis = nowMillis,
         pttActiveThreadIdGlobal = pttActiveThreadIdGlobal,
@@ -6154,6 +6168,10 @@ private fun DmChatTopBannersAndPanel(
                     )
                 }
             }
+            val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+            val isAlwaysPttHere = activeThread.id in alwaysPttThreadIds
+            val alwaysPttMaxLimit = userProfile.maxAlwaysPttDms(myStaffTier)
+            val proTierLabel = userProfile.effectiveProTier(myStaffTier).label
             DirectChatExpandableMenuCard(
                 selectedTab = dmPanelCategory,
                 onSelectTab = onSelectDmPanelCategory,
@@ -6162,6 +6180,9 @@ private fun DmChatTopBannersAndPanel(
                 isSubAccount = userProfile.companySubAccount,
                 isGroupLockedOut = isGroupLockedOut,
                 canUseListenOnlyLiveAudio = canUseListenOnlyLiveAudio,
+                isAlwaysPttEnabled = isAlwaysPttHere,
+                alwaysPttCount = alwaysPttThreadIds.size,
+                alwaysPttMaxLimit = alwaysPttMaxLimit,
                 isFloatingPttEnabled = isFloatingPttEnabled,
                 isLockScreenPttEnabled = isLockScreenPttEnabled,
                 isVolumeDownPttEnabled = isVolumeDownPttEnabled,
@@ -6198,6 +6219,29 @@ private fun DmChatTopBannersAndPanel(
                         onOpenRequestStaffHelpDialog()
                     }
                 } else null,
+                onToggleAlwaysPtt = { next ->
+                    val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
+                        context = context,
+                        threadId = activeThread.id,
+                        enabled = next,
+                        userId = viewModel.currentUserId,
+                        maxAllowed = alwaysPttMaxLimit,
+                        tierLabel = proTierLabel
+                    )
+                    scope.launch {
+                        snackbarHostState.showTopMessage(
+                            if (toggleResult.success) {
+                                if (toggleResult.enabled) {
+                                    "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone here hits PTT Live."
+                                } else {
+                                    "Always PTT OFF for $otherName."
+                                }
+                            } else {
+                                toggleResult.errorMessage ?: "Always PTT limit reached."
+                            }
+                        )
+                    }
+                },
                 onToggleFloatingPtt = { next ->
                     LivePttSessionManager.setFloatingPttEnabled(context, next)
                     scope.launch {
@@ -6682,7 +6726,47 @@ private fun DmChatTopBannersAndPanel(
                     }
                 }
             }
-            if (isMyThreadDndOn) {
+            val isIncomingPttMutedToVttLocal by LivePttSessionManager.isIncomingPttMutedToVtt.collectAsStateWithLifecycle()
+            val isLockScreenDndOnLocal by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
+            if (isIncomingPttMutedToVttLocal && !isLockScreenDndOnLocal) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LiveCoral.copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .testTag("dm_incoming_ptt_muted_vtt_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = "Incoming PTT muted to Voice-to-Text",
+                        tint = LiveCoral,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Incoming PTT Muted · Transmitting PTT audio arrives as Voice-to-Text",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = LiveCoral,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(
+                        onClick = {
+                            LivePttSessionManager.setIncomingPttMutedToVtt(context, false)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("dm_incoming_ptt_unmute_button")
+                    ) {
+                        Text(
+                            text = "Unmute",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = LiveCoral
+                        )
+                    }
+                }
+            } else if (isMyThreadDndOn) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

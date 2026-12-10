@@ -71,7 +71,18 @@ class VoxStageApplication : Application() {
                 startDmMonitorIfSignedIn()
             }
 
-            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) {
+                runCatching {
+                    if (activity !is com.example.media.LockScreenPttActivity) {
+                        // Ensure the remoteMessaging foreground service is started while still in a
+                        // foreground-eligible window so Android does not freeze message listeners
+                        // ~10 minutes after backgrounding.
+                        startDmMonitorIfSignedIn()
+                    }
+                }.onFailure { err ->
+                    Log.w("VoxStageApp", "onActivityPaused keep-alive sync handled safely", err)
+                }
+            }
 
             override fun onActivityStopped(activity: Activity) {
                 runCatching {

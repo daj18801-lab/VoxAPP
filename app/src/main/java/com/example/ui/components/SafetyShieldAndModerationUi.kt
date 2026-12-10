@@ -77,9 +77,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ChatRoom
 import com.example.data.DirectoryEntry
 import com.example.data.FileNoteAction
 import com.example.data.InvestigationStatus
+import com.example.data.SafetyReport
 import com.example.data.StaffTier
 import com.example.data.SuspensionRequest
 import com.example.data.SuspensionRequestStatus
@@ -636,6 +638,9 @@ fun UserModerationFilesCard(
     moderationFiles: List<UserModerationFile>,
     nowMillis: Long,
     isAdmin: Boolean = true,
+    directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
+    allReports: List<SafetyReport> = emptyList(),
+    liveRooms: List<ChatRoom> = emptyList(),
     onInspectFile: (UserModerationFile) -> Unit,
     onResolveFile: (UserModerationFile) -> Unit
 ) {
@@ -737,6 +742,27 @@ fun UserModerationFilesCard(
                                 }
                             }
 
+                            val fileContextDiffs = remember(
+                                file.userId,
+                                file.targetName,
+                                directoryByUid,
+                                allReports,
+                                liveRooms
+                            ) {
+                                buildStaffContextDiffs(
+                                    reports = allReports.filter { it.targetUserId == file.userId },
+                                    directoryEntry = directoryByUid[file.userId],
+                                    hostedRooms = liveRooms.filter { it.hostId == file.userId },
+                                    fallbackRecordedTargetName = file.targetName
+                                )
+                            }
+                            if (fileContextDiffs.isNotEmpty()) {
+                                StaffContextDiffLine(
+                                    diffs = fileContextDiffs,
+                                    tagKey = "modfile_${file.userId}"
+                                )
+                            }
+
                             if (file.isCurrentlySuspended(nowMillis)) {
                                 Text(
                                     text = "Active restriction: ${file.remainingSuspensionLabel(nowMillis)}",
@@ -827,6 +853,7 @@ fun UserFileNotesDialog(
     file: UserModerationFile,
     notesFlow: Flow<List<UserFileNote>>,
     isAdmin: Boolean = true,
+    contextDiffs: List<StaffContextDiffEntry> = emptyList(),
     onAddNote: ((noteText: String, onSaved: () -> Unit) -> Unit)? = null,
     onEditNote: ((note: UserFileNote, updatedText: String, onSaved: () -> Unit) -> Unit)? = null,
     onDeleteNote: ((UserFileNote) -> Unit)? = null,
@@ -896,6 +923,12 @@ fun UserFileNotesDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (contextDiffs.isNotEmpty()) {
+                    StaffContextDiffLine(
+                        diffs = contextDiffs,
+                        tagKey = "notes_dialog_${file.userId}"
+                    )
+                }
                 if (showAddComposer && onAddNote != null) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),

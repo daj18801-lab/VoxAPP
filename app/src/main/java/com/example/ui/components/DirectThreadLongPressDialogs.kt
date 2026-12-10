@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Close
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardVoice
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
@@ -87,9 +89,17 @@ fun DirectThreadLongPressDialog(
     isAnyPttOrVoiceCallLive: Boolean = false,
     isSelectedForVolumeDownVtt: Boolean = false,
     isVolVttBannerHidden: Boolean = false,
+    isSelectedForVolumeDownVoiceNote: Boolean = false,
+    isVolVoiceNoteBannerHidden: Boolean = false,
+    isAlwaysPttSelected: Boolean = false,
+    alwaysPttCount: Int = 0,
+    alwaysPttMaxLimit: Int = 1,
     onStartVoiceCall: () -> Unit = {},
     onToggleVolumeDownVttTarget: () -> Unit = {},
     onToggleVolVttBannerHidden: () -> Unit = {},
+    onToggleVolumeDownVoiceNoteTarget: () -> Unit = {},
+    onToggleVolVoiceNoteBannerHidden: () -> Unit = {},
+    onToggleAlwaysPtt: () -> Unit = {},
     onDismiss: () -> Unit,
     onAddUserToGroup: () -> Unit,
     onRemoveUser: () -> Unit,
@@ -488,6 +498,31 @@ fun DirectThreadLongPressDialog(
                                 onClick = onConnectPtt
                             )
 
+                            // 2b. Always PTT (above Vol-Voice-To-Text: auto-connects PTT when anyone in this DM/group hits PTT Live)
+                            val alwaysPttLimitReached = !isAlwaysPttSelected && alwaysPttCount >= alwaysPttMaxLimit
+                            LongPressOptionRow(
+                                icon = Icons.Rounded.AllInclusive,
+                                title = "Always PTT",
+                                subtitle = when {
+                                    isAlwaysPttSelected ->
+                                        "Active ($alwaysPttCount/$alwaysPttMaxLimit) · Auto-connects on PTT Live"
+                                    alwaysPttLimitReached ->
+                                        "Limit reached ($alwaysPttCount/$alwaysPttMaxLimit) · Tap for tier details"
+                                    else ->
+                                        "Auto-connect PTT when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                },
+                                tint = when {
+                                    isAlwaysPttSelected -> SafetyEmerald
+                                    alwaysPttLimitReached -> ModAmber
+                                    else -> SnapBlue
+                                },
+                                badge = if (isAlwaysPttSelected) "ALWAYS" else "$alwaysPttCount/$alwaysPttMaxLimit",
+                                highlighted = isAlwaysPttSelected,
+                                enabled = canReplyInThread,
+                                tag = "dm_longpress_always_ptt",
+                                onClick = onToggleAlwaysPtt
+                            )
+
                             // 3. Vol-Voice-To-Text (hidden while any PTT or Voice Call session is active)
                             if (canReplyInThread && !isAnyPttOrVoiceCallLive) {
                                 LongPressOptionRow(
@@ -539,6 +574,58 @@ fun DirectThreadLongPressDialog(
                                         }
                                     } else null,
                                     onClick = onToggleVolumeDownVttTarget
+                                )
+
+                                // 3b. Voice Notes (directly below Vol-Voice-To-Text; pins all Volume Down presses to create voice notes for this DM)
+                                LongPressOptionRow(
+                                    icon = Icons.Rounded.Mic,
+                                    title = "Voice Notes",
+                                    subtitle = if (isSelectedForVolumeDownVoiceNote) {
+                                        "Active · Vol Down sends voice notes · Tap to unselect"
+                                    } else {
+                                        "Hold Volume Down to send voice notes to this DM"
+                                    },
+                                    tint = if (isSelectedForVolumeDownVoiceNote) SafetyEmerald else LiveCoral,
+                                    badge = if (isSelectedForVolumeDownVoiceNote) null else "VOL-",
+                                    highlighted = isSelectedForVolumeDownVoiceNote,
+                                    tag = "dm_longpress_volume_voice_note_target",
+                                    trailingAction = if (isSelectedForVolumeDownVoiceNote) {
+                                        {
+                                            Surface(
+                                                onClick = onToggleVolVoiceNoteBannerHidden,
+                                                shape = RoundedCornerShape(7.dp),
+                                                color = LiveCoral.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.38f)),
+                                                modifier = Modifier.testTag("dm_longpress_toggle_vol_voice_note_banner")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isVolVoiceNoteBannerHidden) {
+                                                            Icons.Rounded.Visibility
+                                                        } else {
+                                                            Icons.Rounded.VisibilityOff
+                                                        },
+                                                        contentDescription = if (isVolVoiceNoteBannerHidden) "Show banner" else "Hide banner",
+                                                        tint = LiveCoral,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (isVolVoiceNoteBannerHidden) "Show" else "Hide",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = LiveCoral
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else null,
+                                    onClick = onToggleVolumeDownVoiceNoteTarget
                                 )
                             }
 

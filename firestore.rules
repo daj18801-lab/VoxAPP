@@ -455,10 +455,15 @@ service cloud.firestore {
                'referralCode', 'selectedPttTheme', 'selectedPttChirp',
                'dmPolicy', 'storyFriendsOnly', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
                'totalTimeSpentSec', 'appearanceStatus', 'usageQuota',
+               'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
                'blockedUserIds', 'createdAt', 'updatedAt'
              ]) &&
              isNm(d.displayName) &&
              isHdl(d.handle) && isS0_200(d.bio) &&
+             isOptStr0(d, 'previousDisplayName', 40) &&
+             isOptNonNeg(d, 'displayNameChangedAtMillis') &&
+             isOptStr0(d, 'previousBio', 200) &&
+             isOptNonNeg(d, 'bioChangedAtMillis') &&
              isValidHexColor(d.avatarColorHex) &&
              isOptStr0(d, 'photoBase64', 140000) &&
              d.pushToTalkPreferred is bool && d.darkThemePreferred is bool &&
@@ -557,11 +562,16 @@ service cloud.firestore {
                'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
                'pinLocked', 'roomPinCode', 'officialVoxChat', 'hiddenFromLobby', 'maxPrivateUsers',
                'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
-               'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis'
+               'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
+               'previousTitle', 'titleChangedAtMillis', 'previousTopic', 'topicChangedAtMillis'
              ]) &&
              isValidId(d.hostId) && isNm(d.hostName) &&
              d.get('hostTier', 'USER') in ['USER', 'SUPPORT', 'ADMIN'] &&
              isStr0(d.title, 60) && isStr0(d.topic, 160) &&
+             isOptStr0(d, 'previousTitle', 60) &&
+             isOptNonNeg(d, 'titleChangedAtMillis') &&
+             isOptStr0(d, 'previousTopic', 160) &&
+             isOptNonNeg(d, 'topicChangedAtMillis') &&
              d.category in ['VOICE_VIDEO', 'MUSIC', 'TECH', 'LOUNGE', 'GAMING', 'LANGUAGE', 'SAFE_SPACE'] &&
              d.coverKey in ['HERO', 'MUSIC', 'TECH', 'DEBATE'] &&
              d.visibility in ['PUBLIC', 'PRIVATE'] &&
@@ -685,9 +695,14 @@ service cloud.firestore {
                'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'referralCode',
                'postCount', 'dmPolicy', 'storyFriendsOnly', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
                'autoIdle', 'idleSinceMillis',
-               'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds'
+               'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds',
+               'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis'
              ]) &&
              isNm(d.displayName) && isHdl(d.handle) &&
+             isOptStr0(d, 'previousDisplayName', 40) &&
+             isOptNonNeg(d, 'displayNameChangedAtMillis') &&
+             isOptStr0(d, 'previousBio', 200) &&
+             isOptNonNeg(d, 'bioChangedAtMillis') &&
              isValidHexColor(d.avatarColorHex) &&
              isOptStr0(d, 'photoBase64', 140000) &&
              d.staffTier in ['USER', 'SUPPORT', 'ADMIN'] &&
@@ -1623,6 +1638,10 @@ service cloud.firestore {
     function isValidUserBasicExtraDiff(data, diffKeys) {
       return (!('handle' in diffKeys) || isHdl(data.handle)) &&
              (!('bio' in diffKeys) || isS0_200(data.bio)) &&
+             isOptStr0(data, 'previousDisplayName', 40) &&
+             isOptNonNeg(data, 'displayNameChangedAtMillis') &&
+             isOptStr0(data, 'previousBio', 200) &&
+             isOptNonNeg(data, 'bioChangedAtMillis') &&
              (!('avatarColorHex' in diffKeys) || isValidHexColor(data.avatarColorHex)) &&
              data.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
              data.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
@@ -1670,7 +1689,9 @@ service cloud.firestore {
                'doNotDisturb', 'customNameColorHex',
                'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId', 'addPeopleTimestamps',
                'blockedUserIds', 'pictureUploadTimestamps',
-               'discoveryPhotoTimestamps', 'usageQuota', 'bonusPttSeconds', 'bonusVoiceSeconds', 'updatedAt'
+               'discoveryPhotoTimestamps', 'usageQuota', 'bonusPttSeconds', 'bonusVoiceSeconds',
+               'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
+               'updatedAt'
              ]) &&
              isValidUserBasicExtraDiff(n, dk) &&
              (!('usageQuota' in dk) || (n.usageQuota is map && n.usageQuota.size() <= 12)) &&
@@ -2126,7 +2147,11 @@ service cloud.firestore {
                (!('roomPinCode' in dk) || n.roomPinCode == '' || (n.roomPinCode is string && n.roomPinCode.matches('^[0-9]{4}$'))) &&
                (!('moderatorIds' in dk) || (isBoundedStringList(n.moderatorIds, 20) && o.hostId in n.moderatorIds)) &&
                isOptNonNeg(n, 'micOverrideAtMillis') &&
-               isOptStr0(n, 'micOverrideByName', 40);
+               isOptStr0(n, 'micOverrideByName', 40) &&
+               isOptStr0(n, 'previousTitle', 60) &&
+               isOptNonNeg(n, 'titleChangedAtMillis') &&
+               isOptStr0(n, 'previousTopic', 160) &&
+               isOptNonNeg(n, 'topicChangedAtMillis');
       }
 
       function isValidRoomPinFields(d) {
@@ -2159,7 +2184,9 @@ service cloud.firestore {
                  'slowModeSeconds', 'maxSpeakers',
                  'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
                  'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-                 'mutedUserIds', 'blockedWords', 'updatedAt'
+                 'mutedUserIds', 'blockedWords',
+                 'previousTitle', 'titleChangedAtMillis', 'previousTopic', 'topicChangedAtMillis',
+                 'updatedAt'
                ]) &&
                (oldData.hostId == request.auth.uid || adm || (oldData.get('officialVoxChat', false) == true && sup)) &&
                (oldData.status == 'LIVE' || (oldData.get('officialVoxChat', false) == true && adm)) &&
@@ -2176,7 +2203,9 @@ service cloud.firestore {
                  'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
                  'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
                  'slowModeSeconds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-                 'mutedUserIds', 'blockedWords', 'updatedAt'
+                 'mutedUserIds', 'blockedWords',
+                 'previousTopic', 'topicChangedAtMillis',
+                 'updatedAt'
                ]) &&
                (request.auth.uid in oldData.moderatorIds || sup) &&
                newData.status == 'LIVE';

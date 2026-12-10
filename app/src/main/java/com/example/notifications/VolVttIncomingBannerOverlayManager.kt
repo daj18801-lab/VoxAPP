@@ -26,11 +26,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.media.VoiceNotePlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Payload for an incoming message banner from the DM currently pinned to Volume-Down
- * Voice-to-Text when the user is not in a live PTT session and not viewing that DM.
+ * Payload for an incoming message banner from a DM currently pinned to Volume-Down
+ * Voice-to-Text or Volume-Down PTT Voice Notes when the user is not in a live session
+ * and not viewing that DM.
  */
 data class VolVttIncomingDmBannerEvent(
     val threadId: String,
@@ -39,41 +46,98 @@ data class VolVttIncomingDmBannerEvent(
     val messageText: String,
     val avatarColorHex: String = "#0088FF",
     val messageKey: String,
-    val timestampMillis: Long = System.currentTimeMillis()
-)
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val isVoiceNoteTarget: Boolean = false,
+    val isVoiceNoteMessage: Boolean = false,
+    val voiceNoteMessageId: String = "",
+    val voiceNoteAudioBase64: String = "",
+    val voiceNoteDurationSec: Long = 0L
+) {
+    fun hasPlayableVoiceNote(): Boolean = voiceNoteAudioBase64.isNotBlank()
+
+    companion object {
+        fun looksLikeVoiceNotePreview(preview: String): Boolean {
+            val lower = preview.trim().lowercase()
+            if (lower.isEmpty()) return false
+            return lower.contains("voice note") ||
+                lower.contains("voice clip") ||
+                lower.contains("voice message") ||
+                lower.contains("audio message") ||
+                lower.contains("🎤")
+        }
+
+        fun extractDurationSecFromPreview(preview: String): Long {
+            val minSecMatch = Regex("(\\d+):(\\d{2})").find(preview)
+            if (minSecMatch != null) {
+                val mins = minSecMatch.groupValues[1].toLongOrNull() ?: 0L
+                val secs = minSecMatch.groupValues[2].toLongOrNull() ?: 0L
+                return (mins * 60L + secs).coerceAtLeast(1L)
+            }
+            val secMatch = Regex("(\\d+)\\s*s\\b", RegexOption.IGNORE_CASE).find(preview)
+            if (secMatch != null) {
+                return (secMatch.groupValues[1].toLongOrNull() ?: 0L).coerceAtLeast(1L)
+            }
+            return 0L
+        }
+
+        fun formatDuration(durationSec: Long): String {
+            val safe = durationSec.coerceAtLeast(0L)
+            val mins = safe / 60L
+            val secs = safe % 60L
+            return "$mins:${secs.toString().padStart(2, '0')}"
+        }
+    }
+}
 
 /**
  * Displays a sleek, non-focus-stealing top floating message banner over other apps when:
  * - The app is in the background,
  * - The phone screen is ON and unlocked (never shown while screen is off or on lockscreen),
  * - Overlay permission (SYSTEM_ALERT_WINDOW) is granted,
- * - A message arrives from the DM currently selected for Volume-Down Voice-to-Text.
+ * - A message arrives from the DM currently selected for Volume-Down Voice-to-Text or Voice Notes.
  *
- * Automatically dismisses on tap (opening the DM), dismiss button tap, upward swipe,
- * screen turning off, returning to the app, or after [AUTO_DISMISS_MS].
+ * Supports inline voice-note playback right inside the banner when the incoming message is a
+ * voice note, pausing auto-dismiss while audio is actively playing.
  */
 object VolVttIncomingBannerOverlayManager {
     private const val TAG = "VolVttBannerOverlay"
     private const val AUTO_DISMISS_MS = 8_000L
+    private const val POST_PLAYBACK_DISMISS_MS = 5_000L
     private const val COLOR_SNAP_BLUE = 0xFF0088FF.toInt()
+    private const val COLOR_LIVE_CORAL = 0xFFEF4444.toInt()
+    private const val COLOR_SAFETY_EMERALD = 0xFF10B981.toInt()
     private const val COLOR_CARD_BG = 0xF20F172A.toInt()
     private const val COLOR_TEXT_SECONDARY = 0xFFCBD5E1.toInt()
     private const val COLOR_TEXT_MUTED = 0xFF94A3B8.toInt()
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val overlayScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var appContextRef: Context? = null
     private var windowManager: WindowManager? = null
     private var bannerRootView: View? = null
+    private var cardBgDrawable: GradientDrawable? = null
     private var avatarTextView: TextView? = null
     private var avatarBgDrawable: GradientDrawable? = null
     private var senderNameTextView: TextView? = null
+    private var badgeTextView: TextView? = null
+    private var badgeBgDrawable: GradientDrawable? = null
     private var messageBodyTextView: TextView? = null
+    private var playVoiceNoteButton: TextView? = null
+    private var playButtonBgDrawable: GradientDrawable? = null
+    private var hintTextView: TextView? = null
     private var currentEvent: VolVttIncomingDmBannerEvent? = null
     private var screenOffReceiverRegistered: Boolean = false
 
+    private var voicePlayer: VoiceNotePlayer? = null
+    private var voicePlaybackObserverJob: Job? = null
+    private var pendingAutoPlayMessageKey: String? = null
+    private var isFetchingVoiceNote: Boolean = false
+
     private val autoDismissRunnable = Runnable {
-        dismissOnMainThread()
+        if (voicePlayer?.playingMessageId?.value == null && !isFetchingVoiceNote) {
+            dismissOnMainThread()
+        }
     }
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -107,9 +171,103 @@ object VolVttIncomingBannerOverlayManager {
         return true
     }
 
+    /**
+     * Enriches an already-visible overlay banner with fetched voice note audio payload without
+     * resetting or flickering the banner. If the user already tapped Play, starts playback immediately.
+     */
+    fun updateVoiceNotePayload(context: Context, enriched: VolVttIncomingDmBannerEvent) {
+        val appContext = context.applicationContext
+        mainHandler.post {
+            val active = currentEvent ?: return@post
+            if (active.threadId == enriched.threadId && active.messageKey == enriched.messageKey) {
+                currentEvent = enriched
+                isFetchingVoiceNote = false
+                bindEventContent(enriched)
+                if (pendingAutoPlayMessageKey == enriched.messageKey && enriched.hasPlayableVoiceNote()) {
+                    pendingAutoPlayMessageKey = null
+                    togglePlayCurrentOverlayVoiceNote(appContext)
+                }
+            }
+        }
+    }
+
     fun dismiss() {
         mainHandler.post {
             dismissOnMainThread()
+        }
+    }
+
+    private fun ensureVoicePlayer(appContext: Context): VoiceNotePlayer {
+        val existing = voicePlayer
+        if (existing != null) return existing
+        val created = VoiceNotePlayer(appContext.applicationContext)
+        voicePlayer = created
+        voicePlaybackObserverJob?.cancel()
+        voicePlaybackObserverJob = overlayScope.launch {
+            var wasPlaying = false
+            created.playingMessageId.collect { playingId ->
+                val isNowPlaying = playingId != null
+                if (isNowPlaying) {
+                    mainHandler.removeCallbacks(autoDismissRunnable)
+                } else if (wasPlaying && bannerRootView != null) {
+                    mainHandler.removeCallbacks(autoDismissRunnable)
+                    mainHandler.postDelayed(autoDismissRunnable, POST_PLAYBACK_DISMISS_MS)
+                }
+                wasPlaying = isNowPlaying
+                currentEvent?.let { bindEventContent(it) }
+            }
+        }
+        return created
+    }
+
+    private fun togglePlayCurrentOverlayVoiceNote(appContext: Context) {
+        val event = currentEvent ?: return
+        val player = ensureVoicePlayer(appContext)
+        val playId = event.voiceNoteMessageId.ifBlank { event.messageKey }
+        if (player.playingMessageId.value == playId) {
+            player.stop()
+            bindEventContent(event)
+            return
+        }
+        if (event.hasPlayableVoiceNote()) {
+            mainHandler.removeCallbacks(autoDismissRunnable)
+            player.togglePlay(
+                messageId = playId,
+                audioBase64 = event.voiceNoteAudioBase64,
+                scope = overlayScope
+            )
+            bindEventContent(event)
+            return
+        }
+        if (isFetchingVoiceNote) return
+        isFetchingVoiceNote = true
+        pendingAutoPlayMessageKey = event.messageKey
+        mainHandler.removeCallbacks(autoDismissRunnable)
+        bindEventContent(event)
+        DirectMessageNotificationHelper.fetchLatestVoiceNoteForBanner(
+            context = appContext,
+            threadId = event.threadId,
+            expectedSenderId = event.senderUserId
+        ) { msgId, audioBase64, durationSec ->
+            mainHandler.post {
+                isFetchingVoiceNote = false
+                val latest = currentEvent
+                if (latest != null && latest.messageKey == event.messageKey && audioBase64.isNotBlank()) {
+                    val enriched = latest.copy(
+                        isVoiceNoteMessage = true,
+                        voiceNoteMessageId = msgId.ifBlank { latest.messageKey },
+                        voiceNoteAudioBase64 = audioBase64,
+                        voiceNoteDurationSec = if (durationSec > 0L) durationSec else latest.voiceNoteDurationSec
+                    )
+                    currentEvent = enriched
+                    pendingAutoPlayMessageKey = null
+                    togglePlayCurrentOverlayVoiceNote(appContext)
+                } else {
+                    pendingAutoPlayMessageKey = null
+                    currentEvent?.let { bindEventContent(it) }
+                    mainHandler.postDelayed(autoDismissRunnable, POST_PLAYBACK_DISMISS_MS)
+                }
+            }
         }
     }
 
@@ -118,13 +276,24 @@ object VolVttIncomingBannerOverlayManager {
             dismissOnMainThread()
             return
         }
+        val previous = currentEvent
+        val isSameMessageUpdate = previous != null &&
+            previous.threadId == event.threadId &&
+            previous.messageKey == event.messageKey
+        if (!isSameMessageUpdate) {
+            voicePlayer?.stop()
+            pendingAutoPlayMessageKey = null
+            isFetchingVoiceNote = false
+        }
         currentEvent = event
         mainHandler.removeCallbacks(autoDismissRunnable)
 
         val existing = bannerRootView
         if (existing != null) {
             bindEventContent(event)
-            mainHandler.postDelayed(autoDismissRunnable, AUTO_DISMISS_MS)
+            if (voicePlayer?.playingMessageId?.value == null && !isFetchingVoiceNote) {
+                mainHandler.postDelayed(autoDismissRunnable, AUTO_DISMISS_MS)
+            }
             return
         }
 
@@ -141,17 +310,20 @@ object VolVttIncomingBannerOverlayManager {
             setPadding(dp(12), dp(6), dp(12), dp(6))
         }
 
+        val cardBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(18).toFloat()
+            setColor(COLOR_CARD_BG)
+            setStroke(dp(1), 0xB30088FF.toInt())
+        }
+        cardBgDrawable = cardBg
+
         val card = LinearLayout(appContext).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(8), dp(10))
             elevation = dp(10).toFloat()
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(18).toFloat()
-                setColor(COLOR_CARD_BG)
-                setStroke(dp(1), 0xB30088FF.toInt())
-            }
+            background = cardBg
         }
 
         val avatarDrawable = GradientDrawable().apply {
@@ -188,19 +360,23 @@ object VolVttIncomingBannerOverlayManager {
         }
         senderNameTextView = senderView
 
+        val badgeBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(0x330088FF)
+            setStroke(dp(1), 0x660088FF)
+        }
+        badgeBgDrawable = badgeBg
+
         val badgeView = TextView(appContext).apply {
             text = "VOL- VTT"
             setTextColor(0xFF7DD3FC.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(6), dp(2), dp(6), dp(2))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(999).toFloat()
-                setColor(0x330088FF)
-                setStroke(dp(1), 0x660088FF)
-            }
+            background = badgeBg
         }
+        badgeTextView = badgeView
 
         headerRow.addView(
             senderView,
@@ -224,6 +400,30 @@ object VolVttIncomingBannerOverlayManager {
         }
         messageBodyTextView = messageView
 
+        val playBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(12).toFloat()
+            setColor(0x33EF4444)
+            setStroke(dp(1), 0x99F87171.toInt())
+        }
+        playButtonBgDrawable = playBg
+
+        val playBtn = TextView(appContext).apply {
+            text = "▶ Play Voice Note"
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            minHeight = dp(38)
+            background = playBg
+            visibility = View.GONE
+            setOnClickListener {
+                togglePlayCurrentOverlayVoiceNote(appContext)
+            }
+        }
+        playVoiceNoteButton = playBtn
+
         val hintView = TextView(appContext).apply {
             text = "Tap to open DM · Hold Vol- to reply"
             setTextColor(COLOR_TEXT_MUTED)
@@ -231,6 +431,7 @@ object VolVttIncomingBannerOverlayManager {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        hintTextView = hintView
 
         textColumn.addView(
             headerRow,
@@ -247,11 +448,18 @@ object VolVttIncomingBannerOverlayManager {
             ).apply { topMargin = dp(2) }
         )
         textColumn.addView(
+            playBtn,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        )
+        textColumn.addView(
             hintView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(3) }
+            ).apply { topMargin = dp(4) }
         )
 
         val closeButton = TextView(appContext).apply {
@@ -261,8 +469,8 @@ object VolVttIncomingBannerOverlayManager {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
             contentDescription = "Dismiss incoming message banner"
-            minWidth = dp(40)
-            minHeight = dp(40)
+            minWidth = dp(44)
+            minHeight = dp(44)
             setOnClickListener {
                 dismissOnMainThread()
             }
@@ -282,7 +490,7 @@ object VolVttIncomingBannerOverlayManager {
         )
         card.addView(
             closeButton,
-            LinearLayout.LayoutParams(dp(40), dp(40))
+            LinearLayout.LayoutParams(dp(44), dp(44))
         )
 
         // Tap card to open the DM; swipe upward to dismiss smoothly.
@@ -362,21 +570,79 @@ object VolVttIncomingBannerOverlayManager {
             registerScreenOffReceiver(appContext)
             mainHandler.postDelayed(autoDismissRunnable, AUTO_DISMISS_MS)
         } catch (err: Exception) {
-            Log.w(TAG, "Unable to show background Vol- VTT incoming banner overlay", err)
+            Log.w(TAG, "Unable to show background incoming DM banner overlay", err)
             bannerRootView = null
+            cardBgDrawable = null
             avatarTextView = null
             avatarBgDrawable = null
             senderNameTextView = null
+            badgeTextView = null
+            badgeBgDrawable = null
             messageBodyTextView = null
+            playVoiceNoteButton = null
+            playButtonBgDrawable = null
+            hintTextView = null
         }
     }
 
     private fun bindEventContent(event: VolVttIncomingDmBannerEvent) {
+        val ctx = appContextRef
+        val dp1 = if (ctx != null) {
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                1f,
+                ctx.resources.displayMetrics
+            ).toInt().coerceAtLeast(1)
+        } else 2
+
         val initial = event.senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "V"
         avatarTextView?.text = initial
         avatarBgDrawable?.setColor(parseSafeColor(event.avatarColorHex))
         senderNameTextView?.text = event.senderName.ifBlank { "Private Message" }
         messageBodyTextView?.text = event.messageText.ifBlank { "Sent you a message" }
+
+        if (event.isVoiceNoteTarget) {
+            cardBgDrawable?.setStroke(dp1, 0xCCEF4444.toInt())
+            badgeTextView?.text = "VOL- VOICE NOTE"
+            badgeTextView?.setTextColor(0xFFFCA5A5.toInt())
+            badgeBgDrawable?.setColor(0x33EF4444)
+            badgeBgDrawable?.setStroke(dp1, 0x80F87171.toInt())
+            hintTextView?.text = "Tap to open DM · Hold Vol- to send voice note"
+        } else {
+            cardBgDrawable?.setStroke(dp1, 0xB30088FF.toInt())
+            badgeTextView?.text = "VOL- VTT"
+            badgeTextView?.setTextColor(0xFF7DD3FC.toInt())
+            badgeBgDrawable?.setColor(0x330088FF)
+            badgeBgDrawable?.setStroke(dp1, 0x660088FF)
+            hintTextView?.text = "Tap to open DM · Hold Vol- to reply"
+        }
+
+        val showVoicePlay = event.isVoiceNoteMessage || event.hasPlayableVoiceNote()
+        playVoiceNoteButton?.visibility = if (showVoicePlay) View.VISIBLE else View.GONE
+        if (showVoicePlay) {
+            val playId = event.voiceNoteMessageId.ifBlank { event.messageKey }
+            val isPlaying = voicePlayer?.playingMessageId?.value == playId
+            val durSec = event.voiceNoteDurationSec.takeIf { it > 0L }
+                ?: VolVttIncomingDmBannerEvent.extractDurationSecFromPreview(event.messageText)
+            val durSuffix = if (durSec > 0L) " · ${VolVttIncomingDmBannerEvent.formatDuration(durSec)}" else ""
+            when {
+                isFetchingVoiceNote -> {
+                    playVoiceNoteButton?.text = "Loading voice note…"
+                    playButtonBgDrawable?.setColor(0x33F59E0B)
+                    playButtonBgDrawable?.setStroke(dp1, 0x99FBBF24.toInt())
+                }
+                isPlaying -> {
+                    playVoiceNoteButton?.text = "■ Stop Voice Note$durSuffix"
+                    playButtonBgDrawable?.setColor(0x4010B981)
+                    playButtonBgDrawable?.setStroke(dp1, 0xCC34D399.toInt())
+                }
+                else -> {
+                    playVoiceNoteButton?.text = "▶ Play Voice Note$durSuffix"
+                    playButtonBgDrawable?.setColor(0x33EF4444)
+                    playButtonBgDrawable?.setStroke(dp1, 0x99F87171.toInt())
+                }
+            }
+        }
     }
 
     private fun openDmFromOverlay(appContext: Context, threadId: String) {
@@ -388,7 +654,7 @@ object VolVttIncomingBannerOverlayManager {
             putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, threadId)
         }
         runCatching { appContext.startActivity(launchIntent) }
-            .onFailure { err -> Log.w(TAG, "Unable to open DM from Vol- VTT overlay banner", err) }
+            .onFailure { err -> Log.w(TAG, "Unable to open DM from incoming overlay banner", err) }
     }
 
     private fun registerScreenOffReceiver(appContext: Context) {
@@ -422,12 +688,21 @@ object VolVttIncomingBannerOverlayManager {
     private fun dismissOnMainThread() {
         mainHandler.removeCallbacks(autoDismissRunnable)
         unregisterScreenOffReceiver()
+        voicePlayer?.stop()
+        pendingAutoPlayMessageKey = null
+        isFetchingVoiceNote = false
         val view = bannerRootView
         bannerRootView = null
+        cardBgDrawable = null
         avatarTextView = null
         avatarBgDrawable = null
         senderNameTextView = null
+        badgeTextView = null
+        badgeBgDrawable = null
         messageBodyTextView = null
+        playVoiceNoteButton = null
+        playButtonBgDrawable = null
+        hintTextView = null
         currentEvent = null
         if (view != null) {
             runCatching { windowManager?.removeView(view) }

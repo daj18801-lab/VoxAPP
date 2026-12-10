@@ -83,7 +83,8 @@ data class OpenReportedUserItem(
     val staffTier: StaffTier,
     val reports: List<SafetyReport>,
     val hasPendingBanRequest: Boolean = false,
-    val isCurrentlySuspended: Boolean = false
+    val isCurrentlySuspended: Boolean = false,
+    val contextDiffs: List<StaffContextDiffEntry> = emptyList()
 ) {
     val openCount: Int get() = reports.size
     val latestReport: SafetyReport? get() = reports.firstOrNull()
@@ -94,7 +95,8 @@ data class OpenReportedUserItem(
             openReports: List<SafetyReport>,
             directoryByUid: Map<String, DirectoryEntry>,
             pendingBanUserIds: Set<String> = emptySet(),
-            suspendedUserIds: Set<String> = emptySet()
+            suspendedUserIds: Set<String> = emptySet(),
+            liveRooms: List<com.example.data.ChatRoom> = emptyList()
         ): List<OpenReportedUserItem> {
             return openReports
                 .filter { it.targetUserId.isNotBlank() }
@@ -105,6 +107,11 @@ data class OpenReportedUserItem(
                     val name = entry?.effectiveDisplayName()?.ifBlank { null }
                         ?: sorted.firstOrNull()?.targetName?.ifBlank { null }
                         ?: "Member"
+                    val diffs = buildStaffContextDiffs(
+                        reports = sorted,
+                        directoryEntry = entry,
+                        hostedRooms = liveRooms.filter { it.hostId == uid }
+                    )
                     OpenReportedUserItem(
                         targetUserId = uid,
                         displayName = name,
@@ -113,7 +120,8 @@ data class OpenReportedUserItem(
                         staffTier = entry?.tierEnum() ?: StaffTier.USER,
                         reports = sorted,
                         hasPendingBanRequest = uid in pendingBanUserIds,
-                        isCurrentlySuspended = uid in suspendedUserIds
+                        isCurrentlySuspended = uid in suspendedUserIds,
+                        contextDiffs = diffs
                     )
                 }
                 .sortedByDescending { it.latestReport?.createdAt?.toDate()?.time ?: 0L }
@@ -225,6 +233,13 @@ fun OpenReportedUserRow(
                             }
                         }
                     }
+                }
+
+                if (item.contextDiffs.isNotEmpty()) {
+                    StaffContextDiffLine(
+                        diffs = item.contextDiffs,
+                        tagKey = "open_report_${item.targetUserId}"
+                    )
                 }
 
                 if (latest != null) {

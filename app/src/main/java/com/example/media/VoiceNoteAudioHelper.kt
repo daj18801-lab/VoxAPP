@@ -143,10 +143,15 @@ class VoiceNoteRecorder(private val context: Context) {
 class VoiceNotePlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var tempFile: File? = null
+    private var loadJob: Job? = null
     private var progressJob: Job? = null
+    private var playbackToken: Long = 0L
 
     private val _playingMessageId = MutableStateFlow<String?>(null)
     val playingMessageId: StateFlow<String?> = _playingMessageId.asStateFlow()
+
+    private val _playingDurationMs = MutableStateFlow(0L)
+    val playingDurationMs: StateFlow<Long> = _playingDurationMs.asStateFlow()
 
     private val _progressFraction = MutableStateFlow(0f)
     val progressFraction: StateFlow<Float> = _progressFraction.asStateFlow()
@@ -164,7 +169,8 @@ class VoiceNotePlayer(private val context: Context) {
         stop()
         if (audioBase64.isBlank()) return
 
-        scope.launch {
+        val myToken = ++playbackToken
+        loadJob = scope.launch {
             val decodedFile = withContext(Dispatchers.IO) {
                 runCatching {
                     val bytes = Base64.decode(audioBase64, Base64.DEFAULT)
@@ -172,6 +178,11 @@ class VoiceNotePlayer(private val context: Context) {
                     file.writeBytes(bytes)
                     file
                 }.getOrNull()
+            }
+
+            if (playbackToken != myToken) {
+                decodedFile?.let { runCatching { it.delete() } }
+                return@launch
             }
 
             if (decodedFile == null || !decodedFile.exists()) {
@@ -185,37 +196,54 @@ class VoiceNotePlayer(private val context: Context) {
                     setDataSource(decodedFile.absolutePath)
                     prepare()
                     setOnCompletionListener {
-                        stop()
+                        if (playbackToken == myToken && mediaPlayer === this) {
+                            stop()
+                        }
                     }
                     setOnErrorListener { _, _, _ ->
-                        stop()
+                        if (playbackToken == myToken && mediaPlayer === this) {
+                            stop()
+                        }
                         true
                     }
-                    start()
                 }
+                val durationMs = runCatching { player.duration.toLong() }.getOrDefault(0L).coerceAtLeast(1L)
                 mediaPlayer = player
+                _playingDurationMs.value = durationMs
                 _playingMessageId.value = messageId
                 _progressFraction.value = 0f
+                val startedAtMs = android.os.SystemClock.elapsedRealtime()
+                player.start()
 
                 progressJob = scope.launch {
-                    while (isActive && mediaPlayer === player) {
+                    while (isActive && playbackToken == myToken && mediaPlayer === player) {
                         val running = runCatching { player.isPlaying }.getOrDefault(false)
-                        if (!running) break
-                        val dur = runCatching { player.duration }.getOrDefault(0).coerceAtLeast(1)
-                        val pos = runCatching { player.currentPosition }.getOrDefault(0).coerceIn(0, dur)
-                        _progressFraction.value = pos.toFloat() / dur.toFloat()
-                        delay(120L)
+                        val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedAtMs
+                        val posMs = runCatching { player.currentPosition.toLong() }
+                            .getOrDefault(0L)
+                            .coerceIn(0L, durationMs)
+                        if ((!running && elapsedMs >= 100L) || elapsedMs >= durationMs + 600L) {
+                            stop()
+                            break
+                        }
+                        _progressFraction.value = (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        delay(80L)
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Voice note playback failed", e)
-                stop()
-                onError("Could not play voice note.")
+                if (playbackToken == myToken) {
+                    stop()
+                    onError("Could not play voice note.")
+                }
             }
         }
     }
 
     fun stop() {
+        playbackToken++
+        loadJob?.cancel()
+        loadJob = null
         progressJob?.cancel()
         progressJob = null
         mediaPlayer?.let { player ->
@@ -228,6 +256,7 @@ class VoiceNotePlayer(private val context: Context) {
         tempFile?.let { runCatching { it.delete() } }
         tempFile = null
         _playingMessageId.value = null
+        _playingDurationMs.value = 0L
         _progressFraction.value = 0f
     }
 
