@@ -575,7 +575,11 @@ class MainActivity : ComponentActivity() {
         runCatching {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
-        LivePttSessionManager.syncAudioPrefs(this)
+        runCatching {
+            LivePttSessionManager.syncAudioPrefs(this)
+        }.onFailure { err ->
+            Log.e("MainActivity", "syncAudioPrefs failed in onCreate", err)
+        }
         // Register lowest-priority root back handler BEFORE setContent so NavHost & dialogs
         // still consume back presses first. When at root, minimize to background instead of
         // finishing MainActivity while Lock Screen PTT, live PTT, or a call is active so the
@@ -628,7 +632,11 @@ class MainActivity : ComponentActivity() {
                 pipActionReceiverRegistered = true
             }
         }
-        handleNotificationIntent(intent)
+        runCatching {
+            handleNotificationIntent(intent)
+        }.onFailure { err ->
+            Log.w("MainActivity", "handleNotificationIntent failed safely", err)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
                 android.graphics.Color.TRANSPARENT,
@@ -869,9 +877,11 @@ fun VoxStageRoot(
 
     val rootLifecycleOwner = LocalLifecycleOwner.current
     var showFirstOpenOverlayDialog by remember(context) {
+        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         mutableStateOf(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                !Settings.canDrawOverlays(context) &&
+                !canDraw &&
                 !DirectMessageNotificationPrefs.hasPromptedOverlayOnFirstOpen(context)
         )
     }
@@ -879,7 +889,7 @@ fun VoxStageRoot(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                Settings.canDrawOverlays(context)
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
             ) {
                 DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
                 showFirstOpenOverlayDialog = false
@@ -1074,7 +1084,7 @@ private fun FirstOpenOverlayPermissionDialog(
 }
 
 @Composable
-private fun AuthenticatedVoxStageApp(
+internal fun AuthenticatedVoxStageApp(
     currentUserId: String,
     initialDisplayName: String,
     initialEmail: String,
@@ -1302,15 +1312,20 @@ private fun AuthenticatedVoxStageApp(
     val isNewAccountSession by mainViewModel.isNewAccountSession.collectAsStateWithLifecycle()
     var dismissedQuickPermissionsThisSession by remember(currentUserId) { mutableStateOf(false) }
     var showNewUserPermissionsSetup by remember(currentUserId) {
-        val hasMic = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasVideo = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        val hasMic = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val hasVideo = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         val hasFloatingReady = hasOverlay && DirectMessageNotificationPrefs.isFloatingPttEnabled(context)
         val missingMicOrVideo = !hasMic || !hasVideo
         val needsFirstSetup =
@@ -1320,15 +1335,20 @@ private fun AuthenticatedVoxStageApp(
     }
     LaunchedEffect(currentUserId, isNewAccountSession) {
         if (dismissedQuickPermissionsThisSession) return@LaunchedEffect
-        val hasMic = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasVideo = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+        val hasMic = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val hasVideo = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val hasOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         val hasFloatingReady = hasOverlay && DirectMessageNotificationPrefs.isFloatingPttEnabled(context)
         if (!hasMic || !hasVideo) {
             showNewUserPermissionsSetup = true
@@ -1453,14 +1473,18 @@ private fun AuthenticatedVoxStageApp(
     }
 
     var canDrawSystemOverlay by remember {
-        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context))
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        )
     }
     val overlayCheckLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(overlayCheckLifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawSystemOverlay =
-                    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
             }
         }
         overlayCheckLifecycleOwner.lifecycle.addObserver(observer)

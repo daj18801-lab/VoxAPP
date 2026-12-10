@@ -45,30 +45,38 @@ class VoxStageApplication : Application() {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
 
             override fun onActivityStarted(activity: Activity) {
-                if (activity !is com.example.media.LockScreenPttActivity) {
-                    startedActivityCount += 1
-                    VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
-                    PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
-                } else {
-                    PresenceCoordinator.onScreenOrLockscreenOpened(
-                        context = this@VoxStageApplication,
-                        openedExplicitly = false
-                    )
+                runCatching {
+                    if (activity !is com.example.media.LockScreenPttActivity) {
+                        startedActivityCount += 1
+                        VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                        PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
+                    } else {
+                        PresenceCoordinator.onScreenOrLockscreenOpened(
+                            context = this@VoxStageApplication,
+                            openedExplicitly = false
+                        )
+                    }
+                    startDmMonitorIfSignedIn()
+                }.onFailure { err ->
+                    Log.w("VoxStageApp", "onActivityStarted startup hook handled safely", err)
                 }
-                startDmMonitorIfSignedIn()
             }
 
             override fun onActivityResumed(activity: Activity) {
-                if (activity !is com.example.media.LockScreenPttActivity) {
-                    VoxStageNotificationState.isAppInForeground = true
-                    PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
-                } else {
-                    PresenceCoordinator.onScreenOrLockscreenOpened(
-                        context = this@VoxStageApplication,
-                        openedExplicitly = false
-                    )
+                runCatching {
+                    if (activity !is com.example.media.LockScreenPttActivity) {
+                        VoxStageNotificationState.isAppInForeground = true
+                        PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
+                    } else {
+                        PresenceCoordinator.onScreenOrLockscreenOpened(
+                            context = this@VoxStageApplication,
+                            openedExplicitly = false
+                        )
+                    }
+                    startDmMonitorIfSignedIn()
+                }.onFailure { err ->
+                    Log.w("VoxStageApp", "onActivityResumed hook handled safely", err)
                 }
-                startDmMonitorIfSignedIn()
             }
 
             override fun onActivityPaused(activity: Activity) {

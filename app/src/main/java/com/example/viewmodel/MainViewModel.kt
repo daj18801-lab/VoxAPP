@@ -155,6 +155,16 @@ class MainViewModel(
 
     val realStaffCapabilities: StateFlow<StaffCapabilities> =
         repository.observeMyStaffCapabilities(currentUserId, initialEmail, initialEmailVerified)
+            .catch { error ->
+                Log.w(TAG, "Error observing staff capabilities", unwrapFirestoreError(error))
+                emit(
+                    if (isBootstrappedAdmin) {
+                        StaffCapabilities(StaffTier.ADMIN, true)
+                    } else {
+                        StaffCapabilities(StaffTier.USER, false)
+                    }
+                )
+            }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -893,7 +903,7 @@ class MainViewModel(
                     repository.recordDailyLoginStreak(
                         buyerName = safeName,
                         staffTier = staffCapabilities.value.tier
-                    )
+                    ).getOrNull()
                 }.onSuccess { outcome ->
                     if (outcome != null && outcome.awardedHalfPoint) {
                         val msg = if (outcome.convertedToFullPoint) {
@@ -912,16 +922,20 @@ class MainViewModel(
         viewModelScope.launch {
             staffCapabilities.collect { caps ->
                 val profile = (userProfileState.value as? UiState.Success)?.data ?: return@collect
-                repository.syncUserDirectoryEntry(
-                    userId = currentUserId,
-                    displayName = profile.displayName,
-                    handle = profile.handle,
-                    bio = profile.bio,
-                    avatarColorHex = profile.avatarColorHex,
-                    photoBase64 = profile.photoBase64,
-                    staffTier = caps.tier,
-                    proTier = profile.effectiveProTier(caps.tier)
-                )
+                runCatching {
+                    repository.syncUserDirectoryEntry(
+                        userId = currentUserId,
+                        displayName = profile.displayName,
+                        handle = profile.handle,
+                        bio = profile.bio,
+                        avatarColorHex = profile.avatarColorHex,
+                        photoBase64 = profile.photoBase64,
+                        staffTier = caps.tier,
+                        proTier = profile.effectiveProTier(caps.tier)
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal directory sync error on staffCapabilities update", err)
+                }
             }
         }
         // Keep acceptedFriendIds synced on our userDirectory entry for Friends-of-Friends suggestions
@@ -939,35 +953,43 @@ class MainViewModel(
                 .collect { acceptedIds ->
                     if (lastSyncedFriends != acceptedIds) {
                         lastSyncedFriends = acceptedIds
-                        repository.syncAcceptedFriendIdsToDirectory(acceptedIds)
+                        runCatching {
+                            repository.syncAcceptedFriendIdsToDirectory(acceptedIds)
+                        }.onFailure { err ->
+                            Log.w(TAG, "Non-fatal acceptedFriendIds directory sync error", err)
+                        }
                     }
                 }
         }
         // Track mutual DM Talk Streaks & complete any pending referral bonus
         viewModelScope.launch {
             LivePttSessionManager.completedPttThreadEvents.collect { threadId ->
-                repository.recordLivePttTalkStreak(threadId, effectiveMyProfile().effectiveDisplayName())
-                    .onSuccess { outcome ->
-                        if (outcome != null && outcome.awardedHalfPoint) {
-                            val msg = if (outcome.convertedToFullPoint) {
-                                "${outcome.streakDays}-day DM Talk Streak! +0.5 pt rolled into +1 full VOX Point!"
-                            } else {
-                                "${outcome.streakDays}-day DM Talk Streak! +0.5 pt banked (1 DM reward slot)."
+                runCatching {
+                    repository.recordLivePttTalkStreak(threadId, effectiveMyProfile().effectiveDisplayName())
+                        .onSuccess { outcome ->
+                            if (outcome != null && outcome.awardedHalfPoint) {
+                                val msg = if (outcome.convertedToFullPoint) {
+                                    "${outcome.streakDays}-day DM Talk Streak! +0.5 pt rolled into +1 full VOX Point!"
+                                } else {
+                                    "${outcome.streakDays}-day DM Talk Streak! +0.5 pt banked (1 DM reward slot)."
+                                }
+                                _snackbarEvents.tryEmit(msg)
                             }
-                            _snackbarEvents.tryEmit(msg)
                         }
-                    }
-                repository.completeReferralBonusOnFirstPttClip(effectiveMyProfile().displayName)
-                    .onSuccess { award ->
-                        if (award != null) {
-                            val msg = if (award.inviterReceivedPoint) {
-                                "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} point!"
-                            } else {
-                                "Invite bonus unlocked! You earned +${award.bonusPointsEach} point!"
+                    repository.completeReferralBonusOnFirstPttClip(effectiveMyProfile().displayName)
+                        .onSuccess { award ->
+                            if (award != null) {
+                                val msg = if (award.inviterReceivedPoint) {
+                                    "Invite bonus unlocked! You and ${award.inviterName} each earned +${award.bonusPointsEach} point!"
+                                } else {
+                                    "Invite bonus unlocked! You earned +${award.bonusPointsEach} point!"
+                                }
+                                _snackbarEvents.tryEmit(msg)
                             }
-                            _snackbarEvents.tryEmit(msg)
                         }
-                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Non-fatal PTT talk streak sync error", err)
+                }
             }
         }
         // Automatically claim 10-invite (2-day VOX Pro) and 25-invite (7-day VOX Pro) milestones

@@ -376,8 +376,16 @@ class VoxStageRepository(
         email: String,
         emailVerified: Boolean
     ): Flow<StaffCapabilities> = flow {
-        val uid = requireUserId()
-        require(uid == userId) { "Cross-user staff role observation denied." }
+        val defaultCapabilities = if (isBootstrappedAdmin(email, emailVerified)) {
+            StaffCapabilities(tier = StaffTier.ADMIN, canEnterInvisible = true)
+        } else {
+            StaffCapabilities(tier = StaffTier.USER, canEnterInvisible = false)
+        }
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank() || uid != userId) {
+            emit(defaultCapabilities)
+            return@flow
+        }
         if (isBootstrappedAdmin(email, emailVerified)) {
             emit(StaffCapabilities(tier = StaffTier.ADMIN, canEnterInvisible = true))
         }

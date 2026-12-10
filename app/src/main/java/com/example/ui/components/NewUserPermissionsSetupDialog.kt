@@ -96,19 +96,24 @@ fun NewUserPermissionsSetupDialog(
 
     var canDrawOverlays by remember {
         mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
         )
     }
     var micGranted by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
     var camGranted by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
     var micDeniedPermanently by remember { mutableStateOf(false) }
@@ -116,13 +121,16 @@ fun NewUserPermissionsSetupDialog(
 
     fun refreshPermissionStates() {
         canDrawOverlays =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
-        micGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        micGranted = runCatching {
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
-        camGranted =
+        }.getOrDefault(false)
+        camGranted = runCatching {
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         if (micGranted) micDeniedPermanently = false
         if (camGranted) camDeniedPermanently = false
     }
